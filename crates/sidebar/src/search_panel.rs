@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use app_state::{AppState, SearchState, Slot, TextSearch};
 use domain::SearchQuery;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -14,7 +13,11 @@ use gpui_kit::component::{
     list::{List, ListState},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollStrategy, Styled, Task, TestSupportExt, Window,
+    div,
+};
 use ui::{failed, message};
 
 use crate::match_list::{Results, Source};

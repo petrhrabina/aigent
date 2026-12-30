@@ -84,6 +84,7 @@ enum Told {
 
 impl Terminal {
     /// A shell that begins in `folder`, or a task. It has no program until [`Self::opened`].
+    #[must_use]
     pub fn new(folder: PathBuf, task: Option<String>) -> Self {
         Self {
             raw: Arc::new(Mutex::new(RawTerminal::new(SIZE))),
@@ -169,31 +170,37 @@ impl Terminal {
 
     // What it is
 
+    #[must_use]
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
 
+    #[must_use]
     pub fn task(&self) -> Option<&str> {
         self.task.as_deref()
     }
 
     /// The name that the program has given to it.
+    #[must_use]
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }
 
     /// Whether the user has written anything to it.
+    #[must_use]
     pub fn has_input(&self) -> bool {
         self.has_input
     }
 
     /// Where the shell is now, after its end where it began.
+    #[must_use]
     pub fn folder(&self) -> PathBuf {
         let now = self.process.as_ref().and_then(|it| it.folder());
         now.unwrap_or_else(|| self.folder.clone())
     }
 
     /// The program that would be lost with it.
+    #[must_use]
     pub fn running(&self) -> Option<String> {
         self.process.as_ref()?.running()
     }
@@ -217,6 +224,7 @@ impl Terminal {
         self.size.replace(size).is_none()
     }
 
+    #[must_use]
     pub fn size(&self) -> Option<TerminalSize> {
         self.size
     }
@@ -246,14 +254,14 @@ impl Terminal {
     pub fn paste(&mut self, text: &str, cx: &mut Context<Self>) {
         let is_bracketed =
             self.raw.lock().mode().contains(TermMode::BRACKETED_PASTE);
-        let text = match is_bracketed {
+        let text = if is_bracketed {
             // A mark of the end inside of it would let the rest run as commands.
-            true => {
-                let text = text.replace(['\x1b', '\x03'], "");
-                format!("\x1b[200~{text}\x1b[201~")
-            }
+
+            let text = text.replace(['\x1b', '\x03'], "");
+            format!("\x1b[200~{text}\x1b[201~")
+        } else {
             // As if each line was ended by its key.
-            false => text.replace("\r\n", "\r").replace('\n', "\r"),
+            text.replace("\r\n", "\r").replace('\n', "\r")
         };
         self.write(&text, cx);
     }
@@ -302,17 +310,17 @@ impl Reader {
             Phase::Failed("The part of Aigent that ran it has ended".into());
         loop {
             let is_held = self.raw.lock().is_held();
-            let next = match is_held {
-                false => output.next().await,
-                true => match select(output.next(), self.executor.timer(HOLD)).await
-                {
+            let next = if is_held {
+                match select(output.next(), self.executor.timer(HOLD)).await {
                     Either::Left((next, _)) => next,
                     Either::Right(_) => {
                         self.raw.lock().release();
                         self.changed();
                         continue;
                     }
-                },
+                }
+            } else {
+                output.next().await
             };
             match next {
                 Some(TerminalOutput::Bytes(bytes)) => self.advance(&bytes),

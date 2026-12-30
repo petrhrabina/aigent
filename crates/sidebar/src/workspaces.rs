@@ -6,7 +6,7 @@ use gpui_kit::component::{
     IconName,
     menu::{PopupMenu, PopupMenuItem},
 };
-use gpui_kit::*;
+use gpui_kit::{App, Context, Entity, SharedString, Window, assets};
 use ui::{Field, open_form};
 
 /// The items of the switcher. The menu is made when it opens, so it has the list of that time.
@@ -28,9 +28,10 @@ pub(crate) fn switcher_menu(
             .checked(is_selected),
         )
     });
-    let menu = match workspaces.is_empty() {
-        true => menu,
-        false => menu.separator(),
+    let menu = if workspaces.is_empty() {
+        menu
+    } else {
+        menu.separator()
     };
     let menu = menu.item(
         item("Add workspace…", state, AppState::choose_workspace)
@@ -77,9 +78,10 @@ pub(crate) fn switcher_menu(
 
 /// The name is up to the user, the path tells two of the same name apart.
 fn label(workspace: &Workspace) -> String {
-    let missing = match workspace.missing {
-        true => "  ·  missing",
-        false => "",
+    let missing = if workspace.missing {
+        "  ·  missing"
+    } else {
+        ""
     };
     format!("{}  ·  {}{missing}", workspace.name, workspace.label)
 }

@@ -115,9 +115,10 @@ fn formatted(text: &str) -> String {
         let indent = &line[..line.len() - words.len()];
         let end = if words.ends_with('\n') { "\n" } else { "" };
         let words: Vec<_> = words.split_whitespace().collect();
-        match words.is_empty() {
-            true => end.to_string(),
-            false => format!("{indent}{}{end}", words.join(" ")),
+        if words.is_empty() {
+            end.to_string()
+        } else {
+            format!("{indent}{}{end}", words.join(" "))
         }
     });
     lines.collect()
@@ -372,7 +373,7 @@ impl LanguageServers for MockCopy {
     ) -> Result<Asked<Vec<Highlight>>, CopyEnded> {
         let (text, word) = self.word(at)?;
         let word = word.map(|word| text[word].to_string());
-        let all = word.map(|it| uses(&text, &it)).unwrap_or_default();
+        let all = word.map_or_default(|it| uses(&text, &it));
         let all = all.into_iter().map(|range| Highlight {
             range: place(&text, range),
             is_write: false,

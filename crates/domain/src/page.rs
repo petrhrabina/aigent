@@ -53,6 +53,7 @@ pub struct Rows {
 
 impl Rows {
     /// Whether the column has only numbers, and at least one.
+    #[must_use]
     pub fn is_number(&self, column: usize) -> bool {
         let mut cells = self
             .rows

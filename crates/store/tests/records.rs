@@ -30,7 +30,7 @@ fn schemas_are_in_the_home_folder() {
     Directory::set_home(folder.path().to_path_buf()).unwrap();
     let store = Store::open(&Directory::database_path().unwrap()).unwrap();
     let loaded = store.load_schemas(&Directory::schema_directory().unwrap());
-    assert!(loaded.unwrap().items.is_empty());
+    assert_eq!(loaded.unwrap().items, [] as [store::Kind; 0]);
 }
 
 #[test]
@@ -107,7 +107,10 @@ fn a_record_that_does_not_fit_stops_all_of_them() {
     let (world, shop) = World::with_prices();
     let refused = |records| {
         let error = world.store.write_records(records).unwrap_err();
-        assert!(world.rows(&shop, ALL).is_empty());
+        assert_eq!(
+            world.rows(&shop, ALL),
+            [] as [std::vec::Vec<std::string::String>; 0]
+        );
         error
     };
     let good = || price(&shop, "a", "Apple", 1.0);
@@ -207,7 +210,7 @@ fn no_kind_takes_the_name_of_the_application() {
         count += 1;
     }
     let loaded = world.load();
-    assert!(loaded.items.is_empty());
+    assert_eq!(loaded.items, [] as [store::Kind; 0]);
     let belongs = |it: &&domain::BackendError| it.message.contains("belongs to");
     assert_eq!(loaded.problems.iter().filter(belongs).count(), count);
 }
@@ -279,7 +282,7 @@ fn records_wait_for_a_schema_that_is_gone() {
     std::fs::remove_file(&file).unwrap();
     for _ in 0..2 {
         let loaded = world.load();
-        assert!(loaded.items.is_empty());
+        assert_eq!(loaded.items, [] as [store::Kind; 0]);
         let problem = &loaded.problems[0].message;
         assert!(problem.contains("price_list.json is gone"), "{problem}");
         assert!(problem.contains("1 of them"), "{problem}");

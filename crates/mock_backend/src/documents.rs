@@ -63,7 +63,7 @@ impl Documents {
     fn state(&self) -> MutexGuard<'_, State> {
         self.0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// `text` is that of the file in the world.
@@ -307,9 +307,10 @@ impl Documents {
                 is_empty = false;
             }
         }
-        match is_empty {
-            true => Err(BackendError::refused("Nothing is staged for the commit")),
-            false => Ok(()),
+        if is_empty {
+            Err(BackendError::refused("Nothing is staged for the commit"))
+        } else {
+            Ok(())
         }
     }
 

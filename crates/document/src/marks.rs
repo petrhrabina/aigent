@@ -42,9 +42,10 @@ impl Marks {
         let of_text = history.places(In::Revision(told.revision))?;
         let of_disk = history.places(In::Disk)?;
         let marks = told.items.iter().filter_map(|about| {
-            let places = match reads_disk(about) {
-                true => &of_disk,
-                false => &of_text,
+            let places = if reads_disk(about) {
+                &of_disk
+            } else {
+                &of_text
             };
             Some(Mark {
                 range: places.now(&about.range)?,

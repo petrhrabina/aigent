@@ -46,9 +46,10 @@ pub(crate) struct OpenCopy {
 
 impl OpenCopy {
     pub(crate) fn check(&self) -> Result<(), CopyEnded> {
-        match self.line.has_ended() {
-            true => Err(CopyEnded),
-            false => Ok(()),
+        if self.line.has_ended() {
+            Err(CopyEnded)
+        } else {
+            Ok(())
         }
     }
 

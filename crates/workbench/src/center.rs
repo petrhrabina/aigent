@@ -5,7 +5,6 @@
 use app_state::{EditorTab, TabKind, View};
 use document::{DocumentState, Trouble};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, Selectable, Sizable,
     badge::Badge,
@@ -16,7 +15,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Styled, TestSupportExt, div, px,
+};
 use ui::message;
 
 use crate::Workbench;
@@ -47,16 +49,17 @@ impl Workbench {
                 TabKind::Workflow(number) => state.draft(number),
                 _ => None,
             };
-            let is_unsaved =
-                file.is_unsaved || draft.is_some_and(|it| it.is_unsaved());
+            let is_unsaved = file.is_unsaved
+                || draft.is_some_and(app_state::WorkflowDraft::is_unsaved);
             // A dot over the icon: the text is not saved.
-            let prefix = match is_unsaved {
-                true => div()
+            let prefix = if is_unsaved {
+                div()
                     .id(("unsaved", ix))
                     .test_support()
                     .child(Badge::new().dot().color(theme.primary).child(icon))
-                    .into_any_element(),
-                false => icon.into_any_element(),
+                    .into_any_element()
+            } else {
+                icon.into_any_element()
             };
             let name = format!("{}{}", state.tab_name(tab), disk_mark(&file));
             let spoken = match (is_unsaved, tab.kind) {
@@ -187,9 +190,12 @@ impl Workbench {
                 .xsmall()
                 .icon(icon)
                 .tooltip(does)
-                .on_click(move |_, window, cx| match is_next {
-                    true => window.dispatch_action(Box::new(NextChange), cx),
-                    false => window.dispatch_action(Box::new(PreviousChange), cx),
+                .on_click(move |_, window, cx| {
+                    if is_next {
+                        window.dispatch_action(Box::new(NextChange), cx);
+                    } else {
+                        window.dispatch_action(Box::new(PreviousChange), cx);
+                    }
                 })
         };
         let steps = h_flex()
@@ -283,7 +289,7 @@ impl Workbench {
                     "Show all that is changed in the file since the last commit",
                 )
                 .on_click(move |_, _, cx| {
-                    comparing.update(cx, |state, cx| state.open_diff_of_edit(cx));
+                    comparing.update(cx, app_state::AppState::open_diff_of_edit);
                 })
         });
         [file].into_iter().chain(diff).collect()

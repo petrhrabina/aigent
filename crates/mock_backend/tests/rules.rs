@@ -49,7 +49,7 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
         .filter(|it| it.cwd == worktree.cwd)
         .map(|it| it.id.clone())
         .collect();
-    assert!(!inside.is_empty());
+    assert_ne!(inside, [] as [domain::ThreadId; 0]);
     let loss = backend.worktree_loss(&worktree.id).unwrap();
     backend.remove_worktree(&worktree.id, &loss, false).unwrap();
     let worktrees = backend.worktrees(&aigent()).unwrap().items;
@@ -122,7 +122,7 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
     let backend = backend();
     let worktree = backend.worktrees(&aigent()).unwrap().items.remove(0);
     let loss = backend.worktree_loss(&worktree.id).unwrap();
-    assert!(!loss.files.is_empty());
+    assert_ne!(loss.files, [] as [domain::LostFile; 0]);
     let none = WorktreeLoss::default();
     for agreed in [&none, &loss] {
         if agreed == &loss {
@@ -176,7 +176,7 @@ fn answer_grows_and_the_queue_follows_it() {
     backend.skip(Duration::from_secs(60));
     let (detail, state) = chat(&backend, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Idle);
-    assert!(queue(&state).is_empty());
+    assert_eq!(queue(&state), [] as [&str; 0]);
     let asked: Vec<_> = detail
         .items
         .iter()
@@ -341,7 +341,7 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     assert!(backend.archive_run(&run).is_err());
     assert!(backend.set_project_archived(&research, true).is_err());
 
-    backend.skip(Duration::from_secs(900));
+    backend.skip(Duration::from_mins(15));
     let runs = backend.runs(&aigent()).unwrap().items;
     assert_eq!((&runs[0].id, runs[0].state), (&run, State::Done));
     let alone = backend.run(&run).unwrap();
@@ -434,13 +434,16 @@ fn broken_things_say_why() {
         2
     );
     assert!(backend.threads(&empty, &main).is_ok());
-    assert!(backend.workflows(&empty).unwrap().items.is_empty());
+    assert_eq!(
+        backend.workflows(&empty).unwrap().items,
+        [] as [std::sync::Arc<domain::Workflow>; 0]
+    );
 
     let builders = backend
         .threads(&WorkspaceId::new("builders"), &main)
         .unwrap();
     assert_eq!(builders.problems.len(), 1);
-    assert!(!builders.items.is_empty());
+    assert_ne!(builders.items, [] as [domain::Thread; 0]);
 
     let scope = PageScope::Workspace(aigent());
     assert!(backend.page(&scope, "release/rollback.mdx").is_err());

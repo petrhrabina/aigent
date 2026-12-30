@@ -17,7 +17,12 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, AppContext, Context, Div, Entity, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    assets, div,
+};
 use ui::{dollars, line_counts, markdown, message, seconds};
 
 use crate::output::{OnToggle, Output, Part};
@@ -302,9 +307,10 @@ impl ItemView {
             1 => "1 file changed".to_string(),
             count => format!("{count} files changed"),
         };
-        let count = match self.is_open {
-            true => edits.len(),
-            false => edits.len().min(FILES),
+        let count = if self.is_open {
+            edits.len()
+        } else {
+            edits.len().min(FILES)
         };
         let rows = edits.iter().take(count).enumerate().map(|(ix, edit)| {
             let id = SharedString::from(format!("edit-{}-{ix}", self.item.id));
@@ -328,9 +334,10 @@ impl ItemView {
                 .children(edit.lines.map(|lines| line_counts(lines, cx)))
                 .test_support()
         });
-        let label = match self.is_open {
-            true => "Show fewer".to_string(),
-            false => format!("Show all {} files", edits.len()),
+        let label = if self.is_open {
+            "Show fewer".to_string()
+        } else {
+            format!("Show all {} files", edits.len())
         };
         let all = (edits.len() > FILES).then(|| {
             div()

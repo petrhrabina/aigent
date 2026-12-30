@@ -14,13 +14,18 @@ use alacritty_terminal::selection::SelectionType;
 use app_state::AppState;
 use domain::{TerminalId, TerminalSize};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
     BasePanel, Panel, PanelEvent, PanelInfo, PanelState,
 };
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, input, v_flex};
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Render, Role,
+    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    TestSupportExt, Window, actions, div, px,
+};
 use serde_json::json;
 use settings::Settings;
 use terminal::{Phase, Terminal, TerminalEvent};
@@ -95,7 +100,7 @@ impl TerminalView {
                 }
             }),
             cx.on_focus_in(&focus, window, |this, _, cx| {
-                this.focus_changed(true, cx)
+                this.focus_changed(true, cx);
             }),
             cx.on_focus_out(&focus, window, |this, _, _, cx| {
                 this.focus_changed(false, cx);
@@ -415,7 +420,7 @@ impl Panel for TerminalView {
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         state.update(cx, |state, cx| {
-                            state.close_terminal(id.clone(), cx)
+                            state.close_terminal(id.clone(), cx);
                         });
                     }),
             )
@@ -444,7 +449,7 @@ impl Panel for TerminalView {
             .icon(IconName::ChevronDown)
             .tooltip("Hide the panel")
             .on_click(move |_, _, cx| {
-                hiding.update(cx, |state, cx| state.toggle_bottom(cx));
+                hiding.update(cx, app_state::AppState::toggle_bottom);
             });
         Some(vec![
             button(

@@ -89,25 +89,30 @@ impl MockTerminal {
     }
 
     /// Takes all that the window has written since the last call.
+    #[must_use]
     pub fn take_written(&self) -> String {
         std::mem::take(&mut self.shell().written)
     }
 
+    #[must_use]
     pub fn size(&self) -> TerminalSize {
         self.shell().size
     }
 
     /// The folder where the shell begins.
+    #[must_use]
     pub fn folder(&self) -> PathBuf {
         self.shell().folder.clone()
     }
 
     /// How many bytes of the output the window has not taken.
+    #[must_use]
     pub fn waiting(&self) -> usize {
         self.shell().waiting
     }
 
     /// Whether the window is done with it.
+    #[must_use]
     pub fn is_closed(&self) -> bool {
         self.shell().is_closed
     }

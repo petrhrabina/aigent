@@ -347,7 +347,10 @@ fn only_steps_that_can_give_something_are_offered() {
     definition["input"] = Value::Null;
     let found = said(&definition, "ticket");
     assert_eq!(found[0], "run: the workflow has no input");
-    assert!(engine.joints(&json!({ "steps": 5 })).is_empty());
+    assert_eq!(
+        engine.joints(&json!({ "steps": 5 })),
+        [] as [domain::Joint; 0]
+    );
 }
 
 #[test]

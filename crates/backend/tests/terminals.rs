@@ -343,7 +343,7 @@ fn tasks_are_those_the_program_lists() {
 
     fs::write(test.cwd.join("Taskfile.yml"), "version: '3'\n").unwrap();
     let without = tasks().unwrap();
-    assert!(without.items.is_empty());
+    assert_eq!(without.items, [] as [domain::TaskInfo; 0]);
     assert_eq!(without.problems.len(), 1, "it says what is missing");
 
     test.task_program(

@@ -90,7 +90,7 @@ impl World for LocalBackend {
             )]
             // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
             unsafe {
-                std::env::set_var(variable, "/dev/null")
+                std::env::set_var(variable, "/dev/null");
             };
         }
         for level in [
@@ -259,7 +259,7 @@ impl<B> Test<B> {
     fn patch(&self, cx: &TestAppContext) -> String {
         self.read(cx, |state| {
             let patch = state.active_diff().and_then(|it| it.ready().cloned());
-            patch.map(|it| it.text.clone()).unwrap_or_default()
+            patch.map_or_default(|it| it.text.clone())
         })
     }
 }

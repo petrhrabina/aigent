@@ -196,7 +196,7 @@ impl PluginCatalog {
                 request_sent.fetch_add(self.plugins.len(), Ordering::Relaxed);
             }
         }
-        for (plugin_id, plugin) in self.plugins.iter() {
+        for (plugin_id, plugin) in &self.plugins {
             let f = dyn_clone::clone_box(&*f);
             let plugin_id = *plugin_id;
             plugin.server_request_common(
@@ -342,7 +342,7 @@ impl PluginCatalog {
     }
 
     fn start_unactivated_volts(&mut self, to_be_activated: Vec<VoltID>) {
-        for id in to_be_activated.iter() {
+        for id in &to_be_activated {
             if let Some(meta) = self.unactivated_volts.remove(id) {
                 self.start(meta);
             }
@@ -600,7 +600,7 @@ impl PluginCatalog {
             dap.variables_async(
                 reference,
                 |result: Result<dap_types::VariablesResponse, RpcError>| {
-                    f.call(result.map(|resp| resp.variables))
+                    f.call(result.map(|resp| resp.variables));
                 },
             );
         } else {
@@ -657,11 +657,10 @@ impl PluginCatalog {
                                                         if index == 0 {
                                                             result
                                                                 .as_ref()
-                                                                .map(|resp| {
+                                                                .map_or_default(|resp| {
                                                                     resp.variables
                                                                         .clone()
                                                                 })
-                                                                .unwrap_or_default()
                                                         } else {
                                                             Vec::new()
                                                         },
@@ -691,7 +690,14 @@ impl PluginCatalog {
     }
 
     pub fn handle_notification(&mut self, notification: PluginCatalogNotification) {
-        use PluginCatalogNotification::*;
+        use PluginCatalogNotification::{
+            DapContinue, DapDisconnect, DapDisconnected, DapLoaded, DapPause,
+            DapProcessId, DapRestart, DapSetBreakpoints, DapStart, DapStepInto,
+            DapStepOut, DapStepOver, DapStop, EnableVolt, InstallDropped,
+            InstallVolt, PluginServerLoaded, RegisterDebuggerType, ReloadVolt,
+            RemoveVolt, RestartServers, ServerStopped, Shutdown, StopVolt,
+            UnactivatedVolts, UpdatePluginConfigs, VoltFetched, VoltInPlace,
+        };
         match notification {
             UnactivatedVolts(volts) => {
                 tracing::debug!("UnactivatedVolts {:?}", volts);
@@ -1000,7 +1006,7 @@ impl PluginCatalog {
                             typ: MessageType::ERROR,
                             message: "Debugger not found. Please install the appropriate plugin.".to_owned(),
                         },
-                    )
+                    );
                 }
             }
             DapProcessId {

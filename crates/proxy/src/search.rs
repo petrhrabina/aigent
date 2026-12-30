@@ -72,6 +72,7 @@ impl LeftOut {
         }))
     }
 
+    #[must_use]
     pub fn has(&self, path: &Path, is_folder: bool) -> bool {
         self.0.matched(path, is_folder).is_ignore()
     }
@@ -85,7 +86,7 @@ fn walk(folder: &Path, left_out: &[String], largest: Option<u64>) -> ignore::Wal
     walk.hidden(false)
         .parents(is_in_repository)
         .require_git(false)
-        .sort_by_file_name(|a, b| a.cmp(b));
+        .sort_by_file_name(std::cmp::Ord::cmp);
     let left_out = LeftOut::new(folder, left_out);
     walk.filter_entry(move |entry| {
         let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
@@ -180,10 +181,11 @@ impl Search {
             }
         };
         let names_a_break = *is_regex && is_multiline_regex(pattern);
-        let matcher = match names_a_break {
-            true => build(false),
+        let matcher = if names_a_break {
+            build(false)
+        } else {
             // Refused for a pattern that has a break in another way.
-            false => build(true).or_else(|_| build(false)),
+            build(true).or_else(|_| build(false))
         };
         let matcher = matcher.map_err(|error| {
             let error = error.to_string();
@@ -194,9 +196,10 @@ impl Search {
             reason.unwrap_or("it is not valid or too large").to_string()
         })?;
         let searcher = SearcherBuilder::new()
-            .line_terminator(match names_a_break {
-                true => LineTerminator::default(),
-                false => LineTerminator::crlf(),
+            .line_terminator(if names_a_break {
+                LineTerminator::default()
+            } else {
+                LineTerminator::crlf()
             })
             // A file with a zero byte is no text.
             .binary_detection(BinaryDetection::quit(0))
@@ -228,9 +231,10 @@ impl Search {
                 return Ok(false);
             };
             let line = line.strip_suffix('\n').unwrap_or(line);
-            let line = match names_a_break {
-                true => line,
-                false => line.strip_suffix('\r').unwrap_or(line),
+            let line = if names_a_break {
+                line
+            } else {
+                line.strip_suffix('\r').unwrap_or(line)
             };
             let mut ranges = ranges(matcher, line)?;
             has_more = ranges.len() > left;

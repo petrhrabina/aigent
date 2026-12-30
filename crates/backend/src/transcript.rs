@@ -162,6 +162,7 @@ impl TranscriptReader {
     }
 
     /// The oldest first. Copying them is cheap, the texts are shared.
+    #[must_use]
     pub fn items(&self) -> &[Arc<Item>] {
         self.items.list()
     }
@@ -742,9 +743,10 @@ impl TranscriptReader {
             .is_some_and(|turn| turn.is_stopped || turn.has_failed);
         if result.is_error && !is_told {
             let id = text("uuid").unwrap_or("result").to_string();
-            match turn::was_aborted(result) {
-                true => self.stop(ItemId::new(id), None),
-                false => self.fail(&id, &turn::reason(result), None),
+            if turn::was_aborted(result) {
+                self.stop(ItemId::new(id), None);
+            } else {
+                self.fail(&id, &turn::reason(result), None);
             }
         }
         self.close_turn(elapsed, cost_usd);

@@ -44,6 +44,7 @@ pub struct Change {
 
 impl Change {
     /// Whether the next commit takes something of it.
+    #[must_use]
     pub fn is_staged(&self) -> bool {
         self.staged != Staged::No
     }

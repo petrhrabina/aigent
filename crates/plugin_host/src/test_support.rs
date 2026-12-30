@@ -20,6 +20,7 @@ pub fn end_servers_after(rest: Duration) {
 
 /// A volt that answers `initialize`, so that Lapce sends it a second message, and tells of each
 /// message once it has read its stdin until nothing is left. Then it does what `end` says.
+#[must_use]
 pub fn volt(end: &str) -> String {
     let answer =
         json!({ "jsonrpc": "2.0", "id": 0, "result": { "capabilities": {} } });
@@ -75,6 +76,7 @@ pub fn volt(end: &str) -> String {
 
 /// Whether this is the process that runs `test` alone. If not, runs it in one and fails with it:
 /// for a test that has folders of its own for all of Lapce, or can end the process.
+#[must_use]
 pub fn is_alone(test: &str) -> bool {
     const ALONE: &str = "LAPCE_TEST_ALONE";
     if std::env::var_os(ALONE).is_some() {
@@ -99,6 +101,7 @@ pub fn is_alone(test: &str) -> bool {
 ///
 /// It can call `$tell`, for Lapce to show a text, `$write` and `$read_all` on a file, and
 /// `$write_file` for a file of its folder.
+#[must_use]
 pub fn volt_that(wasi: &str, at: u32, texts: &[(u32, &str)], then: &str) -> String {
     let quoted = |text: &str| text.replace('"', "\\\"");
     let texts: String = texts

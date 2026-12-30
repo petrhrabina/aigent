@@ -105,6 +105,7 @@ pub struct LocalBackend {
 impl LocalBackend {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it. It has no threads:
     /// they are those of the person, so only [`Self::with_claude`] adds them.
+    #[must_use]
     pub fn new(store: Store) -> Self {
         Self {
             store,
@@ -435,7 +436,7 @@ impl Backend for LocalBackend {
 
     fn configuration(&self) -> Arc<Configuration> {
         let configured = self.configured.as_ref();
-        configured.map(|it| it.now()).unwrap_or_default()
+        configured.map_or_default(|it| it.now())
     }
 
     fn set_setting(&self, key: &str, value: Option<&Value>) -> Result<()> {
@@ -674,7 +675,7 @@ impl Backend for LocalBackend {
     }
 
     fn busy_threads(&self) -> Vec<(WorkspaceId, Thread)> {
-        self.threads.as_ref().map(Threads::busy).unwrap_or_default()
+        self.threads.as_ref().map_or_default(Threads::busy)
     }
 
     fn send_message(&self, id: &ThreadId, text: &str) -> Result<()> {
@@ -744,7 +745,7 @@ impl Backend for LocalBackend {
 
     fn busy_runs(&self) -> Vec<BusyRun> {
         let workflows = self.workflows.as_ref();
-        workflows.map(Workflows::busy).unwrap_or_default()
+        workflows.map_or_default(Workflows::busy)
     }
 
     fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {
@@ -926,16 +927,17 @@ impl Backend for LocalBackend {
         }
         let opened = self.ask(&terminal.cwd, |proxy| {
             let line = proxy.line();
-            match line.has_ended() {
-                true => Err(NoAnswer::Ended),
-                false => Ok(terminals::open(
+            if line.has_ended() {
+                Err(NoAnswer::Ended)
+            } else {
+                Ok(terminals::open(
                     proxy.a_use(),
                     line,
                     proxy.terminals(),
                     shell.profile(terminal, &chosen.settings.terminal),
                     task,
                     terminal.size,
-                )),
+                ))
             }
         })?;
         opened.map_err(|error| {

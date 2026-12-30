@@ -57,9 +57,10 @@ pub enum Reads {
 
 impl Reads {
     fn new(answers: &dyn Answers, has_failed: bool) -> Self {
-        match has_failed {
-            true => Self::Anything,
-            false => Self::Views(answers.read_views()),
+        if has_failed {
+            Self::Anything
+        } else {
+            Self::Views(answers.read_views())
         }
     }
 

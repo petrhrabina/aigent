@@ -62,12 +62,11 @@ fn step_to(name: &str) -> String {
     let is_plain = |it: char| it.is_ascii_alphanumeric() || it == '_';
     let begins_well =
         name.starts_with(|it: char| it.is_ascii_alphabetic() || it == '_');
-    match begins_well && name.chars().all(is_plain) {
-        true => format!(".{name}"),
-        false => {
-            let name = name.replace('\\', "\\\\").replace('\'', "\\'");
-            format!("['{name}']")
-        }
+    if begins_well && name.chars().all(is_plain) {
+        format!(".{name}")
+    } else {
+        let name = name.replace('\\', "\\\\").replace('\'', "\\'");
+        format!("['{name}']")
     }
 }
 

@@ -35,7 +35,12 @@ impl<B> Test<B> {
     }
 
     fn last_terminal(&self, cx: &TestAppContext) -> Option<String> {
-        self.read(cx, |state| state.terminal.as_ref().map(|it| it.to_string()))
+        self.read(cx, |state| {
+            state
+                .terminal
+                .as_ref()
+                .map(std::string::ToString::to_string)
+        })
     }
 
     pub(super) fn type_line(&self, line: &str, cx: &mut TestAppContext) {
@@ -55,7 +60,7 @@ impl<B> Test<B> {
                 [f32::from(origin.x) as i32, f32::from(origin.y) as i32]
             });
             let mut places: Vec<_> = places.collect();
-            places.sort();
+            places.sort_unstable();
             places
         })
         .unwrap()
@@ -71,7 +76,7 @@ impl Test {
 #[gpui_kit::test]
 fn the_panel_opens_a_shell_that_takes_the_keys(cx: &mut TestAppContext) {
     let test = open("terminal-keys", 4, cx);
-    assert!(test.terminals(cx).is_empty());
+    assert_eq!(test.terminals(cx), [] as [std::string::String; 0]);
     test.run(ToggleBottom, cx);
     assert_eq!(test.terminals(cx).len(), 1);
     assert_eq!(test.screen(cx), "~/code/ade/gpui main\n$");
@@ -82,7 +87,7 @@ fn the_panel_opens_a_shell_that_takes_the_keys(cx: &mut TestAppContext) {
     assert!(test.screen(cx).contains("$ git status\nOn branch main"));
 
     // What a shell needs goes to it, whatever the key does in the rest of the window.
-    test.shell(0).take_written();
+    drop(test.shell(0).take_written());
     for (key, expected) in [
         ("ctrl-c", "\x03"),
         ("ctrl-r", "\x12"),
@@ -154,7 +159,7 @@ fn terminals_have_tabs_and_splits(cx: &mut TestAppContext) {
         assert_eq!(test.last_terminal(cx).as_deref(), Some(expected));
     }
     test.press("ctrl-shift-tab", cx);
-    test.shell(2).take_written();
+    drop(test.shell(2).take_written());
     test.press("z", cx);
     assert_eq!(test.shell(2).take_written(), "z");
 
@@ -168,7 +173,7 @@ fn terminals_have_tabs_and_splits(cx: &mut TestAppContext) {
     test.click("close-terminal-1", cx);
     // After the last one the panel closes.
     test.click("close-terminal-2", cx);
-    assert!(test.terminals(cx).is_empty());
+    assert_eq!(test.terminals(cx), [] as [std::string::String; 0]);
     assert!(!test.read(cx, |state| state.is_bottom_open));
     test.capture.expect_errors(&[]);
 }
@@ -254,7 +259,7 @@ fn closing_asks_only_when_a_program_runs(cx: &mut TestAppContext) {
     assert!(test.read(cx, |state| state.question.is_none()));
     assert!(!test.shell(1).is_closed());
     let close = |cx: &mut TestAppContext| {
-        test.state.update(cx, |state, cx| state.close_window(cx))
+        test.state.update(cx, app_state::AppState::close_window)
     };
     assert!(!close(cx));
     test.draw(cx);
@@ -406,7 +411,7 @@ fn a_text_is_selected_copied_and_pasted(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|it| it.text());
     assert_eq!(copied.as_deref(), Some("first word\nsecond line"));
 
-    test.shell(0).take_written();
+    drop(test.shell(0).take_written());
     cx.write_to_clipboard(ClipboardItem::new_string("one\ntwo\x1b[201~".into()));
     test.press("cmd-v", cx);
     assert_eq!(test.shell(0).take_written(), "one\rtwo\x1b[201~");
@@ -451,7 +456,7 @@ fn the_wheel_moves_the_history_or_a_program_with_the_whole_screen(
     test.press("a", cx);
     assert!(test.screen(cx).ends_with("200\na"));
 
-    test.shell(0).take_written();
+    drop(test.shell(0).take_written());
     test.shell(0).print("\x1b[?1049h");
     test.draw(cx);
     wheel(-3., cx);
@@ -464,7 +469,7 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
     let test = open("terminal-answers", 4, cx);
     test.run(ToggleBottom, cx);
     assert_eq!(test.count_label("gpui", cx), 1);
-    test.shell(0).take_written();
+    drop(test.shell(0).take_written());
     // Where the cursor is, and which background the window has.
     test.shell(0)
         .print("\x1b[6n\x1b]11;?\x07\x1b]0;my editor\x07");

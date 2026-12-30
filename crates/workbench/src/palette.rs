@@ -11,14 +11,17 @@ use std::rc::Rc;
 use app_state::{AppState, EditorTab, Loadable, SearchState, SymbolsOf, TabKind};
 use domain::Feature;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
     command::{Command, CommandGroup, CommandItem, CommandState},
     h_flex, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, SharedString, Styled, TestSupportExt,
+    Window, deferred, div, px,
+};
 
 use crate::actions::{self, OpenPalette, is_offered};
 use crate::changes::path_of;
@@ -77,17 +80,19 @@ impl Mode {
     /// The mode of the query. In place of one that is not offered there are the modes that are.
     pub fn of<'a>(query: &'a str, state: &AppState) -> (Mode, &'a str) {
         let (mode, rest) = Self::parse(query);
-        match mode.is_offered(state) {
-            true => (mode, rest),
-            false => (Mode::Help, ""),
+        if mode.is_offered(state) {
+            (mode, rest)
+        } else {
+            (Mode::Help, "")
         }
     }
 
     /// The mode the palette opens in when the user has not chosen one.
     pub fn first(state: &AppState) -> Mode {
-        match Mode::Files.is_offered(state) {
-            true => Mode::Files,
-            false => Mode::Commands,
+        if Mode::Files.is_offered(state) {
+            Mode::Files
+        } else {
+            Mode::Commands
         }
     }
 
@@ -312,7 +317,7 @@ impl Palette {
         let closed = recent.iter().filter(is_closed).map(|tab| {
             let path = tab.path.clone();
             item(path.clone(), ui::file_icon(&path, cx), move |state, cx| {
-                state.open_file(path.clone(), cx)
+                state.open_file(path.clone(), cx);
             })
         });
         self.group("Recent files", closed);
@@ -331,10 +336,13 @@ impl Palette {
         let commands = actions::commands()
             .into_iter()
             .filter(|(label, ..)| words.are_in(label))
-            .filter(|(.., action)| match action.partial_eq(&OpenPalette) {
-                // Its key opens the palette all the same, only in another mode.
-                true => Mode::Files.is_offered(state),
-                false => is_offered(action.as_ref(), state),
+            .filter(|(.., action)| {
+                if action.partial_eq(&OpenPalette) {
+                    // Its key opens the palette all the same, only in another mode.
+                    Mode::Files.is_offered(state)
+                } else {
+                    is_offered(action.as_ref(), state)
+                }
             })
             .map(|(label, icon, action)| {
                 command(label, icon, action, focus.clone())
@@ -380,9 +388,10 @@ impl Palette {
         for (workspace, threads) in &state.threads_elsewhere {
             let threads = threads.iter().filter(|it| words.are_in(&it.title));
             let threads = threads.map(|thread| {
-                let label = match thread.archived {
-                    true => format!("{}  ·  archived", thread.title),
-                    false => thread.title.clone(),
+                let label = if thread.archived {
+                    format!("{}  ·  archived", thread.title)
+                } else {
+                    thread.title.clone()
                 };
                 let (workspace, id) = (workspace.clone(), thread.id.clone());
                 let icon = ui::thread_icon(thread.status, cx);
@@ -421,9 +430,10 @@ impl Palette {
                 })
             });
         self.group("Workspaces", workspaces.collect::<Vec<_>>());
-        self.empty = match state.offers(Feature::Projects) {
-            true => "No project or other workspace matches",
-            false => "No other workspace matches",
+        self.empty = if state.offers(Feature::Projects) {
+            "No project or other workspace matches"
+        } else {
+            "No other workspace matches"
         };
     }
 
@@ -543,9 +553,10 @@ impl Palette {
         self.empty = "No theme matches";
         let on = [true, false].map(|is_dark| {
             let window = &state.settings.window;
-            match is_dark {
-                true => window.dark_theme.clone(),
-                false => window.light_theme.clone(),
+            if is_dark {
+                window.dark_theme.clone()
+            } else {
+                window.light_theme.clone()
             }
         });
         let is_dark_now = ui::is_dark(&state.settings, cx);
@@ -555,9 +566,10 @@ impl Palette {
             names.sort_by_key(|name| name.as_ref() != on);
             let names = names.into_iter().filter(|name| words.are_in(name));
             let rows = names.map(|name| {
-                let icon = match is_dark {
-                    true => IconName::Moon,
-                    false => IconName::Sun,
+                let icon = if is_dark {
+                    IconName::Moon
+                } else {
+                    IconName::Sun
                 };
                 let item = CommandItem::new()
                     .label(name.clone())
@@ -634,7 +646,7 @@ impl Palette {
                 };
                 if let Run::Prefix(prefix) = run {
                     prefixed.update(cx, |command, cx| {
-                        command.set_query(*prefix, window, cx)
+                        command.set_query(*prefix, window, cx);
                     });
                     return;
                 }
@@ -645,7 +657,7 @@ impl Palette {
                 confirmed(window, cx);
                 match run {
                     Run::Action(action) => {
-                        window.dispatch_action(action.boxed_clone(), cx)
+                        window.dispatch_action(action.boxed_clone(), cx);
                     }
                     Run::State(run) => state.update(cx, |state, cx| run(state, cx)),
                     Run::Theme(row) => state.update(cx, |state, cx| {
@@ -697,7 +709,7 @@ impl Palette {
                             .shadow_lg()
                             // A click into the palette must not close it.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
+                                cx.stop_propagation();
                             })
                             .child(list),
                     ),

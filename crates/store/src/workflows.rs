@@ -298,9 +298,10 @@ impl Store {
                 return Ok(());
             }
             let sql = "SELECT 1 FROM run WHERE id = ?1";
-            let error = match it.prepare(sql)?.exists([id.as_str()])? {
-                true => BackendError::refused("The run has not ended yet"),
-                false => BackendError::not_found(format!("The run {id}")),
+            let error = if it.prepare(sql)?.exists([id.as_str()])? {
+                BackendError::refused("The run has not ended yet")
+            } else {
+                BackendError::not_found(format!("The run {id}"))
             };
             Err(error.into())
         })

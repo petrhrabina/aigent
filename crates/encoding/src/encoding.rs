@@ -1,6 +1,6 @@
 pub mod rope_text_pos;
 
-/// Convert a utf8 offset into a utf16 offset, if possible  
+/// Convert a utf8 offset into a utf16 offset, if possible\
 /// `text` is what the offsets are into
 pub fn offset_utf8_to_utf16(
     char_indices: impl Iterator<Item = (usize, char)>,
@@ -48,7 +48,7 @@ fn offset_utf8_to_utf16_str(text: &str, offset: usize) -> usize {
     offset_utf8_to_utf16(text.char_indices(), offset)
 }
 
-/// Convert a utf16 offset into a utf8 offset, if possible  
+/// Convert a utf16 offset into a utf8 offset, if possible\
 /// `char_indices` is an iterator over utf8 offsets and the characters
 /// It is cloneable so that it can be iterated multiple times. Though it should be cheaply cloneable.
 pub fn offset_utf16_to_utf8(

@@ -85,9 +85,10 @@ pub(crate) fn git(root: &Path, args: &[&OsStr]) -> Result<()> {
     output.seek(SeekFrom::Start(0))?;
     output.read_to_end(&mut said)?;
     let said = String::from_utf8_lossy(&said).trim().to_string();
-    Err(refused(match said.is_empty() {
-        true => format!("git has ended with {status}"),
-        false => said,
+    Err(refused(if said.is_empty() {
+        format!("git has ended with {status}")
+    } else {
+        said
     }))
 }
 
@@ -274,10 +275,11 @@ pub(crate) fn keep_in_trash<'a>(
             fs::write(to, staged.content()).with_context(what)?;
         }
     }
-    match kept.exists() {
-        true => to_trash(&kept),
+    if kept.exists() {
+        to_trash(&kept)
+    } else {
         // They were all deleted.
-        false => Ok(()),
+        Ok(())
     }
 }
 

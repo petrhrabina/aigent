@@ -8,7 +8,11 @@ mod table;
 use domain::PageContent;
 use gpui_kit::component::{StyledExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Context, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, div,
+};
 use ui::message;
 
 use crate::parts::Parts;

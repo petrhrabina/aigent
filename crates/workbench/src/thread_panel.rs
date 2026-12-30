@@ -2,13 +2,15 @@
 //! the archive and the closing of the panel, below it is the conversation.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, TestSupportExt, div,
+};
 
 use crate::Workbench;
 
@@ -52,7 +54,7 @@ impl Workbench {
                     .child(Icon::new(IconName::ChevronRight).xsmall())
                     .on_click(move |_, _, cx| {
                         opening.update(cx, |state, cx| {
-                            state.open_project(id.clone(), cx)
+                            state.open_project(id.clone(), cx);
                         });
                     })
             }))
@@ -76,7 +78,7 @@ impl Workbench {
                     .icon(IconName::X)
                     .tooltip("Close the panel")
                     .on_click(move |_, _, cx| {
-                        closing.update(cx, |state, cx| state.close_thread_panel(cx));
+                        closing.update(cx, app_state::AppState::close_thread_panel);
                     }),
             );
 

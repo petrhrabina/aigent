@@ -4,13 +4,16 @@
 use std::rc::Rc;
 
 use domain::{Run, State, Workflow};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, spinner::Spinner, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Path,
+    PathBuilder, Pixels, Point, Stateful, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, assets, canvas, div, point, px,
+};
 use ui::{dollars, seconds};
 
 const NODE_WIDTH: f32 = 188.;

@@ -18,7 +18,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::component::{Icon, Sizable};
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, IntoElement, ParentElement, Render,
+    SharedString, Styled, Task, Window, assets, div,
+};
 use serde_json::Value;
 use settings::SETTINGS;
 

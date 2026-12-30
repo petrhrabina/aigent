@@ -7,10 +7,10 @@ use std::sync::{Arc, OnceLock};
 use parking_lot::Mutex;
 use usvg::fontdb;
 
-/// DejaVu Sans, the proportional font all diagram text is set in.
+/// `DejaVu` Sans, the proportional font all diagram text is set in.
 static SANS_BYTES: &[u8] =
     include_bytes!("../../../extra/fonts/DejaVu/DejaVuSans.ttf");
-/// DejaVu Sans Mono, used for monospace text.
+/// `DejaVu` Sans Mono, used for monospace text.
 static MONO_BYTES: &[u8] =
     include_bytes!("../../../extra/fonts/DejaVu/DejaVuSansMono.ttf");
 
@@ -186,7 +186,10 @@ mod tests {
 
     #[test]
     fn coverage_check_reports_missing_glyphs() {
-        assert!(uncovered_characters("Příliš žluťoučký kůň → αβγ").is_empty());
+        assert_eq!(
+            uncovered_characters("Příliš žluťoučký kůň → αβγ"),
+            [] as [char; 0]
+        );
         assert_eq!(uncovered_characters("ok 日本"), vec!['日', '本']);
     }
 }

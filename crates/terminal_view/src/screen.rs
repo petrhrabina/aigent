@@ -7,7 +7,14 @@ use std::rc::Rc;
 use alacritty_terminal::index::Side;
 use alacritty_terminal::vte::ansi::CursorShape;
 use domain::TerminalSize;
-use gpui_kit::*;
+use gpui_kit::{
+    App, BorderStyle, Bounds, ContentMask, CursorStyle, DispatchPhase, Entity, Font,
+    FontFeatures, FontStyle, FontWeight, Hitbox, HitboxBehavior, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollEvent, ShapedLine, SharedString, Size, StrikethroughStyle, Styled,
+    TextAlign, TextRun, UnderlineStyle, Window, canvas, fill, font, outline, point,
+    px,
+};
 use terminal::Spot;
 
 use crate::TerminalView;
@@ -34,9 +41,10 @@ impl Place {
         Spot {
             line: y.floor() as i32,
             column: x as usize,
-            side: match x.fract() < 0.5 {
-                true => Side::Left,
-                false => Side::Right,
+            side: if x.fract() < 0.5 {
+                Side::Left
+            } else {
+                Side::Right
             },
         }
     }

@@ -6,7 +6,10 @@ use gpui_kit::component::{
     table::{Column, DataTable, TableDelegate, TableState},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement,
+    SharedString, Styled, Window, div, px,
+};
 use ui::message;
 
 use crate::rows::{one_line, rest};
@@ -109,9 +112,10 @@ fn column(rows: &Rows, at: usize) -> Column {
     let column = Column::new(at.to_string(), name.clone())
         .width(px(width))
         .min_width(px(width.min(120.)));
-    match rows.is_number(at) {
-        true => column.text_right(),
-        false => column,
+    if rows.is_number(at) {
+        column.text_right()
+    } else {
+        column
     }
 }
 

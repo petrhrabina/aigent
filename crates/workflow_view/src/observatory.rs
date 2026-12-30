@@ -16,7 +16,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
+    Pixels, StatefulInteractiveElement, Styled, Window, div, px, relative,
+};
 use ui::{agent_color, dollars, seconds, tokens};
 
 use crate::WorkflowView;

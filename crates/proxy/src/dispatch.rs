@@ -73,7 +73,16 @@ pub struct Dispatcher {
 
 impl ProxyHandler for Dispatcher {
     fn handle_notification(&mut self, rpc: ProxyNotification) {
-        use ProxyNotification::*;
+        use ProxyNotification::{
+            CloseBuffer, DapContinue, DapDisconnect, DapPause, DapProcessId,
+            DapRestart, DapSetBreakpoints, DapStart, DapStepInto, DapStepOut,
+            DapStepOver, DapStop, DisableVolt, EditApplied, EnableVolt, GitCheckout,
+            GitInit, Initialize, InstallVolt, LspCancel, NewTerminal,
+            OpenFileChanged, OpenPaths, ReloadVolt, RemoveVolt, RestartServers,
+            SetText, Shutdown, StopSearch, TerminalClose, TerminalResize,
+            TerminalTook, TerminalWrite, TextComesFrom, TookDiskText, Update,
+            UpdatePluginConfigs,
+        };
         match rpc {
             Initialize {
                 workspace,
@@ -384,7 +393,19 @@ impl ProxyHandler for Dispatcher {
     }
 
     fn handle_request(&mut self, id: RequestId, rpc: ProxyRequest) {
-        use ProxyRequest::*;
+        use ProxyRequest::{
+            CallHierarchyIncoming, CheckSave, CodeActionResolve, CompletionResolve,
+            DapGetScopes, DapVariable, ExecuteCommand, GetAbilities, GetCodeActions,
+            GetCodeLens, GetCodeLensResolve, GetCompletions, GetDefinition,
+            GetDocumentFormatting, GetDocumentHighlights, GetDocumentSymbols,
+            GetFiles, GetHover, GetInlayHints, GetInlineCompletions,
+            GetOpenFilesContent, GetReferences, GetSelectionRange,
+            GetSemanticTokens, GetSignature, GetTypeDefinition, GetWorkspaceSymbols,
+            GitCommit, GitGetRemoteFileUrl, GitLineChanges, GitPatch, GitStage,
+            GitThrowAway, GlobalSearch, GotoImplementation, LspFoldingRange,
+            NewBuffer, PrepareRename, ReadDir, ReadDiskText, Rename, ReopenBuffer,
+            Save, ShowCallHierarchy,
+        };
         match rpc {
             NewBuffer { buffer_id, path } => {
                 let result = match Buffer::open(buffer_id, path) {
@@ -908,7 +929,7 @@ impl ProxyHandler for Dispatcher {
                                             tracing::warn!(
                                                 "an entry of {path:?} could not \
                                                  be read and is left out: {err:#}"
-                                            )
+                                            );
                                         })
                                         .map(|e| FileNodeItem {
                                             path: e.path(),
@@ -939,8 +960,7 @@ impl ProxyHandler for Dispatcher {
                         .map_err(|e| RpcError {
                             code: 0,
                             message: format!(
-                                "Error reading directory {:?}: {}",
-                                path, e
+                                "Error reading directory {path:?}: {e}"
                             ),
                         });
                     proxy_rpc.handle_response(id, result);
@@ -986,9 +1006,10 @@ impl ProxyHandler for Dispatcher {
                     }
                     Ok(Saved::Broken(message)) => Err(RpcError { code: 0, message }),
                     Err(err) => Err(RpcError {
-                        code: match err.is::<OutOfStep>() {
-                            true => RpcError::OUT_OF_STEP,
-                            false => 0,
+                        code: if err.is::<OutOfStep>() {
+                            RpcError::OUT_OF_STEP
+                        } else {
+                            0
                         },
                         message: err.to_string(),
                     }),
@@ -1169,6 +1190,7 @@ impl ProxyHandler for Dispatcher {
 }
 
 impl Dispatcher {
+    #[must_use]
     pub fn new(core_rpc: CoreRpcHandler, proxy_rpc: ProxyRpcHandler) -> Self {
         let plugin_rpc =
             PluginCatalogRpcHandler::new(core_rpc.clone(), proxy_rpc.clone());
@@ -1416,9 +1438,10 @@ fn folder_to_await_in(path: &Path) -> Option<&Path> {
 pub(crate) fn git_error(error: &anyhow::Error) -> RpcError {
     let is_refused = error.downcast_ref::<Refused>().is_some();
     RpcError {
-        code: match is_refused {
-            true => RpcError::REFUSED_BY_GIT,
-            false => 0,
+        code: if is_refused {
+            RpcError::REFUSED_BY_GIT
+        } else {
+            0
         },
         message: git_words(error),
     }
@@ -1823,7 +1846,16 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("not/there.txt");
         let position = Position::new(3, 3);
-        use ProxyRequest::*;
+        use ProxyRequest::{
+            ExecuteCommand, GetAbilities, GetCodeActions, GetCodeLens,
+            GetCompletions, GetDefinition, GetDocumentFormatting,
+            GetDocumentHighlights, GetDocumentSymbols, GetHover, GetInlayHints,
+            GetInlineCompletions, GetReferences, GetSelectionRange,
+            GetSemanticTokens, GetSignature, GetTypeDefinition, GetWorkspaceSymbols,
+            GitCommit, GitGetRemoteFileUrl, GitLineChanges, GitPatch, GitStage,
+            GitThrowAway, GotoImplementation, LspFoldingRange, PrepareRename,
+            ReadDir, Rename, Save, ShowCallHierarchy,
+        };
         let p = || path.clone();
         let requests = vec![
             GetHover {
@@ -2128,7 +2160,10 @@ mod tests {
     fn a_notification_of_a_file_that_is_not_open_leaves_the_proxy_running() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("not/there.txt");
-        use ProxyNotification::*;
+        use ProxyNotification::{
+            CloseBuffer, EditApplied, LspCancel, OpenFileChanged, OpenPaths,
+            SetText, Update,
+        };
         for notification in [
             OpenFileChanged { path: path.clone() },
             OpenPaths {

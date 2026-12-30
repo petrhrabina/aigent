@@ -52,6 +52,7 @@ impl Default for Checker {
 }
 
 impl Checker {
+    #[must_use]
     pub fn bricks(&self) -> Vec<BrickInfo> {
         self.bricks.infos()
     }

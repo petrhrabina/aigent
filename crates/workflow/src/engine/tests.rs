@@ -44,9 +44,10 @@ impl Brick for Act {
                 });
                 self.waiting.lock().send(go).unwrap();
                 may_go.recv_timeout(LIMIT).unwrap();
-                match work.stop.is_stopped() {
-                    true => Err("It was stopped".to_string()),
-                    false => Ok(json!({})),
+                if work.stop.is_stopped() {
+                    Err("It was stopped".to_string())
+                } else {
+                    Ok(json!({}))
                 }
             }
             "fail" => Err("It cannot".to_string()),

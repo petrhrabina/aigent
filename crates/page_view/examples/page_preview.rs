@@ -5,7 +5,11 @@
 
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Bounds, Context, Entity, HeadlessAppContext, IntoElement,
+    ParentElement, Point, Render, Styled, Window, WindowBounds, WindowOptions, div,
+    init, open_window, platform, px, size,
+};
 use page_view::PageView;
 use pages::Template;
 use serde_json::json;

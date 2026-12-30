@@ -15,10 +15,10 @@ use crate::{Archive, Release};
 /// The language of the grammar, which knows words, numbers, strings and comments.
 pub const LANGUAGE: &str = "ron";
 
-const HIGHLIGHTS: &str = r#"; inherits: common
+const HIGHLIGHTS: &str = r"; inherits: common
 (number) @constant.numeric.integer
 (word) @variable.other.member
-"#;
+";
 const COMMON: &str = "(string) @string\n(comment) @comment\n";
 /// The strings are in JSON.
 const INJECTIONS: &str = r#"((comment) @injection.content
@@ -47,6 +47,7 @@ pub struct Server {
 }
 
 impl Server {
+    #[must_use]
     pub fn new(answer: Answer) -> Self {
         let archive = archive();
         let sha256 = format!("{:x}", Sha256::digest(&archive));
@@ -69,6 +70,7 @@ impl Server {
         }
     }
 
+    #[must_use]
     pub fn release(&self) -> Release {
         Release {
             name: "test",
@@ -81,6 +83,7 @@ impl Server {
     }
 
     /// How many times it was asked.
+    #[must_use]
     pub fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
     }

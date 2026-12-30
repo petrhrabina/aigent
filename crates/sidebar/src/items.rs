@@ -6,7 +6,9 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    App, Context, Entity, ParentElement, SharedString, Styled, assets, div,
+};
 use ui::thread_icon;
 
 /// An item that calls a method of the state when it is clicked.

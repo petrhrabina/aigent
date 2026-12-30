@@ -184,7 +184,7 @@ impl<B: Backend + 'static> Test<B> {
 fn titles_in(window: &gpui_kit::Window) -> Vec<String> {
     let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
     let labels = rows.iter().filter_map(|row| row.label());
-    labels.map(|it| it.to_string()).collect()
+    labels.map(std::string::ToString::to_string).collect()
 }
 
 pub(super) fn table_of(state: &AppState) -> usize {
@@ -341,7 +341,7 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     };
     let open_links = |cx: &mut TestAppContext| {
         test.act(cx, |state, cx| {
-            state.open_page(scope.clone(), links.clone(), cx)
+            state.open_page(scope.clone(), links.clone(), cx);
         });
     };
     let follow = |link: &str, cx: &mut TestAppContext| {
@@ -350,20 +350,20 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     open_links(cx);
     follow("prices.mdx", cx);
     assert_eq!(test.read(cx, |state| state.title()), "Prices");
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(test.read(cx, |state| state.title()), "Links");
     follow("CLAUDE.md", cx);
     let path = test.read(cx, |state| state.active_tab().map(|it| it.path.clone()));
     assert_eq!(path.as_deref(), Some("CLAUDE.md"));
 
-    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, app_state::AppState::select_page_tab);
     follow("https://a.example", cx);
     assert_eq!(cx.opened_url().as_deref(), Some("https://a.example"));
     let told = Rc::new(std::cell::Cell::new(0));
     cx.update(|cx| {
         let told = told.clone();
         cx.subscribe(&test.state, move |_, _: &Notice, _| {
-            told.set(told.get() + 1)
+            told.set(told.get() + 1);
         })
         .detach();
     });

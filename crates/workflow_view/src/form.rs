@@ -4,7 +4,6 @@
 
 use std::collections::BTreeSet;
 
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
@@ -16,7 +15,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, EventEmitter, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, TestSupportExt,
+    Window, assets, div, px,
+};
 use serde_json::{Map, Value};
 
 use crate::menu::{Choice, choose};
@@ -156,9 +159,10 @@ fn is_plain(value: &Value) -> bool {
 fn shape_of(root: &Value, schema: &Value) -> Shape {
     let of_enum = list(schema, "enum");
     if !of_enum.is_empty() {
-        return match of_enum.iter().all(is_plain) {
-            true => Shape::Choice,
-            false => Shape::Json,
+        return if of_enum.iter().all(is_plain) {
+            Shape::Choice
+        } else {
+            Shape::Json
         };
     }
     match schema["type"].as_str() {
@@ -322,9 +326,10 @@ impl Node {
     ) -> Self {
         let schema = resolved(root, schema);
         let can_be_shown = given.is_none_or(|it| can_show(root, schema, it));
-        let shape = match can_be_shown && depth < DEEPEST {
-            true => shape_of(root, schema),
-            false => Shape::Json,
+        let shape = if can_be_shown && depth < DEEPEST {
+            shape_of(root, schema)
+        } else {
+            Shape::Json
         };
         let mut make = |schema: &Value, given: Option<&Value>| {
             Self::new(root, schema, given, depth + 1, window, cx)
@@ -389,19 +394,20 @@ impl Node {
             Shape::Text => {
                 let text = text_of(given);
                 let media = schema["contentMediaType"].as_str();
-                match text.contains('\n')
-                    || media.is_some_and(|it| LONG.contains(&it))
+                if text.contains('\n') || media.is_some_and(|it| LONG.contains(&it))
                 {
-                    true => Kind::Long(area(text, window, cx)),
-                    false => Kind::Text(input(text, window, cx)),
+                    Kind::Long(area(text, window, cx))
+                } else {
+                    Kind::Text(input(text, window, cx))
                 }
             }
             Shape::Number => {
                 let limit = |name: &str| schema[name].as_f64();
                 let (least, most) = (limit("minimum"), limit("maximum"));
-                let step = match schema["type"] == "integer" {
-                    true => 1.0,
-                    false => 0.1,
+                let step = if schema["type"] == "integer" {
+                    1.0
+                } else {
+                    0.1
                 };
                 let with = |mut input: InputState| {
                     input = input.step(step);
@@ -438,9 +444,10 @@ impl Node {
     fn value(&self, is_required: bool, cx: &App) -> Option<Value> {
         let given = || self.given.clone();
         // An empty list says something else than none, so it is there only when it was or has to be.
-        let filled = |is_empty: bool, value: Value| match is_empty {
-            true if !is_required && self.given.as_ref() != Some(&value) => None,
-            _ => Some(value),
+        let filled = |is_empty: bool, value: Value| {
+            let is_left_out =
+                is_empty && !is_required && self.given.as_ref() != Some(&value);
+            (!is_left_out).then_some(value)
         };
         let written = |text: &str| match text {
             text if text == text_of(self.given.as_ref()) => given(),
@@ -524,9 +531,10 @@ impl Node {
                     if name.is_empty() {
                         return Some("A name is missing".to_string());
                     }
-                    match names.insert(name.clone()) {
-                        true => it.unusable(cx),
-                        false => Some(format!("{name} is there twice")),
+                    if names.insert(name.clone()) {
+                        it.unusable(cx)
+                    } else {
+                        Some(format!("{name} is there twice"))
                     }
                 })
             }
@@ -827,10 +835,7 @@ impl SchemaForm {
                 Switch::new(id)
                     .small()
                     .checked(is_on)
-                    .tooltip(match is_on {
-                        true => "Turn it off",
-                        false => "Turn it on",
-                    })
+                    .tooltip(if is_on { "Turn it off" } else { "Turn it on" })
                     .on_click(move |_, window, cx| flip(window, cx))
                     .into_any_element()
             }
@@ -843,9 +848,10 @@ impl SchemaForm {
                         .small()
                         .label(name.clone())
                         .checked(is_chosen)
-                        .tooltip(match is_chosen {
-                            true => format!("Take {name} out"),
-                            false => format!("Add {name}"),
+                        .tooltip(if is_chosen {
+                            format!("Take {name} out")
+                        } else {
+                            format!("Add {name}")
                         })
                         .on_click(move |_, window, cx| toggle(window, cx))
                 });

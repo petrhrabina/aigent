@@ -99,15 +99,18 @@ impl Diagnostics {
     }
 
     /// The problems of this run, the oldest first.
+    #[must_use]
     pub fn problems(&self) -> Vec<Arc<Problem>> {
         self.journal.problems()
     }
 
     /// Speaks up after each problem, one from another thread too.
+    #[must_use]
     pub fn watch(&self) -> UnboundedReceiver<()> {
         self.journal.watch()
     }
 
+    #[must_use]
     pub fn run_file(&self) -> &Path {
         self.journal.run_file()
     }
@@ -163,6 +166,7 @@ pub struct Capture {
 }
 
 /// Captures only what the thread of the test writes.
+#[must_use]
 pub fn capture(name: &str) -> Capture {
     let mut capture = Capture::create(name);
     let subscriber = capture.diagnostics.subscriber();
@@ -172,6 +176,7 @@ pub fn capture(name: &str) -> Capture {
 
 /// Captures what all threads of the process write, those of a real backend too. It can be called
 /// once in a process, and nextest gives each test a process of its own.
+#[must_use]
 pub fn capture_all_threads(name: &str) -> Capture {
     let capture = Capture::create(name);
     tracing::subscriber::set_global_default(capture.diagnostics.subscriber())
@@ -217,6 +222,7 @@ impl Capture {
         }
     }
 
+    #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
     }

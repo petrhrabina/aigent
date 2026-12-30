@@ -2,12 +2,20 @@
 //! hold now.
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
-use gpui_kit::*;
+use gpui_kit::{Action, App, Menu, MenuItem, OsAction, SystemMenuType};
 use terminal_view::{
     CloseTerminal, NewTerminal, SplitTerminalDown, SplitTerminalRight,
 };
 
-use crate::actions::*;
+use crate::actions::{
+    AddWorkspace, CloseTab, CloseWindow, GoBack, GoForward, HideAigent, HideOthers,
+    Minimize, NewProject, NewThread, NextTab, OpenCommands, OpenKeymapFile,
+    OpenPalette, OpenPlaces, OpenSettings, OpenTasks, OpenThemes, OpenThreads,
+    PreviousTab, Quit, Save, SaveAll, ShowAbout, ShowChanges, ShowExplorer,
+    ShowOthers, ShowPages, ShowProblems, ShowSearch, ShowWorkflows, ToggleBottom,
+    ToggleFullScreen, ToggleSidebar, ToggleThreadPanel, ZoomIn, ZoomOut, ZoomReset,
+    ZoomWindow,
+};
 use crate::editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 
 pub(crate) fn set(cx: &App) {

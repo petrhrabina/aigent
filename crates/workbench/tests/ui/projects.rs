@@ -41,7 +41,7 @@ fn without_settings() {
         )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
         unsafe {
-            std::env::set_var(variable, "/dev/null")
+            std::env::set_var(variable, "/dev/null");
         };
     }
 }
@@ -195,7 +195,7 @@ fn the_question_before_a_worktree_goes_says_what_goes_with_it(
     test.click(id("remove", &worktree.id), cx);
     test.click("remove-worktree-and-branch", cx);
     test.read(cx, |state| {
-        assert!(state.find_worktree(&worktree.id).is_none())
+        assert!(state.find_worktree(&worktree.id).is_none());
     });
     test.capture.expect_errors(&[]);
 }

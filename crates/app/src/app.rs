@@ -17,7 +17,7 @@ use backend::{
 use diagnostics::Diagnostics;
 use domain::{Backend, BackendError};
 use environment::Known;
-use gpui_kit::*;
+use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
 use serde_json::json;

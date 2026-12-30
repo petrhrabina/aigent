@@ -264,6 +264,7 @@ struct Edits {
 }
 
 impl PluginCatalogRpcHandler {
+    #[must_use]
     pub fn new(core_rpc: CoreRpcHandler, proxy_rpc: ProxyRpcHandler) -> Self {
         let (plugin_tx, plugin_rx) = crossbeam_channel::unbounded();
         Self {
@@ -278,6 +279,7 @@ impl PluginCatalogRpcHandler {
     }
 
     /// The same handler, whose requests end when [`Self::cancel`] is called with this number.
+    #[must_use]
     pub fn for_request(&self, id: RequestId) -> Self {
         Self {
             asked_by: Some(id),
@@ -552,10 +554,10 @@ impl PluginCatalogRpcHandler {
                     };
                     let rx = err_received.fetch_add(1, Ordering::Relaxed) + 1;
                     if request_sent.load(Ordering::Acquire) == rx {
-                        cb(plugin_id, result)
+                        cb(plugin_id, result);
                     }
                 } else {
-                    cb(plugin_id, result)
+                    cb(plugin_id, result);
                 }
             },
         );
@@ -1427,7 +1429,7 @@ impl PluginCatalogRpcHandler {
                         }),
                     Err(e) => Err(e),
                 };
-                cb(result)
+                cb(result);
             },
         );
     }
@@ -1499,7 +1501,7 @@ impl PluginCatalogRpcHandler {
                         }),
                     Err(e) => Err(e),
                 };
-                cb(result)
+                cb(result);
             },
         );
     }
@@ -1526,7 +1528,7 @@ impl PluginCatalogRpcHandler {
                     tracing::error!("{:?}", err);
                 }
             }
-            Err(_) => {
+            Err(()) => {
                 tracing::error!("Failed to parse URL from file path: {path:?}");
             }
         }
@@ -1907,6 +1909,7 @@ impl FetchedVolt {
         Ok(fetched)
     }
 
+    #[must_use]
     pub fn new_folder(&self) -> PathBuf {
         self.folder.path().join("new")
     }
@@ -1946,6 +1949,7 @@ impl FetchedVolt {
 }
 
 /// The place comes first, as the end of a long message is cut.
+#[must_use]
 pub fn not_put_back(kept: &Path, err: &std::io::Error) -> anyhow::Error {
     let kept = kept.display();
     anyhow!("the old version is in {kept}, and cannot be put back: {err}")
@@ -1956,7 +1960,7 @@ const FETCHED: &str = ".install-";
 /// Removes what installs have left that a closed Lapce has cut short. One that is younger than a
 /// day can still go on, in another window.
 pub fn remove_left_installs(plugins: &Path) {
-    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    const DAY: Duration = Duration::from_hours(24);
     let entries = match plugins.read_dir() {
         Ok(entries) => entries,
         // No plugin was installed yet, so nothing is left.

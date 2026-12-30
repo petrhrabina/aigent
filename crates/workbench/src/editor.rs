@@ -10,7 +10,7 @@ use gpui_kit::component::input::{
     SelectNextOccurrence, ShowCompletions, ShowHover, ShowSignatureHelp,
     ToggleCodeActions, ToggleComments, Undo,
 };
-use gpui_kit::*;
+use gpui_kit::{Action, Context, Div, Window, actions};
 
 use crate::Workbench;
 

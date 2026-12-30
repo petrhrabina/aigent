@@ -1,6 +1,6 @@
 //! TeX formulas as SVG.
 //!
-//! A formula is typeset by [RaTeX](https://github.com/erweixin/RaTeX), a port of KaTeX with its
+//! A formula is typeset by [RaTeX](https://github.com/erweixin/RaTeX), a port of `KaTeX` with its
 //! fonts built in. The SVG has outlines in place of text, so it needs no fonts to be shown.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,7 +28,7 @@ pub struct Formula {
 /// Why a formula cannot be shown.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MathError {
-    /// The source is not TeX that KaTeX knows.
+    /// The source is not TeX that `KaTeX` knows.
     #[error("{0}")]
     Invalid(String),
     /// There is nothing to show.

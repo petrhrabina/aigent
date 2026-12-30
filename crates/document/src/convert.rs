@@ -147,9 +147,10 @@ pub(crate) fn highlight(
     use lsp_types::DocumentHighlightKind;
     lsp_types::DocumentHighlight {
         range: moved(text, &it.range),
-        kind: Some(match it.is_write {
-            true => DocumentHighlightKind::WRITE,
-            false => DocumentHighlightKind::READ,
+        kind: Some(if it.is_write {
+            DocumentHighlightKind::WRITE
+        } else {
+            DocumentHighlightKind::READ
         }),
     }
 }
@@ -178,9 +179,10 @@ pub(crate) fn hint(text: &Rope, it: Hint) -> lsp_types::InlayHint {
         position: text.offset_to_position(offset_at(text, it.at)),
         label: lsp_types::InlayHintLabel::String(it.label),
         // The kit draws the caret by it: before all but the names of arguments.
-        kind: Some(match it.is_parameter {
-            true => lsp_types::InlayHintKind::PARAMETER,
-            false => lsp_types::InlayHintKind::TYPE,
+        kind: Some(if it.is_parameter {
+            lsp_types::InlayHintKind::PARAMETER
+        } else {
+            lsp_types::InlayHintKind::TYPE
         }),
         text_edits: None,
         tooltip: None,

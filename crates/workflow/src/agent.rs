@@ -340,12 +340,11 @@ fn ask(
                     // It does not listen. The price stays unknown, but nothing more is paid for.
                     abort.abort();
                     tracing::warn!("Claude did not stop and was ended");
-                    return Err(match is_late {
-                        true => late(limit),
-                        false => {
-                            "It was stopped, and Claude did not say what it cost"
-                                .to_string()
-                        }
+                    return Err(if is_late {
+                        late(limit)
+                    } else {
+                        "It was stopped, and Claude did not say what it cost"
+                            .to_string()
                     });
                 }
             }
@@ -489,9 +488,10 @@ impl Agent {
             ));
         }
         let text = pages::markdown(&page);
-        Ok(match page.blocks.is_empty() {
-            true => format!("{text}\n_Nothing is known here yet._"),
-            false => text,
+        Ok(if page.blocks.is_empty() {
+            format!("{text}\n_Nothing is known here yet._")
+        } else {
+            text
         })
     }
 }

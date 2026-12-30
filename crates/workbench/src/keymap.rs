@@ -5,7 +5,10 @@
 use std::rc::Rc;
 
 use gpui_kit::component::kbd::Kbd;
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, FocusHandle, Global, KeyBinding, KeyBindingContextPredicate,
+    KeyContext, NoAction, Result, Unbind, Window,
+};
 use settings::{KeyRow, Problem};
 
 use crate::menu;
@@ -51,7 +54,7 @@ pub(crate) fn load(of_user: &[KeyRow], cx: &mut App) -> Vec<Problem> {
         match binding(&row, cx) {
             Ok(binding) => keys.push(binding),
             Err(error) => {
-                tracing::error!(line = row.line, error, "a wrong default key")
+                tracing::error!(line = row.line, error, "a wrong default key");
             }
         }
     }
@@ -112,9 +115,10 @@ fn binding(row: &KeyRow, cx: &App) -> Result<KeyBinding, String> {
     let binding = KeyBinding::load(&row.key, action, context, false, None, cx);
     let binding = binding.map_err(|_| wrong())?;
     let mut strokes = binding.keystrokes().iter();
-    match strokes.all(|it| is_key(it.key())) {
-        true => Ok(binding),
-        false => Err(wrong()),
+    if strokes.all(|it| is_key(it.key())) {
+        Ok(binding)
+    } else {
+        Err(wrong())
     }
 }
 
@@ -169,7 +173,7 @@ mod tests {
             }
             let mut labels = Vec::new();
             for (label, _, action) in actions::commands() {
-                assert!(!label.is_empty());
+                assert_ne!(label, "");
                 assert!(!labels.contains(&label), "{label} is there twice");
                 labels.push(label);
                 let row = KeyRow {

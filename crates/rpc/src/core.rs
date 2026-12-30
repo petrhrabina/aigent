@@ -199,6 +199,7 @@ pub struct CoreRpcHandler {
 }
 
 impl CoreRpcHandler {
+    #[must_use]
     pub fn new() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
@@ -228,6 +229,7 @@ impl CoreRpcHandler {
         }
     }
 
+    #[must_use]
     pub fn rx(&self) -> &Receiver<CoreRpc> {
         &self.rx
     }
@@ -463,10 +465,12 @@ pub struct ServerStatusParams {
 }
 
 impl ServerStatusParams {
+    #[must_use]
     pub fn is_ok(&self) -> bool {
         self.health.as_str() == "ok"
     }
 
+    #[must_use]
     pub fn is_warning(&self) -> bool {
         self.health.as_str() == "warning"
     }

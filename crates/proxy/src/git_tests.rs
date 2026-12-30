@@ -846,10 +846,7 @@ fn line_breaks_that_git_changes_by_itself_are_no_change() {
         assert_eq!(text.contains("-1\n"), !is_same, "{text}");
         let changes =
             line_changes(root, &[], &a, Rope::from("1\r\n2\r\n3\r\n")).unwrap();
-        let expected = match is_same {
-            true => (2, 1, 0),
-            false => (0, 3, 2),
-        };
+        let expected = if is_same { (2, 1, 0) } else { (0, 3, 2) };
         assert_eq!(changed_lines(&changes.unwrap()), [expected]);
     }
 }
@@ -1145,7 +1142,7 @@ fn git_goes_to_the_folder_whatever_a_hook_has_set() {
         )]
         // SAFETY: nextest gives each test a process of its own.
         unsafe {
-            std::env::set_var(name, value)
+            std::env::set_var(name, value);
         };
     }
     fs::write(folder.path().join("a.txt"), "changed").unwrap();
@@ -1231,9 +1228,10 @@ fn what_is_in_the_place_of_a_deleted_file_stays() {
     {
         let (folder, _repo) = repository(&[file]);
         let top = folder.path().join("a");
-        match top.is_dir() {
-            true => fs::remove_dir_all(&top).unwrap(),
-            false => fs::remove_file(&top).unwrap(),
+        if top.is_dir() {
+            fs::remove_dir_all(&top).unwrap();
+        } else {
+            fs::remove_file(&top).unwrap();
         }
         let other = folder.path().join(other);
         fs::create_dir_all(other.parent().unwrap()).unwrap();

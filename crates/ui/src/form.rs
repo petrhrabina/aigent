@@ -10,7 +10,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
+    Styled, Task, Window, div, px,
+};
 
 /// One text field of a form.
 pub struct Field {

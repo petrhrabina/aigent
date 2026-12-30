@@ -182,13 +182,15 @@ impl Files {
 
 /// The error is why the expression of the query is wrong.
 fn regex_of(query: &SearchQuery) -> std::result::Result<Regex, String> {
-    let text = match query.is_regex {
-        true => query.text.clone(),
-        false => regex::escape(&query.text),
+    let text = if query.is_regex {
+        query.text.clone()
+    } else {
+        regex::escape(&query.text)
     };
-    let text = match query.is_whole_word {
-        true => format!(r"\b(?:{text})\b"),
-        false => text,
+    let text = if query.is_whole_word {
+        format!(r"\b(?:{text})\b")
+    } else {
+        text
     };
     let regex = RegexBuilder::new(&text)
         .case_insensitive(!query.is_case_sensitive)

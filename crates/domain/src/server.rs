@@ -143,6 +143,7 @@ pub struct Abilities {
 }
 
 impl Abilities {
+    #[must_use]
     pub fn finds(&self, relation: Relation) -> bool {
         match relation {
             Relation::References => self.finds_references,

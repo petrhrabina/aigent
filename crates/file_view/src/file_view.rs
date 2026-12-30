@@ -3,7 +3,6 @@
 
 use app_state::{AppState, EditorTab, Loadable, Reveal, Slot, TabKind};
 use document::{Document, DocumentState, LineEnding, Trouble};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, RopeExt, Sizable,
     button::Button,
@@ -13,7 +12,11 @@ use gpui_kit::component::{
     },
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, Styled, Subscription, TestSupportExt,
+    Window, div, relative,
+};
 use language::Language;
 use settings::EditorSettings;
 use ui::{failed, loading};
@@ -298,9 +301,10 @@ impl FileView {
         Some(FileStatus {
             line: position.line as usize + 1,
             column: position.character as usize + 1,
-            indent: match tab.hard_tabs {
-                true => "Tabs".to_string(),
-                false => format!("Spaces: {}", tab.tab_size),
+            indent: if tab.hard_tabs {
+                "Tabs".to_string()
+            } else {
+                format!("Spaces: {}", tab.tab_size)
             },
             ending: document.line_ending(),
             language: document.language(),
@@ -422,13 +426,14 @@ impl Bar {
             ),
             None if let Some(it) = &state.too_large => {
                 let size = it.megabytes;
-                let text = match it.is_read_only {
-                    true => format!(
+                let text = if it.is_read_only {
+                    format!(
                         "The file has {size} MB. So large a one is read-only and without colours."
-                    ),
-                    false => format!(
+                    )
+                } else {
+                    format!(
                         "The file has {size} MB. So large a one is without colours."
-                    ),
+                    )
                 };
                 return Some(Self {
                     icon: IconName::Info,

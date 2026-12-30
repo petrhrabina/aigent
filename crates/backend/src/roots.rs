@@ -15,7 +15,7 @@ use crate::keeper;
 
 /// How long the proxy of a folder stays after the window has left it. The user often comes back, and a
 /// language server takes minutes to know a large project again.
-pub(crate) const IDLE: Duration = Duration::from_secs(10 * 60);
+pub(crate) const IDLE: Duration = Duration::from_mins(10);
 
 pub(crate) struct Roots {
     shared: Arc<Shared>,
@@ -97,9 +97,10 @@ impl Shared {
                     // Nobody says when a document or a terminal is closed, so it is looked at again.
                     quiet.remove(cwd);
                 }
-                let since = match is_used {
-                    true => now,
-                    false => *quiet.entry(cwd.clone()).or_insert(now),
+                let since = if is_used {
+                    now
+                } else {
+                    *quiet.entry(cwd.clone()).or_insert(now)
                 };
                 let end = since + self.idle;
                 if end <= now {

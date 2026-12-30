@@ -11,7 +11,10 @@ use gpui_kit::component::{
     description_list::DescriptionList, h_flex, tag::Tag, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, Hsla, IntoElement, ParentElement, Render,
+    SharedString, Styled, Window, assets, div, px,
+};
 use ui::{
     agent_color, code, dollars, message, seconds, tokens, tool_dot, tool_item,
 };

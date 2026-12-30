@@ -25,7 +25,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, actions, assets, div, px,
+};
 use ui::{markdown, message};
 
 /// How high the text of a request can be, a longer one scrolls.
@@ -482,9 +486,12 @@ impl RequestView {
         no: &str,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let with_key = |does: &str, key: &str| match has_key {
-            true => format!("{does} ({key})"),
-            false => does.to_string(),
+        let with_key = |does: &str, key: &str| {
+            if has_key {
+                format!("{does} ({key})")
+            } else {
+                does.to_string()
+            }
         };
         v_flex()
             .gap_2()

@@ -3,11 +3,18 @@
 use app_state::AppState;
 use domain::ConfigurationFile;
 use gpui_kit::component::{ThemeRegistry, WindowExt};
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, ClipboardItem, Context, Div, Global, SharedString, Window,
+};
 use settings::{KeyRow, Problem, ThemeChoice};
 use settings_view::CommandKey;
 
-use crate::actions::{self, *};
+use crate::actions::{
+    self, CloseWindow, CopyPath, FocusEditor, Minimize, NextTab, OpenKeymapFile,
+    OpenSettings, OpenSettingsFile, PreviousTab, Quit, ShowAbout, ShowInFinder,
+    ShowLog, ShowThemesFolder, StopThread, ToggleFullScreen, ZoomIn, ZoomOut,
+    ZoomReset, ZoomWindow,
+};
 use crate::palette::ThemeRow;
 use crate::{Workbench, keymap};
 
@@ -44,7 +51,7 @@ impl Workbench {
         // What is wrong is told only once the window can show it.
         cx.defer_in(window, |this, _, cx| {
             this.state
-                .update(cx, |state, cx| state.tell_settings_mistakes(cx));
+                .update(cx, app_state::AppState::tell_settings_mistakes);
             this.load_keys(cx);
             this.follow_settings(cx);
         });
@@ -72,9 +79,10 @@ impl Workbench {
         let configuration = self.state.read(cx).configuration.clone();
         let of_file = configuration.keys_problems.iter();
         // The lines of the old text are not those of the broken one.
-        let of_keys = match configuration.are_keys_old {
-            true => &[][..],
-            false => self.setup.key_mistakes.as_slice(),
+        let of_keys = if configuration.are_keys_old {
+            &[][..]
+        } else {
+            self.setup.key_mistakes.as_slice()
         };
         let mut problems: Vec<_> = of_file.chain(of_keys).collect();
         problems.sort_by_key(|it| it.line);

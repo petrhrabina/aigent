@@ -18,7 +18,10 @@ use gpui_kit::component::dock::{
     panel_handle,
 };
 use gpui_kit::component::{Placement, Sizable, v_flex};
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Axis, Context, Entity, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window, px,
+};
 use ui::message;
 
 use crate::{NewTerminal, TerminalView};
@@ -427,7 +430,7 @@ impl Render for TerminalPanels {
                     .label("New Terminal")
                     .tooltip("Open a shell in the folder of the workspace")
                     .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(NewTerminal), cx)
+                        window.dispatch_action(Box::new(NewTerminal), cx);
                     }),
             )
             .into_any_element()

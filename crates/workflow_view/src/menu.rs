@@ -7,7 +7,7 @@ use gpui_kit::component::{
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
 };
-use gpui_kit::*;
+use gpui_kit::{App, ElementId, IntoElement, SharedString, Window};
 
 pub(crate) struct Choice {
     pub(crate) label: String,

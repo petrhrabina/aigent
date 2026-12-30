@@ -215,8 +215,7 @@ impl State {
         let mut items = self
             .reader
             .as_ref()
-            .map(|reader| reader.items().to_vec())
-            .unwrap_or_default();
+            .map_or_default(|reader| reader.items().to_vec());
         // The message is seen at once, though Claude is only starting.
         items.extend(self.sending.as_ref().map(|text| {
             Arc::new(Item {

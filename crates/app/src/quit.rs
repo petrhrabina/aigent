@@ -77,10 +77,7 @@ extern "C-unwind" fn should_terminate(
     let Some(mut may_end) = MAY_END.take() else {
         return NOW;
     };
-    let answer = match may_end() {
-        true => NOW,
-        false => CANCEL,
-    };
+    let answer = if may_end() { NOW } else { CANCEL };
     MAY_END.set(Some(may_end));
     answer
 }

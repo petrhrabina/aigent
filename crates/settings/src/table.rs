@@ -252,6 +252,7 @@ pub const SETTINGS: [Setting; 25] = [
 ];
 
 impl Setting {
+    #[must_use]
     pub fn find(key: &str) -> Option<&'static Self> {
         SETTINGS.iter().find(|it| it.key == key)
     }
@@ -262,6 +263,7 @@ impl Setting {
     }
 
     /// Its value among [`Settings::values`](crate::Settings::values).
+    #[must_use]
     pub fn value<'a>(&self, values: &'a Value) -> Option<&'a Value> {
         let (section, name) = self.path();
         values.get(section)?.get(name)
@@ -286,6 +288,7 @@ impl Setting {
     }
 
     /// Whether the value is the default one. `13` and `13.0` are the same.
+    #[must_use]
     pub fn is_default(&self, value: &Value) -> bool {
         let default = self.default_value();
         match (value.as_f64(), default.as_f64()) {
@@ -329,9 +332,10 @@ impl Setting {
                 )
             }
         };
-        match is_right {
-            true => Ok(()),
-            false => Err(format!("{} has to be {wanted}", self.key)),
+        if is_right {
+            Ok(())
+        } else {
+            Err(format!("{} has to be {wanted}", self.key))
         }
     }
 }

@@ -324,7 +324,7 @@ async fn a_message_comes_back_when_claude_falls_and_a_new_one_is_answered(
 
 /// Two conversations on the disk, the newer one first.
 fn store_history(world: &World) -> [ThreadId; 2] {
-    let day = Duration::from_secs(24 * 60 * 60);
+    let day = Duration::from_hours(24);
     let first = [Said::User("Fix the total"), Said::Claude("It is fixed")];
     let second = [Said::User("Find the bug"), Said::Claude("It is found")];
     world.stored.store(&world.cwd, &uuid(1), &first, day);
@@ -411,7 +411,7 @@ async fn a_thread_works_on_while_another_is_open(cx: &mut TestAppContext) {
     let notices = test.notices(cx);
     // Another thread and the closed panel leave it at work.
     test.click(tab_id("thread-tab", &stored), cx);
-    test.act(cx, |state, cx| state.close_thread_panel(cx));
+    test.act(cx, app_state::AppState::close_thread_panel);
     assert_eq!(status(cx), ThreadStatus::Waiting);
     assert_eq!(test.read(cx, |state| state.busy_threads(None).len()), 1);
     test.allow(&id);

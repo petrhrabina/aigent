@@ -126,7 +126,7 @@ fn a_language_that_the_release_lacks_or_has_broken_does_not_hurt_the_others() {
 #[test]
 fn a_folder_that_an_older_download_has_left_is_removed_by_the_next_one() {
     let folder = tempfile::tempdir().unwrap();
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_hours(24);
     for (name, is_old) in [(".part-old", true), (".part-new", false), ("mine", true)]
     {
         let path = folder.path().join(name);

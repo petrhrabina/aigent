@@ -220,7 +220,7 @@ impl<B> Test<B> {
             .update_window(self.window, |_, window, _| {
                 let items = window.find_all_by_role(gpui_kit::Role::ListBoxOption);
                 let labels = items.iter().filter_map(|item| item.label());
-                labels.map(|label| label.to_string()).collect()
+                labels.map(std::string::ToString::to_string).collect()
             })
             .unwrap();
         self.press("escape", cx);
@@ -348,9 +348,9 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         for workflow in workflows {
             test.act(cx, |state, cx| state.open_workflow(workflow.id.clone(), cx));
         }
-        test.act(cx, |state, cx| state.open_problems(cx));
-        test.act(cx, |state, cx| state.toggle_sidebar(cx));
-        test.act(cx, |state, cx| state.toggle_sidebar(cx));
+        test.act(cx, app_state::AppState::open_problems);
+        test.act(cx, app_state::AppState::toggle_sidebar);
+        test.act(cx, app_state::AppState::toggle_sidebar);
 
         // A file, a diff and a terminal next to an open thread and without it.
         let changed =
@@ -360,11 +360,11 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
         for change in changed {
             test.act(cx, |state, cx| state.open_diff(change.path, cx));
         }
-        test.act(cx, |state, cx| state.toggle_bottom(cx));
+        test.act(cx, app_state::AppState::toggle_bottom);
         test.act(cx, |state, cx| state.run_task("build".into(), cx));
-        test.act(cx, |state, cx| state.close_thread_panel(cx));
-        test.act(cx, |state, cx| state.select_page_tab(cx));
-        test.act(cx, |state, cx| state.toggle_bottom(cx));
+        test.act(cx, app_state::AppState::close_thread_panel);
+        test.act(cx, app_state::AppState::select_page_tab);
+        test.act(cx, app_state::AppState::toggle_bottom);
     }
     test.capture.expect_errors(&[
         "The threads cannot be loaded",
@@ -375,7 +375,7 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     let test = open("ui-form", 0, cx);
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     let window = test.window;
     let state = test.state.clone();
     cx.update_window(window, |_, window, cx| {
@@ -523,7 +523,7 @@ fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
     assert_eq!(chat(cx).options.mode, Mode::Ask);
     assert_eq!(chat(cx).requests.len(), 1);
     test.click("allow", cx);
-    assert!(chat(cx).requests.is_empty());
+    assert_eq!(chat(cx).requests, [] as [domain::Request; 0]);
     test.pass(cx);
     assert_eq!(
         test.read(cx, |state| state.thread.ready().unwrap().thread.status),
@@ -551,13 +551,13 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
     test.click("home", cx);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
     let project = test.read(cx, |state| state.projects.items()[0].id.clone());
     test.act(cx, |state, cx| state.open_project(project, cx));
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Project);
     test.capture.expect_errors(&[]);
@@ -666,7 +666,7 @@ fn page_tab_and_file_tabs_share_the_center(cx: &mut TestAppContext) {
     assert_eq!(test.read(cx, |state| state.tab), Some(0));
 
     // The arrow back moves in the page and selects it.
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     test.click_center_tab(1, cx);
     test.click("go-back", cx);
     test.read(cx, |state| {
@@ -835,7 +835,7 @@ fn changed_file_opens_its_diff_and_the_tab_closes(cx: &mut TestAppContext) {
     test.run(CloseTab, cx);
     // After the last file the tab of the page is left.
     test.read(cx, |state| {
-        assert!(state.tabs.is_empty() && state.tab.is_none())
+        assert!(state.tabs.is_empty() && state.tab.is_none());
     });
     assert_eq!(test.count("page-tab", cx), 1);
     test.capture.expect_errors(&[]);
@@ -990,13 +990,13 @@ fn a_window_at_rest_is_not_drawn(cx: &mut TestAppContext) {
     test.expect_rest(cx);
     // The counter sees a draw that nobody has asked for directly.
     let before = test.draws.get();
-    test.state.update(cx, |state, cx| state.open_problems(cx));
+    test.state.update(cx, app_state::AppState::open_problems);
     cx.run_until_parked();
     assert!(test.draws.get() > before);
 
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
-    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    test.act(cx, app_state::AppState::toggle_bottom);
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
@@ -1067,7 +1067,7 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
 #[gpui_kit::test]
 fn a_dragged_border_is_kept_for_the_next_start(cx: &mut TestAppContext) {
     let test = open("ui-sizes", 4, cx);
-    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    test.act(cx, app_state::AppState::toggle_bottom);
     let thread = test.read(cx, |state| state.thread_tabs()[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread, cx));
     let left = |cx: &mut TestAppContext| {

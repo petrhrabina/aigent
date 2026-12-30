@@ -15,7 +15,12 @@ use std::time::{Duration, Instant};
 
 use app_state::{AppState, Layout};
 use domain::{Item, ItemContent, ItemId, ThreadId, ThreadStatus};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Bounds, Context, Entity, HeadlessAppContext,
+    IntoElement, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent,
+    TaskExt, Window, WindowBounds, WindowOptions, init, open_window, platform,
+    point, px, size,
+};
 use mock_backend::{MockBackend, long_answer, long_conversation};
 use workbench::Workbench;
 
@@ -193,7 +198,7 @@ fn main() {
     println!("{count} items, {} kB of answers", letters / 1000);
 
     bench.measure("the window with a short thread", 50, |bench, _| {
-        bench.frame()
+        bench.frame();
     });
 
     let whole = items.clone();
@@ -217,7 +222,7 @@ fn main() {
     });
     bench.measure("a frame with the long answer", 50, |bench, _| bench.frame());
     bench.measure("scrolling up by 200 px", 300, |bench, _| {
-        bench.scroll(px(200.))
+        bench.scroll(px(200.));
     });
     bench.measure("a step of a stream, out of sight", 100, |bench, ix| {
         let items = growing(&base, &answer, 12_000 + (ix + 1) * 40);

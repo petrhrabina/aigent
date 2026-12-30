@@ -210,7 +210,7 @@ impl Project {
                 |_| true,
             );
             println!("{import:?}");
-            assert!(!import.is_empty());
+            assert_ne!(import, [] as [domain::TextChange; 0]);
         }
         self.capture.expect_errors(&[]);
     }

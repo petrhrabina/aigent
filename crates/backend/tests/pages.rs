@@ -39,9 +39,10 @@ icon: receipt
 "#;
 
 fn prices(is_of_project: bool) -> String {
-    let project = match is_of_project {
-        true => "= :project",
-        false => "is null",
+    let project = if is_of_project {
+        "= :project"
+    } else {
+        "is null"
     };
     PRICES.replace(":project_or_none", project)
 }
@@ -402,7 +403,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
         )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
         unsafe {
-            std::env::set_var(variable, "/dev/null")
+            std::env::set_var(variable, "/dev/null");
         };
     }
     let world = World::with_prices();

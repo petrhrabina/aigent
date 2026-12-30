@@ -8,7 +8,7 @@ use gpui_kit::component::{
     h_flex,
     sidebar::{SidebarGroup, SidebarItem, SidebarMenu},
 };
-use gpui_kit::*;
+use gpui_kit::{App, ElementId, IntoElement, ParentElement, Styled, Window, assets};
 
 /// A part of the panel. `Sidebar` takes items of one type only, the enum joins a menu without a
 /// title and a group with one. TS: `SidebarMenu | SidebarGroup`.

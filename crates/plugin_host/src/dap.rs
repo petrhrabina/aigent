@@ -169,7 +169,7 @@ impl DapClient {
                             tracing::debug!("thread(read from dap) exited");
                             return;
                         }
-                    };
+                    }
                 }
             });
         }
@@ -226,7 +226,7 @@ impl DapClient {
     fn handle_host_event(&mut self, event: &DapEvent) -> Result<()> {
         match event {
             DapEvent::Initialized(_) => {
-                for (path, breakpoints) in self.breakpoints.clone().into_iter() {
+                for (path, breakpoints) in self.breakpoints.clone() {
                     match self.dap_rpc.set_breakpoints(path.clone(), breakpoints) {
                         Ok(breakpoints) => {
                             self.plugin_rpc.core_rpc.dap_breakpoints_resp(
@@ -243,7 +243,7 @@ impl DapClient {
                 // send dap configurations here
                 self.dap_rpc.request_async::<ConfigurationDone>((), |rs| {
                     if let Err(e) = rs {
-                        tracing::error!("request ConfigurationDone: {:?}", e)
+                        tracing::error!("request ConfigurationDone: {:?}", e);
                     }
                 });
             }
@@ -367,7 +367,7 @@ impl DapClient {
         let params = dap_types::InitializeParams {
             client_id: Some("aigent".to_owned()),
             client_name: Some("Aigent".to_owned()),
-            adapter_id: "".to_string(),
+            adapter_id: String::new(),
             locale: Some("en-us".to_owned()),
             lines_start_at_one: Some(true),
             columns_start_at_one: Some(true),
@@ -521,7 +521,10 @@ impl DapRpcHandler {
                         request_seq: req.seq,
                         success: result.is_ok(),
                         command: req.command.clone(),
-                        message: result.as_ref().err().map(|e| e.to_string()),
+                        message: result
+                            .as_ref()
+                            .err()
+                            .map(std::string::ToString::to_string),
                         body: result.ok(),
                     };
                     if let Err(err) = self.io_tx.send(DapPayload::Response(resp)) {
@@ -863,7 +866,7 @@ impl DapRpcHandler {
         };
 
         self.request_async::<Next>(args, move |result| {
-            log_step("step over", thread_id, result)
+            log_step("step over", thread_id, result);
         });
     }
 
@@ -875,7 +878,7 @@ impl DapRpcHandler {
         };
 
         self.request_async::<StepIn>(args, move |result| {
-            log_step("step in", thread_id, result)
+            log_step("step in", thread_id, result);
         });
     }
 
@@ -886,7 +889,7 @@ impl DapRpcHandler {
         };
 
         self.request_async::<StepOut>(args, move |result| {
-            log_step("step out", thread_id, result)
+            log_step("step out", thread_id, result);
         });
     }
 }

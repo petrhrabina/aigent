@@ -120,6 +120,7 @@ impl WorkflowDraft {
     }
 
     /// Whether something is only here.
+    #[must_use]
     pub fn is_unsaved(&self) -> bool {
         let definition = self.definition.ready();
         definition.is_some_and(|it| *it != self.saved) || !self.unusable.is_empty()
@@ -135,6 +136,7 @@ impl WorkflowDraft {
         self.keys.iter().copied().zip(steps)
     }
 
+    #[must_use]
     pub fn step(&self, key: StepKey) -> Option<&Value> {
         self.steps().find(|(it, _)| *it == key).map(|(_, it)| it)
     }
@@ -197,9 +199,10 @@ impl WorkflowDraft {
                 let Some(from) = self.index_of(step) else {
                     return false;
                 };
-                let to = match is_up {
-                    true => from.checked_sub(1),
-                    false => Some(from + 1).filter(|to| *to < self.keys.len()),
+                let to = if is_up {
+                    from.checked_sub(1)
+                } else {
+                    Some(from + 1).filter(|to| *to < self.keys.len())
                 };
                 let (Some(to), Some(steps)) = (to, self.steps_mut()) else {
                     return false;

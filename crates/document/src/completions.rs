@@ -129,18 +129,16 @@ impl Offered {
     ) -> lsp_types::CompletionItem {
         use lsp_types::{InsertTextFormat, InsertTextMode, TextEdit};
         // What is after the caret has moved with the letters that were written since.
-        let moved = |at: usize| match at >= self.caret {
-            true => at + written,
-            false => at,
-        };
+        let moved = |at: usize| if at >= self.caret { at + written } else { at };
         let edit = |range: &Range<usize>, new: &str| {
             let range = moved(range.start)..moved(range.end);
             TextEdit::new(kit_range(text, &range), new.to_string())
         };
         // An insertion at the caret has not moved: the letters since belong to the word.
-        let start = match item.range.start > self.caret {
-            true => moved(item.range.start),
-            false => item.range.start,
+        let start = if item.range.start > self.caret {
+            moved(item.range.start)
+        } else {
+            item.range.start
         };
         let range = kit_range(text, &(start..moved(item.range.end)));
         let main = TextEdit::new(range, item.about.text.clone());
@@ -160,9 +158,10 @@ impl Offered {
                 .clone()
                 .map(|it| lsp_types::Documentation::MarkupContent(markdown(it))),
             deprecated: Some(about.is_deprecated),
-            insert_text_format: Some(match about.is_snippet {
-                true => InsertTextFormat::SNIPPET,
-                false => InsertTextFormat::PLAIN_TEXT,
+            insert_text_format: Some(if about.is_snippet {
+                InsertTextFormat::SNIPPET
+            } else {
+                InsertTextFormat::PLAIN_TEXT
             }),
             insert_text_mode: about.is_indented.then_some(InsertTextMode::AS_IS),
             text_edit: Some(lsp_types::CompletionTextEdit::Edit(main)),

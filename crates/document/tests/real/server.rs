@@ -99,9 +99,10 @@ impl Server {
     /// While it is quiet it follows the text and says nothing.
     fn be_quiet(&self, is_quiet: bool) {
         let quiet = self.0.join("quiet");
-        match is_quiet {
-            true => fs::write(quiet, "").unwrap(),
-            false => fs::remove_file(quiet).unwrap(),
+        if is_quiet {
+            fs::write(quiet, "").unwrap();
+        } else {
+            fs::remove_file(quiet).unwrap();
         }
     }
 }
@@ -157,12 +158,10 @@ fn the_server() {
                 for change in params["contentChanges"].as_array().unwrap() {
                     let new = change["text"].as_str().unwrap();
                     let range = &change["range"];
-                    let range = match range.is_null() {
-                        true => 0..text.len(),
-                        false => {
-                            offset(&text, &range["start"])
-                                ..offset(&text, &range["end"])
-                        }
+                    let range = if range.is_null() {
+                        0..text.len()
+                    } else {
+                        offset(&text, &range["start"])..offset(&text, &range["end"])
                     };
                     text.replace_range(range, new);
                 }
@@ -192,9 +191,10 @@ impl Script {
         let capabilities = script["capabilities"].take();
         let mut asked = fs::File::options();
         Self {
-            capabilities: match capabilities.is_null() {
-                true => json!({}),
-                false => capabilities,
+            capabilities: if capabilities.is_null() {
+                json!({})
+            } else {
+                capabilities
             },
             answers: script["answers"].take(),
             asked: asked

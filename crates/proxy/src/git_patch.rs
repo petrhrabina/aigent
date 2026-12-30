@@ -306,9 +306,10 @@ impl<'a> Comparison<'a> {
         let is_executable = found
             .as_ref()
             .is_some_and(|found| found.permissions().mode() & 0o111 != 0);
-        let mode = match is_executable {
-            true => FileMode::BlobExecutable,
-            false => FileMode::Blob,
+        let mode = if is_executable {
+            FileMode::BlobExecutable
+        } else {
+            FileMode::Blob
         };
         let id = match (text, found) {
             (Some(text), found) => {

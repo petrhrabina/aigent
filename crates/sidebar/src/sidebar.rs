@@ -21,7 +21,6 @@ use std::sync::Arc;
 
 use app_state::{AppState, Loadable, Panel, Slot, View};
 use domain::{Feature, Page, PageScope, Profile, ProjectId, WorkspaceId};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -34,7 +33,12 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, AppContext, Context, Entity, EntityId,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
+    relative,
+};
 
 use changes_panel::ChangesPanel;
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
@@ -182,9 +186,10 @@ impl SidebarPanel {
         if let Some((_, tree)) = self.open_tree(cx)
             && self.shown.0.is_some()
         {
-            let now = match tree == self.file_explorer {
-                true => files,
-                false => pages,
+            let now = if tree == self.file_explorer {
+                files
+            } else {
+                pages
             };
             let before = self.loaded.insert(tree.entity_id(), now);
             if before.is_some_and(|before| before != now) {
@@ -661,9 +666,10 @@ fn hide_archived(panel: &Entity<SidebarPanel>, list: List, cx: &mut App) {
 
 fn profile_label(profile: &Profile) -> String {
     // A folder outside of the home one has its whole path as the name.
-    match profile.name.starts_with('/') {
-        true => profile.name.clone(),
-        false => format!("~/{}", profile.name),
+    if profile.name.starts_with('/') {
+        profile.name.clone()
+    } else {
+        format!("~/{}", profile.name)
     }
 }
 

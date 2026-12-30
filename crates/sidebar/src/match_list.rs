@@ -6,12 +6,15 @@ use std::ops::Range;
 
 use app_state::AppState;
 use domain::{FileMatches, LineMatch};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, h_flex,
     list::{ListDelegate, ListItem, ListState},
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, HighlightStyle, InteractiveElement,
+    IntoElement, ParentElement, Pixels, SharedString, Styled, StyledText,
+    TestSupportExt, Window, div, px,
+};
 
 /// A longer line is cut, the panel is narrow.
 const MAX_LINE: usize = 120;
@@ -102,9 +105,10 @@ impl Results {
             Some((folder, name)) => (name.to_string(), folder.to_string()),
             None => (file.path.clone(), String::new()),
         };
-        let chevron = match self.collapsed.contains(&file.path) {
-            true => IconName::ChevronRight,
-            false => IconName::ChevronDown,
+        let chevron = if self.collapsed.contains(&file.path) {
+            IconName::ChevronRight
+        } else {
+            IconName::ChevronDown
         };
         let count: usize = file.lines.iter().map(|it| it.ranges.len()).sum();
         h_flex()

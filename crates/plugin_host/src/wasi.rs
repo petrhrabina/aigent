@@ -65,7 +65,10 @@ impl PluginServerHandler for Plugin {
         &mut self,
         notification: PluginHandlerNotification,
     ) {
-        use PluginHandlerNotification::*;
+        use PluginHandlerNotification::{
+            Initialize, InitializeResult, Shutdown, SpawnedPluginFailed,
+            SpawnedPluginLoaded,
+        };
         match notification {
             Initialize => {
                 self.initialize();
@@ -223,9 +226,9 @@ pub(crate) fn load_all_volts(
     }
 }
 
-/// Find all installed volts.  
+/// Find all installed volts.\
 /// `plugin_dev_path` allows launching Lapce with a plugin on your local system for testing
-/// purposes.  
+/// purposes.\
 /// As well, this function skips any volt in the typical plugin directory that match the name
 /// of the dev plugin so as to support developing a plugin you actively use.
 pub fn find_all_volts(extra_plugin_paths: &[PathBuf]) -> Vec<VoltMetadata> {
@@ -331,9 +334,9 @@ fn find_volts(
     plugins
 }
 
-/// Returns an instance of "VoltMetadata" or an error if there is no file in the path,
+/// Returns an instance of "`VoltMetadata`" or an error if there is no file in the path,
 /// the contents of the file cannot be read into a string, or the content read cannot
-/// be converted to an instance of "VoltMetadata".
+/// be converted to an instance of "`VoltMetadata`".
 ///
 /// # Examples
 ///
@@ -474,6 +477,7 @@ pub(crate) fn tell_not_started(
 }
 
 /// Why `err` came about, in one line for a message.
+#[must_use]
 pub fn reason(err: &anyhow::Error) -> String {
     match err.downcast_ref::<I32Exit>() {
         Some(exit) => format!("it exited with code {}", exit.0),
@@ -547,7 +551,7 @@ pub fn start_volt(
         .ok_or_else(|| anyhow!("plugin meta doesn't have dir"))?;
 
     let volt_uri = Url::from_directory_path(volt_path)
-        .map_err(|_| anyhow!("can't convert folder path to uri"))?;
+        .map_err(|()| anyhow!("can't convert folder path to uri"))?;
     let (stdin, stdout, stderr) = (
         WasiPipe::default(),
         WasiPipe::default(),
@@ -751,13 +755,13 @@ pub fn start_volt(
 
 fn unflatten_map(map: &HashMap<String, serde_json::Value>) -> serde_json::Value {
     let mut new = serde_json::json!({});
-    for (key, value) in map.iter() {
+    for (key, value) in map {
         let mut current = new.as_object_mut().expect("it is made as an object");
         let parts: Vec<&str> = key.split('.').collect();
         let total_parts = parts.len();
         for (i, part) in parts.into_iter().enumerate() {
             if i + 1 < total_parts {
-                if !current.get(part).map(|v| v.is_object()).unwrap_or(false) {
+                if !current.get(part).is_some_and(serde_json::Value::is_object) {
                     current.insert(part.to_string(), serde_json::json!({}));
                 }
                 current = current

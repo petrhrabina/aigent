@@ -263,9 +263,10 @@ impl AppState {
     /// Reads them once more, after the read under way if there is one: with a slow one there would be no
     /// end otherwise.
     fn read_runs(&mut self, cx: &mut Context<Self>) {
-        match self.run_reads.is_under_way {
-            true => self.run_reads.again = true,
-            false => self.load_runs(true, cx),
+        if self.run_reads.is_under_way {
+            self.run_reads.again = true;
+        } else {
+            self.load_runs(true, cx);
         }
     }
 
@@ -314,7 +315,7 @@ impl AppState {
         self.run_reads.ticker = self.data.running_run().is_some().then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TICK).await;
-                update(&this, cx, |this, cx| this.read_runs(cx));
+                update(&this, cx, super::AppState::read_runs);
             })
         });
     }

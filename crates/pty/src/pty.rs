@@ -119,15 +119,17 @@ impl Terminal {
             term_id,
             poller,
             pty,
-            tx,
             rx,
+            tx,
         })
     }
 
+    #[must_use]
     pub fn process_id(&self) -> u32 {
         self.pty.child().id()
     }
 
+    #[must_use]
     pub fn sender(&self) -> TerminalSender {
         TerminalSender {
             tx: self.tx.clone(),
@@ -428,8 +430,9 @@ fn locale() -> String {
     let locale = locale_config::Locale::global_default().to_string();
     let locale = locale.split(',').next().unwrap_or_default();
     let locale = format!("{}.UTF-8", locale.replace('-', "_"));
-    match Path::new("/usr/share/locale").join(&locale).is_dir() {
-        true => locale,
-        false => "en_US.UTF-8".to_string(),
+    if Path::new("/usr/share/locale").join(&locale).is_dir() {
+        locale
+    } else {
+        "en_US.UTF-8".to_string()
     }
 }

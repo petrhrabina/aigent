@@ -16,7 +16,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
+    SharedString, Styled, Task, Window, div, px,
+};
 
 /// The id of the root folder.
 const ROOT: &str = "";
@@ -496,9 +499,10 @@ impl Render for TreePanel {
                         IconName::ChevronRight
                     };
 
-                    let icon = match entry.is_folder() {
-                        true => Some(Icon::new(chevron)),
-                        false => icons.get(&item.id).cloned(),
+                    let icon = if entry.is_folder() {
+                        Some(Icon::new(chevron))
+                    } else {
+                        icons.get(&item.id).cloned()
                     };
                     let muted = cx.theme().muted_foreground;
                     let icon = icon.map(|icon| icon.text_color(muted));

@@ -13,7 +13,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, TestSupportExt, Window, assets, div, px, relative,
+};
 use ui::{
     Field, ago, confirm, failed, loading, message, open_form, row, run_status,
     section, thread_icon,
@@ -257,7 +261,7 @@ impl ProjectView {
                             .child(message(ago(thread.modified), cx))
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |state, cx| {
-                                    state.open_thread(id.clone(), cx)
+                                    state.open_thread(id.clone(), cx);
                                 });
                             })
                     });
@@ -300,7 +304,7 @@ impl ProjectView {
                             .child(message(ago(run.started), cx))
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |state, cx| {
-                                    state.open_run(id.clone(), cx)
+                                    state.open_run(id.clone(), cx);
                                 });
                             })
                     });

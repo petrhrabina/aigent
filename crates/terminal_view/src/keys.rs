@@ -25,9 +25,10 @@ pub(crate) fn keys_for(key: &Keystroke, mode: TermMode) -> Option<String> {
     match &key.key_char {
         // With option too: a Czech keyboard writes `@` and `{` with it.
         Some(text) => Some(text.clone()),
-        None if key.key.chars().count() == 1 => Some(match modifiers.alt {
-            true => format!("\x1b{}", key.key),
-            false => key.key.clone(),
+        None if key.key.chars().count() == 1 => Some(if modifiers.alt {
+            format!("\x1b{}", key.key)
+        } else {
+            key.key.clone()
         }),
         None => None,
     }
@@ -144,9 +145,10 @@ fn named_keys(key: &Keystroke, mode: TermMode) -> Option<String> {
 
 /// Before the letter of an arrow. A program can ask for the other one, and `less` or `vim` do.
 fn cursor_prefix(mode: TermMode) -> &'static str {
-    match mode.contains(TermMode::APP_CURSOR) {
-        true => "\x1bO",
-        false => "\x1b[",
+    if mode.contains(TermMode::APP_CURSOR) {
+        "\x1bO"
+    } else {
+        "\x1b["
     }
 }
 

@@ -5,7 +5,10 @@ use gpui_kit::component::text::{
     InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext,
     MarkdownPlugin, markdown_ast,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, img,
+};
 
 use crate::diagram::bytes;
 use crate::pictures::{Drawn, Source, picture};

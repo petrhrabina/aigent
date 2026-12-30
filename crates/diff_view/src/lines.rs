@@ -81,10 +81,11 @@ pub(crate) fn moved_line<T: PartialEq>(
     let backwards = old.iter().rev().zip(new.iter().rev());
     let after = backwards.take(left).take_while(same).count();
     let from_end = old.len() - index;
-    let index = match from_end <= after {
-        true => new.len() - from_end,
+    let index = if from_end <= after {
+        new.len() - from_end
+    } else {
         // In the middle of what has changed.
-        false => index.min(new.len().checked_sub(1)?),
+        index.min(new.len().checked_sub(1)?)
     };
     Some(new[index].0)
 }

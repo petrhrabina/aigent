@@ -79,6 +79,7 @@ impl Mode {
         Self::DontAsk,
     ];
 
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Ask => "Ask",
@@ -90,6 +91,7 @@ impl Mode {
         }
     }
 
+    #[must_use]
     pub fn description(self) -> &'static str {
         match self {
             Self::Ask => "Asks before edits and commands",
@@ -108,6 +110,7 @@ impl Mode {
     }
 
     /// Whether Claude can change files or run commands that nobody has allowed.
+    #[must_use]
     pub fn is_free(self) -> bool {
         matches!(self, Self::AcceptEdits | Self::Auto | Self::Bypass)
     }
@@ -236,6 +239,7 @@ pub struct Queued {
 
 /// Whether the message is a command of Claude Code that begins another conversation. A thread is one
 /// conversation, so a new thread takes its place.
+#[must_use]
 pub fn begins_anew(message: &str) -> bool {
     let command = message.split_whitespace().next();
     matches!(command, Some("/clear" | "/reset" | "/new"))

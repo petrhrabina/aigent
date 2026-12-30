@@ -93,6 +93,7 @@ pub enum TabKind {
 
 impl TabKind {
     /// Whether it shows a patch.
+    #[must_use]
     pub fn is_diff(self) -> bool {
         matches!(self, Self::Diff | Self::Edit(_))
     }
@@ -113,6 +114,7 @@ impl EditorTab {
     pub const ALL: &'static str = "";
 
     /// The name of the file. A workflow has its own, see [`Data::tab_name`].
+    #[must_use]
     pub fn name(&self) -> &str {
         match (self.kind, self.path.as_str()) {
             (TabKind::Diff, Self::ALL) => "All Changes",
@@ -460,6 +462,7 @@ pub struct Data {
 
 impl Data {
     /// The title of the open page, it is on its tab.
+    #[must_use]
     pub fn title(&self) -> String {
         match &self.view {
             View::Overview => "Overview".into(),
@@ -482,6 +485,7 @@ impl Data {
     }
 
     /// The folder the tools work over: the selected worktree, or else the main folder.
+    #[must_use]
     pub fn cwd(&self) -> Option<PathBuf> {
         let worktree = self.root.as_ref().and_then(|id| self.find_worktree(id));
         match worktree {
@@ -491,6 +495,7 @@ impl Data {
     }
 
     /// The index next to the workspace in the list, `None` when it is the first or the last.
+    #[must_use]
     pub fn workspace_neighbour(
         &self,
         workspace: &WorkspaceId,
@@ -498,17 +503,20 @@ impl Data {
     ) -> Option<usize> {
         let workspaces = self.workspaces.items();
         let index = workspaces.iter().position(|it| it.id == *workspace)?;
-        match is_up {
-            true => index.checked_sub(1),
-            false => Some(index + 1).filter(|next| *next < workspaces.len()),
+        if is_up {
+            index.checked_sub(1)
+        } else {
+            Some(index + 1).filter(|next| *next < workspaces.len())
         }
     }
 
+    #[must_use]
     pub fn active_tab(&self) -> Option<&EditorTab> {
         self.tabs.get(self.tab?)
     }
 
     /// The name on the tab.
+    #[must_use]
     pub fn tab_name(&self, tab: &EditorTab) -> String {
         match tab.kind {
             TabKind::Workflow(number) => {
@@ -520,6 +528,7 @@ impl Data {
     }
 
     /// The workflow in the editor that is selected, with the number of its draft.
+    #[must_use]
     pub fn active_draft(&self) -> Option<(u32, &WorkflowDraft)> {
         match self.active_tab()?.kind {
             TabKind::Workflow(number) => self.draft(number).map(|it| (number, it)),
@@ -527,11 +536,13 @@ impl Data {
         }
     }
 
+    #[must_use]
     pub fn draft(&self, number: u32) -> Option<&WorkflowDraft> {
         self.workflow_drafts.get(&number)
     }
 
     /// Whether the selected tab has something to save.
+    #[must_use]
     pub fn can_save(&self) -> bool {
         let draft = self.active_draft();
         self.active_file().is_some_and(|it| it.state.can_save())
@@ -539,26 +550,31 @@ impl Data {
     }
 
     /// The schema of the name.
+    #[must_use]
     pub fn find_schema(&self, name: &str) -> Option<&Value> {
         let mut schemas = self.schemas.items().iter();
         schemas.find(|it| it.name == name).map(|it| &it.schema)
     }
 
     /// The document of the selected tab. `None` for a tab of another kind.
+    #[must_use]
     pub fn active_file(&self) -> Option<&OpenFile> {
         self.file_of(self.active_tab()?)
     }
 
+    #[must_use]
     pub fn file_of(&self, tab: &EditorTab) -> Option<&OpenFile> {
         self.files.get(tab)
     }
 
     /// The patch of the selected tab. `None` for a tab of another kind.
+    #[must_use]
     pub fn active_diff(&self) -> Option<&Loadable<Arc<Patch>>> {
         self.diffs.get(self.active_tab()?)
     }
 
     /// The path of the file in the selected edit of Claude, when it can be opened as it is now.
+    #[must_use]
     pub fn file_of_edit(&self) -> Option<&str> {
         let tab = self.active_tab()?;
         let patch = self.diffs.get(tab)?.ready()?;
@@ -567,6 +583,7 @@ impl Data {
     }
 
     /// Whether that file differs from the last commit. It is known only of the folder the tools work over.
+    #[must_use]
     pub fn is_edited_file_changed(&self) -> bool {
         let Some(path) = self.file_of_edit() else {
             return false;
@@ -597,6 +614,7 @@ impl Data {
     }
 
     /// Whether the file of the folder the tools work over is open with a text that is not saved.
+    #[must_use]
     pub fn is_unsaved(&self, path: &str) -> bool {
         let files = self.files.iter().filter(|(_, it)| it.state.is_unsaved);
         let mut files = files.filter(|(tab, _)| tab.path == path);
@@ -609,17 +627,20 @@ impl Data {
     }
 
     /// The whole path of the file in the selected tab. A diff of all changes has none.
+    #[must_use]
     pub fn active_path(&self) -> Option<PathBuf> {
         let tab = self.active_tab().filter(|it| it.path != EditorTab::ALL)?;
         Some(tab.cwd.join(&tab.path))
     }
 
     /// The open thread, when Claude works in it.
+    #[must_use]
     pub fn working_thread(&self) -> Option<&ThreadId> {
         let thread = self.find_thread(self.shown_thread()?)?;
         (thread.status == ThreadStatus::Working).then_some(&thread.id)
     }
 
+    #[must_use]
     pub fn find_terminal(&self, id: &TerminalId) -> Option<&OpenTerminal> {
         self.terminals.iter().find(|it| it.id == *id)
     }
@@ -633,37 +654,45 @@ impl Data {
         terminals.filter(move |it| it.workspace == *workspace)
     }
 
+    #[must_use]
     pub fn current_project(&self) -> Option<&Project> {
         self.find_project(self.project.as_ref()?)
     }
 
+    #[must_use]
     pub fn find_project(&self, id: &ProjectId) -> Option<&Project> {
         self.projects.items().iter().find(|it| it.id == *id)
     }
 
+    #[must_use]
     pub fn find_worktree(&self, id: &WorktreeId) -> Option<&Worktree> {
         self.worktrees.items().iter().find(|it| it.id == *id)
     }
 
+    #[must_use]
     pub fn find_thread(&self, id: &ThreadId) -> Option<&Thread> {
         self.threads.items().iter().find(|it| it.id == *id)
     }
 
+    #[must_use]
     pub fn find_workflow(&self, id: &WorkflowId) -> Option<&Arc<Workflow>> {
         self.workflows.items().iter().find(|it| it.id == *id)
     }
 
+    #[must_use]
     pub fn find_run(&self, id: &RunId) -> Option<&Run> {
         self.runs.items().iter().find(|it| it.id == *id)
     }
 
     /// The run that is open, whole once it is read.
+    #[must_use]
     pub fn shown_run(&self) -> Option<&Run> {
         let id = self.run.as_ref()?;
         let whole = self.whole_run.ready().filter(|it| it.id == *id);
         whole.or_else(|| self.find_run(id))
     }
 
+    #[must_use]
     pub fn worktrees_of(&self, project: &ProjectId) -> Vec<&Worktree> {
         let worktrees = self.worktrees.items().iter();
         worktrees
@@ -672,6 +701,7 @@ impl Data {
     }
 
     /// The worktrees that nobody has put in a project.
+    #[must_use]
     pub fn loose_worktrees(&self) -> Vec<&Worktree> {
         let worktrees = self.worktrees.items().iter();
         worktrees.filter(|it| it.project.is_none()).collect()
@@ -684,6 +714,7 @@ impl Data {
             .or_else(|| self.wanted_root.clone())
     }
 
+    #[must_use]
     pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {
         let runs = self.runs.items().iter();
         runs.filter(|it| it.project == *project).collect()
@@ -691,6 +722,7 @@ impl Data {
 
     /// The threads and their places. Without the worktrees a place would be wrong, so it waits for
     /// both.
+    #[must_use]
     pub fn placed_threads(&self) -> Loadable<Vec<(&Thread, Place)>> {
         match (&self.threads, &self.worktrees) {
             (Loadable::Failed(error), _) | (_, Loadable::Failed(error)) => {
@@ -709,6 +741,7 @@ impl Data {
     }
 
     /// The threads of a project that are not archived, those outside of its worktrees too.
+    #[must_use]
     pub fn threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
         let Loadable::Ready(threads) = self.placed_threads() else {
             return Vec::new();
@@ -722,6 +755,7 @@ impl Data {
     }
 
     /// The thread that is seen in the panel.
+    #[must_use]
     pub fn shown_thread(&self) -> Option<&ThreadId> {
         self.selected_thread
             .as_ref()
@@ -732,6 +766,7 @@ impl Data {
     /// oldest first. The order is that of their creation, a message does not move the tab of its
     /// thread. A folder can have hundreds of threads, so only [`TABS`] last used are there, the one in
     /// the panel, and those that want the user to know of them.
+    #[must_use]
     pub fn thread_tabs(&self) -> Vec<&Thread> {
         let threads = self.threads.items().iter();
         let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
@@ -749,6 +784,7 @@ impl Data {
     }
 
     /// How many threads that are not archived have no tab.
+    #[must_use]
     pub fn threads_without_tab(&self) -> usize {
         let threads = self.threads.items().iter();
         let open = threads.filter(|it| !it.archived).count();
@@ -756,17 +792,20 @@ impl Data {
     }
 
     /// The project a thread belongs to: by the folder, or else by the link.
+    #[must_use]
     pub fn project_of(&self, thread: &Thread) -> Option<&Project> {
         let place = place(thread, self.worktrees.items());
         self.find_project(place.project()?)
     }
 
     /// The main thread of a worktree under the selected profile.
+    #[must_use]
     pub fn main_thread_of(&self, worktree: &Worktree) -> Option<&Thread> {
         main_thread(worktree, self.threads.items())
     }
 
     /// The worktree whose main thread this is.
+    #[must_use]
     pub fn worktree_of(&self, thread: &ThreadId) -> Option<&Worktree> {
         self.worktrees.items().iter().find(|worktree| {
             self.main_thread_of(worktree)
@@ -776,6 +815,7 @@ impl Data {
 
     /// The threads of a project that are not archived and are the main one of no worktree: moved to
     /// the project, from removed worktrees, and older ones from the disk.
+    #[must_use]
     pub fn other_threads_of(&self, project: &ProjectId) -> Vec<(&Thread, Place)> {
         let mut threads = self.threads_of(project);
         threads.retain(|(thread, _)| self.worktree_of(&thread.id).is_none());
@@ -783,6 +823,7 @@ impl Data {
     }
 
     /// How many threads of a project wait for the user.
+    #[must_use]
     pub fn waiting_in(&self, project: &ProjectId) -> usize {
         self.threads_of(project)
             .iter()
@@ -790,6 +831,7 @@ impl Data {
             .count()
     }
 
+    #[must_use]
     pub fn running_run(&self) -> Option<&Run> {
         let mut runs = self.runs.items().iter();
         runs.find(|run| run.state == State::Running)

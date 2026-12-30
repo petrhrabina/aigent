@@ -7,7 +7,10 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Context, InteractiveElement, IntoElement, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, TestSupportExt, assets, div, px,
+};
 use ui::message;
 
 use crate::ThreadView;
@@ -98,9 +101,10 @@ impl ThreadView {
                     button(
                         "send-queued",
                         assets::IconName::SendHorizontal,
-                        match is_busy {
-                            true => "Send it now, which stops this answer",
-                            false => "Send it now",
+                        if is_busy {
+                            "Send it now, which stops this answer"
+                        } else {
+                            "Send it now"
                         },
                     )
                     .on_click(cx.listener(

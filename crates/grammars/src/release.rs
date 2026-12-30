@@ -9,13 +9,13 @@ use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 /// How long the download of one archive may take. A slow line is better than no colours.
-const LIMIT: Duration = Duration::from_secs(10 * 60);
+const LIMIT: Duration = Duration::from_mins(10);
 
 /// The start of the name of a folder that is not whole yet.
 const PART: &str = ".part-";
 
 /// A folder that was left by a process which has ended in the middle is older than this.
-const ABANDONED: Duration = Duration::from_secs(60 * 60);
+const ABANDONED: Duration = Duration::from_hours(1);
 
 pub struct Release {
     pub name: &'static str,

@@ -6,7 +6,10 @@ use gpui_kit::component::{
     tag::Tag, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Stateful, Styled, assets, div,
+};
 
 use crate::format::{dollars, seconds};
 

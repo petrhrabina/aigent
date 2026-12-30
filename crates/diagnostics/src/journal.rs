@@ -51,14 +51,17 @@ impl Problem {
     }
 
     /// `WARN`, `ERROR` or `PANIC`.
+    #[must_use]
     pub fn level(&self) -> &str {
         self.text("level")
     }
 
+    #[must_use]
     pub fn time(&self) -> &str {
         self.text("time")
     }
 
+    #[must_use]
     pub fn message(&self) -> &str {
         self.text("message")
     }
@@ -131,7 +134,7 @@ impl Journal {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn run_file(&self) -> &Path {
@@ -210,7 +213,7 @@ impl Journal {
                     return poisoned.into_inner().record(line, true);
                 }
                 Err(TryLockError::WouldBlock) => {
-                    thread::sleep(Duration::from_millis(10))
+                    thread::sleep(Duration::from_millis(10));
                 }
             }
         }
@@ -368,7 +371,7 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for JournalLayer {
         let spans = context
             .event_scope(event)
             .into_iter()
-            .flat_map(|scope| scope.from_root())
+            .flat_map(tracing_subscriber::registry::Scope::from_root)
             .map(|span| {
                 let extensions = span.extensions();
                 json!({

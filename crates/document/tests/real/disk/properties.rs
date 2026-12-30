@@ -113,9 +113,10 @@ async fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                 Step::Save(acts) => {
                     let mut end = test.begin_save(&open, cx);
                     let sent = test.text(&open, cx);
-                    match known.had_one_break {
-                        true => assert!(is_same_but_breaks(&sent, &mine)),
-                        false => assert_eq!(sent, mine),
+                    if known.had_one_break {
+                        assert!(is_same_but_breaks(&sent, &mine));
+                    } else {
+                        assert_eq!(sent, mine);
                     }
                     test.act_at_once(&open, &acts, cx);
                     let typed = test.text(&open, cx);

@@ -108,7 +108,7 @@ impl<Resp, Error, F: Send + FnOnce(Result<Resp, Error>)> RpcCallback<Resp, Error
     for F
 {
     fn call(self: Box<F>, result: Result<Resp, Error>) {
-        (*self)(result)
+        (*self)(result);
     }
 }
 
@@ -228,6 +228,7 @@ pub struct ResponseSender {
     tx: Sender<Result<Value, RpcError>>,
 }
 impl ResponseSender {
+    #[must_use]
     pub fn new(tx: Sender<Result<Value, RpcError>>) -> Self {
         Self { tx }
     }
@@ -435,6 +436,7 @@ impl PluginServerRpcHandler {
 
     /// What waits for a main loop.
     #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
     pub fn queued(&self) -> Vec<PluginServerRpc> {
         self.rpc_rx.try_iter().collect()
     }
@@ -444,7 +446,7 @@ impl PluginServerRpcHandler {
         while self.rpc_rx.try_recv().is_ok() {}
     }
 
-    /// Send a notification.  
+    /// Send a notification.\
     /// The callback is called when the function is actually sent.
     pub(crate) fn server_notification<P: Serialize>(
         &self,
@@ -701,7 +703,7 @@ impl PluginServerRpcHandler {
                     handler.format_semantic_tokens(tokens, text, f);
                 }
                 PluginServerRpc::Handler(notification) => {
-                    handler.handle_handler_notification(notification)
+                    handler.handle_handler_notification(notification);
                 }
                 PluginServerRpc::Shutdown => {
                     self.ended.store(true, Ordering::SeqCst);
@@ -835,7 +837,7 @@ pub struct PluginHostHandler {
     pub server_capabilities: ServerCapabilities,
     server_registrations: ServerRegistrations,
 
-    /// Language servers that this plugin has spawned.  
+    /// Language servers that this plugin has spawned.\
     /// Note that these plugin ids could be 'dead' if the LSP died/exited.  
     spawned_lsp: HashMap<PluginId, SpawnedLspInfo>,
     /// Nothing is sent. The receiver's end tells the servers on their way to start that this
@@ -878,6 +880,7 @@ impl PluginHostHandler {
         }
     }
 
+    #[must_use]
     pub fn document_supported(
         &self,
         language_id: Option<&str>,
@@ -930,8 +933,7 @@ impl PluginHostHandler {
                     }
                     Some(TextDocumentSyncCapability::Options(options)) => options
                         .change
-                        .map(|kind| kind != TextDocumentSyncKind::NONE)
-                        .unwrap_or(false),
+                        .is_some_and(|kind| kind != TextDocumentSyncKind::NONE),
                     None => false,
                 }
             }
@@ -942,20 +944,18 @@ impl PluginHostHandler {
                 .server_capabilities
                 .hover_provider
                 .as_ref()
-                .map(|c| match c {
+                .is_some_and(|c| match c {
                     HoverProviderCapability::Simple(is_capable) => *is_capable,
                     HoverProviderCapability::Options(_) => true,
-                })
-                .unwrap_or(false),
+                }),
             GotoDefinition::METHOD => self
                 .server_capabilities
                 .definition_provider
                 .as_ref()
-                .map(|d| match d {
+                .is_some_and(|d| match d {
                     OneOf::Left(is_capable) => *is_capable,
                     OneOf::Right(_) => true,
-                })
-                .unwrap_or(false),
+                }),
             GotoTypeDefinition::METHOD => {
                 match &self.server_capabilities.type_definition_provider {
                     Some(TypeDefinitionProviderCapability::Simple(is_capable)) => {
@@ -981,7 +981,7 @@ impl PluginHostHandler {
                 .server_capabilities
                 .folding_range_provider
                 .as_ref()
-                .map(|r| match r {
+                .is_some_and(|r| match r {
                     FoldingRangeProviderCapability::Simple(support) => *support,
                     FoldingRangeProviderCapability::FoldingProvider(_) => {
                         // todo
@@ -991,17 +991,15 @@ impl PluginHostHandler {
                         // todo
                         true
                     }
-                })
-                .unwrap_or(false),
+                }),
             CodeActionRequest::METHOD => self
                 .server_capabilities
                 .code_action_provider
                 .as_ref()
-                .map(|a| match a {
+                .is_some_and(|a| match a {
                     CodeActionProviderCapability::Simple(is_capable) => *is_capable,
                     CodeActionProviderCapability::Options(_) => true,
-                })
-                .unwrap_or(false),
+                }),
             Formatting::METHOD => {
                 is_on(&self.server_capabilities.document_formatting_provider)
             }
@@ -1071,15 +1069,14 @@ impl PluginHostHandler {
                     TextDocumentSyncCapability::Options(options) => Some(options),
                 })
                 .and_then(|o| o.save.as_ref())
-                .map(|o| match o {
+                .map_or((false, false), |o| match o {
                     TextDocumentSyncSaveOptions::Supported(is_supported) => {
                         (*is_supported, true)
                     }
                     TextDocumentSyncSaveOptions::SaveOptions(options) => {
                         (true, options.include_text.unwrap_or(false))
                     }
-                })
-                .unwrap_or((false, false));
+                });
             if should_send {
                 return (true, include_text);
             }
@@ -1302,7 +1299,7 @@ impl PluginHostHandler {
                             }
                         }
                     },
-                )
+                );
             }
             _ => return Err(anyhow!(REQUEST_NOT_SUPPORTED)),
         }

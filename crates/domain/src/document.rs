@@ -58,10 +58,12 @@ pub enum Saved {
 pub struct DocumentOrigin(String);
 
 impl DocumentOrigin {
+    #[must_use]
     pub fn new(origin: String) -> Self {
         Self(origin)
     }
 
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }

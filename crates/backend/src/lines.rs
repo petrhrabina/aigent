@@ -19,7 +19,7 @@ pub(crate) fn read(path: &Path, numbers: &[usize]) -> io::Result<Vec<String>> {
     let all: Vec<_> = text.lines().collect();
     let line = |number: &usize| {
         let line = number.checked_sub(1).and_then(|ix| all.get(ix));
-        line.map(|line| line.to_string()).unwrap_or_default()
+        line.map_or_default(std::string::ToString::to_string)
     };
     Ok(numbers.iter().map(line).collect())
 }

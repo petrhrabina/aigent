@@ -101,6 +101,7 @@ impl Default for Settings {
 
 impl Settings {
     /// All of them by their sections, as they are in the file.
+    #[must_use]
     pub fn values(&self) -> Value {
         serde_json::to_value(self).expect("the settings are plain data")
     }
@@ -128,6 +129,7 @@ impl Settings {
     }
 
     /// The family and the size of the letters of the window.
+    #[must_use]
     pub fn window_font(&self) -> (&str, f32) {
         let WindowSettings {
             font_family: family,
@@ -137,6 +139,7 @@ impl Settings {
         (or(family, SYSTEM_FONT), self.zoomed(*size))
     }
 
+    #[must_use]
     pub fn editor_font(&self) -> (&str, f32) {
         let own = &self.editor.font_family;
         let family = or(own, &DEFAULTS.editor.font_family);
@@ -144,6 +147,7 @@ impl Settings {
     }
 
     /// Without its own it has the font of the editor.
+    #[must_use]
     pub fn terminal_font(&self) -> (&str, f32) {
         let (family, _) = self.editor_font();
         let size = match self.terminal.font_size {

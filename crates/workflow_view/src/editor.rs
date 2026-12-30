@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use app_state::{AppState, Loadable, StepKey, WorkflowChange, WorkflowDraft};
 use domain::{BrickInfo, SchemaInfo, Step, Trial, Workflow, WorkflowId};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -18,7 +17,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, Window, assets, div, px,
+};
 use serde_json::{Map, Value, json};
 use ui::{code, dollars, failed, loading, message, section};
 
@@ -377,7 +380,9 @@ impl WorkflowEditor {
                             .child(draft.name().to_string()),
                     )
                     .when(is_unsaved, |this| {
-                        this.child(Tag::warning().outline().small().child("Not saved"))
+                        this.child(
+                            Tag::warning().outline().small().child("Not saved"),
+                        )
                     }),
             )
             .child(
@@ -391,9 +396,10 @@ impl WorkflowEditor {
                             .icon(assets::IconName::Play)
                             .label("Start…")
                             .disabled(!can_start)
-                            .tooltip(match can_start {
-                                true => "Say with what it starts, and see what it can cost",
-                                false => "Save it first",
+                            .tooltip(if can_start {
+                                "Say with what it starts, and see what it can cost"
+                            } else {
+                                "Save it first"
                             })
                             .on_click(move |_, _, cx| {
                                 if let Some(workflow) = workflow.clone() {
@@ -511,9 +517,10 @@ impl WorkflowEditor {
         let moved = |id: &'static str, icon, tooltip: &'static str, is_up| {
             let act =
                 self.act(number, WorkflowChange::MoveStep { step: key, is_up });
-            let is_last = match is_up {
-                true => index == 0,
-                false => index + 1 == count,
+            let is_last = if is_up {
+                index == 0
+            } else {
+                index + 1 == count
             };
             Button::new((id, index))
                 .ghost()
@@ -536,9 +543,10 @@ impl WorkflowEditor {
                 this.toggle_step(number, key, window, cx);
             }))
             .test_support()
-            .child(Icon::new(match is_open {
-                true => assets::IconName::ChevronDown,
-                false => assets::IconName::ChevronRight,
+            .child(Icon::new(if is_open {
+                assets::IconName::ChevronDown
+            } else {
+                assets::IconName::ChevronRight
             }))
             .child(div().font_semibold().child(text(step, "id").to_string()))
             .child(
@@ -731,12 +739,11 @@ impl WorkflowEditor {
                 Some(joint) => joint.problem.clone(),
                 None => Some("it is being checked".to_string()),
             };
-            let changed = match is_chosen {
-                true => from.iter().filter(|it| **it != name).cloned().collect(),
-                false => {
-                    let added = from.iter().cloned().chain([name.into()]);
-                    added.collect::<Vec<_>>()
-                }
+            let changed = if is_chosen {
+                from.iter().filter(|it| **it != name).cloned().collect()
+            } else {
+                let added = from.iter().cloned().chain([name.into()]);
+                added.collect::<Vec<_>>()
             };
             let changed = (!changed.is_empty()).then_some(Value::Array(changed));
             let act =
@@ -753,9 +760,10 @@ impl WorkflowEditor {
                         .label(label.to_string())
                         .checked(is_chosen)
                         .disabled(problem.is_some() && !is_chosen)
-                        .tooltip(match is_chosen {
-                            true => "Do not take from it, and do not wait for it",
-                            false => "Wait for it and take from it",
+                        .tooltip(if is_chosen {
+                            "Do not take from it, and do not wait for it"
+                        } else {
+                            "Wait for it and take from it"
                         })
                         .on_click(move |_, window, cx| act(window, cx)),
                 )
@@ -862,9 +870,10 @@ impl WorkflowEditor {
             .label("Try")
             .loading(is_tried)
             .disabled(!is_ready || is_tried)
-            .tooltip(match is_ready {
-                true => "Really ask the server and show the answer",
-                false => "Choose what the step gives first",
+            .tooltip(if is_ready {
+                "Really ask the server and show the answer"
+            } else {
+                "Choose what the step gives first"
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let given = given.as_ref().map(|it| it.read(cx));
@@ -985,9 +994,10 @@ impl WorkflowEditor {
         let content = trial.content.as_ref().map(|content| {
             let start: String = content.chars().take(SHOWN).collect();
             let is_whole = start.len() == content.len();
-            let title = match is_whole {
-                true => "The whole answer",
-                false => "The beginning of the answer",
+            let title = if is_whole {
+                "The whole answer"
+            } else {
+                "The beginning of the answer"
             };
             let language = match serde_json::from_str::<Value>(content) {
                 Ok(_) => "json",
@@ -1101,9 +1111,10 @@ const NO_KEY: &str = "nothing, each run adds another";
 /// How `fetch` takes the part for a property of this schema.
 fn pick_of(part: &Part, schema: &Value) -> Value {
     let is_list = schema["type"] == "array";
-    match is_list && part.is_many {
-        true => json!({ "path": part.path, "all": true }),
-        false => json!({ "path": part.path }),
+    if is_list && part.is_many {
+        json!({ "path": part.path, "all": true })
+    } else {
+        json!({ "path": part.path })
     }
 }
 
@@ -1140,15 +1151,16 @@ fn with_problem(
         _ => None,
     };
     let problems: Vec<_> = unusable.into_iter().chain(problems).collect();
-    match problems.is_empty() {
-        true => row,
-        false => row.error(problems.join("; ")).child(
+    if problems.is_empty() {
+        row
+    } else {
+        row.error(problems.join("; ")).child(
             // Only so that a test finds which field it is at.
             div()
                 .id(SharedString::from(format!("problem-{name}")))
                 .test_support()
                 .size_0(),
-        ),
+        )
     }
 }
 

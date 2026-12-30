@@ -83,7 +83,7 @@ fn list_of(folder: &Path) -> Result<Vec<Found>> {
     };
     let own = without_links(&files.root);
     let mut found = Vec::new();
-    for name in files.repo.worktrees()?.iter() {
+    for name in &files.repo.worktrees()? {
         let Ok(Some(name)) = name else {
             tracing::warn!("a worktree is left out, its name is no text");
             continue;
@@ -209,9 +209,12 @@ fn add_to(folder: &Path, new: New) -> Result<()> {
 }
 
 fn repository_of(folder: &Path) -> Result<WorkspaceRepository> {
-    WorkspaceRepository::of(folder).map_err(|error| match is_absent(&error) {
-        true => refused(format!("{} is in no git repository", folder.display())),
-        false => error,
+    WorkspaceRepository::of(folder).map_err(|error| {
+        if is_absent(&error) {
+            refused(format!("{} is in no git repository", folder.display()))
+        } else {
+            error
+        }
     })
 }
 

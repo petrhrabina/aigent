@@ -36,9 +36,10 @@ impl Given {
             return;
         }
         let file = (plugin, diagnostics.uri.clone());
-        match diagnostics.diagnostics.is_empty() {
-            true => self.diagnostics.remove(&file),
-            false => self.diagnostics.insert(file),
+        if diagnostics.diagnostics.is_empty() {
+            self.diagnostics.remove(&file)
+        } else {
+            self.diagnostics.insert(file)
         };
         self.core_rpc.publish_diagnostics(plugin, diagnostics);
     }
@@ -137,7 +138,7 @@ mod tests {
         name: &str,
         errors: &[&str],
     ) -> (PluginId, String, Vec<String>) {
-        let errors = errors.iter().map(|error| error.to_string());
+        let errors = errors.iter().map(std::string::ToString::to_string);
         (server, name.to_string(), errors.collect())
     }
 

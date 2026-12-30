@@ -48,6 +48,7 @@ pub(crate) fn fenced_code(language: &str, code: &str) -> String {
 
 /// Plain text as Markdown source that shows the text as written: punctuation that Markdown
 /// gives a meaning is escaped, the line breaks and the indentation are kept.
+#[must_use]
 pub fn escape_markdown(text: &str) -> String {
     // The lines of each paragraph: an empty line ends a paragraph.
     let mut paragraphs: Vec<Vec<String>> = vec![Vec::new()];

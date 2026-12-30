@@ -108,10 +108,7 @@ fn dress(cx: &mut App) {
         theme.shadow = plain.shadow;
         theme.light_theme = light.clone();
         theme.dark_theme = dark.clone();
-        theme.apply_config(match mode.is_dark() {
-            true => &dark,
-            false => &light,
-        });
+        theme.apply_config(if mode.is_dark() { &dark } else { &light });
         // The user has the last word about fonts.
         theme.font_family = SharedString::from(family.to_string());
         theme.font_size = px(size);
@@ -126,9 +123,10 @@ fn chosen(
     mode: ThemeMode,
     cx: &App,
 ) -> Option<Rc<ThemeConfig>> {
-    let name = match mode.is_dark() {
-        true => settings.window.dark_theme.as_str(),
-        false => settings.window.light_theme.as_str(),
+    let name = if mode.is_dark() {
+        settings.window.dark_theme.as_str()
+    } else {
+        settings.window.light_theme.as_str()
     };
     let theme = ThemeRegistry::global(cx).themes().get(name);
     theme.filter(|theme| theme.mode == mode).cloned()

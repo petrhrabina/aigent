@@ -11,7 +11,10 @@ use gpui_kit::component::{
     select::{SearchableVec, Select, SelectEvent, SelectState},
     setting::{NumberFieldOptions, SettingField, SettingItem},
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, Entity, Focusable, ParentElement, SharedString,
+    Styled, Window, div,
+};
 use serde_json::{Value, json};
 use settings::{Kind, SETTINGS, Setting};
 
@@ -130,9 +133,10 @@ impl Fields {
             }
             if let Some(font) = self.fonts.get(setting.key) {
                 let name = value.as_str().unwrap_or_default();
-                let name = match setting.is_default(value) {
-                    true => DEFAULT,
-                    false => SharedString::from(name.to_string()),
+                let name = if setting.is_default(value) {
+                    DEFAULT
+                } else {
+                    SharedString::from(name.to_string())
                 };
                 if font.read(cx).selected_value() == Some(&name) {
                     continue;

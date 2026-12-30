@@ -173,12 +173,13 @@ pub(crate) fn gives(
         compare(source, input, property)?;
         is_of_use = true;
     }
-    match is_of_use {
-        true => Ok(()),
-        false => Err(format!(
+    if is_of_use {
+        Ok(())
+    } else {
+        Err(format!(
             "{} has nothing of what {} takes",
             source.name, input.name
-        )),
+        ))
     }
 }
 
@@ -393,9 +394,12 @@ fn objects(given: Side, wanted: Side, depth: usize) -> Result<(), String> {
 }
 
 fn inside(name: &str, compared: Result<(), String>) -> Result<(), String> {
-    compared.map_err(|reason| match reason.starts_with('/') {
-        true => format!("/{name}{reason}"),
-        false => format!("/{name}: {reason}"),
+    compared.map_err(|reason| {
+        if reason.starts_with('/') {
+            format!("/{name}{reason}")
+        } else {
+            format!("/{name}: {reason}")
+        }
     })
 }
 
@@ -585,8 +589,8 @@ mod tests {
         let text = shape("text", referring(json!({ "type": "string" })));
         let plain = shape("plain", with(json!({ "type": "string" })));
         let number = shape("number", referring(json!({ "type": "number" })));
-        assert!(join(&[&text], &plain).is_empty());
-        assert!(join(&[&plain], &text).is_empty());
+        assert_eq!(join(&[&text], &plain), [] as [std::string::String; 0]);
+        assert_eq!(join(&[&plain], &text), [] as [std::string::String; 0]);
         assert!(join(&[&text], &number)[0].contains("string"));
 
         let tree = |title: &str| {
@@ -595,7 +599,10 @@ mod tests {
             shape(title, referring(target))
         };
         // Of the same schema it is clear, two of them could be compared for ever.
-        assert!(join(&[&tree("a")], &tree("a")).is_empty());
+        assert_eq!(
+            join(&[&tree("a")], &tree("a")),
+            [] as [std::string::String; 0]
+        );
         assert!(join(&[&tree("a")], &tree("b"))[0].contains("itself inside"));
     }
 

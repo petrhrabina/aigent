@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use domain::Call;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, Div, Hsla, InteractiveElement, IntoElement,
+    StatefulInteractiveElement, Styled, div, px, relative,
+};
 use ui::{dollars, seconds, tool_color};
 
 /// The part of the run the axis shows.

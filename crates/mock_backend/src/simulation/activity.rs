@@ -15,7 +15,7 @@ const SAMPLES: [Sample; 8] = [
         Tool::Read,
         "src/Order/Domain/OrderTotal.php",
         "php",
-        r#"<?php
+        r"<?php
 
 final class OrderTotal
 {
@@ -31,7 +31,7 @@ final class OrderTotal
 
         return $total;
     }
-}"#,
+}",
     ),
     (
         Tool::Grep,
@@ -48,7 +48,7 @@ src/Order/Infrastructure/OrderExporter.php
         Tool::Read,
         "tests/Order/OrderTotalTest.php",
         "php",
-        r#"<?php
+        r"<?php
 
 final class OrderTotalTest extends TestCase
 {
@@ -61,7 +61,7 @@ final class OrderTotalTest extends TestCase
 
         self::assertEquals(Money::czk(250), $total->amount());
     }
-}"#,
+}",
     ),
     (
         Tool::Bash,
@@ -86,7 +86,7 @@ src/Order/Domain/OrderLine.php
         Tool::Read,
         "src/Order/Domain/Discount.php",
         "php",
-        r#"<?php
+        r"<?php
 
 final readonly class Discount
 {
@@ -96,7 +96,7 @@ final readonly class Discount
     {
         return $price->multiply((100 - $this->percent) / 100);
     }
-}"#,
+}",
     ),
     (
         Tool::Bash,

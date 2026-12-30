@@ -5,7 +5,6 @@ use std::collections::HashSet;
 
 use app_state::{AppState, CodeProblem, FileProblems};
 use domain::Severity;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -14,7 +13,11 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
+};
 use ui::message;
 
 /// All rows have the same height, the list needs it.
@@ -126,9 +129,10 @@ impl CodeList {
                 this.state.read(cx).note("toggle problems of a kind", id);
                 this.list.update(cx, |list, _| {
                     let hidden = &mut list.delegate_mut().hidden;
-                    match is_shown {
-                        true => hidden.push(kind),
-                        false => hidden.retain(|it| *it != kind),
+                    if is_shown {
+                        hidden.push(kind);
+                    } else {
+                        hidden.retain(|it| *it != kind);
                     }
                 });
                 this.update_rows(cx);
@@ -179,13 +183,14 @@ impl Render for CodeList {
                         cx,
                     )),
             )
-            .child(match is_empty {
-                true => message(empty, cx),
-                false => div()
+            .child(if is_empty {
+                message(empty, cx)
+            } else {
+                div()
                     .flex_1()
                     .min_h_0()
                     .child(List::new(&self.list).size_full())
-                    .into_any_element(),
+                    .into_any_element()
             })
     }
 }
@@ -241,9 +246,10 @@ impl Rows {
     ) -> AnyElement {
         let theme = cx.theme();
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-        let chevron = match self.collapsed.contains(&file.path) {
-            true => IconName::ChevronRight,
-            false => IconName::ChevronDown,
+        let chevron = if self.collapsed.contains(&file.path) {
+            IconName::ChevronRight
+        } else {
+            IconName::ChevronDown
         };
         let muted = theme.muted_foreground;
         h_flex()

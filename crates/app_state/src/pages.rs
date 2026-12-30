@@ -173,9 +173,10 @@ impl AppState {
             return;
         }
         // A read that runs is not cut off, or a page that changes all the time would never come.
-        match self.page_read.is_running {
-            true => self.page_read.is_stale = true,
-            false => self.read_page(cx),
+        if self.page_read.is_running {
+            self.page_read.is_stale = true;
+        } else {
+            self.read_page(cx);
         }
     }
 

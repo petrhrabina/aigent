@@ -7,7 +7,7 @@ use gpui_kit::component::text::{
     MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, markdown_ast,
 };
 use gpui_kit::component::{ActiveTheme, v_flex};
-use gpui_kit::*;
+use gpui_kit::{App, Div, Entity, FontWeight, ParentElement, Styled, Window, div};
 
 use crate::diagram::Diagrams;
 use crate::formula::{Formulas, InlineFormulas};

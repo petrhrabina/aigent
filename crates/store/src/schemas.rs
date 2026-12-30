@@ -145,11 +145,13 @@ fn stored(connection: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
 
 impl Store {
     /// The JSON Schema of a kind, `None` when there is none that can be used.
+    #[must_use]
     pub fn schema(&self, kind: &str) -> Option<Value> {
         self.schemas().get(kind).map(|it| it.value().clone())
     }
 
     /// All that can be used, by their names.
+    #[must_use]
     pub fn known_schemas(&self) -> Vec<SchemaInfo> {
         let schemas = self.schemas().lock();
         let schemas = schemas.iter().map(|(name, schema)| SchemaInfo {
@@ -246,7 +248,7 @@ fn unfit_records(
             unfit += 1;
             if first.is_none() {
                 let key: Option<String> = row.get(1)?;
-                let of = key.map(|key| format!("{key}: ")).unwrap_or_default();
+                let of = key.map_or_default(|key| format!("{key}: "));
                 first = Some(format!("{of}{problem}"));
             }
         }

@@ -229,9 +229,10 @@ impl Threads {
                 let (conversations, id) =
                     (claude.conversations(None), conversation.clone());
                 async move {
-                    match is_archived {
-                        true => conversations.archive(&id).await,
-                        false => conversations.unarchive(&id).await,
+                    if is_archived {
+                        conversations.archive(&id).await
+                    } else {
+                        conversations.unarchive(&id).await
                     }
                 }
             });
@@ -337,9 +338,10 @@ impl Threads {
             state.begin(text.to_string(), false);
             true
         });
-        match has_begun {
-            true => self.shared.deliver_or_return(&talk, text, None),
-            false => Ok(()),
+        if has_begun {
+            self.shared.deliver_or_return(&talk, text, None)
+        } else {
+            Ok(())
         }
     }
 
@@ -947,9 +949,10 @@ impl Shared {
                     let cause = std::io::Error::other(error.message);
                     BackendError::failed("The worktrees are not known", cause)
                 })?;
-                match now.iter().any(|it| it.path == cwd) {
-                    true => of_folder,
-                    false => placed,
+                if now.iter().any(|it| it.path == cwd) {
+                    of_folder
+                } else {
+                    placed
                 }
             }
             None => of_folder,
@@ -1251,7 +1254,7 @@ fn restore(state: &mut State, meta: ThreadMeta) {
     state.is_placed = meta.is_placed;
     state.thread.project = meta.project;
     state.draft = meta.draft;
-    state.options = meta.options.as_ref().map(choices::read).unwrap_or_default();
+    state.options = meta.options.as_ref().map_or_default(choices::read);
     state.restore_queue(meta.queue);
 }
 

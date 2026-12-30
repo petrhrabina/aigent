@@ -8,7 +8,7 @@ use std::time::Duration;
 use domain::{CopyError, LineChange};
 use gpui_kit::component::input::{GutterDecoration, GutterDecorationCollection};
 use gpui_kit::component::{ActiveTheme, Rope, RopeExt};
-use gpui_kit::*;
+use gpui_kit::{App, AppContext, Context, Entity, Task, component};
 
 use crate::{Document, Link};
 
@@ -185,15 +185,12 @@ impl Document {
         });
         let mut lines: Vec<_> = lines.collect();
         lines.sort_unstable();
-        match is_next {
-            true => {
-                let next = lines.iter().find(|it| **it > line);
-                next.or(lines.first()).copied()
-            }
-            false => {
-                let before = lines.iter().rev().find(|it| **it < line);
-                before.or(lines.last()).copied()
-            }
+        if is_next {
+            let next = lines.iter().find(|it| **it > line);
+            next.or(lines.first()).copied()
+        } else {
+            let before = lines.iter().rev().find(|it| **it < line);
+            before.or(lines.last()).copied()
         }
     }
 
@@ -218,9 +215,12 @@ fn kind_of(change: &LineChange) -> Kind {
 
 /// The lines in bytes. That of removed ones is empty, at the break where they were.
 fn range_of(change: &LineChange, text: &Rope) -> Range<usize> {
-    let start_of = |line: usize| match line < text.lines_len() {
-        true => text.line_start_offset(line),
-        false => text.len(),
+    let start_of = |line: usize| {
+        if line < text.lines_len() {
+            text.line_start_offset(line)
+        } else {
+            text.len()
+        }
     };
     start_of(change.start)..start_of(change.start + change.count)
 }

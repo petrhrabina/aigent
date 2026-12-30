@@ -162,7 +162,7 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
         cx.read(|cx| assert_eq!(document.read(cx).text(), "src/main.rs"));
         let git = state.git.ready().unwrap();
         assert_eq!(git.branch.as_deref(), Some("main"));
-        assert!(git.changes.is_empty());
+        assert_eq!(git.changes, [] as [domain::Change; 0]);
     });
 
     write(&cwd, "src/lib.rs", "");
@@ -212,8 +212,8 @@ async fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
         let log = fs::read_to_string(&log).unwrap();
         log.matches("files failed").count()
     };
-    test.act(cx, |state, cx| state.toggle_sidebar(cx));
-    test.act(cx, |state, cx| state.toggle_sidebar(cx));
+    test.act(cx, app_state::AppState::toggle_sidebar);
+    test.act(cx, app_state::AppState::toggle_sidebar);
     assert_eq!((test.tree(cx), reads()), (vec![failed.into()], 1));
 
     allow(0o755);
@@ -274,7 +274,10 @@ impl Test<LocalBackend> {
         cx.update_window(self.window, |_, window, _| {
             let tabs = window.find_all_by_role(gpui_kit::Role::Tab);
             let labels = tabs.iter().filter_map(|tab| tab.label());
-            labels.skip(1).map(|label| label.to_string()).collect()
+            labels
+                .skip(1)
+                .map(std::string::ToString::to_string)
+                .collect()
         })
         .unwrap()
     }
@@ -508,7 +511,7 @@ async fn an_unsaved_tab_and_the_window_ask_before_they_close(
     assert!(!test.close_window(cx));
     test.draw(cx);
     cx.update_window(test.window, |_, window, cx| {
-        window.click("discard-files", cx)
+        window.click("discard-files", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -537,7 +540,7 @@ async fn a_read_only_file_says_so_and_takes_no_letters(cx: &mut TestAppContext) 
     test.click("check-file", cx);
     assert_eq!(test.count("file-trouble", cx), 0);
     test.click_center_tab(1, cx);
-    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, app_state::AppState::select_page_tab);
     test.act(cx, |state, cx| state.select_tab(0, cx));
     test.write("x", cx);
     assert_eq!(test.text(cx), "xa.md");
@@ -935,7 +938,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     test.act(cx, |it, cx| it.find_files("b".into(), cx));
     test.wait_for(cx, |_, it| {
         let found = it.found_files.ready();
-        found.is_some_and(|it| it.is_empty())
+        found.is_some_and(std::vec::Vec::is_empty)
     })
     .await;
 

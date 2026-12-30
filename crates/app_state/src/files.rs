@@ -148,7 +148,7 @@ impl AppState {
     pub(crate) fn look_at_files(&mut self, cx: &mut Context<Self>) {
         for file in self.data.files.values() {
             if let Some(document) = file.document.ready() {
-                document.update(cx, |document, cx| document.read_disk(cx));
+                document.update(cx, document::Document::read_disk);
             }
         }
     }
@@ -169,7 +169,8 @@ impl AppState {
         let unsaved = |tab: &&EditorTab| {
             if let TabKind::Workflow(number) = tab.kind {
                 let draft = self.data.draft(number);
-                return draft.is_some_and(|it| it.is_unsaved());
+                return draft
+                    .is_some_and(super::definition::WorkflowDraft::is_unsaved);
             }
             let file = self.data.files.get(tab);
             file.is_some_and(|it| it.state.is_unsaved)
@@ -297,7 +298,7 @@ impl AppState {
             return;
         };
         self.note("overwrite file", &tab.path);
-        document.update(cx, |document, cx| document.keep_mine(cx));
+        document.update(cx, document::Document::keep_mine);
         self.save_tabs(vec![tab], cx).detach();
     }
 
@@ -305,7 +306,7 @@ impl AppState {
     pub fn keep_file(&mut self, cx: &mut Context<Self>) {
         if let Some((tab, document)) = self.active_document() {
             self.note("keep the text of the editor", &tab.path);
-            document.update(cx, |document, cx| document.keep_mine(cx));
+            document.update(cx, document::Document::keep_mine);
         }
     }
 
@@ -313,7 +314,7 @@ impl AppState {
     pub fn load_file_from_disk(&mut self, cx: &mut Context<Self>) {
         if let Some((tab, document)) = self.active_document() {
             self.note("load file from disk", &tab.path);
-            document.update(cx, |document, cx| document.take_disk(cx));
+            document.update(cx, document::Document::take_disk);
         }
     }
 
@@ -321,7 +322,7 @@ impl AppState {
     pub fn check_file(&mut self, cx: &mut Context<Self>) {
         if let Some((tab, document)) = self.active_document() {
             self.note("check file", &tab.path);
-            document.update(cx, |document, cx| document.read_disk(cx));
+            document.update(cx, document::Document::read_disk);
         }
     }
 
@@ -497,9 +498,10 @@ impl AppState {
                     let with_branch = answer == Answer::DiscardWithBranch;
                     removed.agreed = Some((loss, with_branch));
                 }
-                match is_same {
-                    true => self.go(leaving, cx),
-                    false => self.leave(leaving, cx),
+                if is_same {
+                    self.go(leaving, cx);
+                } else {
+                    self.leave(leaving, cx);
                 }
             }
             Answer::Save => {
@@ -607,7 +609,7 @@ impl AppState {
     pub(crate) fn has_unsaved(&self) -> bool {
         let mut drafts = self.data.workflow_drafts.values();
         self.data.files.values().any(|it| it.state.is_only_here)
-            || drafts.any(|it| it.is_unsaved())
+            || drafts.any(super::definition::WorkflowDraft::is_unsaved)
     }
 
     /// Nothing is lost any more, or the user wants it so.

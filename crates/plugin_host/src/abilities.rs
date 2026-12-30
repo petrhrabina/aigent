@@ -1,6 +1,16 @@
 //! What a language server has said of itself as it started, for the app to know what to ask it.
 
-use lsp_types::{OneOf, ServerCapabilities, request::Request, request::*};
+use lsp_types::{
+    OneOf, ServerCapabilities,
+    request::Request,
+    request::{
+        CodeActionRequest, Completion, DocumentHighlightRequest,
+        DocumentSymbolRequest, Formatting, GotoDefinition, GotoImplementation,
+        GotoTypeDefinition, HoverRequest, InlayHintRequest, RangeFormatting,
+        References, Rename, SemanticTokensFullRequest, SignatureHelpRequest,
+        WorkspaceSymbolRequest,
+    },
+};
 use rpc::proxy::Abilities;
 
 /// `answers` says whether the server answers a method.

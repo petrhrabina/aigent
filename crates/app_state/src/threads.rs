@@ -218,6 +218,7 @@ impl AppState {
 
     /// The threads that lose something when their Claude ends now: the answer that is being written, a
     /// command that runs. `None` asks about all workspaces.
+    #[must_use]
     pub fn busy_threads(&self, workspace: Option<&WorkspaceId>) -> Vec<Thread> {
         let busy = self.backend.busy_threads().into_iter();
         busy.filter(|(of, _)| workspace.is_none_or(|it| it == of))

@@ -232,7 +232,7 @@ fn a_folder_that_is_not_there_is_told() {
     let path = folder.path().join("nowhere/aigent.db");
     let error = Store::open(&path).err().unwrap();
     assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(!error.causes().is_empty());
+    assert_ne!(error.causes(), [] as [std::string::String; 0]);
 }
 
 /// The variable with the path of the database for [`child_that_ends_at_once`].

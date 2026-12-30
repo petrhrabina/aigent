@@ -6,7 +6,10 @@ use std::rc::Rc;
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{ActiveTheme, Sizable, button::Button, v_flex};
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement,
+    Pixels, Styled, px,
+};
 use ui::code;
 
 /// The most lines and letters in a line that are shown at once.

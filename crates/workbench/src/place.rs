@@ -1,7 +1,9 @@
 //! Where the window is on the screen, and where it opens after the next start.
 
 use app_state::WindowPlace;
-use gpui_kit::*;
+use gpui_kit::{
+    App, Bounds, DisplayId, Pixels, Size, Window, WindowBounds, point, px, size,
+};
 
 /// The size of the first window. A screen that is smaller makes it smaller.
 const DEFAULT: Size<Pixels> = size(px(1440.), px(900.));
@@ -60,13 +62,15 @@ pub(crate) fn bounds_for(
         let seen = top.intersect(&display.visible_bounds()).size;
         seen.width >= GRIP.width && seen.height >= GRIP.height
     });
-    let bounds = match is_reachable {
-        true => Bounds::new(origin, wanted),
-        false => Bounds::centered(id, wanted, cx),
+    let bounds = if is_reachable {
+        Bounds::new(origin, wanted)
+    } else {
+        Bounds::centered(id, wanted, cx)
     };
-    let bounds = match place.is_fullscreen {
-        true => WindowBounds::Fullscreen(bounds),
-        false => WindowBounds::Windowed(bounds),
+    let bounds = if place.is_fullscreen {
+        WindowBounds::Fullscreen(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
     };
     (id, bounds)
 }

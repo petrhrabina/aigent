@@ -24,15 +24,14 @@ impl Palette {
         let theme = cx.theme();
         // Black and white are the ends of the scale, whichever of them is the background. A program
         // uses the first one for quiet areas and the bright form of it for quiet texts.
-        let (black, white) = match theme.is_dark() {
-            true => (theme.muted, theme.foreground),
-            false => (theme.foreground, theme.muted_foreground.lighten(0.3)),
+        let (black, white) = if theme.is_dark() {
+            (theme.muted, theme.foreground)
+        } else {
+            (theme.foreground, theme.muted_foreground.lighten(0.3))
         };
         // The light forms would be pale on a white background.
-        let bright = |light: Hsla, plain: Hsla| match theme.is_dark() {
-            true => light,
-            false => plain,
-        };
+        let bright =
+            |light: Hsla, plain: Hsla| if theme.is_dark() { light } else { plain };
         Self {
             ansi: [
                 black,

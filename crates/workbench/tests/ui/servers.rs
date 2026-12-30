@@ -153,7 +153,7 @@ fn a_definition_in_another_file_opens_it_and_the_arrow_returns(
     test.run(GoBack, cx);
     assert_eq!(test.place(cx), there());
     // A page that is opened now is still remembered.
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     test.run(GoBack, cx);
     let view = test.read(cx, |state| state.view.clone());
     assert_ne!(view, View::Problems);
@@ -571,7 +571,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     test.press("cmd-s", cx);
     test.pass_a_while(cx);
     assert_eq!(on_disk(), "fn  a() {}\nfn b() {}\n");
-    test.act(cx, |state, cx| state.toggle_format_on_save(cx));
+    test.act(cx, app_state::AppState::toggle_format_on_save);
     test.go_to(1, 1, cx);
     test.write("//   c\n", cx);
     test.press("cmd-s", cx);

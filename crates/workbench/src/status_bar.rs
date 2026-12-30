@@ -7,7 +7,6 @@ use document::LineEnding;
 use domain::{Feature, ServerWork, Thread, ThreadStatus};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -19,7 +18,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Entity, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Role, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, div, px,
+};
 use language::{LANGUAGES, Language};
 use ui::branch_name;
 
@@ -54,7 +57,7 @@ impl Workbench {
             .selected(data.is_bottom_open)
             .tooltip("Terminal")
             .on_click(|_, window, cx| {
-                window.dispatch_action(Box::new(ToggleBottom), cx)
+                window.dispatch_action(Box::new(ToggleBottom), cx);
             });
 
         StatusBar::new()
@@ -107,7 +110,7 @@ impl Workbench {
                 .ml_1()
                 .flex_shrink_0()
                 .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(OpenThreads), cx)
+                    window.dispatch_action(Box::new(OpenThreads), cx);
                 })
         });
         let retrying = self.state.clone();
@@ -161,7 +164,7 @@ impl Workbench {
                     .mx_1()
                     .flex_shrink_0()
                     .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(NewThread), cx)
+                        window.dispatch_action(Box::new(NewThread), cx);
                     }),
             )
     }
@@ -298,27 +301,30 @@ fn thread_tab(
             this.child(div().flex_shrink_0().child(Spinner::new().xsmall()))
         })
         .child(div().min_w_0().truncate().child(title))
-        .map(|this| match can_archive {
-            true => this.child(
-                Button::new(SharedString::from(format!(
-                    "archive-tab-{}",
-                    thread.id
-                )))
-                .ghost()
-                .xsmall()
-                .icon(IconName::Archive)
-                .tooltip("Archive the thread")
-                .flex_shrink_0()
-                .on_click(move |_, _, cx| {
-                    // A click would open the thread as well.
-                    cx.stop_propagation();
-                    archiving.update(cx, |state, cx| {
-                        state.set_thread_archived(archived.clone(), true, cx);
-                    });
-                }),
-            ),
-            // Without the button the name has the same margin on the right as on the left.
-            false => this.pr_2(),
+        .map(|this| {
+            if can_archive {
+                this.child(
+                    Button::new(SharedString::from(format!(
+                        "archive-tab-{}",
+                        thread.id
+                    )))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Archive)
+                    .tooltip("Archive the thread")
+                    .flex_shrink_0()
+                    .on_click(move |_, _, cx| {
+                        // A click would open the thread as well.
+                        cx.stop_propagation();
+                        archiving.update(cx, |state, cx| {
+                            state.set_thread_archived(archived.clone(), true, cx);
+                        });
+                    }),
+                )
+            } else {
+                // Without the button the name has the same margin on the right as on the left.
+                this.pr_2()
+            }
         })
         .children(mark.map(|color| {
             div()
@@ -385,7 +391,7 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 PopupMenuItem::new("Main folder")
                     .checked(selected.is_none())
                     .on_click(move |_, _, cx| {
-                        main.update(cx, |state, cx| state.select_root(None, cx))
+                        main.update(cx, |state, cx| state.select_root(None, cx));
                     }),
             );
             worktrees.iter().fold(menu, |menu, (id, name)| {

@@ -15,7 +15,6 @@ use std::collections::HashSet;
 
 use app_state::{AppState, Loadable, Slot, View};
 use domain::{Run, RunId, State, Workflow, WorkflowId};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
     alert::Alert,
@@ -23,7 +22,11 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, TestSupportExt, Window, assets, div, relative,
+};
 use ui::{
     ago, code, confirm, dollars, failed, loading, message, row, run_status, seconds,
     section,

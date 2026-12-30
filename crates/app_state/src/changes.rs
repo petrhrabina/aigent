@@ -13,7 +13,7 @@ use crate::loading::{observe, observe_within};
 use crate::{AppState, NoticeLevel, update};
 
 /// The hooks of a repository run its tests too, so a commit of minutes is not slow.
-pub(crate) const HOOKS: Duration = Duration::from_secs(30 * 60);
+pub(crate) const HOOKS: Duration = Duration::from_mins(30);
 
 impl AppState {
     // Diffs
@@ -197,7 +197,7 @@ impl AppState {
     /// The editor in sight compares its text with the last commit.
     pub(crate) fn look_at_changes(&mut self, cx: &mut Context<Self>) {
         if let Some((_, document)) = self.active_document() {
-            document.update(cx, |document, cx| document.look_at_changes(cx));
+            document.update(cx, document::Document::look_at_changes);
         }
     }
 
@@ -243,7 +243,7 @@ impl AppState {
             // The selected tab stayed, it only moved.
             Some(index) => self.data.tab = Some(index),
             None => {
-                self.after_tabs_changed(self.data.tabs.len().saturating_sub(1), cx)
+                self.after_tabs_changed(self.data.tabs.len().saturating_sub(1), cx);
             }
         }
     }

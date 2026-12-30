@@ -44,7 +44,7 @@ impl Default for ClaudeSettings {
             program: None,
             env: Vec::new(),
             environment: Arc::new(OnceLock::from(())),
-            idle: Duration::from_secs(5 * 60),
+            idle: Duration::from_mins(5),
         }
     }
 }

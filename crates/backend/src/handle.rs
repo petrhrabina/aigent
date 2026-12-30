@@ -43,7 +43,7 @@ pub(crate) enum NoAnswer {
 }
 
 /// No hook runs for longer.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+const DAY: Duration = Duration::from_hours(24);
 
 /// Closed when the thread that holds the other end has ended, whatever the way.
 pub(crate) type Ended = Receiver<Infallible>;
@@ -282,9 +282,12 @@ impl Handle {
             return Err(NoAnswer::Ended);
         }
         let known = self.git.lock().clone();
-        known.ok_or_else(|| match is_closed(&self.git_told) {
-            true => NoAnswer::Ended,
-            false => NoAnswer::Late(self.limit),
+        known.ok_or_else(|| {
+            if is_closed(&self.git_told) {
+                NoAnswer::Ended
+            } else {
+                NoAnswer::Late(self.limit)
+            }
         })
     }
 }

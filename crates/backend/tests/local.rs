@@ -191,7 +191,7 @@ fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
         )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
         unsafe {
-            std::env::set_var(name, "/dev/null")
+            std::env::set_var(name, "/dev/null");
         };
     }
     let mut test = start();

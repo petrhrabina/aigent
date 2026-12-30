@@ -1,7 +1,7 @@
 //! What tables and lists share: a value on one line, and the note about rows that are missing.
 
 use domain::{Cell, Rows};
-use gpui_kit::*;
+use gpui_kit::{AnyElement, App, SharedString};
 use ui::message;
 
 /// The rest of a longer text would not be seen, and the text of a frame is laid out whole.

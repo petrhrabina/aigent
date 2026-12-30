@@ -7,7 +7,10 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     dialog::{DialogFooter, DialogId},
 };
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, ClickEvent, Context, Div, Entity, ParentElement, Window, actions,
+    div,
+};
 
 use crate::Workbench;
 
@@ -83,14 +86,14 @@ impl Workbench {
             root,
             |this, _, cx| {
                 this.state
-                    .update(cx, |state, cx| state.open_diff_of_file(cx));
+                    .update(cx, app_state::AppState::open_diff_of_file);
             },
             cx,
         );
         self.on::<ShowAllChanges>(
             root,
             |this, _, cx| {
-                this.state.update(cx, |state, cx| state.open_all_diffs(cx));
+                this.state.update(cx, app_state::AppState::open_all_diffs);
             },
             cx,
         )

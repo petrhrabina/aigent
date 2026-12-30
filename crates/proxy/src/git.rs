@@ -55,7 +55,7 @@ pub(crate) fn git_init(workspace_path: &Path) -> Result<()> {
     // Whatever keeps git from finding a repository, making one tells if it cannot be made.
     if Repository::discover(workspace_path).is_err() {
         Repository::init(workspace_path)?;
-    };
+    }
     Ok(())
 }
 
@@ -268,7 +268,7 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     if let Some(git_tags) =
         git_or_log("list the tags", workspace_path, repo.tag_names(None))
     {
-        for tag in git_tags.into_iter() {
+        for tag in &git_tags {
             // One whose name is not UTF-8 is left out.
             let Some(Some(tag)) = git_or_log("read a tag", workspace_path, tag)
             else {
@@ -409,9 +409,10 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     for (i, (kind, _, path)) in deltas.iter().enumerate() {
         if !renamed_deltas.contains(&i) {
             let kinds = left.entry(path).or_default();
-            let side = match i < unstaged {
-                true => &mut kinds.unstaged,
-                false => &mut kinds.staged,
+            let side = if i < unstaged {
+                &mut kinds.unstaged
+            } else {
+                &mut kinds.staged
             };
             side.push(*kind);
         }
@@ -481,7 +482,11 @@ pub(crate) fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
 const SHORT_ID: usize = 7;
 
 fn operation(state: RepositoryState) -> Option<Operation> {
-    use RepositoryState::*;
+    use RepositoryState::{
+        ApplyMailbox, ApplyMailboxOrRebase, Bisect, CherryPick, CherryPickSequence,
+        Clean, Merge, Rebase, RebaseInteractive, RebaseMerge, Revert,
+        RevertSequence,
+    };
     match state {
         Merge => Some(Operation::Merge),
         Rebase | RebaseInteractive | RebaseMerge => Some(Operation::Rebase),
@@ -629,7 +634,7 @@ pub(crate) fn git_get_remote_file_url(
         .ok_or(anyhow!("Couldn't convert file path to str"))?
         .join("/");
 
-    let url = format!("https://{host}{namespace}/blob/{commit}/{file_path}",);
+    let url = format!("https://{host}{namespace}/blob/{commit}/{file_path}");
 
     Ok(url)
 }

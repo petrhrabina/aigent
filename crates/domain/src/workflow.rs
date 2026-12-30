@@ -208,6 +208,7 @@ pub struct ToolCall {
 }
 
 impl Tool {
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Read => "Read",
@@ -221,6 +222,7 @@ impl Tool {
 
 impl Workflow {
     /// The most that one run can cost: each step is carried out at most once.
+    #[must_use]
     pub fn max_cost_usd(&self) -> f64 {
         let agents = self.steps.iter().flat_map(|step| &step.agents);
         agents.map(|agent| agent.max_cost_usd).sum()
@@ -233,6 +235,7 @@ impl Run {
     }
 
     /// What the run cost by the time `time` from its start. The price of a call grows evenly.
+    #[must_use]
     pub fn cost_at(&self, time: Duration) -> f64 {
         self.steps
             .iter()
@@ -246,6 +249,7 @@ impl Run {
     }
 
     /// The length of the time axis.
+    #[must_use]
     pub fn length(&self) -> Duration {
         match self.expected {
             Some(expected) if self.state == State::Running => {
@@ -256,6 +260,7 @@ impl Run {
     }
 
     /// The step the run failed on, and why.
+    #[must_use]
     pub fn failure(&self) -> Option<(&Step, &str)> {
         self.workflow
             .steps
@@ -266,16 +271,19 @@ impl Run {
 }
 
 impl StepRun {
+    #[must_use]
     pub fn cost_usd(&self) -> f64 {
         self.calls.iter().map(|call| call.cost_usd).sum()
     }
 
+    #[must_use]
     pub fn end(&self) -> Duration {
         self.start + self.elapsed
     }
 }
 
 impl Call {
+    #[must_use]
     pub fn end(&self) -> Duration {
         self.start + self.elapsed
     }

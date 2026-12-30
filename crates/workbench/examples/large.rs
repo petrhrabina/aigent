@@ -23,7 +23,11 @@ use domain::Backend;
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::component::input::{EditorState, Redo, Undo};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, Entity, HeadlessAppContext, Keystroke,
+    Point, TaskExt, Window, WindowBounds, WindowOptions, init, open_window,
+    platform, px, size,
+};
 use store::Store;
 use workbench::Workbench;
 

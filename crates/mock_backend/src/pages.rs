@@ -71,7 +71,7 @@ fn template_of(markdown: &str) -> String {
             }
             match index % 2 {
                 0 => {
-                    template.push_str(&part.replace('<', "\\<").replace('{', "\\{"))
+                    template.push_str(&part.replace('<', "\\<").replace('{', "\\{"));
                 }
                 _ => template.push_str(part),
             }

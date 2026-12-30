@@ -93,9 +93,10 @@ pub(crate) fn check(
         problems.add(Some(step), "from", reason);
     }
 
-    match problems.0.is_empty() {
-        true => Ok(Checked { definition, shapes }),
-        false => Err(problems.0),
+    if problems.0.is_empty() {
+        Ok(Checked { definition, shapes })
+    } else {
+        Err(problems.0)
     }
 }
 

@@ -5,7 +5,9 @@ use gpui_kit::component::{
     ActiveTheme, StyledExt, accordion::AccordionItem, h_flex, text::TextView,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    App, Div, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 
 use crate::format::{seconds, short_number, tool_color};
 

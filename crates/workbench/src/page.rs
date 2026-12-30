@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use app_state::{AppState, Loadable, Slot, View};
 use domain::{PageContent, PageScope};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Entity, IntoElement, Subscription, Window,
+};
 use page_view::{LinkClicked, PageView};
 use ui::{failed, loading};
 

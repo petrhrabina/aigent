@@ -16,6 +16,7 @@ pub fn checked_name<'a>(name: &'a str, what: &str) -> Result<&'a str> {
 }
 
 /// The name of the workspace over `folder`, until the user gives it another.
+#[must_use]
 pub fn folder_name(folder: &Path) -> String {
     // The root of the disk has no name.
     let name = folder.file_name().unwrap_or(folder.as_os_str());

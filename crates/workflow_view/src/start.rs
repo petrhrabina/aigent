@@ -5,14 +5,17 @@ use std::sync::Arc;
 
 use app_state::{AppState, update};
 use domain::{ProjectId, Workflow, WorkflowId};
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, StyledExt, WindowExt,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, Role, StatefulInteractiveElement, Styled, Task,
+    TestSupportExt, Window, div, px,
+};
 use ui::message;
 
 use crate::editor::price;

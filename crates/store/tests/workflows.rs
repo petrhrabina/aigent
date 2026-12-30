@@ -181,7 +181,7 @@ fn an_interrupted_run_says_so_on_a_step() {
         let after = store.run(&row.id).unwrap();
         let known: Vec<_> = after.steps.iter().map(|it| it.state).collect();
         assert_eq!(known, states, "{id}");
-        let last = if states[0] == State::Failed { 0 } else { 1 };
+        let last = usize::from(states[0] != State::Failed);
         assert_eq!(after.steps[last].ended, ended, "{id}");
         let is_done = states == [State::Done, State::Done];
         assert_eq!(after.state == State::Done, is_done, "{id}");

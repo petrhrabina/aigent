@@ -167,7 +167,7 @@ fn nothing_can_be_changed() {
     ] {
         let result = world.query(&shop, sql);
         let error = result.err().unwrap_or_else(|| panic!("allowed: {sql}"));
-        assert!(!error.is_empty());
+        assert_ne!(error, "");
         let mut queries = world.store.queries(shop.clone()).unwrap();
         assert!(queries.has_rows(sql, false).is_err(), "{sql}");
         // The connection is as it was.
@@ -279,9 +279,10 @@ fn a_query_without_end_is_stopped() {
                    select count(*) from n";
     for is_look in [false, true] {
         let start = Instant::now();
-        let error = match is_look {
-            true => queries.has_rows(endless, true).map(drop),
-            false => queries.rows(endless, 1).map(drop),
+        let error = if is_look {
+            queries.has_rows(endless, true).map(drop)
+        } else {
+            queries.rows(endless, 1).map(drop)
         };
         let error = error.unwrap_err().to_string();
         assert_eq!(error, "the query took more than 2 s and was stopped");

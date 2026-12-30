@@ -87,6 +87,7 @@ const COPY: &str = ".aigent-copy";
 const LAPCE_COPY: &str = ".lapce-copy";
 
 /// Whether the name is one that [`KeptCopy::of`] gives.
+#[must_use]
 pub fn is_copy(path: &Path) -> bool {
     path.file_name()
         .map(|name| name.to_string_lossy())

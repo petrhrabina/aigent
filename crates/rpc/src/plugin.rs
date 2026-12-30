@@ -29,6 +29,7 @@ pub struct VoltInfo {
 }
 
 impl VoltInfo {
+    #[must_use]
     pub fn id(&self) -> VoltID {
         VoltID::from(self)
     }
@@ -66,10 +67,12 @@ pub struct VoltMetadata {
 }
 
 impl VoltMetadata {
+    #[must_use]
     pub fn id(&self) -> VoltID {
         VoltID::from(self)
     }
 
+    #[must_use]
     pub fn info(&self) -> VoltInfo {
         VoltInfo {
             name: self.name.clone(),

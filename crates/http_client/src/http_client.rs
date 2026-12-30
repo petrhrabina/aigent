@@ -81,7 +81,7 @@ pub fn send(request: &Request) -> Result<Answer> {
     let method = Method::from_bytes(request.method.as_bytes())?;
     let stays = request.stays_on_server;
     let policy = Policy::custom(move |attempt| {
-        let from = attempt.previous().last().map(|it| it.origin());
+        let from = attempt.previous().last().map(reqwest::Url::origin);
         if stays && from != Some(attempt.url().origin()) {
             attempt.error("the server sends the request on to another one")
         } else if attempt.previous().len() > REDIRECTS {

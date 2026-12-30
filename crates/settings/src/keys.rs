@@ -68,6 +68,7 @@ fn row(table: &dyn TableLike, line: usize) -> Result<KeyRow, String> {
 }
 
 /// The default keys, the only place where they are.
+#[must_use]
 pub fn default_keys() -> Vec<KeyRow> {
     let read = read(include_str!("../../../defaults/keymap.toml"));
     let (rows, _) = read.expect("the default keys are TOML");

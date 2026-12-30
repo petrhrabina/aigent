@@ -33,7 +33,7 @@ use query::Queries;
 pub use release::{Archive, Release};
 
 /// How long after a download that has failed the next file may try it again.
-const PAUSE: Duration = Duration::from_secs(5 * 60);
+const PAUSE: Duration = Duration::from_mins(5);
 
 /// Why a language has no grammar.
 #[derive(Clone, Debug)]
@@ -58,6 +58,7 @@ pub struct Grammars {
 
 impl Grammars {
     /// Nothing is downloaded until a language needs it.
+    #[must_use]
     pub fn new(folder: PathBuf, release: Release) -> Self {
         Self {
             folder,

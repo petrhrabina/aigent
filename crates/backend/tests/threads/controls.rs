@@ -109,7 +109,7 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
     assert!(test.chat(&id).models.is_empty(), "nobody has told yet");
     // Chosen before Claude runs, it is told at the start.
     test.choose(&id, effort("high"));
-    assert!(world.claude.starts().is_empty());
+    assert_eq!(world.claude.starts(), [] as [u32; 0]);
     assert_eq!(test.told(&id, "flag effort"), "high");
     let known = test.chat(&id).models;
     let known: Vec<_> = known

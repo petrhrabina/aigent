@@ -56,6 +56,7 @@ pub enum Place {
 }
 
 impl Place {
+    #[must_use]
     pub fn project(&self) -> Option<&ProjectId> {
         match self {
             Self::Workspace => None,
@@ -66,6 +67,7 @@ impl Place {
 }
 
 /// `cwd` decides. The link to a project is used only when the folder belongs to no worktree.
+#[must_use]
 pub fn place(thread: &Thread, worktrees: &[Worktree]) -> Place {
     let worktree = worktrees.iter().find(|worktree| worktree.cwd == thread.cwd);
     match (worktree, &thread.project) {

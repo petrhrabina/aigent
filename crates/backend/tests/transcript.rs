@@ -308,7 +308,10 @@ fn a_subagent_has_its_items_inside() {
 
     // A stored conversation does not have the inside, it is read on its own.
     let mut stored = TranscriptReader::stored(&with_subagent(false));
-    assert!(subagent(&stored, "agent").items.is_empty());
+    assert_eq!(
+        subagent(&stored, "agent").items,
+        [] as [std::sync::Arc<domain::Item>; 0]
+    );
     assert_eq!(stored.read_subagent(&of_subagent(None)), ids(&["agent"]));
     assert_eq!(subagent(&stored, "agent"), agent);
 }
@@ -671,7 +674,7 @@ fn what_replaces_a_message_and_what_begins_anew() {
 
     let reset = json!({ "type": "conversation_reset", "new_conversation_id": "c" });
     assert_eq!(reader.read(&message(reset)), ids(&["u", "n/text-0"]));
-    assert!(reader.items().is_empty());
+    assert_eq!(reader.items(), []);
 }
 
 #[test]
@@ -694,7 +697,7 @@ fn what_is_not_known_is_in_the_log() {
     }
     reader.read(&result_of(2, "nobody", None, "x", false));
     reader.read(&says(3, "m", Some("nobody"), text("x")));
-    assert!(reader.items().is_empty());
+    assert_eq!(reader.items(), []);
 
     let problems = capture.diagnostics.problems();
     let summaries: Vec<_> = problems.iter().map(|it| it.summary()).collect();

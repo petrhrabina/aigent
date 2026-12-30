@@ -5,7 +5,7 @@
 use app_state::AppState;
 use domain::Feature;
 use gpui_kit::assets::IconName;
-use gpui_kit::*;
+use gpui_kit::{Action, App, actions};
 use terminal_view::{
     CloseTerminal, NewTerminal, NextTerminal, PreviousTerminal, SplitTerminalDown,
     SplitTerminalRight,

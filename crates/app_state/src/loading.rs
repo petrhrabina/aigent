@@ -107,7 +107,7 @@ pub(crate) fn observe_within<T>(
         match &result {
             Ok(_) if is_quiet => {}
             Ok(_) => {
-                tracing::debug!(target: BACKEND, elapsed_ms, "{operation} is done")
+                tracing::debug!(target: BACKEND, elapsed_ms, "{operation} is done");
             }
             Err(error) => log_error(operation, error),
         }
@@ -202,17 +202,17 @@ impl AppState {
             }
             BackendEvent::DocumentOutOfStep { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
-                    document.update(cx, |document, cx| document.resend(cx));
+                    document.update(cx, document::Document::resend);
                 }
             }
             BackendEvent::ServersChanged { cwd } => {
                 for document in self.documents_in(&cwd) {
-                    document.update(cx, |it, cx| it.look_for_servers(cx));
+                    document.update(cx, document::Document::look_for_servers);
                 }
             }
             BackendEvent::ServersKnowMore { cwd } => {
                 for document in self.documents_in(&cwd) {
-                    document.update(cx, |it, cx| it.servers_know_more(cx));
+                    document.update(cx, document::Document::servers_know_more);
                 }
             }
             BackendEvent::EditAsked { cwd, id, edit } => {
@@ -230,7 +230,7 @@ impl AppState {
             }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
-                    document.update(cx, |document, cx| document.read_disk(cx));
+                    document.update(cx, document::Document::read_disk);
                 }
             }
         }

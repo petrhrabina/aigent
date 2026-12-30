@@ -24,7 +24,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, AppContext, AsyncWindowContext, Context, Empty, Entity,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Styled, Task, WeakEntity, Window, assets, div,
+};
 use ui::{Field, failed, loading, message, open_form};
 
 use request::{AllowRequest, AllowRequestAlways, CONTEXT, DenyRequest, RequestView};

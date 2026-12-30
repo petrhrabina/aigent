@@ -23,6 +23,7 @@ use rustix::{
 const GRACE: Duration = Duration::from_millis(120);
 
 /// The program that has the terminal of the shell `pid` now, `None` when it is the shell itself.
+#[must_use]
 pub fn running_in(pid: u32) -> Option<String> {
     let shell = about(pid)?;
     let foreground = shell.e_tpgid;
@@ -35,6 +36,7 @@ pub fn running_in(pid: u32) -> Option<String> {
 }
 
 /// The folder the process is in now.
+#[must_use]
 pub fn folder_of(pid: u32) -> Option<PathBuf> {
     let Folders(info) = proc_pid::pidinfo(i32::try_from(pid).ok()?, 0).ok()?;
     let path = info.pvi_cdir.vip_path.as_flattened();

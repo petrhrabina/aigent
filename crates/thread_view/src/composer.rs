@@ -3,7 +3,6 @@
 use domain::{
     BackendError, Chat, ChatOption, ChatOptions, ClaudeState, Mode, Model, ThreadId,
 };
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -13,7 +12,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Div, InteractiveElement, IntoElement,
+    ParentElement, Styled, TestSupportExt, assets, div,
+};
 use ui::{failed, message};
 
 use crate::{ThreadView, context};
@@ -35,9 +37,10 @@ impl ThreadView {
     ) -> impl IntoElement + use<> {
         let is_busy = self.is_working || !chat.requests.is_empty();
         // In sight all the time: Claude changes files or runs commands without a question.
-        let border = match chat.options.mode.is_free() {
-            true => cx.theme().warning,
-            false => cx.theme().border,
+        let border = if chat.options.mode.is_free() {
+            cx.theme().warning
+        } else {
+            cx.theme().border
         };
         v_flex()
             .w_full()

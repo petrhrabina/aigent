@@ -78,6 +78,7 @@ impl Buffer {
     }
 
     /// A buffer with this text, for a file that has another one or is not there.
+    #[must_use]
     pub fn of_text(id: BufferId, path: PathBuf, text: &str) -> Buffer {
         let rope = Rope::from(text);
         Buffer {
@@ -96,6 +97,7 @@ impl Buffer {
 
     /// A buffer with the text of a document that was open before. It comes from `text_from`, whatever
     /// is on the disk now.
+    #[must_use]
     pub fn reopened(
         id: BufferId,
         path: PathBuf,
@@ -307,6 +309,7 @@ impl Buffer {
         self.is_out_of_step = false;
     }
 
+    #[must_use]
     pub fn get_document(&self) -> String {
         self.rope.to_string()
     }
@@ -323,6 +326,7 @@ fn can_follow(delta: &RopeDelta, rope: &Rope) -> bool {
         && rope.is_codepoint_boundary(end)
 }
 
+#[must_use]
 pub fn language_id_from_path(path: &Path) -> Option<&'static str> {
     // recommended language_id values
     // https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocumentItem
@@ -695,7 +699,7 @@ mod tests {
         let is_readonly = set_readonly(&path, true);
         let ended = buffer.save(buffer.rev, true, &Overwrite::Nothing);
         assert_eq!(ended.is_err(), is_readonly);
-        assert!(beside(folder.path()).is_empty());
+        assert_eq!(beside(folder.path()), [] as [std::string::String; 0]);
         set_readonly(&path, false);
     }
 
@@ -722,7 +726,7 @@ mod tests {
         }
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine, longer");
-        assert!(beside(folder.path()).is_empty());
+        assert_eq!(beside(folder.path()), [] as [std::string::String; 0]);
     }
 
     /// The file has only half of Lapce's text then.
@@ -738,7 +742,7 @@ mod tests {
         }
         set_readonly(&path, false);
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        assert!(beside(folder.path()).is_empty());
+        assert_eq!(beside(folder.path()), [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -802,7 +806,7 @@ mod tests {
             let mut buffer = open(&path, "mine");
             let theirs = path.clone();
             AFTER_COPY.set(Some(Box::new(move || {
-                std::fs::write(theirs, "theirs").unwrap()
+                std::fs::write(theirs, "theirs").unwrap();
             })));
             assert_eq!(
                 save(&mut buffer, &over),
@@ -844,7 +848,7 @@ mod tests {
         let shut = path.clone();
         AFTER_COPY.set(Some(Box::new(move || {
             std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o000))
-                .unwrap()
+                .unwrap();
         })));
         let ended = buffer.save(buffer.rev, true, &Overwrite::Nothing);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))

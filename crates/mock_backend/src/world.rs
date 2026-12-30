@@ -16,7 +16,7 @@ use crate::files::{AIGENT, BUILDERS, Files, GPUI, PHPILOT, ZED_FORK};
 use crate::pages::{MockPage, broken_page, page, real_page};
 
 const MINUTE: Duration = Duration::from_secs(60);
-const HOUR: Duration = Duration::from_secs(60 * 60);
+const HOUR: Duration = Duration::from_hours(1);
 
 const HOME: &str = "/Users/petrhrabina";
 

@@ -4,7 +4,10 @@ use gpui_kit::component::text::{
     MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast,
 };
 use gpui_kit::component::{ActiveTheme, v_flex};
-use gpui_kit::*;
+use gpui_kit::{
+    App, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, div, img,
+};
 use mermaid::{Color, RenderOptions};
 
 use crate::pictures::{Source, picture};
@@ -105,9 +108,10 @@ fn is_closed(block: &str) -> bool {
 
 fn options(cx: &App) -> RenderOptions {
     let theme = cx.theme();
-    let base = match theme.is_dark() {
-        true => RenderOptions::dark(),
-        false => RenderOptions::light(),
+    let base = if theme.is_dark() {
+        RenderOptions::dark()
+    } else {
+        RenderOptions::light()
     };
     RenderOptions {
         background: color(theme.background),

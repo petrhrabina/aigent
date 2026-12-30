@@ -196,7 +196,10 @@ fn a_workflow_is_saved_run_and_archived() {
     backend.archive_run(&run).unwrap();
     assert!(backend.runs(&test.workspace).unwrap().items[0].archived);
     backend.remove_workflow(&id).unwrap();
-    assert!(backend.workflows(&test.workspace).unwrap().items.is_empty());
+    assert_eq!(
+        backend.workflows(&test.workspace).unwrap().items,
+        [] as [std::sync::Arc<domain::Workflow>; 0]
+    );
     assert_eq!(backend.run(&run).unwrap().workflow.name, "Research");
 }
 
@@ -291,7 +294,7 @@ fn the_detail_of_an_agent_is_read_from_what_was_said() {
     assert_eq!(read.steps[0].calls[0].tokens, spent);
     // The list does not read files.
     let listed = test.backend.runs(&test.workspace).unwrap().items.remove(0);
-    assert!(listed.steps[0].calls[0].tools.is_empty());
+    assert_eq!(listed.steps[0].calls[0].tools, [] as [domain::ToolCall; 0]);
 }
 
 #[test]

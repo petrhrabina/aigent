@@ -103,7 +103,7 @@ impl Proxy {
         let mut dispatcher = Dispatcher::new(core.clone(), proxy.clone());
         let rpc = proxy.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));
-        let workspace = file.parent().map(|path| path.to_path_buf());
+        let workspace = file.parent().map(std::path::Path::to_path_buf);
         let off = if is_off { vec![volt.id()] } else { Vec::new() };
         let extra = if place == Place::ExtraPath {
             vec![own]
@@ -330,7 +330,7 @@ fn serve(answer: Vec<u8>, go_on: impl Fn() + Send + 'static) {
     )]
     // SAFETY: the test is alone in its process, and nothing else reads the environment now.
     unsafe {
-        std::env::set_var(plugin_host::TEST_REGISTRY, &address)
+        std::env::set_var(plugin_host::TEST_REGISTRY, &address);
     };
     let at = format!("{address}/archive").into_bytes();
     thread::spawn(move || {
@@ -537,7 +537,7 @@ fn a_plugin_uninstalled_during_its_update_stays_away() {
     if is_alone(
         "plugin_catalog_tests::a_plugin_uninstalled_during_its_update_stays_away",
     ) {
-        let proxy = update_and(|proxy| proxy.uninstall());
+        let proxy = update_and(Proxy::uninstall);
         assert_eq!(proxy.told_within(2), None);
         only_plugin_is(&proxy, None);
     }

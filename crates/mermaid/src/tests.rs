@@ -321,7 +321,7 @@ fn invalid_sources_return_errors() {
     let unterminated = "flowchart LR\n  A[";
     match render(unterminated, &options) {
         Err(MermaidError::Parse { message, span }) => {
-            assert!(!message.is_empty());
+            assert_ne!(message, "");
             let span = span.expect("this parse error carries a span");
             assert!(span.start <= span.end && span.end <= unterminated.len());
         }
@@ -339,7 +339,7 @@ fn invalid_sources_return_errors() {
         let result = render(source, &options);
         assert!(result.is_err(), "{source:?} rendered: {result:?}");
         let message = result.expect_err("checked above").to_string();
-        assert!(!message.is_empty());
+        assert_ne!(message, "");
     }
 }
 

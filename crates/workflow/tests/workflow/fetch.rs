@@ -245,7 +245,10 @@ fn a_secret_goes_to_its_server_and_to_no_file() {
     assert!(output.contains("Bearer •••"), "{output}");
     assert_eq!(files_with(&world.root(), SECRET), [""; 0]);
     // The search itself works.
-    assert!(!files_with(&world.root(), "Bearer").is_empty());
+    assert_ne!(
+        files_with(&world.root(), "Bearer"),
+        [] as [std::string::String; 0]
+    );
 
     // Another server does not get it.
     let other = Server::with("{}");
@@ -253,7 +256,7 @@ fn a_secret_goes_to_its_server_and_to_no_file() {
     let server = Server::start(move |_| (302, location.clone(), String::new()));
     let row = world.run(&engine, json!([step(&server.url)]));
     assert_eq!(row.state, State::Failed);
-    assert!(other.requests().is_empty());
+    assert_eq!(other.requests(), [] as [std::string::String; 0]);
     // Without a secret there is nothing to keep.
     let plain = fetch(json!({ "url": server.url }), "any");
     assert_eq!(world.run(&engine, json!([plain])).state, State::Done);

@@ -36,7 +36,11 @@ use gpui_kit::component::{
     resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    Action, App, AppContext, Context, Div, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, ScrollHandle, Styled, Task, Window,
+    div, px,
+};
 use overview::Overview;
 use problems_view::ProblemsView;
 use project_view::ProjectView;
@@ -49,7 +53,14 @@ use terminal_view::{
 use thread_view::ThreadView;
 use workflow_view::{WorkflowEditor, WorkflowView};
 
-use actions::*;
+use actions::{
+    AddWorkspace, CloseTab, GoBack, GoForward, MoveWorkspaceDown, MoveWorkspaceUp,
+    NewProject, NewThread, OpenCommands, OpenHelp, OpenPalette, OpenPlaces,
+    OpenTasks, OpenThemes, OpenThreads, RemoveWorkspace, RenameWorkspace,
+    RestartServers, Save, SaveAll, ShowChanges, ShowExplorer, ShowOverview,
+    ShowPages, ShowProblems, ShowSearch, ShowWorkflows, ToggleBottom,
+    ToggleFormatOnSave, ToggleSidebar, ToggleThreadPanel, is_offered,
+};
 use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use palette::{Mode, Palette};
 
@@ -259,7 +270,7 @@ impl Workbench {
         self.palette_search = (mode == Mode::Text).then(|| {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SEARCH_DELAY).await;
-                update(&this, cx, |this, cx| this.palette_search(cx));
+                update(&this, cx, Workbench::palette_search);
             })
         });
         cx.notify();
@@ -294,7 +305,7 @@ impl Workbench {
             std::mem::replace(&mut self.has_threads, mode == Mode::Threads);
         if self.has_threads && !had_threads {
             self.state
-                .update(cx, |state, cx| state.load_threads_elsewhere(cx));
+                .update(cx, app_state::AppState::load_threads_elsewhere);
         }
     }
 
@@ -343,11 +354,12 @@ impl Workbench {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Div {
-        match is_offered(&A::default(), self.state.read(cx)) {
-            true => root.on_action(
+        if is_offered(&A::default(), self.state.read(cx)) {
+            root.on_action(
                 cx.listener(move |this, _: &A, window, cx| run(this, window, cx)),
-            ),
-            false => root,
+            )
+        } else {
+            root
         }
     }
 
@@ -440,7 +452,7 @@ impl Workbench {
         let root = self.on::<ToggleBottom>(
             root,
             |this, window, cx| {
-                this.state.update(cx, |state, cx| state.toggle_bottom(cx));
+                this.state.update(cx, app_state::AppState::toggle_bottom);
                 if this.state.read(cx).is_bottom_open {
                     let terminals = this.terminals.clone();
                     terminals.update(cx, |it, cx| it.focus(window, cx));

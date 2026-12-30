@@ -28,7 +28,11 @@ use domain::{
     PageScope, ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::*;
+use gpui_kit::{
+    Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
+    HeadlessAppContext, Point, TaskExt, WindowBounds, WindowOptions, init,
+    open_window, platform, px, size,
+};
 use mock_backend::MockBackend;
 use serde_json::json;
 use stand_in::StandIn;
@@ -128,7 +132,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.open_file(CHANGED.into(), cx);
     }),
     ("file-question", 0, |state, cx| {
-        state.open_file(CHANGED.into(), cx)
+        state.open_file(CHANGED.into(), cx);
     }),
     ("search", 0, |state, cx| {
         state.open_panel(Panel::Search, cx);
@@ -284,7 +288,7 @@ fn show_workflow(
         .save_workflow(&workspace, None, None, &definition)
         .expect("the workflow is right");
     act(cx, &|state, cx| {
-        state.reload(app_state::Slot::Workflows, cx)
+        state.reload(app_state::Slot::Workflows, cx);
     });
     match name {
         "workflow-editor-agent" => {
@@ -393,7 +397,7 @@ fn finish_unseen(
     backend.skip(Duration::from_secs(60));
     cx.advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
-    cx.update(|cx| state.update(cx, |state, cx| state.close_thread_panel(cx)));
+    cx.update(|cx| state.update(cx, app_state::AppState::close_thread_panel));
 }
 
 /// The items in the picture of this name, and what is clicked in it.
@@ -578,7 +582,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
 ];
 
 /// What Claude asks about in the pictures: more permissions at once, one of them for good, ...
-const PERMISSIONS: &str = r##"[
+const PERMISSIONS: &str = r#"[
     { "tool_name": "Bash", "agent_id": "a1",
       "input": { "command": "cargo test --package invoices -- --include-ignored > /tmp/out.txt", "description": "Run all the tests" },
       "blocked_path": "/tmp/out.txt",
@@ -588,15 +592,15 @@ const PERMISSIONS: &str = r##"[
         { "type": "addDirectories", "destination": "session", "directories": ["/tmp"] }
       ] },
     { "tool_name": "Edit", "input": { "file_path": "src/total.rs", "old_string": "a", "new_string": "b" } }
-]"##;
+]"#;
 
 /// ... an edit, ...
-const EDIT: &str = r##"[
+const EDIT: &str = r#"[
     { "tool_name": "Edit", "input": { "file_path": "src/total.rs", "old_string": "    items.iter().sum()", "new_string": "    // Each item counts.\n    items.iter().copied().sum()" } }
-]"##;
+]"#;
 
 /// ... questions, ...
-const QUESTIONS: &str = r##"[
+const QUESTIONS: &str = r#"[
     { "tool_name": "AskUserQuestion", "input": { "questions": [
         { "question": "How should the total be rounded?", "header": "Rounding", "multiSelect": false,
           "options": [
@@ -606,7 +610,7 @@ const QUESTIONS: &str = r##"[
         { "question": "Which exports change?", "header": "Exports", "multiSelect": true,
           "options": [{ "label": "PDF", "description": "" }, { "label": "CSV", "description": "" }] }
     ] } }
-]"##;
+]"#;
 
 /// ... and a plan.
 const PLAN: &str = r##"[
@@ -1084,7 +1088,7 @@ fn main() {
         }
         if name == "problems-code" {
             cx.run_until_parked();
-            cx.update(|cx| state.update(cx, |state, cx| state.open_problems(cx)));
+            cx.update(|cx| state.update(cx, app_state::AppState::open_problems));
         }
         if name == "references" {
             find_references(&mut cx, window, &state, &backend);

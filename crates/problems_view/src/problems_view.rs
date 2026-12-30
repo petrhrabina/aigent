@@ -12,7 +12,10 @@ use gpui_kit::component::{
     ActiveTheme, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, div, relative,
+};
 use ui::{code, message};
 
 use crate::code_list::CodeList;
@@ -153,9 +156,10 @@ impl Render for ProblemsView {
             .child(div().text_2xl().font_semibold().child("Problems"))
             .when(has_code, |this| {
                 let code = div().w_full().child(self.code.clone());
-                this.child(match is_code_empty {
-                    true => code.flex_shrink_0(),
-                    false => code.flex_1().min_h_0(),
+                this.child(if is_code_empty {
+                    code.flex_shrink_0()
+                } else {
+                    code.flex_1().min_h_0()
                 })
             })
             .child(
@@ -163,10 +167,13 @@ impl Render for ProblemsView {
                     .id("problems-of-app")
                     .w_full()
                     .overflow_y_scroll()
-                    .map(|this| match is_code_empty || !has_code {
-                        true => this.flex_1().min_h_0(),
-                        // What there is to say is mostly short.
-                        false => this.flex_shrink_0().max_h(relative(0.4)),
+                    .map(|this| {
+                        if is_code_empty || !has_code {
+                            this.flex_1().min_h_0()
+                        } else {
+                            // What there is to say is mostly short.
+                            this.flex_shrink_0().max_h(relative(0.4))
+                        }
                     })
                     .child(of_app),
             )

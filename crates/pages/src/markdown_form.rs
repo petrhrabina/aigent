@@ -8,6 +8,7 @@ use crate::escape::escape;
 const ROWS: usize = 200;
 
 /// The page as Markdown. What is hidden behind a title in the window is here as any other text.
+#[must_use]
 pub fn markdown(page: &PageContent) -> String {
     let mut written = vec![format!("# {}", escape(&page.title))];
     write_blocks(&page.blocks, 2, &mut written);
@@ -67,9 +68,10 @@ fn list(rows: &Rows, is_ordered: bool) -> String {
     let items = rows.rows.iter().take(ROWS).enumerate();
     let lines: Vec<_> = items
         .map(|(index, row)| {
-            let mark = match is_ordered {
-                true => format!("{}.", index + 1),
-                false => "-".to_string(),
+            let mark = if is_ordered {
+                format!("{}.", index + 1)
+            } else {
+                "-".to_string()
             };
             let cells: Vec<_> = row
                 .iter()

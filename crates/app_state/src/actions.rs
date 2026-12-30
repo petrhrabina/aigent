@@ -304,9 +304,10 @@ impl AppState {
                 move |backend| backend.remove_worktree(&id, &loss, with_branch)
             },
             move |this, (), cx| {
-                let message = match has_files {
-                    true => "What was in its changed files is in the trash.",
-                    false => "Its threads stay.",
+                let message = if has_files {
+                    "What was in its changed files is in the trash."
+                } else {
+                    "Its threads stay."
                 };
                 let title = "The worktree was removed";
                 this.show(NoticeLevel::Success, title, message.into(), cx);
@@ -367,7 +368,7 @@ impl AppState {
             (true, _) => self.close_thread_panel(cx),
             (false, Some(thread)) => self.open_thread(thread, cx),
             (false, None) => {
-                self.note("toggle thread panel", "no thread was opened yet")
+                self.note("toggle thread panel", "no thread was opened yet");
             }
         }
     }
@@ -433,7 +434,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Task<Result<T>> {
         let reload = |this: &mut Self, _: T, cx: &mut Context<Self>| {
-            this.reload(Slot::Thread, cx)
+            this.reload(Slot::Thread, cx);
         };
         self.change(title, operation, params, call, reload, cx)
     }

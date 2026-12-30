@@ -104,6 +104,7 @@ impl Template {
 
     /// The page with nothing but the section `id`, whose queries are then the only ones that are asked.
     /// `None` when there is no such section.
+    #[must_use]
     pub fn section(&self, id: &str) -> Option<Self> {
         Some(Self {
             nodes: vec![find_section(&self.nodes, id)?.clone()],

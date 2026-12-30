@@ -660,6 +660,7 @@ pub struct ProxyRpcHandler {
 }
 
 impl ProxyRpcHandler {
+    #[must_use]
     pub fn new() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
@@ -670,6 +671,7 @@ impl ProxyRpcHandler {
         }
     }
 
+    #[must_use]
     pub fn rx(&self) -> &Receiver<ProxyRpc> {
         &self.rx
     }
@@ -678,7 +680,7 @@ impl ProxyRpcHandler {
     where
         H: ProxyHandler,
     {
-        use ProxyRpc::*;
+        use ProxyRpc::{Notification, Request, Shutdown};
         for msg in &self.rx {
             match msg {
                 Request(id, request) => {
@@ -969,7 +971,7 @@ impl ProxyRpcHandler {
         self.notification(ProxyNotification::DapStart {
             config,
             breakpoints,
-        })
+        });
     }
 
     pub fn dap_process_id(
@@ -982,7 +984,7 @@ impl ProxyRpcHandler {
             dap_id,
             process_id,
             term_id,
-        })
+        });
     }
 
     pub fn dap_restart(
@@ -993,35 +995,35 @@ impl ProxyRpcHandler {
         self.notification(ProxyNotification::DapRestart {
             dap_id,
             breakpoints,
-        })
+        });
     }
 
     pub fn dap_continue(&self, dap_id: DapId, thread_id: ThreadId) {
-        self.notification(ProxyNotification::DapContinue { dap_id, thread_id })
+        self.notification(ProxyNotification::DapContinue { dap_id, thread_id });
     }
 
     pub fn dap_step_over(&self, dap_id: DapId, thread_id: ThreadId) {
-        self.notification(ProxyNotification::DapStepOver { dap_id, thread_id })
+        self.notification(ProxyNotification::DapStepOver { dap_id, thread_id });
     }
 
     pub fn dap_step_into(&self, dap_id: DapId, thread_id: ThreadId) {
-        self.notification(ProxyNotification::DapStepInto { dap_id, thread_id })
+        self.notification(ProxyNotification::DapStepInto { dap_id, thread_id });
     }
 
     pub fn dap_step_out(&self, dap_id: DapId, thread_id: ThreadId) {
-        self.notification(ProxyNotification::DapStepOut { dap_id, thread_id })
+        self.notification(ProxyNotification::DapStepOut { dap_id, thread_id });
     }
 
     pub fn dap_pause(&self, dap_id: DapId, thread_id: ThreadId) {
-        self.notification(ProxyNotification::DapPause { dap_id, thread_id })
+        self.notification(ProxyNotification::DapPause { dap_id, thread_id });
     }
 
     pub fn dap_stop(&self, dap_id: DapId) {
-        self.notification(ProxyNotification::DapStop { dap_id })
+        self.notification(ProxyNotification::DapStop { dap_id });
     }
 
     pub fn dap_disconnect(&self, dap_id: DapId) {
-        self.notification(ProxyNotification::DapDisconnect { dap_id })
+        self.notification(ProxyNotification::DapDisconnect { dap_id });
     }
 
     pub fn dap_set_breakpoints(
@@ -1034,7 +1036,7 @@ impl ProxyRpcHandler {
             dap_id,
             path,
             breakpoints,
-        })
+        });
     }
 
     pub fn dap_variable(

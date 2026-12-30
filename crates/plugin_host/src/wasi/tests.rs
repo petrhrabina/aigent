@@ -54,7 +54,7 @@ fn test_load_volt() {
     match path.canonicalize() {
         Ok(path) => panic!("{path:?} file must not exast, but it is"),
         Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::NotFound),
-    };
+    }
     // This should return Err since the file does not exist
     if let Ok(volt_metadata) = load_volt(&proxy_crate_dir) {
         panic!(
@@ -331,7 +331,7 @@ fn a_volt_has_its_folder_as_root_and_nothing_above() {
         (5400, "out"),
         (5500, "opened"),
     ];
-    let then = r#"
+    let then = r"
       (call $need_none
         (call $fd_prestat_dir_name (i32.const 3) (i32.const 6000) (i32.const 1)))
       (call $tell (i32.const 6000) (i32.const 1))
@@ -344,7 +344,7 @@ fn a_volt_has_its_folder_as_root_and_nothing_above() {
         (then (call $tell (i32.const 5500) (i32.const 6))))
       (if (i32.eqz (call $open (i32.const 5200) (i32.const 8) (i32.const 0)))
         (then (call $tell (i32.const 5500) (i32.const 6))))
-      (call $tell (i32.const 5400) (i32.const 3))"#;
+      (call $tell (i32.const 5400) (i32.const 3))";
     let started = Started::new(&folder, &volt_that(WASI, 1, &texts, then));
     assert_eq!(started.told(), "/");
     assert_eq!(started.told(), "in it");
@@ -356,14 +356,14 @@ fn a_volt_has_its_folder_as_root_and_nothing_above() {
 fn a_volt_has_the_environment_of_lapce_and_its_own() {
     let folder = tempfile::tempdir().unwrap();
     let texts = [(5000, "env"), (5100, "done")];
-    let then = r#"
+    let then = r"
       (call $need_none
         (call $environ_sizes_get (i32.const 5200) (i32.const 5204)))
       (call $need_none
         (call $environ_get (i32.const 200000) (i32.const 300000)))
       (call $write_file (i32.const 5000) (i32.const 3)
         (i32.const 300000) (i32.load (i32.const 5204)))
-      (call $tell (i32.const 5100) (i32.const 4))"#;
+      (call $tell (i32.const 5100) (i32.const 4))";
     let started = Started::new(folder.path(), &volt_that(WASI, 1, &texts, then));
     assert_eq!(started.told(), "done");
     let env = fs::read_to_string(folder.path().join("env")).unwrap();
@@ -415,14 +415,14 @@ fn a_volt_reads_the_answer_to_its_request_in_the_same_call() {
     let request = request.to_string();
     let texts = [(5000, request.as_str()), (5500, "answer")];
     let then = format!(
-        r#"
+        r"
       (if (call $read_all (i32.const 0) (i32.const {READ})) (then unreachable))
       (call $write (i32.const 1) (i32.const 5000) (i32.const {}))
       (call $host_handle_rpc)
       (global.set $len (call $read_all (i32.const 0) (i32.const {READ})))
       (call $write_file (i32.const 5500) (i32.const 6)
         (i32.const {READ}) (global.get $len))
-      (call $tell (i32.const 5500) (i32.const 6))"#,
+      (call $tell (i32.const 5500) (i32.const 6))",
         request.len()
     );
     let started = Started::new(folder.path(), &volt_that(WASI, 1, &texts, &then));
@@ -450,14 +450,14 @@ fn a_volt_can_ask_a_server_over_http() {
     });
     let texts = [(5000, url.as_str()), (5500, "GET"), (5600, "x-volt:1")];
     let then = format!(
-        r#"
+        r"
       (call $need_none (call $http_req
         (i32.const 5000) (i32.const {}) (i32.const 5500) (i32.const 3)
         (i32.const 5600) (i32.const 8) (i32.const 0) (i32.const 0)
         (i32.const 5700) (i32.const 5704)))
       (call $need_none (call $http_body_read (i32.load (i32.const 5704))
         (i32.const 6000) (i32.const 100) (i32.const 5708)))
-      (call $tell (i32.const 6000) (i32.load (i32.const 5708)))"#,
+      (call $tell (i32.const 6000) (i32.load (i32.const 5708)))",
         url.len()
     );
     let folder = tempfile::tempdir().unwrap();

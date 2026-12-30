@@ -18,7 +18,10 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
+};
 use project_view::worktree_row;
 use ui::{ago, branch_name, failed, loading, message, section, thread_icon};
 
@@ -278,7 +281,7 @@ impl Overview {
                     .child(message(item.detail, cx))
                     .child(message(ago(item.time), cx))
                     .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| (item.open)(state, cx))
+                        state.update(cx, |state, cx| (item.open)(state, cx));
                     })
             }))
             .into_any_element()

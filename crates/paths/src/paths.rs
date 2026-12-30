@@ -297,7 +297,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let home = home.path().join("made/anew");
         in_child("child_with_the_variable", Some(&home), user.path());
-        assert!(names_in(user.path()).is_empty());
+        assert_eq!(names_in(user.path()), [] as [std::ffi::OsString; 0]);
     }
 
     #[test]
@@ -317,7 +317,7 @@ mod tests {
         let var = tempfile::tempdir().unwrap();
         in_child("child_with_a_set_folder", Some(var.path()), user.path());
         assert_eq!(names_in(user.path()), ["set"]);
-        assert!(names_in(var.path()).is_empty());
+        assert_eq!(names_in(var.path()), [] as [std::ffi::OsString; 0]);
     }
 
     #[test]

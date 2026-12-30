@@ -10,7 +10,12 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, TaskExt,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, div, open_window, px,
+    size,
+};
 
 struct Failure {
     text: SharedString,

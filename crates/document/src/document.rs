@@ -37,7 +37,10 @@ use domain::{
 };
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
 use gpui_kit::component::{Rope, RopeExt, Theme};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Context, Entity, EventEmitter, Subscription, Task,
+    Window,
+};
 use language::{Indent, Language};
 
 use autosave::Autosave;
@@ -384,13 +387,10 @@ impl Document {
             Ok(copy) => copy,
             Err(error) => {
                 // Each letter tries it again, once is enough to be told.
-                match was_gone {
-                    true => {
-                        tracing::debug!(path = %self.path, %error, "a document cannot be opened again");
-                    }
-                    false => {
-                        tracing::error!(path = %self.path, %error, "a document cannot be opened again");
-                    }
+                if was_gone {
+                    tracing::debug!(path = %self.path, %error, "a document cannot be opened again");
+                } else {
+                    tracing::error!(path = %self.path, %error, "a document cannot be opened again");
                 }
                 self.copy = Link::Gone;
                 self.copy_is_gone(error, cx);

@@ -151,7 +151,7 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     test.read(cx, |state| {
         assert_eq!(state.current_project().unwrap().name, "Returns");
         assert_eq!((&state.view, state.panel), (&View::Project, Panel::Project));
-        assert!(!state.context.items().is_empty());
+        assert_ne!(state.context.items(), []);
     });
 
     // The rules refuse the same name, that is only a warning.
@@ -164,7 +164,7 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     assert_eq!(problem.level(), "WARN");
     assert!(problem.summary().contains("already exists"));
 
-    test.act(cx, |state, cx| state.close_panel(cx));
+    test.act(cx, app_state::AppState::close_panel);
     test.read(cx, |state| {
         assert_eq!((&state.view, state.panel), (&View::Overview, Panel::Main));
         assert_eq!(state.project, None);
@@ -190,7 +190,7 @@ fn thread_moves_between_the_workspace_and_a_project(cx: &mut TestAppContext) {
     });
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| {
-        state.assign_thread(thread.clone(), None, cx)
+        state.assign_thread(thread.clone(), None, cx);
     });
     assert_eq!(count(cx), before);
     test.capture.expect_errors(&[]);
@@ -256,7 +256,7 @@ fn a_run_out_of_sight_is_told_of_once_and_one_in_sight_is_not(
         assert!(state.whole_run.ready().is_some());
     });
     run(cx);
-    test.act(cx, |state, cx| state.go_home(cx));
+    test.act(cx, app_state::AppState::go_home);
     assert_eq!(end(cx), 1);
     // Also from another workspace.
     run(cx);
@@ -291,7 +291,7 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     let before = count(cx);
     for _ in 0..2 {
         test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-        test.act(cx, |state, cx| state.open_home(cx));
+        test.act(cx, app_state::AppState::open_home);
     }
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
@@ -306,7 +306,7 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext) {
     let test = start("state-chat", cx);
-    test.act(cx, |state, cx| state.create_thread(cx));
+    test.act(cx, app_state::AppState::create_thread);
     let thread =
         test.read(cx, |state| state.thread.ready().unwrap().thread.id.clone());
     let status = |cx: &TestAppContext| {
@@ -360,7 +360,7 @@ fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
     });
     assert_eq!(branch(cx).as_deref(), Some("remove-acp"));
     test.act(cx, |state, cx| {
-        state.open_diff("docs/agent-panel.md".into(), cx)
+        state.open_diff("docs/agent-panel.md".into(), cx);
     });
     test.read(cx, |state| {
         // The file from the main folder stayed open next to the diff from the worktree.
@@ -395,15 +395,15 @@ fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext)
 
     // Without selected files the commit is refused, that is only a warning.
     test.act(cx, |state, cx| {
-        state.commit("docs: tools".into(), cx).detach()
+        state.commit("docs: tools".into(), cx).detach();
     });
     assert_eq!(changes(cx).len(), 2);
     test.act(cx, |state, cx| {
         let change = state.git.ready().unwrap().changes[0].clone();
-        state.set_staged(&[change], true, cx)
+        state.set_staged(&[change], true, cx);
     });
     test.act(cx, |state, cx| {
-        state.commit("docs: tools".into(), cx).detach()
+        state.commit("docs: tools".into(), cx).detach();
     });
     assert_eq!(changes(cx), ["Taskfile.yml"]);
     test.read(cx, |state| {
@@ -427,24 +427,24 @@ fn back_and_forward_return_to_the_places_with_their_project(
         test.read(cx, |state| (state.project.clone(), state.view.clone()))
     };
     test.act(cx, |state, cx| state.open_project(project.clone(), cx));
-    test.act(cx, |state, cx| state.open_problems(cx));
-    test.act(cx, |state, cx| state.close_panel(cx));
+    test.act(cx, app_state::AppState::open_problems);
+    test.act(cx, app_state::AppState::close_panel);
     assert_eq!(place(cx), (None, View::Overview));
 
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(place(cx), (Some(project.clone()), View::Problems));
     assert_eq!(test.read(cx, |state| state.panel), Panel::Project);
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(place(cx), (Some(project.clone()), View::Project));
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(place(cx), (None, View::Overview));
     assert!(test.read(cx, |state| state.back.is_empty()));
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
 
-    test.act(cx, |state, cx| state.go_forward(cx));
+    test.act(cx, app_state::AppState::go_forward);
     assert_eq!(place(cx), (Some(project), View::Project));
     // A new place drops the way forward.
-    test.act(cx, |state, cx| state.go_home(cx));
+    test.act(cx, app_state::AppState::go_home);
     assert!(test.read(cx, |state| state.forward.is_empty()));
 
     // Another workspace starts with an empty history.
@@ -481,13 +481,13 @@ fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
         test.read(cx, |state| state.selected_thread.clone()),
         Some(thread.clone())
     );
-    test.act(cx, |state, cx| state.toggle_thread_panel(cx));
+    test.act(cx, app_state::AppState::toggle_thread_panel);
     assert_eq!(panel(cx), (true, Some(thread.clone())));
     let other = test.read(cx, |state| state.thread_tabs()[1].id.clone());
     test.act(cx, |state, cx| state.toggle_thread(other.clone(), cx));
     assert_eq!(panel(cx), (true, Some(other)));
 
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
     assert!(panel(cx).0);
     // The thread belonged to the workspace, another one closes the panel.
@@ -506,17 +506,17 @@ fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx), (1, Some(0)));
 
     // A new page is shown in its tab, the file stays open next to it.
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     assert_eq!(tabs(cx), (1, None));
     test.act(cx, |state, cx| state.select_tab(0, cx));
     assert_eq!(tabs(cx), (1, Some(0)));
-    test.act(cx, |state, cx| state.go_back(cx));
+    test.act(cx, app_state::AppState::go_back);
     assert_eq!(tabs(cx), (1, None));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
     test.act(cx, |state, cx| state.open_file("Taskfile.yml".into(), cx));
     assert_eq!(tabs(cx), (2, Some(1)));
-    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, app_state::AppState::select_page_tab);
     // A closed file does not switch away from the tab of the page.
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(tabs(cx), (1, None));
@@ -550,7 +550,7 @@ fn a_file_is_open_in_the_backend_as_long_as_its_tab(cx: &mut TestAppContext) {
 
     // It is the same document after the tab was left, and a second opening of the file goes to it.
     test.act(cx, |state, cx| state.open_file(tasks.into(), cx));
-    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, app_state::AppState::select_page_tab);
     assert_eq!((revision(readme), revision(tasks)), (Some(2), Some(1)));
     test.act(cx, |state, cx| state.open_file(readme.into(), cx));
     assert_eq!(
@@ -627,7 +627,7 @@ impl Test {
     /// The names of the threads in the question.
     fn asked_threads(&self, cx: &TestAppContext) -> Vec<String> {
         let question = self.read(cx, |state| state.question.clone());
-        let threads = question.map(|it| it.threads).unwrap_or_default();
+        let threads = question.map_or_default(|it| it.threads);
         threads.into_iter().map(|it| it.title).collect()
     }
 
@@ -684,7 +684,7 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
     let closing = test.count_closing(cx);
     test.open_unsaved(README, cx);
     test.open_unsaved(TASKS, cx);
-    test.act(cx, |state, cx| state.select_page_tab(cx));
+    test.act(cx, app_state::AppState::select_page_tab);
     let ends = [
         Err(CopyError::Failed(BackendError::refused("The disk is full"))),
         Ok(Saved::Broken {
@@ -695,7 +695,7 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
     ];
     for end in ends {
         test.backend.end_next_save(end);
-        assert!(!test.state.update(cx, |state, cx| state.close_window(cx)));
+        assert!(!test.state.update(cx, app_state::AppState::close_window));
         cx.run_until_parked();
         test.answer(Answer::Save, cx);
         // The one that was not saved is in sight, the other one was saved.
@@ -704,7 +704,7 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
         assert_eq!((test.asked(cx), closing.get()), (None, 0));
     }
     // It broke off before, so the text is saved again though nothing was written since.
-    test.act(cx, |state, cx| state.save_file(cx));
+    test.act(cx, app_state::AppState::save_file);
     let file = test.document(README, cx);
     let state = cx.read(|cx| file.read(cx).state().clone());
     let expected = document::DocumentState {
@@ -734,7 +734,7 @@ fn what_is_written_after_the_question_is_asked_about_too(cx: &mut TestAppContext
     test.answer(Answer::Discard, cx);
     assert_eq!((test.asked(cx), closing.get()), (None, 1));
     // The end of the application asks again, there is nothing more to say.
-    assert!(test.state.update(cx, |state, cx| state.close_window(cx)));
+    assert!(test.state.update(cx, app_state::AppState::close_window));
     test.capture.expect_errors(&[]);
 }
 
@@ -843,11 +843,14 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
     assert_eq!(test.tabs(cx), ["README.md*"]);
     test.read(cx, |state| {
         assert!(state.find_worktree(&worktree.id).is_none());
-        assert!(state.removed_worktrees.is_empty());
+        assert_eq!(state.removed_worktrees, [] as [domain::WorktreeId; 0]);
         // The tools have nothing to work over there, and the threads stay with the project.
         assert_eq!(state.root, None);
         let project = worktree.project.as_ref().unwrap();
-        assert!(!state.other_threads_of(project).is_empty());
+        assert_ne!(
+            state.other_threads_of(project),
+            [] as [(&domain::Thread, domain::Place); 0]
+        );
     });
     test.capture.expect_errors(&[]);
 }
@@ -886,7 +889,7 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
     // One that is gone meanwhile is left by the tools.
     let other = test.read(cx, |state| state.worktrees.items()[0].clone());
     test.act(cx, |state, cx| {
-        state.select_root(Some(other.id.clone()), cx)
+        state.select_root(Some(other.id.clone()), cx);
     });
     let loss = test.backend.worktree_loss(&other.id).unwrap();
     test.backend
@@ -919,7 +922,7 @@ fn all_unsaved_files_are_saved_and_a_refusal_is_told(cx: &mut TestAppContext) {
     // One that was removed is not brought back, nobody has asked for that.
     test.backend.write_file(&cwd, clean, None);
     cx.run_until_parked();
-    test.act(cx, |state, cx| state.save_all_files(cx));
+    test.act(cx, app_state::AppState::save_all_files);
     assert_eq!(test.tabs(cx), ["README.md", "Taskfile.yml*", clean]);
     assert_eq!(test.on_disk(TASKS, cx), "theirs");
     assert_eq!(test.backend.file_on_disk(&cwd, clean), None);
@@ -931,12 +934,12 @@ fn all_unsaved_files_are_saved_and_a_refusal_is_told(cx: &mut TestAppContext) {
 
     // The answers work on the file that is seen.
     test.act(cx, |state, cx| state.select_tab(1, cx));
-    test.act(cx, |state, cx| state.overwrite_file(cx));
+    test.act(cx, app_state::AppState::overwrite_file);
     assert!(test.on_disk(TASKS, cx).starts_with('x'));
     test.write(TASKS, "y", cx);
     test.backend.write_file(&cwd, TASKS, Some("theirs again"));
     cx.run_until_parked();
-    test.act(cx, |state, cx| state.load_file_from_disk(cx));
+    test.act(cx, app_state::AppState::load_file_from_disk);
     let document = test.document(TASKS, cx);
     let text = cx.read(|cx| document.read(cx).text());
     assert_eq!(text, "theirs again");
@@ -949,7 +952,7 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     cx: &mut TestAppContext,
 ) {
     let test = start("state-unseen", cx);
-    test.act(cx, |state, cx| state.create_thread(cx));
+    test.act(cx, app_state::AppState::create_thread);
     let thread = test.read(cx, |state| state.selected_thread.clone().unwrap());
     let other = test.read(cx, |state| {
         let mut threads = state.threads.items().iter();
@@ -990,12 +993,12 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
             .send_message(sent, "And the invoices".into(), cx)
             .detach();
     });
-    test.act(cx, |state, cx| state.close_thread_panel(cx));
+    test.act(cx, app_state::AppState::close_thread_panel);
     test.backend.skip(Duration::from_secs(60));
     cx.executor().advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     assert!(is_unseen(&thread, cx));
-    test.act(cx, |state, cx| state.toggle_thread_panel(cx));
+    test.act(cx, app_state::AppState::toggle_thread_panel);
     assert!(!is_unseen(&thread, cx));
     test.capture.expect_errors(&[]);
 }
@@ -1035,9 +1038,9 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
     // is the last.
     let worktree = test.read(cx, |state| state.worktrees.items()[0].clone());
     test.act(cx, |state, cx| {
-        state.select_root(Some(worktree.id.clone()), cx)
+        state.select_root(Some(worktree.id.clone()), cx);
     });
-    test.act(cx, |state, cx| state.create_thread(cx));
+    test.act(cx, app_state::AppState::create_thread);
     test.read(cx, |state| {
         let new = *state.thread_tabs().last().unwrap();
         assert_eq!(state.shown_thread(), Some(&new.id));
@@ -1050,7 +1053,7 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
     // An archived thread has no tab.
     let archived = before[1].clone();
     test.act(cx, |state, cx| {
-        state.set_thread_archived(archived.clone(), true, cx)
+        state.set_thread_archived(archived.clone(), true, cx);
     });
     assert!(!tabs(cx).contains(&archived));
     test.capture.expect_errors(&[]);
@@ -1070,7 +1073,7 @@ fn files_are_found_by_the_letters_of_their_path(cx: &mut TestAppContext) {
     // Without a query nothing is searched for.
     test.act(cx, |state, cx| state.find_files(String::new(), cx));
     assert_eq!(best(cx), None);
-    test.act(cx, |state, cx| state.stop_finding_files(cx));
+    test.act(cx, app_state::AppState::stop_finding_files);
     assert_eq!(test.read(cx, |state| state.file_query.clone()), None);
     test.capture.expect_errors(&[]);
 }
@@ -1096,7 +1099,7 @@ fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.search(query("ThemeSelection"), cx));
     let first = found(cx);
     assert_eq!(first.1, done);
-    assert!(!first.0.is_empty());
+    assert_ne!(first.0, [] as [std::string::String; 0]);
 
     let tell = |search: SearchId, path: &str, end| {
         test.backend.send(&BackendEvent::TextFound {
@@ -1150,7 +1153,7 @@ fn a_search_runs_only_while_somebody_sees_it(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
     assert_eq!(state_of(cx), done);
     // One at its end stays as it is.
-    test.act(cx, |state, cx| state.toggle_sidebar(cx));
+    test.act(cx, app_state::AppState::toggle_sidebar);
     assert_eq!(state_of(cx), done);
     // The palette leaves it, and the panel is not in sight.
     test.act(cx, |state, cx| {
@@ -1201,7 +1204,7 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
     assert_eq!((calls("file_paths"), version(cx)), (2, 2));
     // Without the palette only once it is opened.
-    test.act(cx, |state, cx| state.stop_finding_files(cx));
+    test.act(cx, app_state::AppState::stop_finding_files);
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
     assert_eq!((calls("file_paths"), version(cx)), (2, 3));
     test.act(cx, |state, cx| state.find_files(String::new(), cx));
@@ -1241,7 +1244,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     );
     // The dialog of the system is closed without a folder, and then with one.
     for (chosen, count) in [(None, 5), (Some("/code/shop"), 6)] {
-        test.act(cx, |state, cx| state.choose_workspace(cx));
+        test.act(cx, app_state::AppState::choose_workspace);
         assert!(cx.did_prompt_for_paths());
         cx.simulate_path_prompt_response(|options| {
             assert!(options.directories && !options.files && !options.multiple);
@@ -1254,7 +1257,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     assert!(workspaces(&test, cx).ends_with("gpui shop*"));
 
     // What is open stays when the workspace only gets another name or place.
-    test.act(cx, |state, cx| state.open_problems(cx));
+    test.act(cx, app_state::AppState::open_problems);
     let shop = test.read(cx, |state| state.workspace.clone().unwrap().id);
     test.act(cx, |state, cx| {
         state
@@ -1266,7 +1269,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     assert!(workspaces(&test, cx).ends_with("zed-fork Shop* gpui"));
     for _ in 0..2 {
         test.act(cx, |state, cx| {
-            state.move_workspace(shop.clone(), false, cx)
+            state.move_workspace(shop.clone(), false, cx);
         });
     }
     assert!(workspaces(&test, cx).ends_with("zed-fork gpui Shop*"));
@@ -1351,7 +1354,7 @@ fn the_end_of_the_window_asks_about_the_threads_of_all_workspaces(
     let test = start("state-close-busy", cx);
     let closing = test.count_closing(cx);
     let close = |cx: &mut TestAppContext| {
-        let is_safe = test.state.update(cx, |state, cx| state.close_window(cx));
+        let is_safe = test.state.update(cx, app_state::AppState::close_window);
         cx.run_until_parked();
         is_safe
     };
@@ -1372,12 +1375,12 @@ fn the_end_of_the_window_asks_about_the_threads_of_all_workspaces(
 #[gpui_kit::test]
 fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
     let test = start("state-clear", cx);
-    test.act(cx, |state, cx| state.create_thread(cx));
+    test.act(cx, app_state::AppState::create_thread);
     let old = test.read(cx, |state| state.shown_thread().cloned().unwrap());
     let send = |thread: &ThreadId, text: &str, cx: &mut TestAppContext| {
         let (thread, text) = (thread.clone(), text.to_string());
         test.act(cx, |state, cx| {
-            state.send_message(thread, text, cx).detach()
+            state.send_message(thread, text, cx).detach();
         });
     };
     send(&old, "Fix it", cx);
@@ -1413,7 +1416,7 @@ fn layout_is_saved_after_a_pause_and_comes_back(cx: &mut TestAppContext) {
 
     test.select_workspace(3, cx);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
-    test.act(cx, |state, cx| state.toggle_bottom(cx));
+    test.act(cx, app_state::AppState::toggle_bottom);
     let place = |x: f32| WindowPlace {
         display: Some("a screen".into()),
         x,
@@ -1522,7 +1525,7 @@ fn changes_of_a_conversation_are_gathered(cx: &mut TestAppContext) {
 
     // One that says nothing new, one of another thread and one of a closed panel are no work.
     give(&other, 5);
-    test.act(cx, |state, cx| state.close_thread_panel(cx));
+    test.act(cx, app_state::AppState::close_thread_panel);
     give(&thread, 6);
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();

@@ -60,6 +60,7 @@ impl BackendError {
     }
 
     /// The causes from the nearest to the original.
+    #[must_use]
     pub fn causes(&self) -> Vec<String> {
         let mut causes = Vec::new();
         let mut source = self.source();

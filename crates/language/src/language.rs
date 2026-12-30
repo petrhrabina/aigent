@@ -79,6 +79,7 @@ impl Language {
     pub const PLAIN: &'static Self = &table::PLAIN;
 
     /// The language by the name of the file, or else by its extension.
+    #[must_use]
     pub fn of_path(path: &str) -> &'static Self {
         let name = Path::new(path).file_name().unwrap_or_default();
         let name = name.to_string_lossy().to_lowercase();
@@ -104,6 +105,7 @@ impl Language {
 
     /// The language that a query or a block of code calls so: by the id, the name for the user or an
     /// extension.
+    #[must_use]
     pub fn called(name: &str) -> Option<&'static Self> {
         let name = name.to_lowercase();
         let mut all = LANGUAGES.iter();
@@ -112,6 +114,7 @@ impl Language {
     }
 
     /// The name in the kit. Languages with one grammar compiled there share it.
+    #[must_use]
     pub fn kit_name(&self) -> &'static str {
         match self.source {
             Source::Kit(name) => name,

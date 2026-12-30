@@ -129,9 +129,10 @@ impl Asked {
 /// From a question to its answer, more of them are divided by a comma.
 fn answers_of(questions: &[Question], answers: &[Vec<String>]) -> Value {
     let pairs = questions.iter().zip(answers).map(|(question, answer)| {
-        let answer = match answer.is_empty() {
-            true => NO_ANSWER.to_string(),
-            false => answer.join(", "),
+        let answer = if answer.is_empty() {
+            NO_ANSWER.to_string()
+        } else {
+            answer.join(", ")
         };
         (question.text.clone(), Value::from(answer))
     });
@@ -170,9 +171,10 @@ fn asked_permission(asked: &Permission, cwd: &Path) -> domain::Permission {
     ];
     let mut purposes = purposes.into_iter().flatten();
     let purpose = purposes.find(|it| !it.is_empty() && !input.contains(*it));
-    let grants = match is("suppressAlwaysAllowRule") {
-        true => Vec::new(),
-        false => asked.suggestions.iter().flat_map(grants_of).collect(),
+    let grants = if is("suppressAlwaysAllowRule") {
+        Vec::new()
+    } else {
+        asked.suggestions.iter().flat_map(grants_of).collect()
     };
     domain::Permission {
         tool: asked.tool_name.clone(),

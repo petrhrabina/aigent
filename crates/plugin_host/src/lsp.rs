@@ -12,9 +12,11 @@ use crossbeam_channel::{Receiver, Sender, select};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, JsonRpc, Params};
 use lsp_types::{
+    ClientInfo, DocumentSelector, InitializeParams, InitializeResult,
+    InitializedParams, SemanticTokens, TextDocumentIdentifier, TraceValue, Url,
+    WorkDoneProgressParams, WorkspaceFolder,
     notification::{Exit, Initialized, Notification},
     request::{Initialize, Request},
-    *,
 };
 use parking_lot::{Condvar, Mutex};
 use rpc::{
@@ -49,6 +51,7 @@ static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 /// Waits until all language servers have ended, but not for longer than `limit`. Returns whether
 /// they have. Somebody has to have told them to.
+#[must_use]
 pub fn wait_for_servers(limit: Duration) -> bool {
     let (running, has_changed) = &RUNNING;
     let end = Instant::now() + limit;
@@ -108,7 +111,10 @@ impl PluginServerHandler for LspClient {
         &mut self,
         notification: PluginHandlerNotification,
     ) {
-        use PluginHandlerNotification::*;
+        use PluginHandlerNotification::{
+            Initialize, InitializeResult, Shutdown, SpawnedPluginFailed,
+            SpawnedPluginLoaded,
+        };
         match notification {
             Initialize => {
                 self.initialize();
@@ -196,7 +202,7 @@ impl LspClient {
             "file" => {
                 let path = server_uri
                     .to_file_path()
-                    .map_err(|_| anyhow!("not a path of this computer"))?;
+                    .map_err(|()| anyhow!("not a path of this computer"))?;
                 match std::process::Command::new("chmod")
                     .arg("+x")
                     .arg(&path)
@@ -270,9 +276,10 @@ impl LspClient {
                                  {written_to} failed: {err:#}"
                             );
                             // One that was asked to stop can be gone before it reads all.
-                            match stop_flag.load(Ordering::SeqCst) {
-                                true => tracing::debug!("{text}"),
-                                false => tracing::warn!("{text}"),
+                            if stop_flag.load(Ordering::SeqCst) {
+                                tracing::debug!("{text}");
+                            } else {
+                                tracing::warn!("{text}");
                             }
                         }
                     }
@@ -352,7 +359,7 @@ impl LspClient {
                         }
                         return;
                     }
-                };
+                }
             }
         });
 
@@ -690,7 +697,7 @@ fn parse_header(s: &str) -> Result<LspHeader> {
         s.splitn(2, ": ").map(|s| s.trim().to_lowercase()).collect();
     if split.len() != 2 {
         return Err(anyhow!("Malformed"));
-    };
+    }
     match split[0].as_ref() {
         HEADER_CONTENT_TYPE => Ok(LspHeader::ContentType),
         HEADER_CONTENT_LENGTH => {
@@ -711,17 +718,15 @@ pub(crate) fn read_message<T: BufRead>(reader: &mut T) -> Result<String> {
         }
         match &buffer {
             s if s.trim().is_empty() => break,
-            s => {
-                match parse_header(s)? {
-                    LspHeader::ContentLength(len) => content_length = Some(len),
-                    LspHeader::ContentType => (),
-                };
-            }
-        };
+            s => match parse_header(s)? {
+                LspHeader::ContentLength(len) => content_length = Some(len),
+                LspHeader::ContentType => (),
+            },
+        }
     }
 
     let content_length = content_length
-        .ok_or_else(|| anyhow!("missing content-length header: {}", buffer))?;
+        .ok_or_else(|| anyhow!("missing content-length header: {buffer}"))?;
 
     let mut body_buffer = vec![0; content_length];
     reader.read_exact(&mut body_buffer)?;

@@ -10,7 +10,9 @@ use gpui_kit::component::{
     dialog::DialogFooter,
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    App, ClickEvent, Context, Entity, ParentElement, Styled, Window, component, div,
+};
 
 use crate::Workbench;
 
@@ -192,19 +194,19 @@ fn lines(question: &Question) -> Vec<String> {
     }
     let has_files = !question.files.is_empty() && question.worktree.is_none();
     if !question.threads.is_empty() {
-        lines.push(match has_files {
-            false => {
-                "The conversations stay, but what runs in them ends:".to_string()
-            }
+        lines.push(if has_files {
             // Whichever answer closes it does this too.
-            true => "Claude ends in these threads, saved or not:".to_string(),
+            "Claude ends in these threads, saved or not:".to_string()
+        } else {
+            "The conversations stay, but what runs in them ends:".to_string()
         });
         lines.extend(named(question.threads.iter().map(fate)));
     }
     if !question.programs.is_empty() {
-        lines.push(match has_files {
-            false => "What runs in a terminal ends with it:".to_string(),
-            true => "These end in the terminals, saved or not:".to_string(),
+        lines.push(if has_files {
+            "These end in the terminals, saved or not:".to_string()
+        } else {
+            "What runs in a terminal ends with it:".to_string()
         });
         let programs = question.programs.iter();
         lines.extend(named(programs.map(|it| format!("• {}", it.name))));
@@ -222,11 +224,10 @@ fn lines(question: &Question) -> Vec<String> {
 
 /// What goes with the worktree, and what stays.
 fn lines_of_worktree(worktree: &Worktree, loss: &WorktreeLoss) -> Vec<String> {
-    let mut lines = vec![match worktree.missing {
-        true => {
-            "Its folder is not on the disk, only what git knows of it goes.".into()
-        }
-        false => format!("Its folder goes: {}", worktree.cwd.display()),
+    let mut lines = vec![if worktree.missing {
+        "Its folder is not on the disk, only what git knows of it goes.".into()
+    } else {
+        format!("Its folder goes: {}", worktree.cwd.display())
     }];
     if !loss.files.is_empty() {
         let names = named(loss.files.iter().map(|it| it.path.clone()));

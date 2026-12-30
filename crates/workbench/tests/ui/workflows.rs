@@ -203,7 +203,7 @@ impl<B: Backend + 'static> Test<B> {
         // Without its input it does not begin, and the form says why.
         self.click("confirm-start", cx);
         assert_eq!(self.count("start-error", cx), 1);
-        assert!(self.backend.busy_runs().is_empty());
+        assert_eq!(self.backend.busy_runs(), [] as [domain::BusyRun; 0]);
         self.fill("start/number", "5", cx);
         self.click("confirm-start", cx);
         assert_eq!(self.count("confirm-start", cx), 0);
@@ -395,11 +395,11 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     test.enlarge(cx);
     let tabs = |cx: &TestAppContext| test.read(cx, |state| state.tabs.len());
     // One that nobody has written into is closed at once.
-    test.act(cx, |state, cx| state.new_workflow(cx));
+    test.act(cx, app_state::AppState::new_workflow);
     test.run(CloseTab, cx);
     assert_eq!(tabs(cx), 0);
 
-    test.act(cx, |state, cx| state.new_workflow(cx));
+    test.act(cx, app_state::AppState::new_workflow);
     test.fill("workflow-name", "Notes", cx);
     assert_eq!(test.count(("unsaved", 0usize), cx), 1);
     test.run(CloseTab, cx);

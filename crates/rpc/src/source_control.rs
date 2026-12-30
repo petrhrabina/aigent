@@ -101,6 +101,7 @@ pub enum FileDiff {
 }
 
 impl FileDiff {
+    #[must_use]
     pub fn path(&self) -> &PathBuf {
         match &self {
             FileDiff::Modified(p)
@@ -111,6 +112,7 @@ impl FileDiff {
         }
     }
 
+    #[must_use]
     pub fn kind(&self) -> FileDiffKind {
         match self {
             FileDiff::Modified(_) => FileDiffKind::Modified,

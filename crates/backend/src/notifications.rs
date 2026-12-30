@@ -167,9 +167,10 @@ impl CoreHandler for Reader {
                     language_server::diagnostics_of(&self.cwd, server, diagnostics);
                 if let Some(diagnostics) = diagnostics {
                     let file = (diagnostics.server, diagnostics.path.clone());
-                    match diagnostics.items.is_empty() {
-                        true => self.marked.remove(&file),
-                        false => self.marked.insert(file),
+                    if diagnostics.items.is_empty() {
+                        self.marked.remove(&file)
+                    } else {
+                        self.marked.insert(file)
                     };
                     self.events.send(&BackendEvent::Diagnostics(diagnostics));
                 }

@@ -2,7 +2,7 @@
 //!
 //! [`render`] lays a diagram out with the pure-Rust `merman` renderer and
 //! then converts all text to outline paths using fonts embedded in the
-//! crate (DejaVu Sans and DejaVu Sans Mono). The resulting SVG contains no
+//! crate (`DejaVu` Sans and `DejaVu` Sans Mono). The resulting SVG contains no
 //! `<text>` elements, so it draws correctly in SVG consumers that have no
 //! fonts loaded.
 //!
@@ -14,7 +14,7 @@
 //! gantt, pie, journey, gitGraph, mindmap, timeline, quadrant chart, XY
 //! chart, sankey, requirement, C4, block, packet, kanban, architecture,
 //! radar, treemap, cynefin, event modeling, ishikawa, railroad, tree view,
-//! venn, wardley, ZenUML and JSON.
+//! venn, wardley, `ZenUML` and JSON.
 //!
 //! Limits worth knowing:
 //! - Only regular weights of the two fonts are embedded: bold and italic
@@ -64,6 +64,7 @@ pub struct Color {
 
 impl Color {
     /// An opaque colour.
+    #[must_use]
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
@@ -125,6 +126,7 @@ impl RenderOptions {
     pub(crate) const DEFAULT_TIME_LIMIT: Duration = Duration::from_secs(10);
 
     /// Options for a light editor theme.
+    #[must_use]
     pub fn light() -> Self {
         Self {
             dark: false,
@@ -142,6 +144,7 @@ impl RenderOptions {
     }
 
     /// Options for a dark editor theme.
+    #[must_use]
     pub fn dark() -> Self {
         Self {
             dark: true,
@@ -259,7 +262,7 @@ pub fn render(
         Err(panic) => {
             let message = panic
                 .downcast_ref::<&str>()
-                .map(|message| message.to_string())
+                .map(std::string::ToString::to_string)
                 .or_else(|| panic.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_string());
             tracing::error!(

@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use app_state::{AppState, Layout};
 use domain::TerminalSize;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyWindowHandle, AppContext, Bounds, HeadlessAppContext, Point, TaskExt,
+    WindowBounds, WindowOptions, init, open_window, platform, px, size,
+};
 use mock_backend::MockBackend;
 use terminal::RawTerminal;
 use workbench::Workbench;

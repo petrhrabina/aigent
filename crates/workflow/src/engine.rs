@@ -41,7 +41,7 @@ use crate::{
 
 /// What was said in a run that ended before this is deleted. Its row stays, with the outputs, the
 /// errors and the price.
-const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const KEPT: Duration = Duration::from_hours(720);
 
 /// Sums of prices are not exact.
 const CENT: f64 = 0.01;
@@ -133,6 +133,7 @@ impl Engine {
         Ok(engine)
     }
 
+    #[must_use]
     pub fn bricks(&self) -> Vec<BrickInfo> {
         self.shared.bricks.infos()
     }
@@ -154,11 +155,13 @@ impl Engine {
 
     /// From which others each step of a definition can take its input, by the schemas as they were at
     /// the last check.
+    #[must_use]
     pub fn joints(&self, definition: &Value) -> Vec<Joint> {
         joints(definition, |name| self.shared.store.schema(name))
     }
 
     /// The runs that this process carries out, of all workspaces.
+    #[must_use]
     pub fn busy(&self) -> Vec<BusyRun> {
         let live = self.shared.live.lock();
         let busy = live.iter().map(|(run, live)| BusyRun {

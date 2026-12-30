@@ -13,7 +13,11 @@ use gpui_kit::component::{
     marker::{Marker, MarkerContent, MarkerLoadingStyle},
     message_scroller::{MessageScroller, MessageScrollerState},
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, AppContext, Context, Empty, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, TestSupportExt, Window, div, px,
+};
 use ui::{forget_old_pictures, message};
 
 use crate::item::{ItemView, chevron};

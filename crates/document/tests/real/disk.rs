@@ -43,7 +43,7 @@ impl Test {
         open: &Open,
         cx: &mut TestAppContext,
     ) -> impl FnMut() -> Option<Ended> + use<> {
-        let mut end = open.document.update(cx, |document, cx| document.save(cx));
+        let mut end = open.document.update(cx, document::Document::save);
         move || end.try_recv().unwrap()
     }
 
@@ -61,8 +61,7 @@ impl Test {
 
     /// What an event of the backend leads to.
     fn look(&self, open: &Open, cx: &mut TestAppContext) {
-        open.document
-            .update(cx, |document, cx| document.read_disk(cx));
+        open.document.update(cx, document::Document::read_disk);
         cx.run_until_parked();
     }
 
@@ -488,7 +487,7 @@ async fn a_save_takes_a_letter_that_is_being_composed(cx: &mut TestAppContext) {
     assert_eq!(test.trouble(&open, cx), Some(Trouble::Changed));
     compose("", cx);
     test.edit(&open, cx, |editor, window, cx| {
-        editor.unmark_text(window, cx)
+        editor.unmark_text(window, cx);
     });
     cx.run_until_parked();
     let state = test.state(&open, cx);

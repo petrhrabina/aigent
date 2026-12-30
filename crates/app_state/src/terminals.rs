@@ -277,6 +277,7 @@ impl AppState {
     // The layout
 
     /// How the terminals of the workspace stood, when they are not open yet.
+    #[must_use]
     pub fn saved_terminals(
         &self,
         workspace: &WorkspaceId,
@@ -322,6 +323,7 @@ impl AppState {
     }
 
     /// The folder of the terminal now, for another one next to it.
+    #[must_use]
     pub fn terminal_folder(
         &self,
         id: &TerminalId,

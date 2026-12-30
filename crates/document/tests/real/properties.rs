@@ -8,7 +8,12 @@ use domain::{
     Answer, CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin,
     FileDiagnostics, LineChange, OnDisk, Saved, Severity, Utf16Position,
 };
-use gpui_kit::component::input::*;
+use gpui_kit::component::input::{
+    Backspace, Copy, CopyLineDown, CopyLineUp, Cut, Delete, DeleteLine,
+    DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
+    DeleteToPreviousWordStart, Enter, Indent, MoveEnd, MoveLeft, MoveLineDown,
+    MoveLineUp, Outdent, Paste, Redo, SelectAll, ToggleComments, Undo,
+};
 use gpui_kit::{App, ClipboardItem};
 use proptest::prelude::*;
 use proptest::sample::Index;

@@ -39,7 +39,7 @@ struct ListInput {}
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadInput {
-    /// The name of the page from list_pages or search_pages, such as `testing.mdx`.
+    /// The name of the page from `list_pages` or `search_pages`, such as `testing.mdx`.
     page: String,
     /// The heading of a section, to read only that one.
     section: Option<String>,

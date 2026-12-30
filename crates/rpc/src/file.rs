@@ -25,6 +25,7 @@ pub struct PathObject {
 }
 
 impl PathObject {
+    #[must_use]
     pub fn new(
         path: PathBuf,
         is_dir: bool,
@@ -38,6 +39,7 @@ impl PathObject {
         }
     }
 
+    #[must_use]
     pub fn from_path(path: PathBuf, is_dir: bool) -> PathObject {
         PathObject {
             path,

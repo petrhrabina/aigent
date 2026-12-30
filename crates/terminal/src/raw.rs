@@ -69,6 +69,7 @@ impl Dimensions for Size {
 }
 
 impl RawTerminal {
+    #[must_use]
     pub fn new(size: TerminalSize) -> Self {
         let config = Config {
             semantic_escape_chars: WORD_ENDS.to_string(),
@@ -123,10 +124,12 @@ impl RawTerminal {
     }
 
     /// The screen to be drawn.
+    #[must_use]
     pub fn term(&self) -> &Term<Listener> {
         &self.term
     }
 
+    #[must_use]
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }
@@ -166,11 +169,13 @@ impl RawTerminal {
         self.term.selection.take().is_some()
     }
 
+    #[must_use]
     pub fn selected(&self) -> Option<String> {
         self.term.selection_to_string().filter(|it| !it.is_empty())
     }
 
     /// The text on the screen, without the spaces at the ends.
+    #[must_use]
     pub fn text(&self) -> String {
         let first = self.point(0, 0);
         let last = self.point(i32::MAX, usize::MAX);

@@ -12,13 +12,15 @@ use std::sync::Arc;
 
 use app_state::{AppState, EditorTab, Loadable, Slot, update};
 use domain::Patch;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::diff::{
     Diff, DiffChangeIndicator, DiffFile, DiffHunkSeparator, DiffLinePosition,
     DiffMode, DiffSide, DiffState,
 };
 use gpui_kit::component::{ActiveTheme, Sizable, button::Button, h_flex, v_flex};
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Task, TestSupportExt, Window, div,
+};
 use language::Language;
 use ui::{failed, loading, message};
 
@@ -104,9 +106,10 @@ impl DiffView {
             return;
         }
         let patch = patch.clone();
-        let limit = match self.wanted.contains(&tab) {
-            true => usize::MAX,
-            false => LONG,
+        let limit = if self.wanted.contains(&tab) {
+            usize::MAX
+        } else {
+            LONG
         };
         let reading = cx.background_spawn({
             let patch = patch.clone();
@@ -158,6 +161,7 @@ impl DiffView {
         cx.notify();
     }
 
+    #[must_use]
     pub fn mode(&self) -> DiffMode {
         self.mode
     }
@@ -184,9 +188,12 @@ impl DiffView {
     /// Scrolls to the next change, or to the one before. After the last one comes the first.
     pub fn go_to_change(&mut self, is_next: bool, cx: &mut Context<Self>) {
         if let Some(diff) = self.diff(cx).cloned() {
-            diff.update(cx, |diff, cx| match is_next {
-                true => diff.next_change(cx),
-                false => diff.previous_change(cx),
+            diff.update(cx, |diff, cx| {
+                if is_next {
+                    diff.next_change(cx);
+                } else {
+                    diff.previous_change(cx);
+                }
             });
         }
     }
@@ -327,14 +334,15 @@ fn with_languages(files: Vec<DiffFile>) -> (Vec<DiffFile>, Vec<&'static Language
 /// Gives the diff other files and keeps the line at the top in its place. Only at the start of the diff
 /// it stays there, so that a change which comes before all the others is seen.
 fn renew(diff: &mut DiffState, files: Vec<DiffFile>, cx: &mut Context<DiffState>) {
-    let place = match is_at_start(diff) {
-        true => None,
-        false => top_line(diff).and_then(|top| {
+    let place = if is_at_start(diff) {
+        None
+    } else {
+        top_line(diff).and_then(|top| {
             let old = lines_of(diff.files(), top.path(), top.side())?;
             let new = lines_of(&files, top.path(), top.side())?;
             let line = lines::moved_line(&old, &new, top.line())?;
             Some(DiffLinePosition::new(top.path().clone(), top.side(), line))
-        }),
+        })
     };
     // The library goes to the top and folds all again.
     diff.set_files(files, cx);
@@ -429,12 +437,11 @@ impl Render for DiffView {
                 )
                 .into_any_element(),
             Content::Diff(..) if patch.text.is_empty() => {
-                match patch.left_out.is_empty() {
-                    true => {
+                if patch.left_out.is_empty() {
                         words("It is the same as in the last commit.".into(), cx)
-                    }
-                    false => div().into_any_element(),
-                }
+                    } else {
+div().into_any_element()
+}
             }
             Content::Diff(diff, _) => {
                 let this = cx.entity().downgrade();

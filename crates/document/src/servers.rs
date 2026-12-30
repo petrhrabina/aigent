@@ -35,7 +35,9 @@ use gpui_kit::component::input::{
     TextDecorationCollection, highlight_characters,
 };
 use gpui_kit::component::{ActiveTheme, Rope, RopeExt};
-use gpui_kit::*;
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, SharedString, Task, WeakEntity, Window, px,
+};
 
 use crate::completions::{self, Offered};
 use crate::edits::{self, Span, offset_at};
@@ -500,9 +502,10 @@ impl Document {
     pub fn line_with(&self, place: &Range<Utf16Position>) -> (String, Range<usize>) {
         let text = self.history.text();
         let row = place.start.line as usize;
-        let line = match row < text.lines_len() {
-            true => text.slice_line(row).to_string(),
-            false => String::new(),
+        let line = if row < text.lines_len() {
+            text.slice_line(row).to_string()
+        } else {
+            String::new()
         };
         let line = line.trim_end_matches(['\r', '\n']).to_string();
         let range = in_line(&line, place);
@@ -522,9 +525,10 @@ pub fn in_line(line: &str, place: &Range<Utf16Position>) -> Range<usize> {
     let line = Rope::from(line);
     let first = |at: Utf16Position| Utf16Position { line: 0, ..at };
     let start = offset_at(&line, first(place.start));
-    let end = match place.end.line == place.start.line {
-        true => offset_at(&line, first(place.end)),
-        false => line.len(),
+    let end = if place.end.line == place.start.line {
+        offset_at(&line, first(place.end))
+    } else {
+        line.len()
     };
     start..end.max(start)
 }
@@ -580,9 +584,10 @@ impl Provider {
             it.highlights.then(|| Rc::new(self.clone()) as _);
         lsp.rename_provider = it.renames.then(|| Rc::new(self.clone()) as _);
         lsp.inlay_hint_provider = it.hints.then(|| Rc::new(self.clone()) as _);
-        lsp.code_action_providers = match it.acts {
-            true => vec![Rc::new(self.clone())],
-            false => Vec::new(),
+        lsp.code_action_providers = if it.acts {
+            vec![Rc::new(self.clone())]
+        } else {
+            Vec::new()
         };
         lsp.set_completion_highlighter(Rc::new(highlight_characters));
         lsp.completion_menu.max_width = px(480.);
@@ -594,9 +599,10 @@ impl Provider {
             let found = this.found.borrow();
             let is_of_them =
                 |it: &Definition| it.path == path && it.range.start == at;
-            let wish = match found.len() > 1 && found.iter().any(is_of_them) {
-                true => Wish::Choose(found.clone()),
-                false => Wish::Show { path, at },
+            let wish = if found.len() > 1 && found.iter().any(is_of_them) {
+                Wish::Choose(found.clone())
+            } else {
+                Wish::Show { path, at }
             };
             // The editor is in use now, and another place in it can be the target.
             let document = document.clone();
@@ -845,9 +851,10 @@ impl InlayHintProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Answered<Vec<lsp_types::InlayHint>> {
-        let pause = match self.has_edits.get() {
-            true => BEFORE_HINTS,
-            false => Duration::ZERO,
+        let pause = if self.has_edits.get() {
+            BEFORE_HINTS
+        } else {
+            Duration::ZERO
         };
         let asked = self.ask("hints", text, pause, |it| it.hints(), cx);
         let (this, text) = (self.clone(), text.clone());

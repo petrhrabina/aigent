@@ -44,13 +44,14 @@ impl Templates {
     /// Reads the files in `folder`, but for those in its folder `left_out`. A folder that is not there is
     /// empty. What could not be read as a whole is among the problems, a file that could not says so in
     /// place of its page.
+    #[must_use]
     pub fn read(folder: &Path, left_out: Option<&str>) -> (Self, Vec<BackendError>) {
         let mut templates = Self::default();
         let mut problems = Vec::new();
         let mut folders = vec![(folder.to_path_buf(), String::new())];
         while let Some((folder, prefix)) = folders.pop() {
             let entries = fs::read_dir(&folder)
-                .and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
+                .and_then(std::iter::Iterator::collect::<io::Result<Vec<_>>>);
             let entries = match entries {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -101,6 +102,7 @@ impl Templates {
         self.0.remove(id);
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

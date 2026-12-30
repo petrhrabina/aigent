@@ -4,7 +4,10 @@ use domain::BackendError;
 use gpui_kit::component::{
     ActiveTheme, Sizable, alert::Alert, button::Button, v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled,
+    Window, div,
+};
 
 /// An error in the place where it arose: what failed, why, and a button for another attempt.
 pub fn failed(

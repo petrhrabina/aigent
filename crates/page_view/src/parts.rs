@@ -10,7 +10,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, App, AppContext, Context, Div, Empty, Entity, InteractiveElement,
+    IntoElement, ParentElement, Styled, TestSupportExt, Window, div,
+};
 use ui::{code, markdown, message};
 
 use crate::{
@@ -295,9 +298,10 @@ fn details(
     path: Vec<usize>,
     cx: &Context<PageView>,
 ) -> Div {
-    let (icon, tip) = match is_open {
-        true => (IconName::ChevronDown, "Hide what is inside"),
-        false => (IconName::ChevronRight, "Show what is inside"),
+    let (icon, tip) = if is_open {
+        (IconName::ChevronDown, "Hide what is inside")
+    } else {
+        (IconName::ChevronRight, "Show what is inside")
     };
     v_flex().w_full().items_start().gap_2().child(
         Button::new(("page-details", id))
@@ -320,9 +324,10 @@ fn list(rows: &Rows, is_ordered: bool, cx: &App) -> AnyElement {
         return message("No items", cx);
     }
     let items = rows.rows.iter().enumerate().map(|(index, row)| {
-        let mark = match is_ordered {
-            true => format!("{}.", index + 1),
-            false => "•".to_string(),
+        let mark = if is_ordered {
+            format!("{}.", index + 1)
+        } else {
+            "•".to_string()
         };
         let mut cells = row.iter().filter(|it| **it != Cell::Null).map(one_line);
         let first = cells.next().unwrap_or_default();

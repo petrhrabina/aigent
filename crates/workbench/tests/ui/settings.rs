@@ -103,7 +103,10 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
     assert_eq!(test.backend.settings_file(), broken);
     assert_eq!(tab_width(cx), 2);
     test.write_settings("", cx);
-    assert!(test.mistakes("settings.toml", cx).is_empty());
+    assert_eq!(
+        test.mistakes("settings.toml", cx),
+        [] as [std::string::String; 0]
+    );
     assert_eq!(test.theme(cx), "One Dark");
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
@@ -252,7 +255,7 @@ fn quit_asks_about_unsaved_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let saved = test.backend.file_on_disk(&cwd, "a.rs");
     assert_eq!(saved.as_deref(), Some(format!("x{TEXT}").as_str()));
-    assert!(cx.windows().is_empty());
+    assert_eq!(cx.windows(), [] as [gpui_kit::AnyWindowHandle; 0]);
     test.capture.expect_errors(&[]);
 }
 

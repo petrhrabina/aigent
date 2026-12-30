@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 
 /// Wrapper around a `notify::Watcher`. It runs the inner watcher
 /// in a separate thread, and communicates with it via a [crossbeam channel].
-/// [crossbeam channel]: https://docs.rs/crossbeam-channel
+/// [crossbeam channel]: <https://docs.rs/crossbeam-channel>
 pub struct FileWatcher {
     rx_event: Option<Receiver<Result<Event, notify::Error>>>,
     inner: RecommendedWatcher,
@@ -72,6 +72,7 @@ pub trait Notify: Send {
 pub(crate) type PathFilter = dyn Fn(&Path) -> bool + Send + 'static;
 
 impl FileWatcher {
+    #[must_use]
     pub fn new() -> Self {
         let (tx_event, rx_event) = unbounded();
 
@@ -282,7 +283,7 @@ impl Watchee {
             match path.strip_prefix(&self.path) {
                 // A join with nothing would end the path in a separator.
                 Ok(rest) if rest.as_os_str().is_empty() => {
-                    path.clone_from(&self.asked)
+                    path.clone_from(&self.asked);
                 }
                 Ok(rest) => *path = self.asked.join(rest),
                 // A path outside this one, as the other end of a rename, stays as it is.
@@ -429,7 +430,7 @@ mod tests {
         assert!(is_reported(&receiver, &inside));
         watcher.unwatch(&inside, WatchToken(2));
         watcher.unwatch(&outside, WatchToken(2));
-        assert!(asked(&watcher).is_empty());
+        assert_eq!(asked(&watcher), [] as [std::path::PathBuf; 0]);
     }
 
     /// What the system could not report of one change does not end the reports of the next.

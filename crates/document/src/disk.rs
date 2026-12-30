@@ -17,7 +17,9 @@ use domain::{BackendError, CopyEnded, CopyError, DocumentOrigin, OnDisk, Saved};
 use futures::channel::oneshot;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::{Rope, RopeExt};
-use gpui_kit::*;
+use gpui_kit::{
+    App, AppContext, Context, EntityInputHandler, Task, WeakEntity, Window,
+};
 
 use crate::edits::{self, LineEnding, Span};
 use crate::limits::{self, TooLarge};
@@ -678,9 +680,10 @@ pub(crate) fn edit(
     let first = editor.visible_row_range().map(|rows| rows.start);
     if let (Some(first), Some(height)) = (first, editor.line_height()) {
         let text = editor.text();
-        let top = match first < text.lines_len() {
-            true => text.line_start_offset(first),
-            false => text.len(),
+        let top = if first < text.lines_len() {
+            text.line_start_offset(first)
+        } else {
+            text.len()
         };
         let above = edits.iter().take_while(|(range, _)| range.end <= top);
         let added = above.map(|(range, new)| {

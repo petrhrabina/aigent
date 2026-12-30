@@ -50,6 +50,7 @@ pub struct ShellSettings {
 
 impl ShellSettings {
     /// The login shell of the user, as their own terminal starts it.
+    #[must_use]
     pub fn of_user() -> Self {
         let program = env::var("SHELL").unwrap_or_else(|error| {
             tracing::warn!("SHELL cannot be used, the terminals have zsh: {error}");
@@ -72,12 +73,11 @@ impl ShellSettings {
         let (program, arguments, folder) = match &terminal.task {
             Some(task) => (&self.task, vec![task.clone()], terminal.cwd.as_path()),
             None => {
-                let folder = match terminal.folder.is_dir() {
-                    true => &terminal.folder,
-                    false => {
-                        tracing::debug!("the folder of a terminal is gone");
-                        &terminal.cwd
-                    }
+                let folder = if terminal.folder.is_dir() {
+                    &terminal.folder
+                } else {
+                    tracing::debug!("the folder of a terminal is gone");
+                    &terminal.cwd
                 };
                 let (program, arguments) = match chosen.shell.trim() {
                     "" => (&self.program, &self.arguments),

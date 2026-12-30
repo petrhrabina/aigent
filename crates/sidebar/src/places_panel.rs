@@ -6,7 +6,10 @@ use gpui_kit::component::{
     list::{List, ListState},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{
+    AppContext, Context, Entity, IntoElement, ParentElement, Render, ScrollStrategy,
+    Styled, Window, div,
+};
 use ui::message;
 
 use crate::match_list::{Results, Source};

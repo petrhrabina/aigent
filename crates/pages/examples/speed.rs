@@ -83,7 +83,7 @@ fn main() {
     let (made, _) =
         page.evaluate(&mut store.queries(owner.clone()).expect("queries"));
     measure("its Markdown", || {
-        assert!(!pages::markdown(&made).is_empty());
+        assert_ne!(pages::markdown(&made), "");
     });
 
     let templates = |query: &str| -> Vec<_> {

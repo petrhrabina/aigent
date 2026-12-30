@@ -24,6 +24,7 @@ impl SearchId {
         Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
+    #[must_use]
     pub fn number(self) -> u64 {
         self.0
     }
@@ -72,10 +73,12 @@ impl LineMatch {
     const KEPT_BEFORE: usize = 100;
 
     /// The line `text` with one match, in bytes of it. Of a long line only what is around it.
+    #[must_use]
     pub fn around(line: usize, text: &str, range: Range<usize>) -> Self {
-        let from = match text.len() > Self::KEPT {
-            true => range.start.saturating_sub(Self::KEPT_BEFORE),
-            false => 0,
+        let from = if text.len() > Self::KEPT {
+            range.start.saturating_sub(Self::KEPT_BEFORE)
+        } else {
+            0
         };
         let from = text.floor_char_boundary(from);
         let to = text.floor_char_boundary(from + Self::KEPT);
@@ -89,6 +92,7 @@ impl LineMatch {
     }
 
     /// The column of the first match, from one, and its length, both in characters.
+    #[must_use]
     pub fn first(&self) -> (usize, usize) {
         let range = self.ranges.first().cloned().unwrap_or_default();
         let count = |text: &str| text.chars().count();
@@ -106,6 +110,7 @@ pub struct TaskInfo {
 
 /// The tasks with a description, as `task --list` prints them. It reads one file only and does not
 /// open the included ones (`includes`).
+#[must_use]
 pub fn parse_taskfile(text: &str) -> Vec<TaskInfo> {
     let mut tasks: Vec<TaskInfo> = Vec::new();
     let mut name: Option<String> = None;

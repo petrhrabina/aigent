@@ -134,16 +134,18 @@ fn put(text: &str, old: &str, new: &str, is_everywhere: bool) -> Option<String> 
     }
     // Lines that are removed whole do not leave an empty one.
     let line = format!("{old}\n");
-    let old = match new.is_empty() && !old.ends_with('\n') && text.contains(&line) {
-        true => &line,
-        false => old,
+    let old = if new.is_empty() && !old.ends_with('\n') && text.contains(&line) {
+        &line
+    } else {
+        old
     };
     if !text.contains(old) {
         return None;
     }
-    Some(match is_everywhere {
-        true => text.replace(old, new),
-        false => text.replacen(old, new, 1),
+    Some(if is_everywhere {
+        text.replace(old, new)
+    } else {
+        text.replacen(old, new, 1)
     })
 }
 
@@ -250,9 +252,10 @@ pub(crate) fn patch(cwd: &Path, path: &str, edit: &FileEdit) -> Result<Patch> {
             "The conversation does not have the texts of this edit",
         ));
     };
-    let context = match texts.before.len().max(texts.after.len()) > WHOLE {
-        true => FEW,
-        false => u32::MAX / 2,
+    let context = if texts.before.len().max(texts.after.len()) > WHOLE {
+        FEW
+    } else {
+        u32::MAX / 2
     };
     let mut patch = patch_of(path, &texts.before, &texts.after, context)
         .map_err(|error| BackendError::failed("The edit cannot be shown", error))?;

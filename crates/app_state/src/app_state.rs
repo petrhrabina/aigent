@@ -209,12 +209,14 @@ impl AppState {
         state
     }
 
+    #[must_use]
     pub fn backend(&self) -> Arc<dyn Backend> {
         self.backend.clone()
     }
 
     /// Whether the window can use `feature` now: the backend has it and there is a workspace to use
     /// it over. What is not offered is not shown and its key does nothing.
+    #[must_use]
     pub fn offers(&self, feature: Feature) -> bool {
         self.backend.offers(feature)
             && match feature {
@@ -238,19 +240,23 @@ impl AppState {
     }
 
     /// Whether there is something to show in the panel.
+    #[must_use]
     pub fn offers_panel(&self, panel: Panel) -> bool {
         panel.feature().is_none_or(|feature| self.offers(feature))
     }
 
     /// The panel that is in the sidebar. The selected one need not be offered, such as after a
     /// switch to a workspace whose folder is gone.
+    #[must_use]
     pub fn shown_panel(&self) -> Panel {
-        match self.offers_panel(self.data.panel) {
-            true => self.data.panel,
-            false => Panel::Main,
+        if self.offers_panel(self.data.panel) {
+            self.data.panel
+        } else {
+            Panel::Main
         }
     }
 
+    #[must_use]
     pub fn diagnostics(&self) -> &Diagnostics {
         &self.diagnostics
     }

@@ -174,9 +174,10 @@ impl Grid {
             return;
         }
         let underline = cell.flags.intersects(Flags::ALL_UNDERLINES).then(|| {
-            let kind = match cell.flags.contains(Flags::UNDERCURL) {
-                true => Underline::Wavy,
-                false => Underline::Straight,
+            let kind = if cell.flags.contains(Flags::UNDERCURL) {
+                Underline::Wavy
+            } else {
+                Underline::Straight
             };
             let own = cell.underline_color();
             (kind, own.map_or(color, |own| palette.color(own, changed)))
@@ -232,12 +233,13 @@ fn colors(cell: &Cell, palette: &Palette, changed: &Colors) -> (Hsla, Option<Hsl
     }
     let is_plain = cell.bg == Color::Named(NamedColor::Background);
     let background = palette.color(cell.bg, changed);
-    match cell.flags.contains(Flags::INVERSE) {
-        true => (background, Some(color)),
-        false => (
+    if cell.flags.contains(Flags::INVERSE) {
+        (background, Some(color))
+    } else {
+        (
             color,
             (!is_plain || background != palette.background).then_some(background),
-        ),
+        )
     }
 }
 

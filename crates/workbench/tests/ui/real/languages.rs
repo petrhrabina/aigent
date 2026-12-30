@@ -354,7 +354,7 @@ async fn the_status_bar_tells_of_the_file_and_changes_it(cx: &mut TestAppContext
     test.click_label("LF", cx);
     assert_eq!(test.text(cx), "func a() {\n\tb()\n}\n");
     test.act(cx, |state, cx| state.set_line_ending(LineEnding::Crlf, cx));
-    test.act(cx, |state, cx| state.save_file(cx));
+    test.act(cx, app_state::AppState::save_file);
     let saved = fs::read_to_string(cwd.join("a.go")).unwrap();
     assert_eq!(saved, "func a() {\r\n\tb()\r\n}\r\n");
 

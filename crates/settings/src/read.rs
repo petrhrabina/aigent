@@ -19,7 +19,7 @@ impl Settings {
         let (mut values, last) = (DEFAULTS.values(), self.values());
         let mut problems = Vec::new();
         for (section, item) in document.iter() {
-            let span = document.key(section).and_then(|key| key.span());
+            let span = document.key(section).and_then(toml_edit::Key::span);
             let at = span.or_else(|| item.span());
             let mut wrong = |span: Option<std::ops::Range<usize>>,
                              message: String| {
@@ -33,7 +33,7 @@ impl Settings {
             };
             for (name, item) in table.iter() {
                 let key = format!("{section}.{name}");
-                let span = table.key(name).and_then(|key| key.span());
+                let span = table.key(name).and_then(toml_edit::Key::span);
                 let span = span.or_else(|| item.span()).or_else(|| at.clone());
                 let Some(setting) = Setting::find(&key) else {
                     wrong(span, format!("there is no setting {key}"));

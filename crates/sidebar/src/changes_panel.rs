@@ -4,7 +4,6 @@
 use app_state::{AppState, Loadable, Slot};
 use domain::{Change, ChangeKind, GitStatus, Operation, Staged};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
@@ -15,7 +14,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::*;
+use gpui_kit::{
+    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Task, TestSupportExt, Window, div, px, relative, uniform_list,
+};
 use ui::{branch_name, failed, line_counts, loading, message};
 
 /// The height of a changed file in the list.
@@ -154,9 +157,10 @@ impl ChangesPanel {
                     .when(change.kind == ChangeKind::Deleted, |this| {
                         this.line_through()
                     })
-                    .child(match is_unsaved {
-                        true => format!("{name} •"),
-                        false => name,
+                    .child(if is_unsaved {
+                        format!("{name} •")
+                    } else {
+                        name
                     }),
             )
             .child(
@@ -232,9 +236,10 @@ impl ChangesPanel {
                     .checked(is_all)
                     .indeterminate(is_any && !is_all)
                     .disabled(is_committing)
-                    .tooltip(match is_all {
-                        true => "Take all files out of the next commit",
-                        false => "Put all files into the next commit",
+                    .tooltip(if is_all {
+                        "Take all files out of the next commit"
+                    } else {
+                        "Put all files into the next commit"
                     })
                     .on_click(move |_, _, cx| {
                         staging.update(cx, |state, cx| {
@@ -398,9 +403,10 @@ impl Render for ChangesPanel {
         let notes = notes.into_iter().flatten().map(|note| message(note, cx));
 
         let count = git.changes.len();
-        let changes = match git.changes.is_empty() {
-            true => message("The working tree is clean.", cx).into_any_element(),
-            false => uniform_list(
+        let changes = if git.changes.is_empty() {
+            message("The working tree is clean.", cx).into_any_element()
+        } else {
+            uniform_list(
                 "changes",
                 count,
                 cx.processor(|this, rows: std::ops::Range<usize>, _, cx| {
@@ -417,7 +423,7 @@ impl Render for ChangesPanel {
                 }),
             )
             .size_full()
-            .into_any_element(),
+            .into_any_element()
         };
         v_flex()
             .size_full()
@@ -448,9 +454,10 @@ impl Render for ChangesPanel {
                     .small()
                     .primary()
                     .w_full()
-                    .label(match is_busy {
-                        true => "Committing, the hooks run".to_string(),
-                        false => label,
+                    .label(if is_busy {
+                        "Committing, the hooks run".to_string()
+                    } else {
+                        label
                     })
                     .loading(is_busy)
                     .disabled(!can_commit || !has_message || is_busy)

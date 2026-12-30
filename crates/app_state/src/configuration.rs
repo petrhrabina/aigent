@@ -198,12 +198,13 @@ impl AppState {
     pub fn toggle_format_on_save(&mut self, cx: &mut Context<Self>) {
         let formats = !self.data.settings.editor.format_on_save;
         self.set_setting(FORMAT_ON_SAVE, Some(json!(formats)), cx);
-        let (title, message) = match formats {
-            true => (
+        let (title, message) = if formats {
+            (
                 "Files are formatted on save",
                 "Those whose language server can do it.",
-            ),
-            false => ("Files are saved as they are", "Nothing formats them."),
+            )
+        } else {
+            ("Files are saved as they are", "Nothing formats them.")
         };
         self.show(NoticeLevel::Success, title, message.into(), cx);
     }
@@ -229,9 +230,10 @@ impl AppState {
         is_dark_now: bool,
         cx: &mut Context<Self>,
     ) {
-        let (key, mode) = match is_dark {
-            true => (DARK_THEME, "dark"),
-            false => (LIGHT_THEME, "light"),
+        let (key, mode) = if is_dark {
+            (DARK_THEME, "dark")
+        } else {
+            (LIGHT_THEME, "light")
         };
         self.set_setting(key, Some(json!(name)), cx);
         if is_dark != is_dark_now {

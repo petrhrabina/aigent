@@ -11,7 +11,7 @@ use domain::{
 
 use crate::conversation::{end, tool};
 
-const RICH: &str = r#"The answer has **all** that an answer can have, also a [link](https://example.com)
+const RICH: &str = r"The answer has **all** that an answer can have, also a [link](https://example.com)
 and `code` in a line.
 
 ## Table
@@ -40,9 +40,9 @@ A Vec<String> stays as it is and https://example.com is a link.
 $$
 E = mc^2
 $$
-"#;
+";
 
-const DIAGRAMS: &str = r#"This is how it goes together:
+const DIAGRAMS: &str = r"This is how it goes together:
 
 ```mermaid
 flowchart LR
@@ -55,7 +55,7 @@ And this one is broken:
 flowchart LR
   claude[Claude --> reader
 ```
-"#;
+";
 
 fn items(
     contents: impl IntoIterator<Item = (String, ItemContent)>,
@@ -87,6 +87,7 @@ fn lines(count: usize) -> String {
 }
 
 /// Each kind of item in each of its states. The ids say what it is.
+#[must_use]
 pub fn every_item() -> Vec<Arc<Item>> {
     let search = tool("Grep", "fn render in crates", "text", "crates/a.rs:4", 300);
     let failed = ToolUse {
@@ -192,6 +193,7 @@ pub fn every_item() -> Vec<Arc<Item>> {
 }
 
 /// A turn that has changed seven files. One of them was too large for the conversation to have its text.
+#[must_use]
 pub fn edited_turn() -> Vec<Arc<Item>> {
     let path = |name: &str| format!("crates/total/src/{name}.rs");
     let edit = |name: &str, before: &str, after: &str, lines: (usize, usize)| {
@@ -247,6 +249,7 @@ pub fn edited_turn() -> Vec<Arc<Item>> {
 
 /// `count` items by turns of ten: the message, short answers, tools with an output, and a long answer
 /// with code and a table.
+#[must_use]
 pub fn long_conversation(count: usize) -> Vec<Arc<Item>> {
     let contents = (0..count).map(|ix| {
         let content = match ix % 10 {
@@ -273,6 +276,7 @@ pub fn long_conversation(count: usize) -> Vec<Arc<Item>> {
 }
 
 /// About 6 kB of Markdown.
+#[must_use]
 pub fn long_answer(seed: usize) -> String {
     let mut text = format!("# Result {seed}\n\n");
     for part in 0..4 {

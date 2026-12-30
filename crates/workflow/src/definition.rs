@@ -59,6 +59,7 @@ fn nothing() -> Value {
 
 impl Step {
     /// The most it may cost in one run.
+    #[must_use]
     pub fn max_cost_usd(&self) -> f64 {
         match self.brick.as_str() {
             AGENT => agent::limit_of(&self.settings),

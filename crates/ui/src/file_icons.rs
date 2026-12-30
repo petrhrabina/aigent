@@ -167,9 +167,10 @@ pub fn file_icon(path: &str, cx: &App) -> Icon {
     let theme = cx.theme();
     let Some(picture) = picture_of(path) else {
         let is_code = Language::of_path(path).id != Language::PLAIN.id;
-        let icon = match is_code {
-            true => assets::IconName::FileCode,
-            false => assets::IconName::File,
+        let icon = if is_code {
+            assets::IconName::FileCode
+        } else {
+            assets::IconName::File
         };
         return Icon::new(icon).text_color(theme.muted_foreground);
     };

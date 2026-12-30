@@ -49,7 +49,7 @@ pub use samples::{edited_turn, every_item, long_answer, long_conversation};
 pub use terminal::MockTerminal;
 
 /// How long the world existed before the start. Even the oldest run has to fit into it.
-const HISTORY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const HISTORY: Duration = Duration::from_hours(168);
 
 /// What a server says when a step is tried.
 const ANSWER: &str = r#"{
@@ -121,6 +121,7 @@ pub struct MockBackend {
 
 impl MockBackend {
     /// Without workspaces and projects, the caller fills it.
+    #[must_use]
     pub fn empty(delay: Duration) -> Self {
         Self {
             data: Mutex::default(),
@@ -136,6 +137,7 @@ impl MockBackend {
         }
     }
 
+    #[must_use]
     pub fn new(delay: Duration) -> Self {
         let backend = Self::empty(delay);
         world::fill(&backend);
@@ -147,7 +149,7 @@ impl MockBackend {
         *self
             .skipped
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) += time;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += time;
         self.change_threads(|_, _| {});
         self.tell_runs();
     }
@@ -275,7 +277,7 @@ impl MockBackend {
     fn data(&self) -> MutexGuard<'_, Data> {
         self.data
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// The data for one call of the backend, with the delay.
@@ -288,7 +290,7 @@ impl MockBackend {
         let skipped = *self
             .skipped
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         HISTORY + self.created.elapsed() + skipped
     }
 
