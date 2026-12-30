@@ -51,6 +51,7 @@ pub fn run() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             init(cx);
+            surface::bind_keys(cx);
             start(Config::load(), folder(), cx);
         });
 }

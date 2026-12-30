@@ -15,11 +15,11 @@ use gpui_kit::{
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context, CursorStyle,
     DispatchPhase, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     ExternalPaths, FocusHandle, Focusable, Hitbox, HitboxBehavior, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, PromptLevel, Render, ScrollDelta,
-    ScrollEvent, SharedString, Styled, Subscription, Task, TestSupportExt,
-    UTF16Selection, Window, canvas, div, px, relative, size,
+    InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, NoAction, ParentElement, Pixels, Point, PromptLevel, Render,
+    ScrollDelta, ScrollEvent, SharedString, Styled, Subscription, Task,
+    TestSupportExt, UTF16Selection, Window, canvas, div, px, relative, size,
 };
 use libghostty_vt::{key, mouse};
 
@@ -32,6 +32,9 @@ use crate::keybinds::{Action, FontSize, SurfaceAction};
 use crate::keys;
 use crate::shell::{self, Size};
 
+/// Where the keys of a terminal hold.
+const CONTEXT: &str = "Terminal";
+
 /// How long the cursor is seen and how long it is not.
 const BLINK: Duration = Duration::from_millis(600);
 
@@ -43,6 +46,15 @@ const BAR_SHOWN: Duration = Duration::from_secs(1);
 
 /// The font is not made smaller or bigger than this.
 const FONT_SIZES: Range<f32> = 4.0..200.0;
+
+/// The kit moves the focus by the tabulator, in a terminal it belongs to the program. Is called after the
+/// kit has bound its keys.
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", NoAction, Some(CONTEXT)),
+        KeyBinding::new("shift-tab", NoAction, Some(CONTEXT)),
+    ]);
+}
 
 /// What the window has to know of a terminal.
 pub(crate) enum SurfaceEvent {
@@ -947,6 +959,7 @@ impl Render for Surface {
             .relative()
             .size_full()
             .when_some(background, Styled::bg)
+            .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))

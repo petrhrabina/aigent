@@ -14,6 +14,7 @@ use gpui_kit::{
 
 use crate::config::Config;
 use crate::frame::Frame;
+use crate::surface::bind_keys;
 use crate::window::Terminals;
 
 /// How long a shell can take. They are slow when all tests run at once.
@@ -33,6 +34,7 @@ impl<'a> Stage<'a> {
         let place = opened.clone();
         cx.update(|cx| {
             init(cx);
+            bind_keys(cx);
             open_window(WindowOptions::default(), cx, move |window, cx| {
                 let folder = env::temp_dir();
                 let terminals = cx
@@ -265,4 +267,19 @@ fn control_and_an_arrow_split_to_that_side(cx: &mut TestAppContext) {
     stage.wait("each on its place", |it| {
         it.frames().iter().map(text_of).eq(places)
     });
+}
+
+#[gpui_kit::test]
+fn the_tabulator_is_of_the_program(cx: &mut TestAppContext) {
+    // The kit moves the focus with it.
+    let mut stage = Stage::running("stty -echo; echo ready", cx);
+    stage.wait_for("ready");
+    stage.write("a");
+    stage.press("tab");
+    stage.write("b");
+    stage.press("shift-tab");
+    stage.write("c");
+    stage.press("enter");
+    // With shift it is an escape that moves the cursor back by a stop, so `c` is over `b`.
+    stage.wait_for("ready\na       c");
 }
