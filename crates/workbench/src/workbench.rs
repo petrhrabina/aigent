@@ -244,7 +244,6 @@ impl Workbench {
             self.has_threads = false;
             self.end_preview(cx);
             self.state.update(cx, |state, cx| {
-                state.stop_finding_files(cx);
                 state.stop_finding_symbols(cx);
                 state.leave_search(cx);
             });
@@ -279,12 +278,13 @@ impl Workbench {
     fn palette_files(&mut self, query: &str, cx: &mut Context<Self>) {
         let (mode, rest) = Mode::of(query, self.state.read(cx), cx);
         let path = palette::place_in(rest).0.to_string();
-        self.state.update(cx, |state, cx| match mode {
-            Mode::Files if state.file_query.as_ref() != Some(&path) => {
-                state.find_files(path, cx);
-            }
+        let Some(search) = self.state.read(cx).search() else {
+            return;
+        };
+        search.names.clone().update(cx, |names, cx| match mode {
+            Mode::Files if names.query() != Some(&path) => names.find(path, cx),
             Mode::Files => {}
-            _ => state.stop_finding_files(cx),
+            _ => names.stop(cx),
         });
     }
 
@@ -318,9 +318,12 @@ impl Workbench {
         let (mode, rest) = Mode::of(&query, self.state.read(cx), cx);
         let text = rest.trim().to_string();
         // An empty query would erase the results in the panel Search, so it is left alone.
-        if mode == Mode::Text && !text.is_empty() {
-            self.state
-                .update(cx, |state, cx| state.search_plain(text, cx));
+        if mode == Mode::Text
+            && !text.is_empty()
+            && let Some(search) = self.state.read(cx).search()
+        {
+            let contents = search.contents.clone();
+            contents.update(cx, |it, cx| it.search_plain(text, cx));
         }
     }
 

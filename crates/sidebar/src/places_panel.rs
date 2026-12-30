@@ -10,13 +10,11 @@ use gpui_kit::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, ScrollStrategy,
     Styled, Window, div,
 };
-use ui::message;
-
-use crate::match_list::{Results, Source};
+use ui::{Matches, message};
 
 pub(crate) struct PlacesPanel {
     state: Entity<AppState>,
-    list: Entity<ListState<Results>>,
+    list: Entity<ListState<Matches>>,
     /// The number of the places that are in the list.
     version: usize,
 }
@@ -44,10 +42,17 @@ impl PlacesPanel {
             cx.notify();
         })
         .detach();
-        let results = Results::new(state.clone(), Source::Places);
+        let (read, opened) = (state.clone(), state.clone());
+        let rows = Matches::new(
+            "place",
+            move |cx| &read.read(cx).places.files,
+            move |chosen, cx| {
+                opened.update(cx, |state, cx| state.open_place(chosen.at, cx));
+            },
+        );
         Self {
             state,
-            list: cx.new(|cx| ListState::new(results, window, cx)),
+            list: cx.new(|cx| ListState::new(rows, window, cx)),
             version: 0,
         }
     }

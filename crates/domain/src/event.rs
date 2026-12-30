@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use crate::{
-    BackendError, FileDiagnostics, FileMatches, FilesEdit, PageScope, RunId,
-    SearchEnd, SearchId, Thread, ThreadId, ThreadStatus, WorkspaceId,
+    BackendError, FileDiagnostics, FilesEdit, PageScope, RunId, Thread, ThreadId,
+    ThreadStatus, WorkspaceId,
 };
 
 /// Mostly it says only what changed. Who shows the thing asks for it again, so what nobody shows is
@@ -89,13 +89,6 @@ pub enum BackendEvent {
     /// Something is wrong with the files of pages as a whole: a schema that cannot be used, records that
     /// do not fit it. Each problem comes once, until it is gone. A mistake in a template is on its page.
     PageProblems(Vec<BackendError>),
-    /// What [`crate::Backend::search_text`] has found since the last time. `end` comes once, with the
-    /// last files. A search that was stopped says nothing more.
-    TextFound {
-        search: SearchId,
-        files: Vec<FileMatches>,
-        end: Option<SearchEnd>,
-    },
 }
 
 /// A longer work of a language server.

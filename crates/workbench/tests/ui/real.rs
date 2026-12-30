@@ -19,6 +19,7 @@ use document::Trouble;
 use domain::{ConfigurationFile, ErrorKind};
 use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
+use search::{LocalSearcher, State};
 use store::Store;
 use terminal::{LocalShells, Programs};
 
@@ -122,10 +123,12 @@ fn parts_of(
 ) -> Parts {
     let environment = Arc::new(OnceLock::from(()));
     let git = LocalRepositories::new(backend.roots().clone(), environment);
+    let searcher = LocalSearcher::new(backend.roots().clone());
     Parts {
         backend: backend.clone(),
         shells,
         repositories: Some(Arc::new(git)),
+        searcher: Some(Arc::new(searcher)),
     }
 }
 
@@ -175,6 +178,19 @@ impl Test<LocalBackend> {
         let state = self.state.clone();
         cx.wait_for(self.window, LIMIT, move |window, cx| {
             is_there(window, state.read(cx))
+        })
+        .await;
+    }
+
+    /// The same for what a part of the application has.
+    pub async fn wait_until(
+        &self,
+        cx: &mut TestAppContext,
+        mut is_there: impl FnMut(&AppState, &gpui_kit::App) -> bool,
+    ) {
+        let state = self.state.clone();
+        cx.wait_for(self.window, LIMIT, move |_, cx| {
+            is_there(state.read(cx), cx)
         })
         .await;
     }
@@ -854,13 +870,14 @@ fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
 impl Test<LocalBackend> {
     /// Waits for the end of the search and returns the files and the number of their matches.
     async fn found(&self, cx: &mut TestAppContext) -> (Vec<String>, usize) {
-        self.wait_for(cx, |_, state| {
-            matches!(state.search.state, SearchState::Done { .. })
+        self.wait_until(cx, |state, cx| {
+            let contents = state.search().unwrap().contents.read(cx);
+            matches!(contents.state(), State::Done { .. })
         })
         .await;
-        self.read(cx, |state| {
-            let files = state.search.files.iter().map(|it| it.path.clone());
-            (files.collect(), state.search.matches)
+        self.contents(cx, |it| {
+            let files = it.files().iter().map(|it| it.path.clone());
+            (files.collect(), it.matches())
         })
     }
 }
@@ -891,12 +908,9 @@ async fn text_is_found_in_the_files_of_the_disk_and_in_unsaved_ones(
     test.write("modrý", cx);
     test.press("cmd-shift-p", cx);
     test.press("escape", cx);
-    test.act(cx, |state, cx| {
-        let content = "modrý kůň".to_string();
-        state.search_plain(content, cx);
-    });
+    test.search_plain("modrý kůň", cx);
     assert_eq!(test.found(cx).await, (vec!["src/b.rs".to_string()], 1));
-    test.act(cx, |state, cx| state.search_plain("žlutý".into(), cx));
+    test.search_plain("žlutý", cx);
     assert_eq!(test.found(cx).await.1, 1);
     test.capture.expect_errors(&[]);
 }
@@ -906,14 +920,19 @@ async fn a_new_file_is_found_by_its_name(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/main.rs", "README.md"]);
     let test = open_real("real-find-files", &[&cwd], cx);
-    let best = |state: &AppState| state.found_files.items().first().cloned();
+    let best = |state: &AppState, cx: &gpui_kit::App| {
+        let names = state.search().unwrap().names.read(cx);
+        names.found().items().first().cloned()
+    };
     test.press("cmd-p", cx);
     test.write("mai", cx);
-    assert_eq!(test.read(cx, best).as_deref(), Some("src/main.rs"));
+    assert_eq!(test.look(cx, best).as_deref(), Some("src/main.rs"));
     // While the palette is open, and also while it is closed.
     write(&cwd, "mai.txt", "");
-    test.wait_for(cx, |_, state| best(state).as_deref() == Some("mai.txt"))
-        .await;
+    test.wait_until(cx, |state, cx| {
+        best(state, cx).as_deref() == Some("mai.txt")
+    })
+    .await;
     test.press("escape", cx);
     let version = test.read(cx, |state| state.files_version);
     write(&cwd, "docs/new.md", "1\n2\n3");
@@ -980,10 +999,10 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     test.press("cmd-s", cx);
     test.wait_for(cx, |_, it| it.settings.files.left_out == ["*.log"])
         .await;
-    test.act(cx, |it, cx| it.find_files("b".into(), cx));
-    test.wait_for(cx, |_, it| {
-        let found = it.found_files.ready();
-        found.is_some_and(std::vec::Vec::is_empty)
+    test.find_files("b", cx);
+    test.wait_until(cx, |it, cx| {
+        let found = it.search().unwrap().names.read(cx).found();
+        found.ready().is_some_and(std::vec::Vec::is_empty)
     })
     .await;
 

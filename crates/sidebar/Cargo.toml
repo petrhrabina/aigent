@@ -14,13 +14,15 @@ path = "src/sidebar.rs"
 
 [dependencies]
 gpui-kit = { workspace = true }
-tracing  = { workspace = true }
 
 app_state    = { workspace = true }
+diagnostics  = { workspace = true }
 domain       = { workspace = true }
 fuzzy        = { workspace = true }
 git_view     = { workspace = true }
 project_view = { workspace = true }
+search       = { workspace = true }
+search_view  = { workspace = true }
 ui           = { workspace = true }
 
 [lints]

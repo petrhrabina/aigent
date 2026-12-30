@@ -31,6 +31,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
 use domain::{Backend, Feature, RunId, ThreadId};
@@ -45,8 +46,8 @@ pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use conversation::TranscriptChanged;
 pub use data::{
     Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
-    PanelSizes, Question, Reveal, RunningProgram, SearchState, SymbolSearch,
-    TabKind, TextSearch, ThrowAway, View, WindowPlace,
+    PanelSizes, Question, Reveal, RunningProgram, SymbolSearch, TabKind, ThrowAway,
+    View, WindowPlace,
 };
 pub use definition::{StepKey, WorkflowChange, WorkflowDraft};
 pub use files::CloseWindow;
@@ -75,6 +76,7 @@ pub struct Parts {
     pub backend: Arc<dyn Backend>,
     pub shells: Option<Arc<dyn Shells>>,
     pub repositories: Option<Arc<dyn Repositories>>,
+    pub searcher: Option<Arc<dyn Searcher>>,
 }
 
 pub struct AppState {
@@ -82,6 +84,7 @@ pub struct AppState {
     backend: Arc<dyn Backend>,
     terminals: Option<Entity<Terminals>>,
     changes: Option<Entity<Changes>>,
+    search: Option<Search>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
@@ -122,11 +125,8 @@ pub struct AppState {
     saving_layout: Option<Task<()>>,
     /// The settings that are on their way to their file.
     unwritten: configuration::Unwritten,
-    file_list: search::FileList,
     /// The folders that the backend knows the window works over.
     told_folders: Vec<PathBuf>,
-    /// The panel with the results of a search is in sight.
-    is_search_seen: bool,
 }
 
 impl EventEmitter<Notice> for AppState {}
@@ -154,6 +154,7 @@ impl AppState {
             backend,
             shells,
             repositories,
+            searcher,
         } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
@@ -189,12 +190,17 @@ impl AppState {
         if let Some(changes) = &changes {
             Self::follow_changes(changes, cx);
         }
+        let search = searcher.map(|it| Search::new(it, cx));
+        if let Some(search) = &search {
+            Self::follow_search(search, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
             backend,
             terminals,
             changes,
+            search,
             diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
@@ -219,17 +225,13 @@ impl AppState {
             kept_layout: layout,
             saving_layout: None,
             unwritten: configuration::Unwritten::default(),
-            file_list: search::FileList::default(),
             told_folders: Vec::new(),
-            is_search_seen: false,
         };
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
         state.data.configuration = state.backend.configuration();
         state.data.settings = Arc::new(state.data.configuration.settings.clone());
-        // Without a query there is nothing to find, the results are empty at once.
-        state.data.found_files = Loadable::Ready(Vec::new());
         state.reload(Slot::Workspaces, cx);
         state.reload(Slot::Profiles, cx);
         state
@@ -252,11 +254,7 @@ impl AppState {
                 | Feature::Pages
                 | Feature::Workflows => self.data.workspace.is_some(),
                 // These need the folder of the workspace too.
-                Feature::Files
-                | Feature::FileSearch
-                | Feature::TextSearch
-                | Feature::Tasks
-                | Feature::LanguageServers => {
+                Feature::Files | Feature::Tasks | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
                 }
             }
@@ -265,10 +263,11 @@ impl AppState {
     /// Whether there is something to show in the panel.
     #[must_use]
     pub fn offers_panel(&self, panel: Panel) -> bool {
-        if panel == Panel::Changes {
-            return self.offers_changes();
+        match panel {
+            Panel::Changes => self.offers_changes(),
+            Panel::Search => self.offers_search(),
+            panel => panel.feature().is_none_or(|feature| self.offers(feature)),
         }
-        panel.feature().is_none_or(|feature| self.offers(feature))
     }
 
     /// The panel that is in the sidebar. The selected one need not be offered, such as after a
@@ -329,6 +328,7 @@ impl AppState {
         self.tell_folders();
         let mut snapshot = self.data.snapshot();
         snapshot["terminals"] = self.terminals_snapshot(cx);
+        snapshot["search"] = self.search_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);
         self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);

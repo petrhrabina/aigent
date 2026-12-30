@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Hotové části: `terminal`, `git`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`, `git`, `search`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -110,14 +110,14 @@ vlastní prostředí za běhu jiných vláken, což je poslední `unsafe`, kter�
 | Crate | Co kreslí | Odkud |
 |---|---|---|
 | `git_view` | seznam změn a commit | `sidebar/changes_panel` |
-| `search_view` | hledání a nálezy | `sidebar/search_panel`, `match_list` |
+| `search_view` | hledání v souborech | `sidebar/search_panel` |
 | `lsp_view` | problémy v kódu a místa, která našel server | `problems_view`, `sidebar/places_panel` |
 | `document_view` | editor souboru | `file_view` |
 | `diff_view` | změny souboru, z gitu i od Clauda | beze změny |
 | `thread_view`, `workflow_view`, `page_view`, `project_view`, `terminal_view`, `settings_view` | svoji část | co o ní dnes ví `ui` (běhy, stav threadu, nástroje) |
 | `overview` | stránka workspace | beze změny |
 | `sidebar` | levý panel, složený z panelů částí | zbytek dnešního |
-| `ui` | tlačítka, formuláře, motiv, ikony, Markdown | bez toho, co zná části |
+| `ui` | tlačítka, formuláře, motiv, ikony, seznam nálezů v souborech, Markdown | bez toho, co zná části |
 | `workbench` | skořápka okna | navíc `app_state/data` (pohledy, záložky), `layout`, `actions`, otázky před zavřením |
 
 Zaniknou `domain`, `app_state`, `backend`, `mock_backend`, `store`, `app_types`, `text_util`, `pages`,

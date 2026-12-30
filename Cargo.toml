@@ -48,6 +48,8 @@ pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
 root            = { path = "crates/root" }
 rpc             = { path = "crates/rpc" }
+search          = { path = "crates/search" }
+search_view     = { path = "crates/search_view" }
 settings        = { path = "crates/settings" }
 settings_view   = { path = "crates/settings_view" }
 sidebar         = { path = "crates/sidebar" }

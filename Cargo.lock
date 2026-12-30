@@ -404,6 +404,7 @@ dependencies = [
  "meta",
  "objc2 0.6.5",
  "paths",
+ "search",
  "serde_json",
  "store",
  "tempfile",
@@ -427,6 +428,7 @@ dependencies = [
  "language",
  "loadable",
  "mock_backend",
+ "search",
  "serde",
  "serde_json",
  "settings",
@@ -806,7 +808,6 @@ dependencies = [
  "domain",
  "floem_rope",
  "futures",
- "fuzzy",
  "git",
  "git2",
  "grammars",
@@ -6381,8 +6382,10 @@ dependencies = [
  "futures",
  "git",
  "language",
+ "loadable",
  "pages",
  "regex",
+ "search",
  "serde_json",
  "settings",
  "similar",
@@ -9138,6 +9141,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
+name = "search"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "events",
+ "futures",
+ "fuzzy",
+ "gpui-kit",
+ "loadable",
+ "paths",
+ "root",
+ "rpc",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "search_view"
+version = "0.4.6"
+dependencies = [
+ "app_state",
+ "gpui-kit",
+ "search",
+ "tracing",
+ "ui",
+]
+
+[[package]]
 name = "security-framework"
 version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9453,12 +9485,14 @@ name = "sidebar"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "diagnostics",
  "domain",
  "fuzzy",
  "git_view",
  "gpui-kit",
  "project_view",
- "tracing",
+ "search",
+ "search_view",
  "ui",
 ]
 
@@ -10806,6 +10840,7 @@ name = "ui"
 version = "0.4.6"
 dependencies = [
  "app_state",
+ "diagnostics",
  "domain",
  "futures",
  "git",
@@ -10814,6 +10849,7 @@ dependencies = [
  "loadable",
  "math",
  "mermaid",
+ "search",
  "serde_json",
  "settings",
  "tracing",
@@ -12784,12 +12820,14 @@ dependencies = [
  "grammars",
  "jiff 1.1.1",
  "language",
+ "loadable",
  "mock_backend",
  "overview",
  "page_view",
  "paths",
  "problems_view",
  "project_view",
+ "search",
  "serde_json",
  "settings",
  "settings_view",

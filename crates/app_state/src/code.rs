@@ -110,7 +110,6 @@ impl AppState {
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();
-        self.forget_search();
         self.forget_places();
         self.look_at_servers();
     }

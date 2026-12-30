@@ -29,6 +29,7 @@ use gpui_kit::{
     Point, TaskExt, Window, WindowBounds, WindowOptions, init, open_window,
     platform, px, size,
 };
+use search::LocalSearcher;
 use store::Store;
 use workbench::Workbench;
 
@@ -183,8 +184,10 @@ fn open(folder: &Path) -> Bench {
             let layout = Layout::default();
             let environment = Arc::new(OnceLock::from(()));
             let git = LocalRepositories::new(backend.roots().clone(), environment);
+            let searcher = LocalSearcher::new(backend.roots().clone());
             let parts = Parts {
                 repositories: Some(Arc::new(git)),
+                searcher: Some(Arc::new(searcher)),
                 backend: Arc::new(backend),
                 shells: None,
             };

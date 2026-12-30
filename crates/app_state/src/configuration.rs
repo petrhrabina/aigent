@@ -57,9 +57,9 @@ impl AppState {
         let has_other_files = configuration.settings.files != *before;
         self.data.configuration = configuration;
         self.use_settings(settings, cx);
-        if has_other_files && let Some(cwd) = self.data.cwd() {
+        if has_other_files {
+            self.leave_out(cx);
             self.data.files_version += 1;
-            self.files_changed(&cwd, cx);
         }
         self.tell_settings_mistakes(cx);
         self.changed(cx);

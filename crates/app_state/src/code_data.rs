@@ -4,7 +4,8 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use domain::{CodeDiagnostic, FileMatches};
+use domain::CodeDiagnostic;
+use search::FileMatches;
 
 /// One error, warning or note, in the memory of the list that the server has sent.
 #[derive(Clone, Debug)]

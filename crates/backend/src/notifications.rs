@@ -4,20 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use ::proxy::worktrees::{self, Found};
-use domain::{
-    BackendEvent, EventSender, FileDiagnostics, FileMatches, LineMatch, SearchEnd,
-    SearchId, ServerWork,
-};
+use domain::{BackendEvent, EventSender, FileDiagnostics, ServerWork};
 use lsp_types::{
     NumberOrString, ProgressParams, ProgressParamsValue, PublishDiagnosticsParams,
     WorkspaceEdit,
 };
 use root::{Line, Listener};
-use rpc::{
-    core::CoreNotification,
-    plugin::PluginId,
-    proxy::{self, FoundFile, FoundLine, ProxyNotification},
-};
+use rpc::{core::CoreNotification, plugin::PluginId, proxy::ProxyNotification};
 
 use crate::language_server;
 
@@ -150,15 +143,6 @@ impl Listener for Reader {
             CoreNotification::PatchesChanged {} => {
                 self.look_at_worktrees();
             }
-            CoreNotification::TextFound {
-                search: number,
-                files,
-                end,
-            } => {
-                let found = found(&self.cwd, *number, files.clone(), end.clone());
-                self.events.send(&found);
-            }
-
             CoreNotification::PublishDiagnostics {
                 server,
                 diagnostics,
@@ -203,10 +187,11 @@ impl Listener for Reader {
             }
 
             // Nothing in the window reads these yet, each comes with its phase of docs/plan.md.
-            // They are named so that a new one has to be thought of. git, the terminals and the
-            // journal have their own listeners.
+            // They are named so that a new one has to be thought of. git, the search, the terminals
+            // and the journal have their own listeners.
             CoreNotification::ShowMessage { .. }
             | CoreNotification::DiffInfo { .. }
+            | CoreNotification::TextFound { .. }
             | CoreNotification::LogMessage { .. }
             | CoreNotification::Log { .. }
             | CoreNotification::UpdateTerminal { .. }
@@ -226,33 +211,5 @@ impl Listener for Reader {
                 tracing::trace!("a notification of the proxy has no reader yet");
             }
         }
-    }
-}
-
-/// What the proxy has found, as the window takes it.
-fn found(
-    cwd: &Path,
-    search: u64,
-    files: Vec<FoundFile>,
-    end: Option<proxy::SearchEnd>,
-) -> BackendEvent {
-    let line = |it: FoundLine| LineMatch {
-        line: it.line,
-        cut: it.column,
-        text: it.text,
-        ranges: it.ranges,
-    };
-    let file = |it: FoundFile| FileMatches {
-        path: language_server::path_from(cwd, &it.path),
-        lines: it.lines.into_iter().map(line).collect(),
-    };
-    BackendEvent::TextFound {
-        search: SearchId::from(search),
-        files: files.into_iter().map(file).collect(),
-        end: end.map(|end| match end {
-            proxy::SearchEnd::All => SearchEnd::All,
-            proxy::SearchEnd::Limit => SearchEnd::Limit,
-            proxy::SearchEnd::BadPattern(reason) => SearchEnd::BadPattern(reason),
-        }),
     }
 }

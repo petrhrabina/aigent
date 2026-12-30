@@ -16,7 +16,6 @@ mod notifications;
 mod page_tools;
 mod pages;
 mod projects;
-mod search;
 mod servers;
 mod tasks;
 mod threads;
@@ -33,10 +32,9 @@ use domain::{
     ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
     EventSender, Feature, FileEdit, FileEntry, Joint, Listing, NewProject, NewRun,
     NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, TaskInfo, Thread,
+    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -345,11 +343,7 @@ impl Backend for LocalBackend {
 
     fn offers(&self, feature: Feature) -> bool {
         match feature {
-            Feature::Files
-            | Feature::Projects
-            | Feature::FileSearch
-            | Feature::TextSearch
-            | Feature::LanguageServers => true,
+            Feature::Files | Feature::Projects | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
             Feature::Tasks => self.tasks.is_some(),
             Feature::Workflows => self.workflows.is_some(),
@@ -789,26 +783,6 @@ impl Backend for LocalBackend {
 
     fn archive_run(&self, id: &RunId) -> Result<()> {
         self.workflows("archive run")?.archive(id)
-    }
-
-    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>> {
-        search::file_paths(self, cwd)
-    }
-
-    fn search_text(
-        &self,
-        cwd: &Path,
-        query: &SearchQuery,
-        search: SearchId,
-    ) -> Result<()> {
-        search::start(self, cwd, query, search)
-    }
-
-    fn stop_search(&self, cwd: &Path, search: SearchId) {
-        if let Some(proxy) = self.roots.running(cwd) {
-            let search = search.number();
-            proxy.line().tell(ProxyNotification::StopSearch { search });
-        }
     }
 
     fn diff_of_edit(

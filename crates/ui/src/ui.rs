@@ -9,6 +9,7 @@ mod format;
 mod formula;
 mod icon;
 mod markdown;
+mod match_list;
 mod pictures;
 mod status;
 mod theme;
@@ -22,6 +23,7 @@ pub use format::{
 };
 pub use icon::icon_named;
 pub use markdown::markdown;
+pub use match_list::{Chosen, Matches};
 pub use pictures::forget_old as forget_old_pictures;
 pub use status::{line_counts, row, run_status, section, thread_icon};
 pub use theme::{

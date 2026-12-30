@@ -21,6 +21,7 @@ use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
+use search::LocalSearcher;
 use serde_json::json;
 use store::Store;
 use terminal::{LocalShells, Programs};
@@ -134,10 +135,12 @@ fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
     };
     let backend = backend.with_claude(claude)?.with_workflows()?;
     let layout = Layout::load(&backend);
+    let searcher = LocalSearcher::new(backend.roots().clone());
     let parts = Parts {
         backend: Arc::new(backend),
         shells: Some(Arc::new(shells)),
         repositories: Some(Arc::new(repositories)),
+        searcher: Some(Arc::new(searcher)),
     };
     Ok((parts, layout))
 }

@@ -26,7 +26,7 @@ use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
     Backend, BackendError, ChatOption, Item, Mode, NewProject, NewThread, Page,
-    PageScope, ProfileId, Relation, SearchQuery, ThreadId, ThreadStatus, WorkflowId,
+    PageScope, ProfileId, Relation, ThreadId, ThreadStatus, WorkflowId,
 };
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
@@ -36,6 +36,7 @@ use gpui_kit::{
     open_window, platform, px, size,
 };
 use mock_backend::MockBackend;
+use search::{LocalSearcher, Query};
 use serde_json::json;
 use stand_in::StandIn;
 use store::{Owner, Record, Store};
@@ -139,21 +140,27 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     }),
     ("search", 0, |state, cx| {
         state.open_panel(Panel::Search, cx);
-        let query = SearchQuery {
+        let query = Query {
             text: "bridge".into(),
-            ..SearchQuery::default()
+            ..Query::default()
         };
-        state.search(query, cx);
+        if let Some(search) = state.search() {
+            let contents = search.contents.clone();
+            contents.update(cx, |it, cx| it.search(query, cx));
+        }
         state.open_file_at("docs/agent-panel.md".into(), 7, cx);
     }),
     ("search-expression", 0, |state, cx| {
         state.open_panel(Panel::Search, cx);
-        let query = SearchQuery {
+        let query = Query {
             text: "fn (open".into(),
             is_regex: true,
-            ..SearchQuery::default()
+            ..Query::default()
         };
-        state.search(query, cx);
+        if let Some(search) = state.search() {
+            let contents = search.contents.clone();
+            contents.update(cx, |it, cx| it.search(query, cx));
+        }
     }),
     ("changes", 0, |state, cx| {
         open_thread(state, ThreadStatus::Waiting, cx);
@@ -1142,10 +1149,12 @@ fn main() {
         });
         let environment = Arc::new(OnceLock::from(()));
         let git = LocalRepositories::new(backend.roots().clone(), environment);
+        let searcher = LocalSearcher::new(backend.roots().clone());
         let parts = Parts {
             backend,
             shells,
             repositories: Some(Arc::new(git)),
+            searcher: Some(Arc::new(searcher)),
         };
         let (window, state) = open(&mut cx, &capture, parts);
         cx.update(|cx| state.update(cx, prepare));

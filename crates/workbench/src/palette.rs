@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use app_state::{AppState, EditorTab, Loadable, SearchState, SymbolsOf, TabKind};
+use app_state::{AppState, EditorTab, Loadable, SymbolsOf, TabKind};
 use domain::Feature;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
@@ -22,6 +22,7 @@ use gpui_kit::{
     MouseButton, ParentElement, Pixels, SharedString, Styled, TestSupportExt,
     Window, deferred, div, px,
 };
+use search::State;
 
 use crate::actions::{self, OpenPalette, is_offered};
 use crate::changes::path_of;
@@ -98,10 +99,9 @@ impl Mode {
 
     fn is_offered(self, state: &AppState, cx: &App) -> bool {
         let feature = match self {
-            Mode::Files => Feature::FileSearch,
+            Mode::Files | Mode::Text => return state.offers_search(),
             Mode::Threads => Feature::Threads,
             Mode::Tasks => Feature::Tasks,
-            Mode::Text => Feature::TextSearch,
             Mode::Themes => Feature::Settings,
             Mode::Line => return is_offered(&GoToLine, state, cx),
             Mode::Symbols => return is_offered(&GoToSymbol, state, cx),
@@ -224,7 +224,7 @@ impl Palette {
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
             Mode::Tasks => palette.tasks(state, &words),
-            Mode::Text => palette.text(state, rest.trim()),
+            Mode::Text => palette.text(state, rest.trim(), cx),
             Mode::Line => palette.line(state, rest.trim(), cx),
             Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
             Mode::Themes => palette.themes(state, &words, cx),
@@ -254,12 +254,16 @@ impl Palette {
         if path.is_empty() {
             return self.recent(state, cx);
         }
-        self.empty = match &state.found_files {
-            Loadable::Loading => "Searching…",
-            Loadable::Failed(_) => "The files cannot be searched",
-            Loadable::Ready(_) => "No file matches",
+        let Some(search) = state.search() else {
+            return;
         };
-        let files = state.found_files.items().iter().map(|path| {
+        let found = search.names.read(cx).found();
+        self.empty = match found {
+            loadable::Loadable::Loading => "Searching…",
+            loadable::Loadable::Failed(_) => "The files cannot be searched",
+            loadable::Loadable::Ready(_) => "No file matches",
+        };
+        let files = found.items().iter().map(|path| {
             let clicked = path.clone();
             let label = match place {
                 Some((line, _)) => format!("{path}:{line}"),
@@ -457,27 +461,28 @@ impl Palette {
     }
 
     /// The matches of the same search the panel Search has. A group is a file, an item is a line.
-    fn text(&mut self, state: &AppState, query: &str) {
+    fn text(&mut self, state: &AppState, query: &str, cx: &App) {
         if query.is_empty() {
             self.empty = "Type the text to search for";
             return;
         }
-        let search = &state.search;
+        let Some(search) = state.search() else {
+            return;
+        };
+        let search = search.contents.read(cx);
         // The search is delayed, until then the state has the results of an older query.
-        if state.search_query.text != query || search.is_old {
+        if search.query().text != query || search.is_old() {
             self.empty = "Searching…";
             return;
         }
-        self.empty = match &search.state {
-            SearchState::Idle | SearchState::Running | SearchState::Stopped => {
-                "Searching…"
-            }
-            SearchState::BadPattern(_) => "This is no regular expression",
-            SearchState::Failed(_) => "The files cannot be searched",
-            SearchState::Done { .. } => "The text is in no file",
+        self.empty = match search.state() {
+            State::Idle | State::Running | State::Stopped => "Searching…",
+            State::BadPattern(_) => "This is no regular expression",
+            State::Failed(_) => "The files cannot be searched",
+            State::Done { .. } => "The text is in no file",
         };
         let mut left = SHOWN;
-        for file in &search.files {
+        for file in search.files() {
             if left == 0 {
                 break;
             }

@@ -3,8 +3,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use app_state::observe;
-use domain::{Backend, BackendError, Listing, Page, PageScope};
+use app_state::{AppState, observe};
+use diagnostics::Call;
+use domain::{Backend, BackendError, ErrorKind, Listing, Page, PageScope};
+
+use gpui_kit::App;
+use search::Searcher;
 
 use crate::tree_panel::{Node, NodeIcon, TreeSource};
 
@@ -48,15 +52,22 @@ const MOST_FILES: usize = 200;
 /// The files of the main folder of the workspace. Without a workspace the tree is empty.
 pub struct FileExplorerSource {
     backend: Arc<dyn Backend>,
+    /// Who lists all files. `None` when the window cannot search.
+    searcher: Option<Arc<dyn Searcher>>,
+    /// What the user wants to see in no list of files.
+    left_out: Vec<String>,
     cwd: Option<PathBuf>,
     /// The paths of all files, from the first search until a file comes or goes.
     paths: Mutex<Option<Arc<Vec<String>>>>,
 }
 
 impl FileExplorerSource {
-    pub fn new(backend: Arc<dyn Backend>, cwd: Option<PathBuf>) -> Self {
+    pub fn new(state: &AppState, cwd: Option<PathBuf>, cx: &App) -> Self {
+        let searcher = state.search().map(|it| it.names.read(cx).searcher());
         Self {
-            backend,
+            backend: state.backend(),
+            searcher,
+            left_out: state.settings.files.left_out.clone(),
             cwd,
             paths: Mutex::default(),
         }
@@ -83,7 +94,7 @@ impl TreeSource for FileExplorerSource {
     }
 
     fn search(&self, query: &str) -> Result<Listing<Node>, BackendError> {
-        let Some(cwd) = &self.cwd else {
+        let (Some(cwd), Some(searcher)) = (&self.cwd, &self.searcher) else {
             return Ok(Listing::default());
         };
         // A search does not wait for another one that reads them.
@@ -93,16 +104,12 @@ impl TreeSource for FileExplorerSource {
             (paths, Vec::new())
         } else {
             let params = cwd.display().to_string();
-            let listing = observe(
-                self.backend.as_ref(),
-                "file_paths",
-                &params,
-                false,
-                |it| it.file_paths(cwd),
-            )?;
+            let listing = Call::new("search", "file_paths", &params)
+                .observe(|| searcher.paths(cwd, &self.left_out))
+                .map_err(of_search)?;
             let paths = Arc::new(listing.items);
             *known() = Some(paths.clone());
-            (paths, listing.problems)
+            (paths, listing.problems.into_iter().map(of_search).collect())
         };
         let texts = paths.iter().map(String::as_str);
         let best = fuzzy::best(query.trim(), texts, MOST_FILES);
@@ -114,6 +121,22 @@ impl TreeSource for FileExplorerSource {
 
     fn forget(&self) {
         *self.paths.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// The tree has one kind of errors for all that it shows.
+fn of_search(error: search::Error) -> BackendError {
+    let message = error.to_string();
+    match error {
+        search::Error::NoFolder(_) => {
+            BackendError::new(ErrorKind::NotFound, message)
+        }
+        search::Error::Unreadable { source, .. } => {
+            BackendError::failed(message, source)
+        }
+        search::Error::NameNotText(_) => {
+            BackendError::new(ErrorKind::Failed, message)
+        }
     }
 }
 

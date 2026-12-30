@@ -2,15 +2,15 @@
 //! of files, the first result and the end. And the matching of names with a hundred thousand of
 //! them, on the disk and in the memory.
 //!
-//! `cargo run --profile fastdev -p backend --example search [-- folder]`
+//! `cargo run --profile fastdev -p search --example speed [-- folder]`
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use backend::LocalBackend;
-use domain::{Backend, BackendEvent, SearchId, SearchQuery};
-use store::Store;
+use futures::channel::mpsc::UnboundedReceiver;
+use root::Roots;
+use search::{Found, Id, LocalSearcher, Query, Searcher};
 
 const MANY: usize = 100_000;
 
@@ -19,45 +19,42 @@ fn ms(time: Duration) -> String {
 }
 
 fn paths(
-    backend: &LocalBackend,
+    searcher: &LocalSearcher,
     cwd: &Path,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let started = Instant::now();
-    let listing = backend.file_paths(cwd)?;
+    let listing = searcher.paths(cwd, &[])?;
     let count = listing.items.len();
     println!("the list of {count} files: {}", ms(started.elapsed()));
     Ok(listing.items)
 }
 
 fn search(
-    backend: &LocalBackend,
+    searcher: &LocalSearcher,
+    events: &mut UnboundedReceiver<Found>,
     cwd: &Path,
     text: &str,
     is_regex: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut events = backend.events();
-    let query = SearchQuery {
+    let query = Query {
         text: text.to_string(),
         is_regex,
-        ..SearchQuery::default()
+        ..Query::default()
     };
     let started = Instant::now();
-    let id = SearchId::new();
-    backend.search_text(cwd, &query, id)?;
+    let id = Id::next();
+    searcher.start(cwd, &query, &[], id)?;
     let (mut first, mut batches, mut files, mut matches) = (None, 0, 0, 0);
     loop {
         let Ok(event) = events.try_recv() else {
             std::thread::sleep(Duration::from_micros(100));
             continue;
         };
-        let BackendEvent::TextFound {
+        let Found {
             search,
             files: found,
             end,
-        } = event
-        else {
-            continue;
-        };
+        } = event;
         if search != id {
             continue;
         }
@@ -83,20 +80,21 @@ fn search(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     paths::Directory::set_home(&folder.path().join("home"))?;
-    let backend = LocalBackend::new(Store::open(&folder.path().join("aigent.db"))?);
+    let searcher = LocalSearcher::new(Roots::new(root::IDLE));
+    let mut events = searcher.found();
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let cwd = env::args().nth(1).unwrap_or_else(|| default.to_string());
     let cwd = PathBuf::from(cwd).canonicalize()?;
     // The first time also reads the disk and starts the proxy.
-    paths(&backend, &cwd)?;
-    paths(&backend, &cwd)?;
+    paths(&searcher, &cwd)?;
+    paths(&searcher, &cwd)?;
     for (text, is_regex) in [
         ("GlobalSearch", false),
         ("nothing has this text in it", false),
         ("fn \\w+_search\\(", true),
         ("e", false),
     ] {
-        search(&backend, &cwd, text, is_regex)?;
+        search(&searcher, &mut events, &cwd, text, is_regex)?;
     }
 
     let many = folder.path().join("many");
@@ -113,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         fs::write(path, "export const value = 1\n")?;
     }
-    let names = paths(&backend, &many)?;
+    let names = paths(&searcher, &many)?;
     for query in [
         "c",
         "comp",
@@ -129,6 +127,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ms(started.elapsed())
         );
     }
-    search(&backend, &many, "nothing has this text in it", false)?;
+    search(
+        &searcher,
+        &mut events,
+        &many,
+        "nothing has this text in it",
+        false,
+    )?;
     Ok(())
 }

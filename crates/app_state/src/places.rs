@@ -6,11 +6,9 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use document::in_line;
-use domain::{
-    BackendError, CopyError, Definition, FileMatches, LineMatch, Relation,
-    Utf16Position,
-};
+use domain::{BackendError, CopyError, Definition, Relation, Utf16Position};
 use gpui_kit::{AppContext as _, Context};
+use search::{FileMatches, LineMatch};
 
 use crate::code_data::Places;
 use crate::data::{EditorTab, Panel, Reveal, TabKind};

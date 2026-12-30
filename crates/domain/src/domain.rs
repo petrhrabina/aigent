@@ -26,10 +26,7 @@ pub use chat::{
     Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
     begins_anew,
 };
-pub use code::{
-    FileMatches, LineMatch, SearchEnd, SearchId, SearchQuery, Severity, TaskInfo,
-    parse_taskfile,
-};
+pub use code::{Severity, TaskInfo, parse_taskfile};
 pub use document::{
     Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
     DocumentOrigin, DocumentText, FileDiagnostics, OnDisk, OpenedDocument, Saved,

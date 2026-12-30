@@ -30,6 +30,7 @@ git         = { workspace = true }
 grammars    = { workspace = true }
 meta        = { workspace = true }
 paths       = { workspace = true }
+search      = { workspace = true }
 store       = { workspace = true }
 terminal    = { workspace = true }
 ui          = { workspace = true }

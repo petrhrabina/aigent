@@ -37,13 +37,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{
-    AppState, Layout, Panel, Parts, SearchState, TabKind, View, WindowPlace,
-};
+use app_state::{AppState, Layout, Panel, Parts, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
 use domain::{
-    Backend, Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus,
-    WorkflowId,
+    Backend, Mode, Page, PageScope, Place, ThreadId, ThreadStatus, WorkflowId,
 };
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -52,6 +49,7 @@ use gpui_kit::{
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
+use search::{Contents, Names, Query, State};
 use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
@@ -182,6 +180,46 @@ impl<B> Test<B> {
         read: impl FnOnce(&AppState, &gpui_kit::App) -> T,
     ) -> T {
         cx.read(|cx| read(self.state.read(cx), cx))
+    }
+
+    /// What the search in contents says.
+    fn contents<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&Contents) -> T,
+    ) -> T {
+        self.look(cx, |state, cx| {
+            read(state.search().unwrap().contents.read(cx))
+        })
+    }
+
+    /// What the search in names says.
+    fn names<T>(&self, cx: &TestAppContext, read: impl FnOnce(&Names) -> T) -> T {
+        self.look(cx, |state, cx| read(state.search().unwrap().names.read(cx)))
+    }
+
+    /// Searches in contents.
+    fn search(&self, query: Query, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let contents = state.search().unwrap().contents.clone();
+            contents.update(cx, |it, cx| it.search(query, cx));
+        });
+    }
+
+    /// Searches for a text, as the palette does.
+    fn search_plain(&self, text: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let contents = state.search().unwrap().contents.clone();
+            contents.update(cx, |it, cx| it.search_plain(text.into(), cx));
+        });
+    }
+
+    /// Finds files, as the palette does.
+    fn find_files(&self, query: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let names = state.search().unwrap().names.clone();
+            names.update(cx, |it, cx| it.find(query.into(), cx));
+        });
     }
 
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
@@ -741,9 +779,9 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
             state.active_tab().unwrap().path,
             "crates/mermaid/src/theme.rs"
         );
-        // The search belonged to the palette, nothing is left of it after the closing.
-        assert!(state.file_query.is_none());
     });
+    // The search belonged to the palette, nothing is left of it after the closing.
+    assert!(test.names(cx, |it| it.query().is_none()));
 
     // `@` is threads, they open in the panel and the file in the center stays.
     let mdx = test.thread("mdx", cx);
@@ -788,8 +826,11 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.write("#ThemeSelection", cx);
     test.wait_for_search(cx);
     test.press("enter", cx);
+    assert_eq!(
+        test.contents(cx, |it| it.query().text.clone()),
+        "ThemeSelection"
+    );
     test.read(cx, |state| {
-        assert_eq!(state.search_query.text, "ThemeSelection");
         assert_eq!(
             state.active_tab().unwrap().path,
             "crates/mermaid/src/theme.rs"
@@ -860,23 +901,21 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
     test.run(ShowSearch, cx);
     test.write("unresolved", cx);
     test.wait_for_search(cx);
-    test.read(cx, |state| {
-        assert_eq!(state.search.state, SearchState::Done { has_more: false });
+    test.contents(cx, |it| {
+        assert!(matches!(it.state(), State::Done { has_more: false }));
         assert!(
-            state.search.files.is_empty(),
+            it.files().is_empty(),
             "the word is only in a diagnostic, not in a file"
         );
     });
 
-    test.act(cx, |state, cx| {
-        let query = SearchQuery {
-            text: "ThemeSelection".into(),
-            is_case_sensitive: true,
-            is_whole_word: true,
-            is_regex: false,
-        };
-        state.search(query, cx);
-    });
+    let query = Query {
+        text: "ThemeSelection".into(),
+        is_case_sensitive: true,
+        is_whole_word: true,
+        is_regex: false,
+    };
+    test.search(query, cx);
     test.click("search-line-0-0", cx);
     test.read(cx, |state| {
         assert_eq!(
@@ -921,7 +960,7 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
 fn search_takes_an_expression_and_the_words_of_the_editor(cx: &mut TestAppContext) {
     let test = open("ui-search-regex", 0, cx);
     let found = |cx: &TestAppContext| {
-        test.read(cx, |state| (state.search.files.len(), state.search.matches))
+        test.contents(cx, |it| (it.files().len(), it.matches()))
     };
     test.run(ShowSearch, cx);
     test.click("search-regex", cx);
@@ -942,15 +981,14 @@ fn search_takes_an_expression_and_the_words_of_the_editor(cx: &mut TestAppContex
     test.click("search-line-0-0", cx);
     assert_eq!(test.selected(cx), "ThemeSelection");
     test.press("cmd-shift-f", cx);
-    test.read(cx, |state| {
-        assert_eq!(state.search_query.text, "ThemeSelection");
-        assert!(!state.search_query.is_regex);
-    });
+    let query = test.contents(cx, |it| it.query().clone());
+    assert_eq!(query.text, "ThemeSelection");
+    assert!(!query.is_regex);
     assert_eq!(found(cx), by_expression);
     // The field has the focus, and its words are selected.
     test.write("x", cx);
     test.wait_for_search(cx);
-    assert_eq!(test.read(cx, |state| state.search_query.text.clone()), "x");
+    assert_eq!(test.contents(cx, |it| it.query().text.clone()), "x");
     test.capture.expect_errors(&[]);
 }
 

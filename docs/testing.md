@@ -94,7 +94,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Kam test patří:** pravidla threadů do `crates/backend/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalBackend::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/backend/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p backend --example threads`.
-- **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p backend --example search [-- složka]`.
+- **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example speed [-- složka]`.
 
 ### Stránky
 

@@ -11,18 +11,18 @@ use std::time::Duration;
 
 use app_state::{
     Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
-    SearchState, Slot, TabKind, View, WindowPlace,
+    Slot, TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, FileMatches,
-    NewWorktree, ProjectId, Saved, SearchEnd, SearchId, SearchQuery, State,
-    ThreadId, ThreadStatus, WorkflowId,
+    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, NewWorktree,
+    ProjectId, Saved, State, ThreadId, ThreadStatus, WorkflowId,
 };
 use git::Changed;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
+use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
 
 struct Test {
@@ -72,6 +72,46 @@ impl Test {
         read: impl FnOnce(&AppState, &gpui_kit::App) -> T,
     ) -> T {
         cx.read(|cx| read(self.state.read(cx), cx))
+    }
+
+    /// What the search in contents says.
+    fn contents<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&Contents) -> T,
+    ) -> T {
+        self.look(cx, |state, cx| {
+            read(state.search().unwrap().contents.read(cx))
+        })
+    }
+
+    /// What the search in names says.
+    fn names<T>(&self, cx: &TestAppContext, read: impl FnOnce(&Names) -> T) -> T {
+        self.look(cx, |state, cx| read(state.search().unwrap().names.read(cx)))
+    }
+
+    /// Searches in contents.
+    fn search(&self, query: Query, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let contents = state.search().unwrap().contents.clone();
+            contents.update(cx, |it, cx| it.search(query, cx));
+        });
+    }
+
+    /// Searches for a text, as the palette does.
+    fn search_plain(&self, text: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let contents = state.search().unwrap().contents.clone();
+            contents.update(cx, |it, cx| it.search_plain(text.into(), cx));
+        });
+    }
+
+    /// Finds files, as the palette does.
+    fn find_files(&self, query: &str, cx: &mut TestAppContext) {
+        self.act(cx, |state, cx| {
+            let names = state.search().unwrap().names.clone();
+            names.update(cx, |it, cx| it.find(query.into(), cx));
+        });
     }
 
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&AppState) -> T) -> T {
@@ -1078,25 +1118,30 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
 fn files_are_found_by_the_letters_of_their_path(cx: &mut TestAppContext) {
     let test = start("state-find-files", cx);
     let best = |cx: &TestAppContext| {
-        test.read(cx, |state| state.found_files.items().first().cloned())
+        test.names(cx, |it| it.found().items().first().cloned())
     };
     assert_eq!(best(cx), None);
-    test.act(cx, |state, cx| state.find_files("mermaid theme".into(), cx));
+    test.find_files("mermaid theme", cx);
     assert_eq!(best(cx).as_deref(), Some("crates/mermaid/src/theme.rs"));
-    test.act(cx, |state, cx| state.find_files("mrmtheme".into(), cx));
+    test.find_files("mrmtheme", cx);
     assert_eq!(best(cx).as_deref(), Some("crates/mermaid/src/theme.rs"));
     // Without a query nothing is searched for.
-    test.act(cx, |state, cx| state.find_files(String::new(), cx));
+    test.find_files("", cx);
     assert_eq!(best(cx), None);
-    test.act(cx, app_state::AppState::stop_finding_files);
-    assert_eq!(test.read(cx, |state| state.file_query.clone()), None);
+    test.act(cx, app_state::AppState::leave_search);
+    assert!(test.names(cx, |it| it.query().is_none()));
     test.capture.expect_errors(&[]);
 }
 
-fn query(text: &str) -> SearchQuery {
-    SearchQuery {
+/// How far the search is. An error of a part has no equality.
+fn state_name(contents: &Contents) -> String {
+    format!("{:?}", contents.state())
+}
+
+fn query(text: &str) -> Query {
+    Query {
         text: text.into(),
-        ..SearchQuery::default()
+        ..Query::default()
     }
 }
 
@@ -1104,20 +1149,20 @@ fn query(text: &str) -> SearchQuery {
 fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
     let test = start("state-search-older", cx);
     let found = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let files = state.search.files.iter();
+        test.contents(cx, |it| {
+            let files = it.files().iter();
             let paths: Vec<_> = files.map(|it| it.path.clone()).collect();
-            (paths, state.search.state.clone())
+            (paths, state_name(it))
         })
     };
-    let done = SearchState::Done { has_more: false };
-    test.act(cx, |state, cx| state.search(query("ThemeSelection"), cx));
+    let done = "Done { has_more: false }";
+    test.search(query("ThemeSelection"), cx);
     let first = found(cx);
     assert_eq!(first.1, done);
     assert_ne!(first.0, [] as [std::string::String; 0]);
 
-    let tell = |search: SearchId, path: &str, end| {
-        test.backend.send(&BackendEvent::TextFound {
+    let tell = |search: Id, path: &str, end| {
+        test.backend.send_found(&Found {
             search,
             files: vec![FileMatches {
                 path: path.into(),
@@ -1127,26 +1172,27 @@ fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
         });
     };
     // No search with this number runs, neither now nor while the next one does.
-    let older = SearchId::new();
-    tell(older, "late", Some(SearchEnd::All));
+    let older = Id::next();
+    tell(older, "late", Some(End::All));
     cx.run_until_parked();
     assert_eq!(found(cx), first);
-    test.state.update(cx, |state, cx| {
-        state.search(query("nothing like this is there"), cx);
+    let contents = test.look(cx, |it, _| it.search().unwrap().contents.clone());
+    contents.update(cx, |it, cx| {
+        it.search(query("nothing like this is there"), cx);
         // Until the new ones come the old ones are in sight, and known to be old.
-        assert_eq!(state.search.state, SearchState::Running);
-        assert!(state.search.is_old && !state.search.files.is_empty());
+        assert_eq!(state_name(it), "Running");
+        assert!(it.is_old() && !it.files().is_empty());
     });
     tell(older, "late", None);
     cx.run_until_parked();
-    assert_eq!(found(cx), (Vec::new(), done));
+    assert_eq!(found(cx), (Vec::new(), done.to_string()));
 
-    let wrong = SearchQuery {
+    let wrong = Query {
         is_regex: true,
         ..query("secret(")
     };
-    test.act(cx, |state, cx| state.search(wrong, cx));
-    let reason = SearchState::BadPattern("unclosed group".into());
+    test.search(wrong, cx);
+    let reason = r#"BadPattern("unclosed group")"#.to_string();
     assert_eq!(found(cx), (Vec::new(), reason));
     let log = std::fs::read_to_string(test.capture.diagnostics.run_file()).unwrap();
     assert!(!log.contains("secret") && !log.contains("nothing like this"));
@@ -1156,15 +1202,15 @@ fn what_an_older_search_finds_is_dropped(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_search_runs_only_while_somebody_sees_it(cx: &mut TestAppContext) {
     let test = start("state-search-seen", cx);
-    let state_of =
-        |cx: &TestAppContext| test.read(cx, |state| state.search.state.clone());
-    let done = SearchState::Done { has_more: false };
+    let state_of = |cx: &TestAppContext| test.contents(cx, state_name);
+    let done = "Done { has_more: false }";
     test.act(cx, |state, cx| {
         state.open_panel(Panel::Search, cx);
-        state.search(query("ThemeSelection"), cx);
+        let contents = state.search().unwrap().contents.clone();
+        contents.update(cx, |it, cx| it.search(query("ThemeSelection"), cx));
         state.open_panel(Panel::Main, cx);
     });
-    assert_eq!(state_of(cx), SearchState::Stopped);
+    assert_eq!(state_of(cx), "Stopped");
     test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
     assert_eq!(state_of(cx), done);
     // One at its end stays as it is.
@@ -1172,11 +1218,12 @@ fn a_search_runs_only_while_somebody_sees_it(cx: &mut TestAppContext) {
     assert_eq!(state_of(cx), done);
     // The palette leaves it, and the panel is not in sight.
     test.act(cx, |state, cx| {
-        state.search_plain("theme".into(), cx);
+        let contents = state.search().unwrap().contents.clone();
+        contents.update(cx, |it, cx| it.search_plain("theme".into(), cx));
         state.leave_search(cx);
     });
-    assert_eq!(state_of(cx), SearchState::Stopped);
-    test.act(cx, |state, cx| state.search_plain("theme".into(), cx));
+    assert_eq!(state_of(cx), "Stopped");
+    test.search_plain("theme", cx);
     assert_eq!(state_of(cx), done);
     test.capture.expect_errors(&[]);
 }
@@ -1215,16 +1262,16 @@ fn an_event_loads_only_what_is_in_use(cx: &mut TestAppContext) {
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
     assert_eq!((calls("file_paths"), version(cx)), (0, 1));
     // The list of files is read once for all letters, and again after a change.
-    test.act(cx, |state, cx| state.find_files("t".into(), cx));
-    test.act(cx, |state, cx| state.find_files("th".into(), cx));
+    test.find_files("t", cx);
+    test.find_files("th", cx);
     assert_eq!(calls("file_paths"), 1);
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
     assert_eq!((calls("file_paths"), version(cx)), (2, 2));
     // Without the palette only once it is opened.
-    test.act(cx, app_state::AppState::stop_finding_files);
+    test.act(cx, app_state::AppState::leave_search);
     send(cx, BackendEvent::FilesChanged { cwd: main.clone() });
     assert_eq!((calls("file_paths"), version(cx)), (2, 3));
-    test.act(cx, |state, cx| state.find_files(String::new(), cx));
+    test.find_files("", cx);
     assert_eq!(calls("file_paths"), 3);
 
     // Nobody listens once the window is closed, and that is no error.

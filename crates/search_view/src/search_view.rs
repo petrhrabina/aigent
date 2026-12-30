@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use app_state::{AppState, SearchState, Slot, TextSearch};
-use domain::SearchQuery;
+use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -18,20 +17,19 @@ use gpui_kit::{
     ParentElement, Render, ScrollStrategy, Styled, Task, TestSupportExt, Window,
     div,
 };
-use ui::{failed, message};
-
-use crate::match_list::{Results, Source};
+use search::{Contents, Query, State};
+use ui::{Matches, failed, message};
 
 /// How long it waits for the next letter before it searches.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 
 pub struct SearchPanel {
-    state: Entity<AppState>,
+    contents: Entity<Contents>,
     input: Entity<InputState>,
     is_case_sensitive: bool,
     is_whole_word: bool,
     is_regex: bool,
-    list: Entity<ListState<Results>>,
+    list: Entity<ListState<Matches>>,
     /// The number of the results that are in the list.
     version: usize,
     /// The wait for the next letter, a new one takes its place and that ends it.
@@ -41,6 +39,7 @@ pub struct SearchPanel {
 impl SearchPanel {
     pub fn new(
         state: Entity<AppState>,
+        contents: Entity<Contents>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -59,20 +58,33 @@ impl SearchPanel {
             },
         )
         .detach();
-        cx.observe_in(&state, window, |this, _, window, cx| {
+        cx.observe_in(&contents, window, |this, _, window, cx| {
             this.take_query(window, cx);
             this.take_results(cx);
             cx.notify();
         })
         .detach();
-        let results = Results::new(state.clone(), Source::Search);
+        let read = contents.clone();
+        let rows = Matches::new(
+            "search",
+            move |cx| read.read(cx).files(),
+            move |chosen, cx| {
+                let ui::Chosen {
+                    path,
+                    place,
+                    length,
+                    ..
+                } = chosen;
+                state.update(cx, |it, cx| it.open_match(path, place, length, cx));
+            },
+        );
         Self {
-            state,
+            contents,
             input,
             is_case_sensitive: false,
             is_whole_word: false,
             is_regex: false,
-            list: cx.new(|cx| ListState::new(results, window, cx)),
+            list: cx.new(|cx| ListState::new(rows, window, cx)),
             version: 0,
             waiting: None,
         }
@@ -100,8 +112,8 @@ impl SearchPanel {
         self.search(window, cx);
     }
 
-    fn query(&self, cx: &App) -> SearchQuery {
-        SearchQuery {
+    fn query(&self, cx: &App) -> Query {
+        Query {
             text: self.input.read(cx).value().to_string(),
             is_case_sensitive: self.is_case_sensitive,
             is_whole_word: self.is_whole_word,
@@ -112,7 +124,7 @@ impl SearchPanel {
     /// The palette can search too (`#`). The field then takes its query, so that it fits the
     /// results. While it waits for the next letter, what the user types here holds.
     fn take_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.state.read(cx).search_query.clone();
+        let query = self.contents.read(cx).query().clone();
         if self.waiting.is_some() || query == self.query(cx) {
             return;
         }
@@ -124,9 +136,9 @@ impl SearchPanel {
         self.begin_list(window, cx);
     }
 
-    /// Brings the list up to date when the state has other results.
+    /// Brings the list up to date when there are other results.
     fn take_results(&mut self, cx: &mut Context<Self>) {
-        let version = self.state.read(cx).search.version;
+        let version = self.contents.read(cx).version();
         if self.version != version {
             self.version = version;
             self.list.update(cx, |list, cx| {
@@ -162,7 +174,7 @@ impl SearchPanel {
         self.waiting = None;
         self.begin_list(window, cx);
         let query = self.query(cx);
-        self.state.update(cx, |state, cx| state.search(query, cx));
+        self.contents.update(cx, |it, cx| it.search(query, cx));
     }
 
     fn switch(
@@ -188,20 +200,20 @@ impl SearchPanel {
 }
 
 /// What is above the list in one line, or in place of it.
-fn summary(search: &TextSearch) -> String {
+fn summary(search: &Contents) -> String {
     let count = |count: usize, one: &str, more: &str| match count {
         1 => format!("1 {one}"),
         count => format!("{count} {more}"),
     };
-    let files = count(search.files.len(), "file", "files");
-    let found = count(search.matches, "match", "matches");
+    let files = count(search.files().len(), "file", "files");
+    let found = count(search.matches(), "match", "matches");
     let found = format!("{found} in {files}");
-    match &search.state {
-        SearchState::Running if search.is_old || search.files.is_empty() => {
+    match search.state() {
+        State::Running if search.is_old() || search.files().is_empty() => {
             "Searching…".to_string()
         }
-        SearchState::Running => format!("{found}, searching…"),
-        SearchState::Done { has_more: true } => {
+        State::Running => format!("{found}, searching…"),
+        State::Done { has_more: true } => {
             format!("The first {found}. There are more, write a longer text.")
         }
         _ => found,
@@ -217,19 +229,17 @@ impl Render for SearchPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let search = &self.state.read(cx).search;
-        let has_files = !search.files.is_empty();
-        let content = match &search.state {
-            SearchState::Idle => {
-                message("Type to search in the files of the folder.", cx)
-            }
-            SearchState::Failed(error) => {
-                let state = self.state.clone();
+        let search = self.contents.read(cx);
+        let has_files = !search.files().is_empty();
+        let content = match search.state() {
+            State::Idle => message("Type to search in the files of the folder.", cx),
+            State::Failed(error) => {
+                let contents = self.contents.clone();
                 failed("retry-search", error, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.retry(Slot::Search, cx));
+                    contents.update(cx, Contents::retry);
                 })
             }
-            SearchState::BadPattern(reason) => div()
+            State::BadPattern(reason) => div()
                 .id("search-error")
                 .test_support()
                 .px_2()
@@ -237,7 +247,7 @@ impl Render for SearchPanel {
                 .text_color(cx.theme().danger)
                 .child(format!("This is no regular expression: {reason}."))
                 .into_any_element(),
-            SearchState::Done { .. } if !has_files => message(NOTHING, cx),
+            State::Done { .. } if !has_files => message(NOTHING, cx),
             _ => message(summary(search), cx),
         };
         let list = has_files.then(|| {

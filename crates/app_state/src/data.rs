@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, FileMatches,
-    PageContent, PageScope, Place, Profile, Project, ProjectId, Run, RunId,
-    SchemaInfo, SearchId, SearchQuery, ServerWork, State, Symbol, TaskInfo, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workflow, WorkflowId,
-    Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss, main_thread, place,
+    BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, PageContent,
+    PageScope, Place, Profile, Project, ProjectId, Run, RunId, SchemaInfo,
+    ServerWork, State, Symbol, TaskInfo, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId,
+    Worktree, WorktreeId, WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
 use git::Change;
@@ -68,10 +68,9 @@ impl Panel {
     /// What the backend has to offer for the panel to have something in it.
     pub(crate) fn feature(self) -> Option<Feature> {
         Some(match self {
-            // What git has says `AppState::offers_changes`.
-            Self::Main | Self::Changes => return None,
+            // `AppState::offers_panel` asks the parts for theirs.
+            Self::Main | Self::Changes | Self::Search => return None,
             Self::FileExplorer => Feature::Files,
-            Self::Search => Feature::TextSearch,
             Self::Places => Feature::LanguageServers,
             Self::Pages | Self::ProjectPages => Feature::Pages,
             Self::Workflows => Feature::Workflows,
@@ -248,65 +247,6 @@ pub struct PanelSizes {
     pub thread_width: Option<f32>,
 }
 
-/// What was found in the contents of files. It comes by parts while the search runs.
-#[derive(Default)]
-pub struct TextSearch {
-    pub files: Vec<FileMatches>,
-    /// How many matches there are in `files`.
-    pub matches: usize,
-    pub state: SearchState,
-    /// `files` are of the query before this one. They stay in sight until the first ones of this
-    /// one come, or the list would blink with each letter.
-    pub is_old: bool,
-    /// Grows whenever `files` is another.
-    pub version: usize,
-    /// The folder and the number of the search that runs.
-    pub(crate) running: Option<(PathBuf, SearchId)>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum SearchState {
-    /// There is nothing to search for.
-    #[default]
-    Idle,
-    Running,
-    /// It was stopped before its end, as nobody saw it. It starts again with the panel.
-    Stopped,
-    Done {
-        /// There are more matches than those in `files`.
-        has_more: bool,
-    },
-    /// The regular expression is wrong, and why.
-    BadPattern(String),
-    Failed(BackendError),
-}
-
-impl TextSearch {
-    pub(crate) fn is_running(&self, id: SearchId) -> bool {
-        self.running.as_ref().is_some_and(|(_, it)| *it == id)
-    }
-
-    pub(crate) fn forget_files(&mut self) {
-        self.files.clear();
-        self.matches = 0;
-        self.is_old = false;
-        self.version += 1;
-    }
-
-    /// For the journal, without what was searched for.
-    fn summary(&self) -> String {
-        let state = match &self.state {
-            SearchState::BadPattern(_) => "bad pattern".to_string(),
-            state => format!("{state:?}"),
-        };
-        format!(
-            "{state}, {} matches in {} files",
-            self.matches,
-            self.files.len()
-        )
-    }
-}
-
 /// What the palette searches for among the symbols.
 #[derive(Default)]
 pub struct SymbolSearch {
@@ -392,8 +332,6 @@ pub struct Data {
     pub server_works: Vec<ServerWork>,
     pub places: Places,
     pub symbols: SymbolSearch,
-    pub search_query: SearchQuery,
-    pub search: TextSearch,
 
     /// The tabs of files and diffs, and the index of the selected one. `None` is the tab of the
     /// page.
@@ -412,10 +350,6 @@ pub struct Data {
     pub reveal: Option<Reveal>,
     /// How many characters from there it is to select.
     pub(crate) reveal_length: usize,
-    /// What the palette searches for in the names of files, `None` while it does not, and the paths
-    /// that it found. Those of the last query stay until the next ones are known.
-    pub file_query: Option<String>,
-    pub found_files: Loadable<Vec<String>>,
     /// The tabs in the order they were seen, the last one first. The closed ones too.
     pub recent_tabs: Vec<EditorTab>,
 
@@ -799,7 +733,6 @@ impl Data {
             "files": self.file_states(),
             "files_version": self.files_version,
             "pages_version": self.pages_version,
-            "search": self.search.summary(),
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
             "settings": self.settings.different().collect::<Vec<_>>(),
@@ -819,7 +752,6 @@ impl Data {
                 "workflows": self.workflows.summary(),
                 "runs": self.runs.summary(),
                 "tasks": self.tasks.summary(),
-                "found_files": self.found_files.summary(),
             },
             "opened": {
                 "thread": self.thread.status(),

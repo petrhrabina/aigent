@@ -5,9 +5,7 @@
 //! palette finds the archived ones.
 
 mod items;
-mod match_list;
 mod places_panel;
-mod search_panel;
 mod section;
 mod sources;
 mod tree_panel;
@@ -39,10 +37,10 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
     relative,
 };
+use search_view::SearchPanel;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
 use places_panel::PlacesPanel;
-use search_panel::SearchPanel;
 use section::{AddButton, ArchiveToggle, Section};
 use sources::{FileExplorerSource, PageSource};
 use tree_panel::{TreePanel, TreePanelEvent};
@@ -61,7 +59,8 @@ pub struct SidebarPanel {
     file_explorer: Entity<TreePanel>,
     pages: Entity<TreePanel>,
     project_pages: Entity<TreePanel>,
-    search: Entity<SearchPanel>,
+    /// `None` when the window cannot search.
+    search: Option<Entity<SearchPanel>>,
     /// `None` when the window has no git.
     changes: Option<Entity<ChangesPanel>>,
     places: Entity<PlacesPanel>,
@@ -69,6 +68,8 @@ pub struct SidebarPanel {
     shown: (Option<WorkspaceId>, Option<ProjectId>),
     /// The folder whose files the Explorer shows.
     shown_cwd: Option<PathBuf>,
+    /// What its search leaves out.
+    left_out: Vec<String>,
     /// The number of the change of the data that each tree was last loaded after.
     loaded: HashMap<EntityId, usize>,
     /// Which lists show only archived items.
@@ -78,14 +79,16 @@ pub struct SidebarPanel {
 impl SidebarPanel {
     /// Puts the cursor into the search field, after a key has opened the panel.
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
-        let search = self.search.clone();
-        search.update(cx, |search, cx| search.focus(window, cx));
+        if let Some(search) = self.search.clone() {
+            search.update(cx, |search, cx| search.focus(window, cx));
+        }
     }
 
     /// Searches in files for a text that is selected elsewhere.
     pub fn search_for(&self, text: String, window: &mut Window, cx: &mut App) {
-        let search = self.search.clone();
-        search.update(cx, |search, cx| search.search_for(text, window, cx));
+        if let Some(search) = self.search.clone() {
+            search.update(cx, |search, cx| search.search_for(text, window, cx));
+        }
     }
 
     pub fn new(
@@ -94,9 +97,9 @@ impl SidebarPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let file_explorer = cx.new(|cx| {
-            let backend = state.read(cx).backend();
-            let source = Arc::new(FileExplorerSource::new(backend, None));
-            let is_searchable = state.read(cx).backend().offers(Feature::FileSearch);
+            let source = FileExplorerSource::new(state.read(cx), None, cx);
+            let source = Arc::new(source);
+            let is_searchable = state.read(cx).search().is_some();
             TreePanel::new("Search files", source, window, cx)
                 .searchable(is_searchable)
         });
@@ -122,13 +125,18 @@ impl SidebarPanel {
             .detach();
 
         let git = state.read(cx).changes().cloned();
+        let search = state.read(cx).search().cloned();
         let mut panel = Self {
-            search: cx.new(|cx| SearchPanel::new(state.clone(), window, cx)),
+            search: search.map(|search| {
+                let contents = search.contents;
+                cx.new(|cx| SearchPanel::new(state.clone(), contents, window, cx))
+            }),
             changes: git.map(|git| {
                 cx.new(|cx| ChangesPanel::new(state.clone(), git, window, cx))
             }),
             places: cx.new(|cx| PlacesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
+            left_out: Vec::new(),
             loaded: HashMap::new(),
             state,
             file_explorer,
@@ -152,8 +160,10 @@ impl SidebarPanel {
         // The Explorer follows the selected worktree, not only the workspace.
         let cwd = state.cwd().filter(|_| state.offers(Feature::Files));
         let (files, pages) = (state.files_version, state.pages_version);
-        if self.shown_cwd != cwd {
-            let source = FileExplorerSource::new(backend.clone(), cwd.clone());
+        let left_out = &state.settings.files.left_out;
+        if self.shown_cwd != cwd || self.left_out != *left_out {
+            self.left_out.clone_from(left_out);
+            let source = FileExplorerSource::new(state, cwd.clone(), cx);
             self.file_explorer
                 .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
             self.shown_cwd = cwd;
@@ -696,7 +706,8 @@ impl Render for SidebarPanel {
             }
             let tool = match panel {
                 Panel::Search => {
-                    Some(("Search", self.search.clone().into_any_element()))
+                    let panel = self.search.clone();
+                    panel.map(|it| ("Search", it.into_any_element()))
                 }
                 Panel::Changes => {
                     let panel = self.changes.clone();

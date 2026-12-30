@@ -72,6 +72,8 @@ const OWN_CRATES: &[&str] = &[
     "release_channel",
     "root",
     "rpc",
+    "search",
+    "search_view",
     "settings",
     "settings_view",
     "sidebar",

@@ -3,11 +3,9 @@
 
 use std::io;
 
-use domain::{
-    BackendError, ErrorKind, FileEntry, FileMatches, LineMatch, Listing, Result,
-    SearchEnd, SearchQuery,
-};
+use domain::{BackendError, ErrorKind, FileEntry, Listing, Result};
 use regex::{Regex, RegexBuilder};
+use search::{End, FileMatches, LineMatch, Query};
 
 /// The files of one workspace.
 pub struct Files {
@@ -152,10 +150,10 @@ impl Files {
     }
 
     /// Searches in the files that have a text. The others have only a name in the mock.
-    pub fn search_text(&self, query: &SearchQuery) -> (Vec<FileMatches>, SearchEnd) {
+    pub(crate) fn search_text(&self, query: &Query) -> (Vec<FileMatches>, End) {
         let regex = match regex_of(query) {
             Ok(regex) => regex,
-            Err(reason) => return (Vec::new(), SearchEnd::BadPattern(reason)),
+            Err(reason) => return (Vec::new(), End::BadPattern(reason)),
         };
         let files = self.texts.iter().filter_map(|(path, text)| {
             let lines = find_in_text(text, &regex);
@@ -164,7 +162,7 @@ impl Files {
                 lines,
             })
         });
-        (files.collect(), SearchEnd::All)
+        (files.collect(), End::All)
     }
 
     /// The text of a file the mock knows whole. A missing one is a bug.
@@ -181,7 +179,7 @@ impl Files {
 }
 
 /// The error is why the expression of the query is wrong.
-fn regex_of(query: &SearchQuery) -> std::result::Result<Regex, String> {
+fn regex_of(query: &Query) -> std::result::Result<Regex, String> {
     let text = if query.is_regex {
         query.text.clone()
     } else {
@@ -259,25 +257,25 @@ mod tests {
     #[test]
     fn text_is_found_by_case_by_whole_words_and_by_an_expression() {
         let text = "let total = Total::new();\nsubtotal\n";
-        let lines = |query: SearchQuery| -> Vec<_> {
+        let lines = |query: Query| -> Vec<_> {
             let found = find_in_text(text, &regex_of(&query).unwrap());
             found.into_iter().map(|it| (it.line, it.ranges)).collect()
         };
-        let query = |text: &str| SearchQuery {
+        let query = |text: &str| Query {
             text: text.into(),
-            ..SearchQuery::default()
+            ..Query::default()
         };
         assert_eq!(
             lines(query("total")),
             [(1, vec![4..9, 12..17]), (2, vec![3..8])]
         );
-        let word = SearchQuery {
+        let word = Query {
             is_whole_word: true,
             is_case_sensitive: true,
             ..query("total")
         };
         assert_eq!(lines(word).len(), 1);
-        let regex = |text| SearchQuery {
+        let regex = |text| Query {
             is_regex: true,
             ..query(text)
         };

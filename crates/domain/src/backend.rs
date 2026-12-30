@@ -12,10 +12,9 @@ use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
     FileEntry, Joint, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, SearchId,
-    SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, TaskInfo, Thread,
+    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
+    WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
 };
 use git::Patch;
 
@@ -71,10 +70,6 @@ pub enum Feature {
     Workflows,
     /// The tree of files and the text of a file.
     Files,
-    /// Finding files by their names.
-    FileSearch,
-    /// Finding text in files.
-    TextSearch,
     /// The branch, and which files are changed.
     /// What is changed in a file, staging, a commit and throwing the changes away.
     Tasks,
@@ -585,13 +580,6 @@ pub trait Backend: Send + Sync {
     /// [`ErrorKind::NotFound`] when there is no such folder. Fails when it cannot be read; an entry
     /// that cannot be read is only a problem of the listing.
     fn files(&self, cwd: &Path, folder: &str) -> Result<Listing<FileEntry>>;
-    /// The paths of all files under `cwd` from there, in the order of their names. Those that git
-    /// ignores are left out.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the folder cannot be read.
-    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>>;
     /// Opens a file for the window and for the language servers. One that is no text or is too big
     /// is refused.
     ///
@@ -627,21 +615,6 @@ pub trait Backend: Send + Sync {
     ///
     /// [`ErrorKind::Refused`] when the grammar cannot be downloaded or used, once for each try.
     fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>>;
-    /// Starts a search in the contents of the files of [`Backend::file_paths`], for an open one in
-    /// its text of now. What it finds comes as [`BackendEvent::TextFound`] with the number `search`.
-    /// It ends the search in this folder that was started before it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the search could not begin, such as for a pattern that is no regular expression.
-    fn search_text(
-        &self,
-        cwd: &Path,
-        query: &SearchQuery,
-        search: SearchId,
-    ) -> Result<()>;
-    /// Ends the search, also one whose start is still on its way. It does not wait.
-    fn stop_search(&self, cwd: &Path, search: SearchId);
 
     /// What Claude has changed by the edit of the file at `path`, from the texts in the conversation, so
     /// it stays the same after a commit and after later edits. [`Patch::files`] is empty when the file

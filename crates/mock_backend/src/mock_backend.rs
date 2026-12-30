@@ -28,14 +28,14 @@ use domain::{
     FileEdit, FileEntry, Item, Joint, Listing, LostFile, NewProject, NewRun,
     NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
     ProfileId, Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo,
-    SearchId, SearchQuery, State, TaskInfo, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
-    main_thread, parse_taskfile,
+    State, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
+    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss, checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
 use language::{Grammar, Language};
+use search::{Found, Id, Query, Searcher};
 use serde_json::Value;
 use settings::Configuration;
 use simulation::{Simulation, written};
@@ -114,6 +114,7 @@ pub struct MockBackend {
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
     events: EventSender,
+    found: events::Sender<Found>,
     documents: Documents,
     pages: Pages,
     checker: Checker,
@@ -128,6 +129,7 @@ impl MockBackend {
             backend: self.clone(),
             shells: Some(self.clone()),
             repositories: Some(self.clone()),
+            searcher: Some(self.clone()),
         }
     }
 
@@ -141,6 +143,7 @@ impl MockBackend {
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
             events: EventSender::default(),
+            found: events::Sender::default(),
             documents: Documents::default(),
             pages: Pages::default(),
             checker: Checker::default(),
@@ -297,6 +300,11 @@ impl MockBackend {
     fn has_folder(&self, cwd: &Path) -> std::result::Result<(), git::Error> {
         let known = self.answer().check_folder(cwd);
         known.map_err(|_| git::Error::NoFolder(cwd.to_path_buf()))
+    }
+
+    /// Says that a search has found something.
+    pub fn send_found(&self, found: &Found) {
+        self.found.send(found);
     }
 
     /// Says that something is another in git.
@@ -872,6 +880,47 @@ impl Repositories for MockBackend {
         self.git_changed(cwd);
         Ok(())
     }
+}
+
+/// Each search is at its end once it was started.
+impl Searcher for MockBackend {
+    fn found(&self) -> UnboundedReceiver<Found> {
+        self.found.subscribe()
+    }
+
+    fn paths(
+        &self,
+        cwd: &Path,
+        _: &[String],
+    ) -> std::result::Result<loadable::Listing<String, search::Error>, search::Error>
+    {
+        let data = self.answer();
+        let files = data.files_in(cwd);
+        let files = files.map_err(|_| search::Error::NoFolder(cwd.to_path_buf()))?;
+        let paths = files.paths().map(str::to_string);
+        Ok(paths.collect::<Vec<_>>().into())
+    }
+
+    fn start(
+        &self,
+        cwd: &Path,
+        query: &Query,
+        _: &[String],
+        search: Id,
+    ) -> std::result::Result<(), search::Error> {
+        let data = self.answer();
+        let files = data.files_in(cwd);
+        let files = files.map_err(|_| search::Error::NoFolder(cwd.to_path_buf()))?;
+        let (files, end) = files.search_text(query);
+        self.found.send(&Found {
+            search,
+            files,
+            end: Some(end),
+        });
+        Ok(())
+    }
+
+    fn stop(&self, _: &Path, _: Id) {}
 }
 
 /// What `git status` prints in a terminal.
@@ -1675,12 +1724,6 @@ impl Backend for MockBackend {
         Ok(self.answer().files_in(cwd)?.read_folder(folder))
     }
 
-    fn file_paths(&self, cwd: &Path) -> Result<Listing<String>> {
-        let data = self.answer();
-        let paths = data.files_in(cwd)?.paths().map(str::to_string);
-        Ok(paths.collect::<Vec<_>>().into())
-    }
-
     /// It runs no commands, so it asks for no edits either.
     fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) -> Result<()> {
         Ok(())
@@ -1727,24 +1770,6 @@ impl Backend for MockBackend {
         let text = self.documents.text(cwd, path);
         text.ok_or_else(|| BackendError::not_found(format!("The document {path}")))
     }
-
-    fn search_text(
-        &self,
-        cwd: &Path,
-        query: &SearchQuery,
-        search: SearchId,
-    ) -> Result<()> {
-        let (files, end) = self.answer().files_in(cwd)?.search_text(query);
-        self.send(&BackendEvent::TextFound {
-            search,
-            files,
-            end: Some(end),
-        });
-        Ok(())
-    }
-
-    /// Each search is at its end once it was started.
-    fn stop_search(&self, _: &Path, _: SearchId) {}
 
     fn diff_of_edit(
         &self,

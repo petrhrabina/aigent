@@ -39,6 +39,7 @@ impl AppState {
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
         self.show_changes(cx);
+        self.forget_search(cx);
         for slot in [
             Slot::Projects,
             Slot::Worktrees,
@@ -110,6 +111,7 @@ impl AppState {
                 self.leave_workspace();
                 self.forget_tabs();
                 self.show_changes(cx);
+                self.forget_search(cx);
                 self.data.last_workspace = None;
             }
         }

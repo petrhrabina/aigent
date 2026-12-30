@@ -1,0 +1,24 @@
+[package]
+name         = "search_view"
+description  = "The panel with the search in files"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "search_view"
+path = "src/search_view.rs"
+
+[dependencies]
+gpui-kit = { workspace = true }
+tracing  = { workspace = true }
+
+app_state = { workspace = true }
+search    = { workspace = true }
+ui        = { workspace = true }
+
+[lints]
+workspace = true

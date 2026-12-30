@@ -3,18 +3,20 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
-use app_state::AppState;
-use domain::{FileMatches, LineMatch};
+use diagnostics::note;
+
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, h_flex,
     list::{ListDelegate, ListItem, ListState},
 };
 use gpui_kit::{
-    AnyElement, App, Context, Entity, HighlightStyle, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, Styled, StyledText,
-    TestSupportExt, Window, div, px,
+    AnyElement, App, Context, HighlightStyle, InteractiveElement, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, StyledText, TestSupportExt, Window,
+    div, px,
 };
+use search::{FileMatches, LineMatch};
 
 /// A longer line is cut, the panel is narrow.
 const MAX_LINE: usize = 120;
@@ -35,47 +37,45 @@ enum Row {
     Line(usize, usize),
 }
 
-/// Where the lines come from.
-#[derive(Clone, Copy)]
-pub(crate) enum Source {
-    /// The search in files.
-    Search,
-    /// The places that a language server has named.
-    Places,
+/// The line that the user has chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// The path of its file.
+    pub path: String,
+    /// The indexes of the file and of the line in it.
+    pub at: (usize, usize),
+    /// The line and the column of the first match, from one.
+    pub place: (usize, usize),
+    /// How many characters the match has.
+    pub length: usize,
 }
 
-impl Source {
-    fn files(self, state: &AppState) -> &[FileMatches] {
-        match self {
-            Self::Search => &state.search.files,
-            Self::Places => &state.places.files,
-        }
-    }
-
-    /// For the ids of the rows.
-    fn name(self) -> &'static str {
-        match self {
-            Self::Search => "search",
-            Self::Places => "place",
-        }
-    }
-}
+type Files = Box<dyn for<'a> Fn(&'a App) -> &'a [FileMatches]>;
+type Open = Rc<dyn Fn(Chosen, &mut App)>;
 
 /// The rows for the list of the kit, which draws only those in sight.
-pub(crate) struct Results {
-    state: Entity<AppState>,
-    source: Source,
+pub struct Matches {
+    /// For the ids of the rows.
+    name: &'static str,
+    files: Files,
+    open: Open,
     /// The files whose lines are hidden.
     collapsed: HashSet<String>,
     rows: Vec<Row>,
     selected: Option<IndexPath>,
 }
 
-impl Results {
-    pub fn new(state: Entity<AppState>, source: Source) -> Self {
+impl Matches {
+    /// `name` begins the ids of the rows. `open` is called with the line that was clicked.
+    pub fn new(
+        name: &'static str,
+        files: impl for<'a> Fn(&'a App) -> &'a [FileMatches] + 'static,
+        open: impl Fn(Chosen, &mut App) + 'static,
+    ) -> Self {
         Self {
-            state,
-            source,
+            name,
+            files: Box::new(files),
+            open: Rc::new(open),
             collapsed: HashSet::new(),
             rows: Vec::new(),
             selected: None,
@@ -87,9 +87,10 @@ impl Results {
         self.collapsed.clear();
     }
 
+    /// The files are others.
     pub fn update_rows(&mut self, cx: &App) {
         self.rows.clear();
-        for (ix, file) in self.source.files(self.state.read(cx)).iter().enumerate() {
+        for (ix, file) in (self.files)(cx).iter().enumerate() {
             self.rows.push(Row::File(ix));
             if !self.collapsed.contains(&file.path) {
                 let lines = 0..file.lines.len();
@@ -112,10 +113,7 @@ impl Results {
         };
         let count: usize = file.lines.iter().map(|it| it.ranges.len()).sum();
         h_flex()
-            .id((
-                SharedString::from(format!("{}-file", self.source.name())),
-                ix,
-            ))
+            .id((SharedString::from(format!("{}-file", self.name)), ix))
             .test_support()
             .size_full()
             .gap_1()
@@ -125,7 +123,7 @@ impl Results {
                     .size_4()
                     .text_color(theme.muted_foreground),
             )
-            .child(ui::file_icon(&file.path, cx).size_4())
+            .child(crate::file_icon(&file.path, cx).size_4())
             .child(div().flex_shrink_0().child(name))
             .child(
                 div()
@@ -161,7 +159,7 @@ impl Results {
         h_flex()
             .id(SharedString::from(format!(
                 "{}-line-{file_ix}-{line_ix}",
-                self.source.name()
+                self.name
             )))
             .test_support()
             .size_full()
@@ -186,7 +184,7 @@ impl Results {
     }
 }
 
-impl ListDelegate for Results {
+impl ListDelegate for Matches {
     type Item = ListItem;
 
     fn items_count(&self, _: usize, _: &App) -> usize {
@@ -198,7 +196,7 @@ impl ListDelegate for Results {
         ix: IndexPath,
         cx: &App,
     ) -> Option<SharedString> {
-        let files = self.source.files(self.state.read(cx));
+        let files = (self.files)(cx);
         Some(match *self.rows.get(ix.row)? {
             Row::File(file) => files.get(file)?.path.clone().into(),
             Row::Line(file, line) => {
@@ -214,7 +212,7 @@ impl ListDelegate for Results {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let files = self.source.files(self.state.read(cx));
+        let files = (self.files)(cx);
         let content = match *self.rows.get(ix.row)? {
             Row::File(file) => self.file(file, files.get(file)?, cx),
             Row::Line(file, line) => {
@@ -253,14 +251,13 @@ impl ListDelegate for Results {
         let row = self.selected.and_then(|ix| self.rows.get(ix.row));
         let Some(row) = row.copied() else { return };
         let (Row::File(file_ix) | Row::Line(file_ix, _)) = row;
-        let state = self.state.read(cx);
-        let Some(file) = self.source.files(state).get(file_ix) else {
+        let Some(file) = (self.files)(cx).get(file_ix) else {
             return;
         };
         let path = file.path.clone();
         match row {
             Row::File(_) => {
-                state.note("toggle file of the list", &path);
+                note("toggle file of the list", &path);
                 if !self.collapsed.remove(&path) {
                     self.collapsed.insert(path);
                 }
@@ -272,12 +269,15 @@ impl ListDelegate for Results {
                     return;
                 };
                 let (column, length) = found.first();
-                let place = (found.line, column);
-                let source = self.source;
-                self.state.update(cx, |state, cx| match source {
-                    Source::Search => state.open_match(path, place, length, cx),
-                    Source::Places => state.open_place((file_ix, line), cx),
-                });
+                let chosen = Chosen {
+                    path,
+                    at: (file_ix, line),
+                    place: (found.line, column),
+                    length,
+                };
+                let open = self.open.clone();
+                // Who opens it can change this list.
+                cx.defer(move |cx| open(chosen, cx));
             }
         }
     }

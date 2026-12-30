@@ -26,6 +26,7 @@ fuzzy       = { workspace = true }
 git         = { workspace = true }
 language    = { workspace = true }
 loadable    = { workspace = true }
+search      = { workspace = true }
 settings    = { workspace = true }
 terminal    = { workspace = true }
 

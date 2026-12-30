@@ -4,11 +4,12 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-use diagnostics::{BACKEND, Call, SLOW};
+use diagnostics::{BACKEND, Call, Failure, SLOW};
 use domain::{
     Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result,
 };
 use gpui_kit::{AppContext, Context, Task};
+use loadable::causes;
 
 use crate::data::{Data, Loadable, TabKind};
 use crate::{AppState, MessageReturned, NoticeLevel, update};
@@ -33,11 +34,6 @@ pub enum Slot {
     Page,
     Context,
     Tasks,
-    Search,
-    /// The paths of all files, for the palette.
-    FileList,
-    /// The files the palette found by name.
-    FoundFiles,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
 }
@@ -60,8 +56,6 @@ impl Slot {
             | Self::Run => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
             Self::Tasks => Feature::Tasks,
-            Self::Search => Feature::TextSearch,
-            Self::FileList | Self::FoundFiles => Feature::FileSearch,
             Self::File => Feature::Files,
         })
     }
@@ -153,9 +147,6 @@ impl AppState {
             }
             BackendEvent::ServerFailed { name, why, .. } => {
                 Self::on_server_failed(&name, &why, cx);
-            }
-            BackendEvent::TextFound { search, files, end } => {
-                self.on_text_found(search, files, end, cx);
             }
             BackendEvent::DocumentOutOfStep { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
@@ -316,9 +307,6 @@ impl AppState {
                     cx,
                 );
             }
-            Slot::Search => self.start_search(cx),
-            Slot::FileList => self.load_file_list(cx),
-            Slot::FoundFiles => self.match_files(cx),
             Slot::File => self.load_tab(cx),
         }
     }
@@ -436,19 +424,24 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         for problem in problems {
-            let key =
-                format!("{operation}: {}: {:?}", problem.message, problem.causes());
-            if self.known_problems.insert(key) {
-                let cause = problem as &(dyn Error + 'static);
-                tracing::warn!(target: BACKEND, error = cause, "{operation} are not complete");
-                let title = format!("Not complete: {operation}");
-                Self::show(
-                    NoticeLevel::Warning,
-                    &title,
-                    problem.message.clone(),
-                    cx,
-                );
-            }
+            self.report_once(operation, problem, cx);
+        }
+    }
+
+    /// One thing that is missing in a list.
+    pub(crate) fn report_once(
+        &mut self,
+        operation: &str,
+        problem: &dyn Failure,
+        cx: &mut Context<Self>,
+    ) {
+        let message = problem.to_string();
+        let key = format!("{operation}: {message}: {:?}", causes(problem));
+        if self.known_problems.insert(key) {
+            let cause = problem as &(dyn Error + 'static);
+            tracing::warn!(target: BACKEND, error = cause, "{operation} are not complete");
+            let title = format!("Not complete: {operation}");
+            Self::show(NoticeLevel::Warning, &title, message, cx);
         }
     }
 
