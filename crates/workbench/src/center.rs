@@ -16,19 +16,23 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, TestSupportExt, div, px,
+    Styled, TestSupportExt, Window, div, px,
 };
 use ui::message;
 use window::{EditorTab, TabKind, View};
 
-use crate::Workbench;
 use crate::changes::{NextChange, PreviousChange, ShowFileChanges, path_of};
+use crate::{Workbench, kept};
 
 /// A longer name is cut on the tab.
 const TAB_WIDTH: Pixels = px(220.);
 
 impl Workbench {
-    pub(crate) fn center(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn center(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let state = self.state.read(cx);
         let theme = cx.theme();
         let page_tab = Tab::new()
@@ -104,8 +108,8 @@ impl Workbench {
             .children(files);
 
         let content = match state.active_tab() {
-            Some(tab) => self.file_content(tab, cx),
-            None => self.page_content(cx).into_any_element(),
+            Some(tab) => self.file_content(tab, window, cx),
+            None => self.page_content(window, cx).into_any_element(),
         };
         v_flex()
             .size_full()
@@ -115,14 +119,18 @@ impl Workbench {
     }
 
     /// The page of the selected place. Its tab says what it shows.
-    fn page_content(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn page_content(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let content = match &self.state.read(cx).view {
-            View::Overview => self.overview.clone().into_any_element(),
-            View::Project => self.project.clone().into_any_element(),
+            View::Overview => kept(&self.overview, window),
+            View::Project => kept(&self.project, window),
             View::Page { .. } => self.page.draw(&self.state, cx),
-            View::Workflow(_) => self.workflow.clone().into_any_element(),
-            View::Problems => self.problems.clone().into_any_element(),
-            View::Settings => self.settings.clone().into_any_element(),
+            View::Workflow(_) => kept(&self.workflow, window),
+            View::Problems => kept(&self.problems, window),
+            View::Settings => kept(&self.settings, window),
         };
         div()
             .id("page-tab")
@@ -133,13 +141,18 @@ impl Workbench {
             .child(content)
     }
 
-    fn file_content(&self, tab: &EditorTab, cx: &Context<Self>) -> AnyElement {
+    fn file_content(
+        &self,
+        tab: &EditorTab,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let content = match tab.kind {
-            TabKind::File => self.file.clone().into_any_element(),
-            TabKind::Diff | TabKind::Edit(_) => self.diff.clone().into_any_element(),
+            TabKind::File => kept(&self.file, window),
+            TabKind::Diff | TabKind::Edit(_) => kept(&self.diff, window),
             // It is no file, so it has no path above it.
             TabKind::Workflow(_) => {
-                let editor = self.workflow_editor.clone();
+                let editor = kept(&self.workflow_editor, window);
                 return div().size_full().p_4().child(editor).into_any_element();
             }
         };

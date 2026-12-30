@@ -190,6 +190,57 @@ fn a_key_draws_one_frame_and_the_letter_is_in_it(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+/// The sidebar, the center, the panel of a thread and the terminal beside are as they were, so the window
+/// does not build them again with each letter.
+#[gpui_kit::test]
+fn the_output_of_a_terminal_builds_only_its_screen(cx: &mut TestAppContext) {
+    let test = open("terminal-only-built", 4, cx);
+    test.act(cx, |state, cx| state.open_file("CLAUDE.md".into(), cx));
+    test.click("new-thread", cx);
+    test.run(ToggleBottom, cx);
+    test.press("cmd-d", cx);
+    assert_eq!(test.count(SCREEN, cx), 2);
+    assert!(test.read(cx, |state| state.is_thread_open));
+    assert!(test.read(cx, |state| !state.is_sidebar_collapsed));
+    test.press("z", cx);
+    let all = ui::take_built();
+    for view in ["sidebar", "document", "thread", "terminal"] {
+        assert!(
+            all.contains_key(view),
+            "{view} is not in the window: {all:?}"
+        );
+    }
+
+    let only_screen = [("terminal", 1)].into_iter().collect();
+    test.key("a", cx);
+    assert!(test.screen(cx).ends_with("$ za"), "{}", test.screen(cx));
+    assert_eq!(ui::take_built(), only_screen, "after a key");
+
+    // The output of the one beside, where the user is not.
+    test.shell(0).print("make: done\r\n");
+    test.settle_terminals(cx);
+    assert_eq!(ui::take_built(), only_screen, "after an output beside");
+
+    // The page in the center is kept as well as a file.
+    test.act(cx, window::WindowState::select_page_tab);
+    drop(ui::take_built());
+    test.key("b", cx);
+    assert_eq!(ui::take_built(), only_screen, "over a page");
+
+    // What is kept is built again with a change of the state, without a draw of the whole window that
+    // somebody has asked for.
+    test.state.update(cx, window::WindowState::toggle_bottom);
+    cx.run_until_parked();
+    let built = ui::take_built();
+    for view in ["sidebar", "overview", "thread"] {
+        assert!(
+            built.contains_key(view),
+            "{view} was left as it was: {built:?}"
+        );
+    }
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn terminals_have_tabs_and_splits(cx: &mut TestAppContext) {
     let test = open("terminal-splits", 4, cx);

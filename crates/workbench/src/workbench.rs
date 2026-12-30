@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use diff_view::DiffView;
 use document_view::DocumentView;
+use gpui_kit::base::cached_unless_a11y;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
     command::CommandState,
@@ -30,12 +31,13 @@ use gpui_kit::component::{
     input::CursorBlink,
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
+    sidebar::COLLAPSED_WIDTH,
     v_flex,
 };
 use gpui_kit::{
-    Action, App, AppContext, Context, Div, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Render, ScrollHandle, Styled, Task, Window,
-    div, px,
+    Action, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
+    StyleRefinement, Styled, Task, Window, div, px,
 };
 use lsp_view::ProblemsView;
 use overview::Overview;
@@ -89,6 +91,18 @@ const SEARCH_DELAY: Duration = Duration::from_millis(200);
 /// at rest.
 const BLINKING: Duration = Duration::from_secs(10);
 
+/// How long the kit moves the width of the sidebar after it was collapsed or opened, with a reserve.
+const SIDEBAR_MOVES: Duration = Duration::from_millis(400);
+
+/// A view that is drawn as it was the last time, until it says by `notify` that it has changed. A change
+/// of one view builds all the views around it, so without this each letter of a terminal would build
+/// the sidebar, the center and the thread again. The view has to fill its place: it is not asked how
+/// large it is.
+pub(crate) fn kept<V: Render>(view: &Entity<V>, window: &Window) -> AnyElement {
+    let whole = StyleRefinement::default().size_full();
+    cached_unless_a11y(view.clone().into(), whole, window)
+}
+
 /// Binds the default keys, makes the menu of the application and stills the caret. Is called once at the
 /// start, after `ui::init`.
 pub fn init(cx: &mut App) {
@@ -132,6 +146,9 @@ pub struct Workbench {
     thread_scroll: ScrollHandle,
     /// For which thread and for how many tabs the bar was scrolled the last time.
     revealed: (Option<ThreadId>, usize),
+    is_sidebar_collapsed: bool,
+    /// The wait until the width of the sidebar is still again.
+    sidebar_moving: Option<Task<()>>,
 }
 
 impl Workbench {
@@ -145,6 +162,12 @@ impl Workbench {
             this.page.follow(&state, window, cx);
             this.ask(window, cx);
             this.ask_to_throw_away(window, cx);
+            let is_collapsed = state.read(cx).is_sidebar_collapsed;
+            if std::mem::replace(&mut this.is_sidebar_collapsed, is_collapsed)
+                != is_collapsed
+            {
+                this.move_sidebar(cx);
+            }
             // The keys of the window hold only with the focus in what is drawn. It is not looked at in
             // `render`, which would then be repeated with each output of a hidden terminal.
             if !is_bottom_seen(this.state.read(cx))
@@ -216,10 +239,40 @@ impl Workbench {
             throwing_away: None,
             thread_scroll: ScrollHandle::new(),
             revealed: (None, 0),
+            is_sidebar_collapsed: state.read(cx).is_sidebar_collapsed,
+            sidebar_moving: None,
             state,
         };
         this.set_up(window, cx);
         this
+    }
+
+    /// The kit moves the width of the sidebar for a while, and a kept view has the width it is given. So
+    /// it is not kept until it is still.
+    fn move_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_moving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SIDEBAR_MOVES).await;
+            let ended = this.update(cx, |this, cx| {
+                this.sidebar_moving = None;
+                cx.notify();
+            });
+            if ended.is_err() {
+                tracing::debug!("the window was closed while its sidebar moved");
+            }
+        }));
+    }
+
+    fn sidebar(&self, window: &Window) -> AnyElement {
+        if self.sidebar_moving.is_some() {
+            return self.sidebar.clone().into_any_element();
+        }
+        let width = if self.is_sidebar_collapsed {
+            COLLAPSED_WIDTH
+        } else {
+            sidebar::WIDTH
+        };
+        let place = StyleRefinement::default().w(width).h_full().flex_shrink_0();
+        cached_unless_a11y(self.sidebar.clone().into(), place, window)
     }
 
     /// Opens the palette, `prefix` selects a mode in it at once.
@@ -744,7 +797,7 @@ impl Render for Workbench {
             .on_resize(
                 self.keep_size(|sizes, size| sizes.bottom_height = Some(size)),
             )
-            .child(resizable_panel().child(self.center(cx)))
+            .child(resizable_panel().child(self.center(window, cx)))
             .child(
                 resizable_panel()
                     .visible(is_bottom_seen)
@@ -765,7 +818,7 @@ impl Render for Workbench {
                     .visible(is_thread_open)
                     .size(thread_width)
                     .size_range(THREAD_WIDTHS)
-                    .child(self.thread_panel(cx)),
+                    .child(self.thread_panel(window, cx)),
             );
 
         let root = v_flex()
@@ -784,7 +837,7 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.sidebar.clone())
+                    .child(self.sidebar(window))
                     .child(div().h_full().flex_1().min_w_0().child(content)),
             )
             .child(self.status_bar(file, cx))

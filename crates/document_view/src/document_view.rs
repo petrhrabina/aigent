@@ -503,6 +503,7 @@ impl Render for DocumentView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        ui::built("document");
         let file = self.state.read(cx).active_file(cx);
         if let Some(Loadable::Failed(error)) = file.map(|it| &it.document) {
             let state = self.state.clone();

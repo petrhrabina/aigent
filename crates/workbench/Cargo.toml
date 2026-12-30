@@ -60,6 +60,7 @@ project     = { workspace = true }
 record      = { workspace = true }
 terminal    = { workspace = true }
 transcript  = { workspace = true }
+ui          = { workspace = true, features = ["test-support"] }
 workspace   = { workspace = true }
 
 [lints]

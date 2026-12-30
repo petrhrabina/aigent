@@ -911,6 +911,7 @@ impl Render for Surface {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        ui::built("terminal");
         let (placed, painted) = (cx.entity(), cx.entity());
         let cells = canvas(
             move |bounds, window, cx| {

@@ -30,5 +30,9 @@ fs         = { workspace = true }
 gpui-kit   = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 
+[features]
+# The count of the views that were built, for the tests of the window.
+test-support = []
+
 [lints]
 workspace = true
