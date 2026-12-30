@@ -76,8 +76,9 @@ fn a_file_that_cannot_be_shown_says_why() {
 fn what_is_not_offered_is_an_error_of_its_own() {
     let test = start();
     assert!(test.backend.offers(Feature::Files));
-    assert!(!test.backend.offers(Feature::Workflows));
-    let error = test.backend.bricks().unwrap_err();
+    assert!(test.backend.workflows().is_none());
+    assert!(!test.backend.offers(Feature::Threads));
+    let error = test.backend.profiles().unwrap_err();
     assert_eq!(error.kind, ErrorKind::NotOffered);
-    assert_eq!(error.message, "Not available yet: bricks of workflows");
+    assert_eq!(error.message, "Not available yet: profiles");
 }

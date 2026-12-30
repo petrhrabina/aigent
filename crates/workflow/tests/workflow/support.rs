@@ -8,14 +8,18 @@ use std::{
 };
 
 use claude_agent::{Claude, Message, Settings};
-use domain::{BackendError, ProjectId, RunId, State, WorkflowId};
+use db::Database;
 use futures::executor::block_on;
+use process::Environment;
+use project::{ProjectId, Store as _};
 use record::{Owner, Records};
+use root::Roots;
 use serde_json::{Value, json};
-use store::{RunRow, Store};
 use tempfile::TempDir;
-use workflow::{ClaudeSource, Engine, Setup, Start};
-use workspace::LocalStore;
+use workflow::{
+    ClaudeSource, Engine as _, Error, Folders, LocalEngine, NewRun, Run, RunId,
+    Setup, State, WorkflowId,
+};
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -25,8 +29,8 @@ pub const SECRET: &str = "s3cr3t-0f-the-test";
 
 pub struct World {
     folder: TempDir,
-    pub store: Store,
-    /// The project `p` of a workspace.
+    database: Database,
+    /// A project of a workspace.
     pub owner: Owner,
     /// How many times Claude was asked for.
     pub asked: Arc<Mutex<usize>>,
@@ -64,23 +68,25 @@ impl World {
             let path = folder.path().join(format!("schema/{name}.json"));
             fs::write(path, schema.to_string()).unwrap();
         }
-        let store = Store::open(&folder.path().join("aigent.db")).unwrap();
-        let row = LocalStore::new(store.database().clone())
-            .add_as("app", &folder.path().join("app"))
-            .unwrap();
+        let database = Database::open(&folder.path().join("aigent.db")).unwrap();
+        let main = folder.path().canonicalize().unwrap().join("app");
+        let workspaces = workspace::LocalStore::new(database.clone());
+        let row = workspaces.add_as("app", &main).unwrap();
+        let projects = project::LocalStore::new(database.clone());
+        let project = projects.add(&main, "Returns", "").unwrap();
         Self {
             owner: Owner {
                 workspace: row.id,
-                project: Some(ProjectId::new("p")),
+                project: Some(project.id),
             },
             folder,
-            store,
+            database,
             asked: Arc::default(),
         }
     }
 
     pub fn records(&self) -> Records {
-        Records::new(self.store.database().clone())
+        Records::new(self.database.clone())
     }
 
     pub fn root(&self) -> PathBuf {
@@ -96,22 +102,38 @@ impl World {
         fs::write(path, template).unwrap();
     }
 
+    pub fn projects(&self) -> project::LocalStore {
+        project::LocalStore::new(self.database.clone())
+    }
+
+    pub fn project(&self) -> ProjectId {
+        self.owner.project.clone().unwrap()
+    }
+
     /// The application starts.
-    pub fn open(&self) -> Engine {
+    pub fn open(&self) -> LocalEngine {
+        let environment = Environment::inherited();
         let setup = Setup {
-            store: self.store.clone(),
+            database: self.database.clone(),
             records: self.records(),
-            schemas: self.root().join("schema"),
-            pages: self.root().join("pages"),
-            runs: self.root().join("runs"),
+            worktrees: worktree::LocalStore::new(
+                self.database.clone(),
+                self.projects(),
+                workspace::LocalStore::new(self.database.clone()),
+                Roots::new(root::IDLE, environment.clone()),
+                environment,
+            ),
+            folders: Folders {
+                schemas: self.root().join("schema"),
+                pages: self.root().join("pages"),
+                runs: self.root().join("runs"),
+            },
             claude: self.claude(),
             variables: Box::new(|name| {
                 (name == "TOKEN").then(|| SECRET.to_string())
             }),
-            changed: Box::new(|_, _| {}),
-            ended: Box::new(|_, _| {}),
         };
-        Engine::open(setup).unwrap()
+        LocalEngine::open(setup).unwrap()
     }
 
     fn claude(&self) -> ClaudeSource {
@@ -130,68 +152,70 @@ impl World {
                 env: vec![("CLAUDE_CONFIG_DIR".into(), config.clone().into())],
                 ..Settings::default()
             };
-            let claude = block_on(Claude::start(settings)).map_err(|error| {
-                BackendError::failed("Claude did not start", error)
-            })?;
+            let claude = block_on(Claude::start(settings))
+                .map_err(|error| error.to_string())?;
             Ok(running.insert(claude).clone())
         })
     }
 
-    pub fn save(&self, engine: &Engine, definition: &Value) -> WorkflowId {
-        engine.save(None, &self.owner, definition).unwrap()
+    pub fn save(&self, engine: &LocalEngine, definition: &Value) -> WorkflowId {
+        engine.save(&self.owner, None, definition).unwrap()
     }
 
-    pub fn start(&self, engine: &Engine, workflow: &WorkflowId) -> RunId {
+    pub fn start(&self, engine: &LocalEngine, workflow: &WorkflowId) -> RunId {
         self.start_with(engine, workflow, None).unwrap()
     }
 
     pub fn start_with(
         &self,
-        engine: &Engine,
+        engine: &LocalEngine,
         workflow: &WorkflowId,
         input: Option<Value>,
-    ) -> domain::Result<RunId> {
-        engine.start(&Start {
+    ) -> Result<RunId, Error> {
+        engine.start(&NewRun {
             workflow: workflow.clone(),
-            project: ProjectId::new("p"),
+            project: self.project(),
             worktree: None,
-            cwd: self.cwd(),
             input,
             max_cost_usd: 10.0,
         })
     }
 
     /// Saves the steps as a workflow, runs it and waits for its end.
-    pub fn run(&self, engine: &Engine, steps: &Value) -> RunRow {
+    pub fn run(&self, engine: &LocalEngine, steps: &Value) -> Run {
         let definition = json!({ "name": "Test", "steps": steps });
         let workflow = self.save(engine, &definition);
-        self.end_of(&self.start(engine, &workflow))
-    }
-
-    pub fn end_of(&self, run: &RunId) -> RunRow {
-        self.wait(run, |it| it.state != State::Running)
-    }
-
-    pub fn wait(&self, run: &RunId, is_there: impl Fn(&RunRow) -> bool) -> RunRow {
-        let started = Instant::now();
-        loop {
-            let row = self.store.run(run).unwrap();
-            if is_there(&row) {
-                return row;
-            }
-            assert!(started.elapsed() < LIMIT, "{row:?}");
-            thread::sleep(Duration::from_millis(10));
-        }
+        end_of(engine, &self.start(engine, &workflow))
     }
 }
 
-pub fn states(row: &RunRow) -> Vec<State> {
+pub fn end_of(engine: &LocalEngine, run: &RunId) -> Run {
+    wait(engine, run, |it| it.state != State::Running)
+}
+
+pub fn wait(
+    engine: &LocalEngine,
+    run: &RunId,
+    is_there: impl Fn(&Run) -> bool,
+) -> Run {
+    let started = Instant::now();
+    loop {
+        let found = engine.run(run).unwrap();
+        if is_there(&found) {
+            return found;
+        }
+        assert!(started.elapsed() < LIMIT, "{found:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+pub fn states(row: &Run) -> Vec<State> {
     row.steps.iter().map(|it| it.state).collect()
 }
 
 /// What Claude has answered in the step, and what it was asked.
 pub fn conversation(
-    engine: &Engine,
+    engine: &LocalEngine,
     run: &RunId,
     step: &str,
 ) -> (String, Vec<String>) {

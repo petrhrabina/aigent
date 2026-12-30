@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use domain::{Run, State, Workflow};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, spinner::Spinner, v_flex,
@@ -15,6 +14,7 @@ use gpui_kit::{
     TestSupportExt, Window, assets, canvas, div, point, px,
 };
 use ui::{dollars, seconds};
+use workflow::{Run, State, Workflow};
 
 const NODE_WIDTH: f32 = 188.;
 const NODE_HEIGHT: f32 = 44.;
@@ -288,7 +288,7 @@ fn node(of: Graph, ix: usize, on_click: OnClick, cx: &App) -> Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::{GAP_Y, NODE_HEIGHT, layout};
-    use domain::{Step, Workflow, WorkflowId};
+    use workflow::{Step, Workflow, WorkflowId};
 
     #[test]
     fn steps_never_overlap_and_needed_ones_are_on_the_left() {

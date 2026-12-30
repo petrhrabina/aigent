@@ -3,16 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use domain::{
-    BackendError, Joint, ProjectId, Run, Trial, WorkflowId, WorkflowProblem,
-    WorkspaceId,
-};
 use gpui_kit::Task;
 use loadable::Loadable;
+use project::ProjectId;
 use serde_json::{Map, Value, json};
+use workspace::WorkspaceId;
 
-/// In `from`, the input of the run itself.
-const RUN: &str = "run";
+use crate::definition::RUN;
+use crate::{Error, Joint, Problem, Run, Trial, WorkflowId};
 
 /// Which step it is while the editor is open, whatever its id and its place are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -20,7 +18,7 @@ pub struct StepKey(pub(crate) u64);
 
 /// One change of a workflow that is being written.
 #[derive(Clone, Debug, PartialEq)]
-pub enum WorkflowChange {
+pub enum Change {
     /// Sets a field of the workflow itself, `None` takes it out.
     Set(&'static str, Option<Value>),
     /// Sets a field of a step. A new id is put into the steps that take from it too.
@@ -29,20 +27,24 @@ pub enum WorkflowChange {
     AddStep(String),
     /// The steps that take from it do so no longer.
     RemoveStep(StepKey),
+    /// Moves a step by one place.
     MoveStep {
+        /// Which one.
         step: StepKey,
+        /// Before the one above it, or after the one under it.
         is_up: bool,
     },
 }
 
 /// A workflow in the editor. It lives as long as its tab.
-pub struct WorkflowDraft {
+pub struct Draft {
     /// `None` until a new one is saved.
     pub workflow: Option<WorkflowId>,
     /// The only project it runs over.
     pub project: Option<ProjectId>,
     pub(crate) workspace: WorkspaceId,
-    pub definition: Loadable<Value, BackendError>,
+    /// As it is written now, once it is read.
+    pub definition: Loadable<Value, Error>,
     /// As it is in the database, or as the draft has begun.
     pub(crate) saved: Value,
     /// In the order of the steps.
@@ -52,10 +54,12 @@ pub struct WorkflowDraft {
     /// reason. The definition has there what it had before.
     pub(crate) unusable: BTreeMap<(StepKey, &'static str), String>,
     /// All that is wrong with it, `None` until it was checked.
-    pub problems: Option<Vec<WorkflowProblem>>,
+    pub problems: Option<Vec<Problem>>,
+    /// From which others each step can take its input.
     pub joints: Vec<Joint>,
     /// The last step that was tried, and how it went.
-    pub trial: Option<(StepKey, Loadable<Trial, BackendError>)>,
+    pub trial: Option<(StepKey, Loadable<Trial, Error>)>,
+    /// It is being written to the disk.
     pub is_saving: bool,
     /// Grows with each change.
     pub(crate) revision: u64,
@@ -70,7 +74,23 @@ pub(crate) fn empty() -> Value {
     json!({ "name": "", "steps": [] })
 }
 
-impl WorkflowDraft {
+/// The drafts by their numbers.
+#[derive(Default)]
+pub(crate) struct Drafts(pub(crate) BTreeMap<u32, Draft>);
+
+impl Drafts {
+    /// The workflow is gone, so its drafts are new ones.
+    pub(crate) fn forget(&mut self, workflow: &WorkflowId) {
+        for draft in self.0.values_mut() {
+            if draft.workflow.as_ref() == Some(workflow) {
+                draft.workflow = None;
+                draft.saved = Value::Null;
+            }
+        }
+    }
+}
+
+impl Draft {
     pub(crate) fn new(
         workspace: WorkspaceId,
         workflow: Option<WorkflowId>,
@@ -109,6 +129,7 @@ impl WorkflowDraft {
         StepKey(self.next_key)
     }
 
+    /// The one on its tab.
     pub fn name(&self) -> &str {
         let definition = self.definition.ready();
         let name = definition.and_then(|it| it["name"].as_str());
@@ -136,6 +157,7 @@ impl WorkflowDraft {
         self.keys.iter().copied().zip(steps)
     }
 
+    /// The step as JSON, `None` when it was removed.
     #[must_use]
     pub fn step(&self, key: StepKey) -> Option<&Value> {
         self.steps().find(|(it, _)| *it == key).map(|(_, it)| it)
@@ -158,32 +180,59 @@ impl WorkflowDraft {
             .map(|it| (it.field.as_str(), it.message.as_str()))
     }
 
+    /// What cannot be saved, the first of it.
+    pub(crate) fn first_unusable(&self) -> Option<&str> {
+        self.unusable.values().next().map(String::as_str)
+    }
+
+    /// Returns whether it is another than before.
+    pub(crate) fn set_unusable(
+        &mut self,
+        step: StepKey,
+        field: &'static str,
+        why: Option<&str>,
+    ) -> bool {
+        let before = match why.map(str::to_string) {
+            Some(why) => self.unusable.insert((step, field), why),
+            None => self.unusable.remove(&(step, field)),
+        };
+        let is_another = before.as_deref() != why;
+        self.revision += u64::from(is_another);
+        is_another
+    }
+
+    /// Grows with each change, so that who has asked about it knows that it is another.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub(crate) fn index_of(&self, step: StepKey) -> Option<usize> {
         self.keys.iter().position(|it| *it == step)
     }
 
     /// Makes the change. Returns whether there was something to change.
-    pub(crate) fn change(&mut self, change: WorkflowChange) -> bool {
+    pub(crate) fn change(&mut self, change: Change) -> bool {
         let is_changed = self.carry_out(change);
         self.revision += u64::from(is_changed);
         is_changed
     }
 
-    fn carry_out(&mut self, change: WorkflowChange) -> bool {
+    fn carry_out(&mut self, change: Change) -> bool {
         match change {
-            WorkflowChange::Set(field, value) => {
+            Change::Set(field, value) => {
                 let Loadable::Ready(definition) = &mut self.definition else {
                     return false;
                 };
                 set(definition, field, value)
             }
-            WorkflowChange::SetStep(step, "id", Some(id)) => self.rename(step, &id),
-            WorkflowChange::SetStep(step, field, value) => {
+            Change::SetStep(step, "id", Some(id)) => self.rename(step, &id),
+            Change::SetStep(step, field, value) => {
                 let index = self.index_of(step);
                 let step = index.and_then(|it| self.steps_mut()?.get_mut(it));
                 step.is_some_and(|step| set(step, field, value))
             }
-            WorkflowChange::AddStep(brick) => {
+            Change::AddStep(brick) => {
                 let id = self.free_id(&brick);
                 let key = self.new_key();
                 let step = json!({ "id": id, "brick": brick, "settings": {}, "output": "" });
@@ -194,8 +243,8 @@ impl WorkflowDraft {
                 self.keys.push(key);
                 true
             }
-            WorkflowChange::RemoveStep(step) => self.remove(step),
-            WorkflowChange::MoveStep { step, is_up } => {
+            Change::RemoveStep(step) => self.remove(step),
+            Change::MoveStep { step, is_up } => {
                 let Some(from) = self.index_of(step) else {
                     return false;
                 };
@@ -335,8 +384,8 @@ pub(crate) fn input_from(run: &Run, step: &Value, schema: &Value) -> Option<Valu
 mod tests {
     use super::*;
 
-    fn draft() -> WorkflowDraft {
-        let mut draft = WorkflowDraft::new(WorkspaceId::new("a"), None, None);
+    fn draft() -> Draft {
+        let mut draft = Draft::new(WorkspaceId::new("a"), None, None);
         draft.begin(json!({ "name": "Test", "nobody": ["knows", 1], "steps": [
             { "id": "a", "brick": "fetch", "settings": { "url": "u", "odd": { "x": null } } },
             { "id": "b", "brick": "agent", "from": ["run", "a"], "strange": 5 },
@@ -345,7 +394,7 @@ mod tests {
         draft
     }
 
-    fn ready(draft: &WorkflowDraft) -> &Value {
+    fn ready(draft: &Draft) -> &Value {
         draft.definition.ready().unwrap()
     }
 
@@ -355,14 +404,10 @@ mod tests {
         let before = ready(&draft).clone();
         let b = draft.keys[1];
         assert!(!draft.is_unsaved());
-        assert!(draft.change(WorkflowChange::SetStep(
-            b,
-            "output",
-            Some(json!("note"))
-        )));
+        assert!(draft.change(Change::SetStep(b, "output", Some(json!("note")))));
         assert!(draft.is_unsaved());
-        assert!(!draft.change(WorkflowChange::Set("name", Some(json!("Test")))));
-        assert!(draft.change(WorkflowChange::SetStep(b, "output", None)));
+        assert!(!draft.change(Change::Set("name", Some(json!("Test")))));
+        assert!(draft.change(Change::SetStep(b, "output", None)));
         assert_eq!(*ready(&draft), before);
         assert!(!draft.is_unsaved());
     }
@@ -371,8 +416,8 @@ mod tests {
     fn a_step_is_renamed_and_removed_in_those_that_take_from_it() {
         let mut draft = draft();
         let [a, b, c] = draft.keys[..] else { panic!() };
-        let rename = |draft: &mut WorkflowDraft, step, id: &str| {
-            draft.change(WorkflowChange::SetStep(step, "id", Some(json!(id))))
+        let rename = |draft: &mut Draft, step, id: &str| {
+            draft.change(Change::SetStep(step, "id", Some(json!(id))))
         };
         // On the way to another name it is for a while that of another step.
         assert!(rename(&mut draft, a, "b"));
@@ -385,7 +430,7 @@ mod tests {
         assert!(rename(&mut draft, a, ""));
         assert!(rename(&mut draft, a, "run"));
 
-        assert!(draft.change(WorkflowChange::RemoveStep(a)));
+        assert!(draft.change(Change::RemoveStep(a)));
         assert_eq!(draft.unusable, BTreeMap::new());
         let steps = &ready(&draft)["steps"];
         assert_eq!(steps[0]["from"], json!(["run"]));
@@ -397,15 +442,15 @@ mod tests {
     fn steps_are_added_with_a_free_name_and_moved_with_their_keys() {
         let mut draft = draft();
         for _ in 0..2 {
-            assert!(draft.change(WorkflowChange::AddStep("agent".into())));
+            assert!(draft.change(Change::AddStep("agent".into())));
         }
-        let ids = |draft: &WorkflowDraft| {
+        let ids = |draft: &Draft| {
             let ids = draft.steps().map(|(_, it)| id_of(it).to_string());
             ids.collect::<Vec<_>>().join(" ")
         };
         assert_eq!(ids(&draft), "a b c agent agent-2");
         let last = draft.keys[4];
-        let up = |step, is_up| WorkflowChange::MoveStep { step, is_up };
+        let up = |step, is_up| Change::MoveStep { step, is_up };
         assert!(!draft.change(up(last, false)));
         assert!(draft.change(up(last, true)));
         assert_eq!(ids(&draft), "a b c agent-2 agent");

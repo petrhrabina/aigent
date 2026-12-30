@@ -106,7 +106,7 @@ pub(crate) fn script_of(id: &str, definition: &Definition) -> &'static Script {
         }
     });
     let steps: Vec<_> = steps.collect();
-    let is_to_fail = |step: &&workflow::Step| {
+    let is_to_fail = |step: &&workflow::StepDefinition| {
         let settings = step.settings.to_string();
         settings.contains("fail")
     };

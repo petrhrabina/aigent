@@ -46,11 +46,11 @@ impl Workbench {
             let file = state.file_of(tab).map(|it| it.state.clone());
             let file = file.unwrap_or_default();
             let draft = match tab.kind {
-                TabKind::Workflow(number) => state.draft(number),
+                TabKind::Workflow(number) => state.draft(number, cx),
                 _ => None,
             };
-            let is_unsaved = file.is_unsaved
-                || draft.is_some_and(app_state::WorkflowDraft::is_unsaved);
+            let is_unsaved =
+                file.is_unsaved || draft.is_some_and(workflow::Draft::is_unsaved);
             // A dot over the icon: the text is not saved.
             let prefix = if is_unsaved {
                 div()
@@ -61,7 +61,7 @@ impl Workbench {
             } else {
                 icon.into_any_element()
             };
-            let name = format!("{}{}", state.tab_name(tab), disk_mark(&file));
+            let name = format!("{}{}", state.tab_name(tab, cx), disk_mark(&file));
             let spoken = match (is_unsaved, tab.kind) {
                 (true, _) => format!("{name}, not saved"),
                 (_, TabKind::Edit(_)) => format!("{name}, a change by Claude"),

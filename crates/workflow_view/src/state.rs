@@ -1,0 +1,15 @@
+//! How the views change the state of the workflows.
+
+use app_state::AppState;
+use gpui_kit::{App, Context, Entity};
+use workflow::Workflows;
+
+/// Changes the workflows, which are there while one is in sight.
+pub(crate) fn change<R>(
+    state: &Entity<AppState>,
+    cx: &mut App,
+    change: impl FnOnce(&mut Workflows, &mut Context<Workflows>) -> R,
+) -> Option<R> {
+    let workflows = state.read(cx).workflows().cloned()?;
+    Some(workflows.update(cx, change))
+}

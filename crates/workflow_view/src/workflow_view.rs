@@ -9,12 +9,12 @@ mod menu;
 mod observatory;
 mod parts;
 mod start;
+mod state;
 mod timeline;
 
 use std::collections::HashSet;
 
-use app_state::{AppState, Loadable, Slot, View};
-use domain::{Run, RunId, State, Workflow, WorkflowId};
+use app_state::{AppState, View};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
     alert::Alert,
@@ -27,14 +27,17 @@ use gpui_kit::{
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
     Styled, TestSupportExt, Window, assets, div, relative,
 };
+use loadable::Loadable;
 use ui::{
     ago, code, confirm, dollars, failed, loading, message, row, run_status, seconds,
     section,
 };
+use workflow::{Run, RunId, State, Workflow, WorkflowId, Workflows};
 
 use agent_detail::AgentDetail;
 use graph::{Graph, graph};
 use start::project_choice;
+use state::change;
 
 pub use editor::WorkflowEditor;
 pub use start::open_start;
@@ -59,7 +62,8 @@ impl WorkflowView {
                 _ => None,
             };
             // The indexes of steps hold for one workflow only, and it can be changed between two runs.
-            let run = state.read(cx).run.clone();
+            let workflows = state.read(cx).workflows();
+            let run = workflows.and_then(|it| it.read(cx).open_id().cloned());
             if this.workflow != workflow || this.run != run {
                 this.workflow = workflow;
                 this.run = run;
@@ -93,7 +97,9 @@ impl WorkflowView {
         cx: &mut Context<Self>,
     ) {
         let state = self.state.read(cx);
-        let Some(run) = state.run.clone() else {
+        let workflows = state.workflows();
+        let Some(run) = workflows.and_then(|it| it.read(cx).open_id().cloned())
+        else {
             return;
         };
         state.note("open agent", format!("{run}, step {step}, agent {agent}"));
@@ -194,9 +200,7 @@ impl WorkflowView {
                     what,
                     "Remove",
                     move |cx| {
-                        state.update(cx, |state, cx| {
-                            state.remove_workflow(id.clone(), cx);
-                        });
+                        change(&state, cx, |it, cx| it.remove(id.clone(), cx));
                     },
                     window,
                     cx,
@@ -223,7 +227,7 @@ impl WorkflowView {
                     .label("Stop")
                     .tooltip("Stop the run. What it has cost is paid, it cannot go on later")
                     .on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| state.stop_run(id.clone(), cx));
+                        change(&state, cx, |it, cx| it.stop(id.clone(), cx));
                     }),
             ];
         }
@@ -234,7 +238,7 @@ impl WorkflowView {
                 .label("Archive")
                 .tooltip("Put this run away, it stays in the history")
                 .on_click(move |_, _, cx| {
-                    state.update(cx, |state, cx| state.archive_run(id.clone(), cx));
+                    change(&state, cx, |it, cx| it.archive(id.clone(), cx));
                 })
         });
         let has_project = state.read(cx).run_project.is_some();
@@ -331,8 +335,9 @@ impl WorkflowView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let state = self.state.read(cx);
+        let open = state.workflows()?.read(cx).open_id();
         let runs: Vec<_> = state
-            .runs_of(state.run_project.as_ref()?)
+            .runs_of(state.run_project.as_ref()?, cx)
             .into_iter()
             .filter(|run| run.workflow.id == workflow.id)
             .collect();
@@ -342,7 +347,7 @@ impl WorkflowView {
 
         let rows = runs.into_iter().map(|run| {
             let (state_entity, id) = (self.state.clone(), run.id.clone());
-            let is_open = state.run.as_ref() == Some(&run.id);
+            let is_open = open == Some(&run.id);
             row(SharedString::from(run.id.to_string()), cx)
                 .cursor_pointer()
                 .hover(|this| this.bg(cx.theme().muted))
@@ -369,24 +374,26 @@ impl Render for WorkflowView {
     ) -> impl IntoElement {
         let state = self.state.read(cx);
         let page = div().id("workflow").size_full().overflow_y_scroll();
-        let retry = |slot: Slot| {
-            let state = self.state.clone();
+        let Some(workflows) = state.workflows() else {
+            return page;
+        };
+        let retry = || {
+            let workflows = workflows.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |state, cx| state.retry(slot, cx));
+                workflows.update(cx, Workflows::retry);
             }
         };
+        let workflows = workflows.read(cx);
 
         let id = self.workflow.as_ref();
-        let known = id.and_then(|id| state.find_workflow(id)).cloned();
-        let run = state.shown_run();
+        let known = id.and_then(|id| workflows.find(id)).cloned();
+        let run = workflows.open_run();
         let run = run.filter(|run| Some(&run.workflow.id) == id);
         let of_run = run.map(|run| run.workflow.clone());
         // The steps of a run are those that the workflow had when it started.
         let Some(workflow) = of_run.or(known.clone()) else {
-            return page.child(match &state.workflows {
-                Loadable::Failed(error) => {
-                    failed("retry-workflows", error, retry(Slot::Workflows))
-                }
+            return page.child(match workflows.list() {
+                Loadable::Failed(error) => failed("retry-workflows", error, retry()),
                 Loadable::Loading => loading(cx),
                 Loadable::Ready(_) => message("The workflow does not exist.", cx),
             });
@@ -414,7 +421,7 @@ impl Render for WorkflowView {
         let is_known = known.is_some();
         let named = known.as_ref().unwrap_or(&workflow);
         let only = named.project.as_ref();
-        let whole_failed = state.whole_run.error().filter(|_| run.is_some());
+        let whole_failed = workflows.whole().error().filter(|_| run.is_some());
 
         page.child(
             v_flex()
@@ -434,15 +441,15 @@ impl Render for WorkflowView {
                     ))
                 })
                 .children(
-                    state
-                        .runs
+                    workflows
+                        .runs()
                         .error()
-                        .map(|error| failed("retry-runs", error, retry(Slot::Runs))),
+                        .map(|error| failed("retry-runs", error, retry())),
                 )
                 .children(run.map(|run| Self::summary(run, cx)))
                 .children(
                     whole_failed
-                        .map(|error| failed("retry-run", error, retry(Slot::Run))),
+                        .map(|error| failed("retry-run", error, retry())),
                 )
                 .child(steps)
                 .children(run.and_then(|run| self.data(run, cx)))

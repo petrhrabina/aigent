@@ -302,7 +302,7 @@ impl Palette {
                     format!("{}  ·  by Claude", tab.path),
                 ),
                 TabKind::Workflow(_) => {
-                    let name = state.tab_name(tab);
+                    let name = state.tab_name(tab, cx);
                     (
                         Icon::new(IconName::Workflow),
                         format!("{name}  ·  workflow"),

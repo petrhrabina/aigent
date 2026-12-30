@@ -107,12 +107,10 @@ impl ProjectView {
         project: &Project,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let has_workflows = self.state.read(cx).offers(Feature::Workflows);
-        let workflows: Vec<_> = self
-            .state
-            .read(cx)
-            .workflows
-            .items()
+        let has_workflows = self.state.read(cx).offers_workflows();
+        let workflows = self.state.read(cx).workflows();
+        let workflows: Vec<_> = workflows
+            .map_or(&[][..], |it| it.read(cx).list().items())
             .iter()
             .map(|workflow| (workflow.id.clone(), workflow.name.clone()))
             .collect();
@@ -279,15 +277,15 @@ impl ProjectView {
 
     fn runs(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let content = match &state.runs {
-            Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => failed(
+        let content = match state.runs(cx) {
+            None | Some(Loadable::Loading) => loading(cx),
+            Some(Loadable::Failed(error)) => failed(
                 "retry-project-runs",
                 error,
-                self.retry(|state, cx| state.retry(Slot::Runs, cx)),
+                self.retry(AppState::retry_workflows),
             ),
-            Loadable::Ready(_) => {
-                let runs = state.runs_of(&project.id);
+            Some(Loadable::Ready(_)) => {
+                let runs = state.runs_of(&project.id, cx);
                 if runs.is_empty() {
                     message("No workflow has run over the project.", cx)
                 } else {
@@ -668,7 +666,7 @@ impl Render for ProjectView {
                 .child(self.header(project, cx))
                 .child(self.worktrees(project, cx))
                 .children(self.threads(project, cx))
-                .when(state.offers(Feature::Workflows), |this| {
+                .when(state.offers_workflows(), |this| {
                     this.child(self.runs(project, cx))
                 })
                 .when(state.offers_pages(), |this| this.child(self.context(cx))),

@@ -81,18 +81,17 @@ impl AppState {
             self.data.wanted_root = root;
         } else {
             self.leave_workspace();
-            self.forget_tabs();
+            self.forget_tabs(cx);
         }
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
         self.show_projects(cx);
+        self.show_workflows(cx);
         self.show_changes(cx);
         self.forget_search(cx);
         self.show_tasks(cx);
         self.show_files(cx);
-        for slot in [Slot::Threads, Slot::Workflows, Slot::Runs] {
-            self.reload(slot, cx);
-        }
+        self.reload(Slot::Threads, cx);
         self.look_at_servers();
     }
 
@@ -100,11 +99,7 @@ impl AppState {
     fn leave_workspace(&mut self) {
         self.data.workspace = None;
         self.data.threads = Loadable::Loading;
-        self.data.workflows = Loadable::Loading;
-        self.data.runs = Loadable::Loading;
         self.data.project = None;
-        self.data.run = None;
-        self.data.whole_run = Loadable::Loading;
         self.data.run_project = None;
         self.data.run_worktree = None;
         self.set_view(View::Overview);
@@ -142,7 +137,7 @@ impl AppState {
                 self.look_at_files(cx);
             }
             // The user is asked before a workspace is removed, so nobody should come here.
-            _ if self.has_unsaved() => {
+            _ if self.has_unsaved(cx) => {
                 tracing::warn!(
                     "the workspace is not in the list, its unsaved files stay"
                 );
@@ -150,8 +145,9 @@ impl AppState {
             Some(next) => self.show_workspace(next, cx),
             None => {
                 self.leave_workspace();
-                self.forget_tabs();
+                self.forget_tabs(cx);
                 self.show_projects(cx);
+                self.show_workflows(cx);
                 self.show_changes(cx);
                 self.forget_search(cx);
                 self.show_tasks(cx);
@@ -237,6 +233,9 @@ impl AppState {
     fn on_removed(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
         if let Some(terminals) = &self.terminals {
             terminals.update(cx, |it, _| it.forget(&workspace.id));
+        }
+        if let Some(workflows) = &self.workflows {
+            workflows.read(cx).forget(&workspace.id);
         }
         let backend = self.backend.clone();
         cx.background_spawn(async move { backend.forget_workspace(&workspace) })

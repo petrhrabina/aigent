@@ -8,19 +8,19 @@ use std::{
     time::SystemTime,
 };
 
-use domain::{RunId, State};
 use fs::File;
 use record::Owner;
 use serde_json::{Map, Value};
-use store::StepRow;
 
 use crate::{
+    News, RunId, State,
     brick::{Plan, Work},
     check::Checked,
-    definition::{RUN, Step},
+    definition::{RUN, StepDefinition},
     said::Said,
     shared::{INTERRUPTED, Shared, waiting},
     stop::Stop,
+    table::StepRow,
 };
 
 /// How many steps of a run are carried out at the same time.
@@ -132,10 +132,10 @@ impl Running {
     }
 
     fn end(self, rows: &[StepRow]) {
-        let (now, store) = (SystemTime::now(), &self.shared.store);
+        let (now, table) = (SystemTime::now(), &self.shared.table);
         let is_done = rows.iter().all(|it| it.state == State::Done);
         let written = if self.shared.is_ending() && !is_done {
-            store.interrupt_run(&self.id, INTERRUPTED, now)
+            table.interrupt_run(&self.id, INTERRUPTED, now)
         } else {
             let state = if is_done {
                 State::Done
@@ -146,7 +146,7 @@ impl Running {
             } else {
                 State::Failed
             };
-            store.end_run(&self.id, state, now)
+            table.end_run(&self.id, state, now)
         };
         if let Err(error) = written {
             // The next start finds it as interrupted.
@@ -158,18 +158,21 @@ impl Running {
         }
         drop(self.lock);
         self.shared.forget(&self.id);
-        self.shared.tell(&self.owner.workspace, &self.id);
-        (self.shared.ended)(&self.owner.workspace, &self.id);
+        self.shared.tell(&self.owner.workspace);
+        self.shared.changed.send(&News::Ended {
+            workspace: self.owner.workspace.clone(),
+            run: self.id.clone(),
+        });
     }
 
     /// Whether it is on the disk.
     fn save(&self, row: &StepRow) -> bool {
-        let saved = self.shared.store.set_run_step(&self.id, row);
+        let saved = self.shared.table.set_run_step(&self.id, row);
         if let Err(error) = &saved {
             let error = error as &dyn std::error::Error;
             tracing::error!(run = %self.id, step = row.step, error, "a step is not saved");
         }
-        self.shared.tell(&self.owner.workspace, &self.id);
+        self.shared.tell(&self.owner.workspace);
         saved.is_ok()
     }
 
@@ -177,8 +180,8 @@ impl Running {
     /// sure that each property has one source.
     fn input_of(
         &self,
-        step: &Step,
-        steps: &[Step],
+        step: &StepDefinition,
+        steps: &[StepDefinition],
         rows: &[StepRow],
     ) -> Option<Value> {
         let shape = self.checked.shape(step.input.as_ref()?);
@@ -202,10 +205,10 @@ impl Running {
 
     fn carry_out(&self, index: usize, input: Option<Value>) -> Ended {
         let step = &self.checked.definition.steps[index];
-        let (shared, id) = (self.shared.clone(), self.id.clone());
+        let shared = self.shared.clone();
         let workspace = self.owner.workspace.clone();
         let said = Work::keeping(Said::new(&self.folder, &step.id), move || {
-            shared.tell(&workspace, &id);
+            shared.tell(&workspace);
         });
         let work = Work::new(
             input,
@@ -232,7 +235,11 @@ impl Running {
         }
     }
 
-    fn attempt(&self, step: &Step, work: &Work) -> (Option<Value>, Option<String>) {
+    fn attempt(
+        &self,
+        step: &StepDefinition,
+        work: &Work,
+    ) -> (Option<Value>, Option<String>) {
         let Some((_, _, brick)) = self.shared.bricks.get(&step.brick) else {
             return (None, Some(format!("There is no brick {}", step.brick)));
         };
@@ -268,7 +275,11 @@ impl Running {
         (Some(output), error)
     }
 
-    fn write_record(&self, step: &Step, output: &Value) -> Result<(), String> {
+    fn write_record(
+        &self,
+        step: &StepDefinition,
+        output: &Value,
+    ) -> Result<(), String> {
         let Some(record) = &step.record else {
             return Ok(());
         };
@@ -289,7 +300,7 @@ impl Running {
 }
 
 /// The first step that waits and has nothing to wait for.
-fn next(steps: &[Step], rows: &[StepRow]) -> Option<usize> {
+fn next(steps: &[StepDefinition], rows: &[StepRow]) -> Option<usize> {
     let is_done = |id: &str| {
         let index = steps.iter().position(|it| it.id == id);
         index.is_some_and(|index| rows[index].state == State::Done)

@@ -4,13 +4,14 @@
 use app_state::Notice;
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{Cell, Rows, WorkspaceId};
+use domain::WorkspaceId;
 use gpui_kit::App;
 use gpui_kit::ElementId;
 use loadable::Loadable;
 use page::Source as _;
 use page::{Block, Scope};
 use project::Store as _;
+use record::{Cell, Rows};
 use record::{Owner, Record, Records};
 use serde_json::json;
 use workspace::Store as _;

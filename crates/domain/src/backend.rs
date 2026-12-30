@@ -1,18 +1,15 @@
 //! The interface that all the data are behind. TS: `interface Backend`.
 
+use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
-use serde_json::Value;
 
 use crate::{
-    BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, FileEdit, Joint, OpenedDocument,
-    Profile, ProfileId, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
-    ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
-    WorkspaceId, WorktreeId,
+    BackendError, BackendEvent, ChatOption, Decision, DocumentCopy, DocumentOrigin,
+    DocumentText, FileEdit, OpenedDocument, Profile, ProfileId, ProjectId, Result,
+    Thread, ThreadDetail, ThreadId, Workspace, WorkspaceId, WorktreeId,
 };
 use git::Patch;
 
@@ -24,17 +21,6 @@ pub struct NewThread {
     pub profile: ProfileId,
 }
 
-#[derive(Clone, Debug)]
-pub struct NewRun {
-    pub workflow: WorkflowId,
-    pub project: ProjectId,
-    pub worktree: Option<WorktreeId>,
-    /// What the workflow is given at the start, when it takes something.
-    pub input: Option<Value>,
-    /// The most that the user has agreed to pay. When the workflow can cost more by now, it is refused.
-    pub max_cost_usd: f64,
-}
-
 /// A part of what the window can do, by the calls it needs. A backend need not have all of them, see
 /// [`Backend::offers`]; every one has the state of the window and events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,8 +28,6 @@ pub enum Feature {
     Profiles,
     /// Threads and the conversations in them.
     Threads,
-    /// Workflows and their runs.
-    Workflows,
     /// The tree of files and the text of a file.
     Files,
     /// Language servers: what is wrong in the code, and what they know of it.
@@ -239,140 +223,6 @@ pub trait Backend: Send + Sync {
     /// being sent, [`ErrorKind::NotFound`] when there is no such thread. Fails when Claude does not
     /// take it.
     fn send_queued(&self, thread: &ThreadId, message: u64) -> Result<()>;
-
-    /// The workflows of the workspace and of its projects.
-    ///
-    /// # Errors
-    ///
-    /// Fails when they cannot be read.
-    fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>>;
-    /// The bricks that steps are made of.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotOffered`] without workflows.
-    fn bricks(&self) -> Result<Vec<BrickInfo>> {
-        Err(BackendError::not_offered("bricks of workflows"))
-    }
-    /// The schemas that a workflow can name, by their names.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the folder of the schemas cannot be read.
-    fn schemas(&self) -> Result<Vec<SchemaInfo>> {
-        Err(BackendError::not_offered("schemas of workflows"))
-    }
-    /// The workflow as JSON, the way it is written: `docs/workflows.md`.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such workflow.
-    fn workflow_definition(&self, _workflow: &WorkflowId) -> Result<Value> {
-        Err(BackendError::not_offered("definition of a workflow"))
-    }
-    /// All that is wrong with a definition. Without `project`, the workflow is of all projects.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the check could not be made. What is wrong with the definition is no error.
-    fn check_workflow(
-        &self,
-        _workspace: &WorkspaceId,
-        _project: Option<&ProjectId>,
-        _definition: &Value,
-    ) -> Result<Vec<WorkflowProblem>> {
-        Err(BackendError::not_offered("check a workflow"))
-    }
-    /// For each step, which of the others it can take its input from besides those it takes from already.
-    /// Empty for a definition that cannot be read.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotOffered`] without workflows.
-    fn workflow_joints(&self, _definition: &Value) -> Result<Vec<Joint>> {
-        Err(BackendError::not_offered("joints of a workflow"))
-    }
-    /// Keeps a workflow, a new one or in place of `workflow`. One that cannot run is refused.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when it cannot run, [`ErrorKind::NotFound`] when there is no such
-    /// workspace or `workflow`.
-    fn save_workflow(
-        &self,
-        _workspace: &WorkspaceId,
-        _project: Option<&ProjectId>,
-        _workflow: Option<&WorkflowId>,
-        _definition: &Value,
-    ) -> Result<WorkflowId> {
-        Err(BackendError::not_offered("save a workflow"))
-    }
-    /// Its runs stay.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such workflow.
-    fn remove_workflow(&self, _workflow: &WorkflowId) -> Result<()> {
-        Err(BackendError::not_offered("remove a workflow"))
-    }
-    /// Carries out one step of a definition that need not be saved, with this input, and waits for it.
-    /// A brick that is paid for is refused. What the step does to a server, it really does.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] for a brick that is paid for and for settings or an input that are
-    /// not right, [`ErrorKind::NotFound`] when there is no such brick or schema. A step that fails
-    /// is a [`Trial`] too.
-    fn try_step(
-        &self,
-        _workspace: &WorkspaceId,
-        _project: Option<&ProjectId>,
-        _step: &Value,
-        _input: Option<&Value>,
-    ) -> Result<Trial> {
-        Err(BackendError::not_offered("try a step"))
-    }
-
-    /// The runs of all projects, the newest first, the archived ones too. A call of an agent has its
-    /// time and its price here, [`Backend::run`] knows the rest.
-    ///
-    /// # Errors
-    ///
-    /// Fails when they cannot be read.
-    fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>>;
-    /// One run with all that is known of it: the outputs, the tokens and the tools.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotFound`] when there is no such run.
-    fn run(&self, run: &RunId) -> Result<Run>;
-    /// The runs that go on now, of all workspaces. It does not wait, so it can be asked before the window
-    /// closes.
-    fn busy_runs(&self) -> Vec<BusyRun> {
-        Vec::new()
-    }
-    /// Starts a run and does not wait for it.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when the workflow runs in the project already, can cost more than was
-    /// agreed, does not fit the project or its input, or cannot run at all. [`ErrorKind::NotFound`]
-    /// when the workflow, the project, the worktree or its folder is gone.
-    fn start_run(&self, run: &NewRun) -> Result<RunId>;
-    /// It does not wait for the end.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when it has ended already, [`ErrorKind::NotFound`] when there is no
-    /// such run.
-    fn stop_run(&self, run: &RunId) -> Result<()>;
-    /// Puts a run away from the list.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::Refused`] when it has not ended yet, [`ErrorKind::NotFound`] when there is no
-    /// such run.
-    fn archive_run(&self, run: &RunId) -> Result<()>;
 
     /// Opens a file for the window and for the language servers. One that is no text or is too big
     /// is refused.

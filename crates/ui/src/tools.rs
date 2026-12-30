@@ -1,6 +1,5 @@
 //! The call of a tool: a row with the time and the input, expanded also the output.
 
-use domain::{Tool, ToolCall};
 use gpui_kit::component::{
     ActiveTheme, StyledExt, accordion::AccordionItem, h_flex, text::TextView,
 };
@@ -8,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, Div, IntoElement, ParentElement, SharedString, Styled, div, px,
 };
+use workflow::{Tool, ToolCall};
 
 use crate::format::{seconds, short_number, tool_color};
 

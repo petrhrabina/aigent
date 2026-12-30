@@ -1,4 +1,4 @@
-//! The engine: starts and stops runs, and knows which of them this process carries out.
+//! The engine of this process: starts and stops runs, and knows which of them this process carries out.
 
 #[cfg(test)]
 mod tests;
@@ -15,28 +15,28 @@ use std::{
 };
 
 use claude_agent::Message;
-use domain::{
-    BackendError, BrickInfo, BusyRun, Joint, ProjectId, Result, RunId, SchemaInfo,
-    State, Trial, WorkflowId, WorkflowProblem, WorkspaceId, WorktreeId,
-};
+use db::Database;
 use parking_lot::{Condvar, Mutex};
+use project::ProjectId;
 use record::{Owner, Records};
 use serde::Deserialize;
 use serde_json::Value;
-use store::{RunRow, Store, WorkflowRow};
 use uuid::Uuid;
+use workspace::WorkspaceId;
 
 use crate::{
+    BusyRun, Error, Joint, NewRun, Problem, RunId, State, Trial, WorkflowId,
     agent::{Agent, ClaudeSource},
     brick::{Brick, Bricks, Plan, Work},
     check::{Checked, check, joints},
-    definition::{Definition, Step},
+    definition::{Definition, StepDefinition},
     fetch::Fetch,
     run::Running,
     said,
     shape::Shape,
-    shared::{Changed, Live, Shared, lock, waiting},
+    shared::{Live, Shared, lock, waiting},
     stop::Stop,
+    table::{RunRow, Table, WorkflowRow},
 };
 
 /// What was said in a run that ended before this is deleted. Its row stays, with the outputs, the
@@ -51,89 +51,82 @@ const EMPTY: &str = "empty";
 
 /// What the engine works with.
 pub struct Setup {
-    pub store: Store,
+    /// Where the workflows and the runs are.
+    pub database: Database,
     /// Where the outputs go, with the schemas of both.
     pub records: Records,
-    /// The folder of the schemas.
-    pub schemas: PathBuf,
-    /// The folder of the templates of pages.
-    pub pages: PathBuf,
-    /// The folder where each run has its own.
-    pub runs: PathBuf,
+    /// Where a run can be.
+    pub worktrees: worktree::LocalStore,
+    /// Where the files are.
+    pub folders: Folders,
+    /// The Claude for the agents.
     pub claude: ClaudeSource,
     /// Gives the value of a variable of the environment.
     pub variables: Variables,
-    /// Is told of each change of a run, by the threads of the run. It only passes that on.
-    pub changed: Changed,
-    /// Is told once of the end of each run.
-    pub ended: Changed,
+}
+
+/// Where the files of workflows are.
+#[derive(Clone, Debug)]
+pub struct Folders {
+    /// Those with the schemas.
+    pub schemas: PathBuf,
+    /// Those with the templates of pages.
+    pub pages: PathBuf,
+    /// Where each run has a folder of its own.
+    pub runs: PathBuf,
 }
 
 /// Gives the value of a variable of the environment.
 pub type Variables = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-pub struct Start {
-    pub workflow: WorkflowId,
-    pub project: ProjectId,
-    pub worktree: Option<WorktreeId>,
-    /// That of the worktree, or the main one.
-    pub cwd: PathBuf,
-    pub input: Option<Value>,
-    /// The most that the user has agreed to pay for it.
-    pub max_cost_usd: f64,
+/// The engine of this process. Runs go on without it, until [`Engine::end`](crate::Engine::end).
+pub struct LocalEngine {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) workspaces: workspace::LocalStore,
+    pub(crate) projects: project::LocalStore,
+    pub(crate) worktrees: worktree::LocalStore,
 }
 
-/// Runs go on without it, until [`Engine::end`].
-pub struct Engine {
-    shared: Arc<Shared>,
-}
-
-impl Engine {
+impl LocalEngine {
     /// Tells the runs that an earlier process left in the middle that they are over. None of them goes
     /// on, that would cost money nobody has agreed to.
     ///
     /// # Errors
     ///
     /// Fails when the schemas or the runs cannot be read.
-    pub fn open(setup: Setup) -> Result<Self> {
+    pub fn open(mut setup: Setup) -> Result<Self, Error> {
+        let nobody: Variables = Box::new(|_| None);
         let agent = Agent {
-            claude: setup.claude,
+            claude: setup.claude.clone(),
             records: setup.records.clone(),
-            pages: setup.pages,
+            pages: setup.folders.pages.clone(),
         };
         let fetch = Fetch {
-            variables: setup.variables,
+            variables: std::mem::replace(&mut setup.variables, nobody),
         };
-        Self::with_bricks(
-            vec![Box::new(agent), Box::new(fetch)],
-            (setup.store, setup.records),
-            setup.schemas,
-            setup.runs,
-            [setup.changed, setup.ended],
-        )
+        Self::with_bricks(vec![Box::new(agent), Box::new(fetch)], setup)
     }
 
     fn with_bricks(
         bricks: Vec<Box<dyn Brick>>,
-        (store, records): (Store, Records),
-        schemas: PathBuf,
-        runs: PathBuf,
-        [changed, ended]: [Changed; 2],
-    ) -> Result<Self> {
+        setup: Setup,
+    ) -> Result<Self, Error> {
         let shared = Shared {
-            store,
-            records,
+            table: Table(setup.database.clone()),
+            records: setup.records,
             bricks: Bricks::new(bricks),
-            schemas,
-            runs,
-            changed,
-            ended,
+            schemas: setup.folders.schemas,
+            runs: setup.folders.runs,
+            changed: events::Sender::default(),
             live: Mutex::new(HashMap::new()),
             left: Condvar::new(),
             is_ending: AtomicBool::new(false),
         };
         let engine = Self {
             shared: Arc::new(shared),
+            workspaces: workspace::LocalStore::new(setup.database.clone()),
+            projects: project::LocalStore::new(setup.database),
+            worktrees: setup.worktrees,
         };
         for problem in engine.load_schemas()? {
             tracing::warn!(%problem, "a schema of workflows has a problem");
@@ -143,44 +136,12 @@ impl Engine {
         Ok(engine)
     }
 
-    #[must_use]
-    pub fn bricks(&self) -> Vec<BrickInfo> {
-        self.shared.bricks.infos()
-    }
-
-    /// All that is wrong with a workflow, by the schemas and the pages as they are now.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the schemas cannot be read. What is wrong with the definition is no error.
-    pub fn check(
-        &self,
-        definition: &Value,
-        owner: &Owner,
-    ) -> Result<Vec<WorkflowProblem>> {
-        Ok(self.checked(definition, owner)?.err().unwrap_or_default())
-    }
-
-    /// The schemas that a step can name, as their files are now.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the folder of the schemas cannot be read.
-    pub fn schemas(&self) -> Result<Vec<SchemaInfo>> {
-        self.load_schemas()?;
-        Ok(self.shared.records.known_schemas())
-    }
-
-    /// From which others each step of a definition can take its input, by the schemas as they were at
-    /// the last check.
-    #[must_use]
-    pub fn joints(&self, definition: &Value) -> Vec<Joint> {
+    /// By the schemas as they were at the last check.
+    pub(crate) fn joints_of(&self, definition: &Value) -> Vec<Joint> {
         joints(definition, |name| self.shared.records.schema(name))
     }
 
-    /// The runs that this process carries out, of all workspaces.
-    #[must_use]
-    pub fn busy(&self) -> Vec<BusyRun> {
+    pub(crate) fn busy_runs(&self) -> Vec<BusyRun> {
         let live = self.shared.live.lock();
         let busy = live.iter().map(|(run, live)| BusyRun {
             run: run.clone(),
@@ -191,25 +152,18 @@ impl Engine {
         busy.collect()
     }
 
-    /// Keeps a workflow that can run, a new one or in place of `id`. A run that goes on is not changed
-    /// by it.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::Refused`] when the workflow cannot run, [`domain::ErrorKind::NotFound`]
-    /// when there is no workflow `id` or no such workspace.
-    pub fn save(
+    pub(crate) fn keep(
         &self,
         id: Option<&WorkflowId>,
         owner: &Owner,
         definition: &Value,
-    ) -> Result<WorkflowId> {
+    ) -> Result<WorkflowId, Error> {
         let checked = self.can_run(definition, owner)?;
         let id = match id {
-            Some(id) => self.shared.store.workflow(id)?.id,
+            Some(id) => self.shared.table.workflow(id)?.id,
             None => WorkflowId::new(Uuid::new_v4().to_string()),
         };
-        self.shared.store.save_workflow(&WorkflowRow {
+        self.shared.table.save_workflow(&WorkflowRow {
             id: id.clone(),
             owner: owner.clone(),
             name: checked.definition.name.trim().to_string(),
@@ -218,26 +172,19 @@ impl Engine {
         Ok(id)
     }
 
-    /// Starts a run and does not wait for it. A workflow runs only once at a time in a project, so a
-    /// second click does not pay for it again.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::Refused`] when the workflow runs in the project already, belongs to
-    /// another one, cannot run, does not take the input, can cost more than was agreed, or when
-    /// Aigent is ending. [`domain::ErrorKind::NotFound`] when the workflow or the folder is gone.
-    pub fn start(&self, start: &Start) -> Result<RunId> {
+    pub(crate) fn begin(
+        &self,
+        start: &NewRun,
+        cwd: PathBuf,
+    ) -> Result<RunId, Error> {
         let shared = &self.shared;
-        let row = shared.store.workflow(&start.workflow)?;
+        let row = shared.table.workflow(&start.workflow)?;
         let is_of_another = |it: &ProjectId| *it != start.project;
         if row.owner.project.as_ref().is_some_and(is_of_another) {
-            return Err(BackendError::refused(
-                "The workflow belongs to another project",
-            ));
+            return Err(Error::OfAnotherProject);
         }
-        if !start.cwd.is_dir() {
-            let what = format!("The folder {}", start.cwd.display());
-            return Err(BackendError::not_found(what));
+        if !cwd.is_dir() {
+            return Err(Error::NoFolder(cwd));
         }
         let owner = Owner {
             workspace: row.owner.workspace,
@@ -245,35 +192,30 @@ impl Engine {
         };
         let checked = self.can_run(&row.definition, &owner)?;
         if let Some(problem) = checked.problem_of_input(start.input.as_ref()) {
-            return Err(BackendError::refused(problem));
+            return Err(Error::WrongInput(problem));
         }
         // It could have been changed since the user was told the price.
         let most = checked.definition.max_cost_usd();
         if most > start.max_cost_usd + CENT {
-            return Err(BackendError::refused(format!(
-                "The workflow can cost {most:.2} USD by now, which nobody has agreed to"
-            )));
+            return Err(Error::Dearer(most));
         }
 
         let mut live = shared.live.lock();
         if shared.is_ending() {
-            return Err(BackendError::refused("Aigent is ending"));
+            return Err(Error::Ending);
         }
         let is_same =
             |it: &Live| it.workflow == start.workflow && it.project == start.project;
         if live.values().any(is_same) {
-            return Err(BackendError::refused("The workflow is running already"));
+            return Err(Error::Running);
         }
 
         let id = RunId::new(Uuid::new_v4().to_string());
         let folder = shared.folder(&id);
         let lock = fs::create_dir_all(folder.join(EMPTY))
             .and_then(|()| lock(&folder))
-            .map_err(|error| {
-                let what = "The folder of the run could not be made";
-                BackendError::failed(what, error)
-            })?;
-        shared.store.add_run(&RunRow {
+            .map_err(|error| Error::NoRunFolder(Arc::new(error)))?;
+        shared.table.add_run(&RunRow {
             id: id.clone(),
             workflow: start.workflow.clone(),
             workspace: owner.workspace.clone(),
@@ -299,14 +241,14 @@ impl Engine {
         };
         live.insert(id.clone(), entry);
         drop(live);
-        shared.tell(&owner.workspace, &id);
+        shared.tell(&owner.workspace);
         tracing::info!(run = %id, workflow = %start.workflow, "a run of a workflow begins");
 
         let running = Running {
             shared: shared.clone(),
             id: id.clone(),
             owner,
-            cwd: start.cwd.clone(),
+            cwd,
             empty: folder.join(EMPTY),
             folder,
             checked,
@@ -319,40 +261,31 @@ impl Engine {
             .spawn(move || running.go());
         if let Err(error) = spawned {
             let why = "The run could not begin";
-            shared.store.interrupt_run(&id, why, SystemTime::now())?;
+            shared.table.interrupt_run(&id, why, SystemTime::now())?;
             shared.forget(&id);
-            return Err(BackendError::failed(why, error));
+            return Err(Error::NotBegun(Arc::new(error)));
         }
         Ok(id)
     }
 
-    /// Asks the run to stop and does not wait: what a step has cost is known a while after.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::Refused`] when the run has ended already,
-    /// [`domain::ErrorKind::NotFound`] when there is none.
-    pub fn stop(&self, id: &RunId) -> Result<()> {
+    pub(crate) fn ask_to_stop(&self, id: &RunId) -> Result<(), Error> {
         if let Some(live) = self.shared.live.lock().get(id) {
             live.stop.stop();
             return Ok(());
         }
         // It says when there is none.
-        self.shared.store.run(id)?;
-        Err(BackendError::refused("The run has already ended"))
+        self.shared.table.run(id)?;
+        Err(Error::Ended)
     }
 
-    /// Stops all runs of a workspace, such as one that is removed.
-    pub fn stop_all(&self, workspace: &WorkspaceId) {
+    pub(crate) fn stop_all(&self, workspace: &WorkspaceId) {
         let live = self.shared.live.lock();
         for live in live.values().filter(|it| it.workspace == *workspace) {
             live.stop.stop();
         }
     }
 
-    /// The application ends. Stops all runs and waits for them, not longer than `limit`. They say why
-    /// they are over, as those do that had no time for it, see [`Engine::open`].
-    pub fn end(&self, limit: Duration) {
+    pub(crate) fn end_within(&self, limit: Duration) {
         let shared = &self.shared;
         let mut live = shared.live.lock();
         shared.is_ending.store(true, Ordering::Relaxed);
@@ -377,38 +310,26 @@ impl Engine {
     /// # Errors
     ///
     /// Fails when the file with the messages cannot be read.
-    pub fn said(&self, run: &RunId, step: &str) -> Result<Vec<Message>> {
-        said::read(&self.shared.folder(run), step).map_err(|error| {
-            BackendError::failed("What the step has said cannot be read", error)
-        })
+    pub fn said(&self, run: &RunId, step: &str) -> Result<Vec<Message>, Error> {
+        said::read(&self.shared.folder(run), step)
+            .map_err(|error| Error::NotHeard(Arc::new(error)))
     }
 
-    /// Carries out one step that is not saved, for its editor. Only one that costs nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::Refused`] when the step costs money or its settings or input are not
-    /// right, [`domain::ErrorKind::NotFound`] when there is no such brick or schema. A step that
-    /// fails is a [`Trial`] too.
-    pub fn try_step(
+    pub(crate) fn carry_out(
         &self,
         step: &Value,
         owner: &Owner,
         cwd: &Path,
         input: Option<Value>,
-    ) -> Result<Trial> {
-        let refused = |reason: String| BackendError::refused(reason);
-        let step =
-            Step::deserialize(step).map_err(|error| refused(error.to_string()))?;
+    ) -> Result<Trial, Error> {
+        let refused = Error::WrongStep;
+        let step = StepDefinition::deserialize(step)
+            .map_err(|error| refused(error.to_string()))?;
         let found = self.shared.bricks.get(&step.brick);
-        let (info, settings, brick) = found.ok_or_else(|| {
-            BackendError::not_found(format!("The brick {}", step.brick))
-        })?;
+        let (info, settings, brick) =
+            found.ok_or_else(|| Error::NoBrick(step.brick.clone()))?;
         if info.is_paid {
-            return Err(refused(format!(
-                "A step of {} costs money, start the workflow to try it",
-                step.brick
-            )));
+            return Err(Error::Paid(step.brick));
         }
         if let Some(problem) = settings.problem(&step.settings) {
             return Err(refused(format!("The settings are not right: {problem}")));
@@ -416,9 +337,7 @@ impl Engine {
         self.load_schemas()?;
         let shape = |name: &str| {
             let schema = self.shared.records.schema(name);
-            let schema = schema.ok_or_else(|| {
-                BackendError::not_found(format!("The schema {name}"))
-            })?;
+            let schema = schema.ok_or_else(|| Error::NoSchema(name.to_string()))?;
             Shape::new(name, schema).map_err(refused)
         };
         let output = shape(&step.output)?;
@@ -451,16 +370,16 @@ impl Engine {
     }
 
     /// Reads the schemas again, the user could have changed them. Returns what is wrong with them.
-    fn load_schemas(&self) -> Result<Vec<record::Error>> {
+    pub(crate) fn load_schemas(&self) -> Result<Vec<record::Error>, Error> {
         let loaded = self.shared.records.load_schemas(&self.shared.schemas)?;
         Ok(loaded.problems)
     }
 
-    fn checked(
+    pub(crate) fn checked(
         &self,
         definition: &Value,
         owner: &Owner,
-    ) -> Result<std::result::Result<Checked, Vec<WorkflowProblem>>> {
+    ) -> Result<Result<Checked, Vec<Problem>>, Error> {
         for problem in self.load_schemas()? {
             // It was told at the start, and what of it matters here is told by the check.
             tracing::debug!(%problem, "a schema of workflows has a problem");
@@ -469,15 +388,8 @@ impl Engine {
         Ok(check(definition, owner, &self.shared.bricks, schema))
     }
 
-    fn can_run(&self, definition: &Value, owner: &Owner) -> Result<Checked> {
-        self.checked(definition, owner)?.map_err(|problems| {
-            let problems: Vec<_> =
-                problems.iter().map(ToString::to_string).collect();
-            BackendError::refused(format!(
-                "The workflow cannot run. {}",
-                problems.join("; ")
-            ))
-        })
+    fn can_run(&self, definition: &Value, owner: &Owner) -> Result<Checked, Error> {
+        self.checked(definition, owner)?.map_err(Error::CannotRun)
     }
 
     /// Deletes what was said in old runs.
@@ -486,7 +398,7 @@ impl Engine {
         let cleaning = move || {
             let old = SystemTime::now().checked_sub(KEPT);
             let old = old.unwrap_or(SystemTime::UNIX_EPOCH);
-            let runs = match shared.store.runs_ended_before(old) {
+            let runs = match shared.table.runs_ended_before(old) {
                 Ok(runs) => runs,
                 Err(error) => {
                     let error = &error as &dyn std::error::Error;
@@ -519,8 +431,7 @@ impl Engine {
     }
 }
 
-fn json_of(definition: &Definition) -> Result<Value> {
-    serde_json::to_value(definition).map_err(|error| {
-        BackendError::failed("The workflow could not be written down", error)
-    })
+fn json_of(definition: &Definition) -> Result<Value, Error> {
+    serde_json::to_value(definition)
+        .map_err(|error| Error::NotWritten(Arc::new(error)))
 }

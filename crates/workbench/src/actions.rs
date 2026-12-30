@@ -310,7 +310,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         return state.is_bottom_open && state.selected_terminal(cx).is_some();
     }
     if is(&Save) {
-        return state.can_save();
+        return state.can_save(cx);
     }
     if is(&RestartServers) {
         // They run only for the open files.
@@ -318,7 +318,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
             && state.active_file().is_some();
     }
     if is(&SaveAll) {
-        return state.has_unsaved_files();
+        return state.has_unsaved_files(cx);
     }
     if is(&NextTab) || is(&PreviousTab) {
         return !state.tabs.is_empty();
@@ -344,7 +344,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         ),
         (state.workspace.is_some(), &[&NewProject]),
         (state.offers_pages(), &[&ShowPages]),
-        (state.offers(Feature::Workflows), &[&ShowWorkflows]),
+        (state.offers_workflows(), &[&ShowWorkflows]),
         (
             state.offers_settings(cx),
             &[

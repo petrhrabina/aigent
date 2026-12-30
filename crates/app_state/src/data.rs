@@ -1,14 +1,12 @@
 //! The data of the application and questions about them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, BrickInfo, BusyRun, Feature, FileEdit, Profile, ProjectId, Run,
-    RunId, SchemaInfo, ServerWork, State, Symbol, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId,
+    BackendError, Feature, FileEdit, Profile, ProjectId, ServerWork, Symbol, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Utf16Position, Workspace, WorkspaceId,
     Worktree, WorktreeId, main_thread,
 };
 use futures::channel::oneshot;
@@ -17,10 +15,10 @@ use gpui_kit::{Entity, Subscription, Task};
 use page::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use workflow::{BusyRun, WorkflowId};
 use worktree::Loss;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
-use crate::definition::WorkflowDraft;
 
 /// What the backend has loaded, with its error.
 pub type Loadable<T> = loadable::Loadable<T, BackendError>;
@@ -75,9 +73,9 @@ impl Panel {
             | Self::Search
             | Self::Pages
             | Self::Project
-            | Self::ProjectPages => return None,
+            | Self::ProjectPages
+            | Self::Workflows => return None,
             Self::Places => Feature::LanguageServers,
-            Self::Workflows => Feature::Workflows,
         })
     }
 }
@@ -263,14 +261,6 @@ pub struct SymbolSearch {
 pub struct Data {
     pub profiles: Loadable<Vec<Profile>>,
     pub threads: Loadable<Vec<Thread>>,
-    pub workflows: Loadable<Vec<Arc<Workflow>>>,
-    pub runs: Loadable<Vec<Run>>,
-    /// What steps are made of. Loaded with the first editor of a workflow.
-    pub bricks: Loadable<Vec<BrickInfo>>,
-    /// The schemas that a step can name.
-    pub schemas: Loadable<Vec<SchemaInfo>>,
-    /// The workflows in the editor, by the numbers of their tabs.
-    pub(crate) workflow_drafts: BTreeMap<u32, WorkflowDraft>,
 
     /// The selected workspace. `None` until they are loaded or when there is none.
     pub workspace: Option<Workspace>,
@@ -339,10 +329,6 @@ pub struct Data {
     /// What the next run of a workflow will work over.
     pub run_project: Option<ProjectId>,
     pub run_worktree: Option<WorktreeId>,
-    /// The run that is open on the page of the workflow.
-    pub run: Option<RunId>,
-    /// All that is known of it, the list has less.
-    pub whole_run: Loadable<Run>,
 }
 
 impl Data {
@@ -356,47 +342,6 @@ impl Data {
     #[must_use]
     pub fn active_tab(&self) -> Option<&EditorTab> {
         self.tabs.get(self.tab?)
-    }
-
-    /// The name on the tab.
-    #[must_use]
-    pub fn tab_name(&self, tab: &EditorTab) -> String {
-        match tab.kind {
-            TabKind::Workflow(number) => {
-                let draft = self.workflow_drafts.get(&number);
-                draft.map_or("Workflow", |it| it.name()).to_string()
-            }
-            _ => tab.name().to_string(),
-        }
-    }
-
-    /// The workflow in the editor that is selected, with the number of its draft.
-    #[must_use]
-    pub fn active_draft(&self) -> Option<(u32, &WorkflowDraft)> {
-        match self.active_tab()?.kind {
-            TabKind::Workflow(number) => self.draft(number).map(|it| (number, it)),
-            _ => None,
-        }
-    }
-
-    #[must_use]
-    pub fn draft(&self, number: u32) -> Option<&WorkflowDraft> {
-        self.workflow_drafts.get(&number)
-    }
-
-    /// Whether the selected tab has something to save.
-    #[must_use]
-    pub fn can_save(&self) -> bool {
-        let draft = self.active_draft();
-        self.active_file().is_some_and(|it| it.state.can_save())
-            || draft.is_some_and(|(_, it)| it.is_unsaved() && !it.is_saving)
-    }
-
-    /// The schema of the name.
-    #[must_use]
-    pub fn find_schema(&self, name: &str) -> Option<&Value> {
-        let mut schemas = self.schemas.items().iter();
-        schemas.find(|it| it.name == name).map(|it| &it.schema)
     }
 
     /// The document of the selected tab. `None` for a tab of another kind.
@@ -418,11 +363,6 @@ impl Data {
         files.any(|(tab, _)| Some(&tab.cwd) == self.cwd().as_ref())
     }
 
-    pub fn has_unsaved_files(&self) -> bool {
-        self.files.values().any(|it| it.state.is_unsaved)
-            || self.workflow_drafts.values().any(WorkflowDraft::is_unsaved)
-    }
-
     /// The whole path of the file in the selected tab. A diff of all changes has none.
     #[must_use]
     pub fn active_path(&self) -> Option<PathBuf> {
@@ -442,33 +382,9 @@ impl Data {
         self.threads.items().iter().find(|it| it.id == *id)
     }
 
-    #[must_use]
-    pub fn find_workflow(&self, id: &WorkflowId) -> Option<&Arc<Workflow>> {
-        self.workflows.items().iter().find(|it| it.id == *id)
-    }
-
-    #[must_use]
-    pub fn find_run(&self, id: &RunId) -> Option<&Run> {
-        self.runs.items().iter().find(|it| it.id == *id)
-    }
-
-    /// The run that is open, whole once it is read.
-    #[must_use]
-    pub fn shown_run(&self) -> Option<&Run> {
-        let id = self.run.as_ref()?;
-        let whole = self.whole_run.ready().filter(|it| it.id == *id);
-        whole.or_else(|| self.find_run(id))
-    }
-
     /// The folder of the worktree that is the root, for the next start.
     pub(crate) fn root_folder(&self) -> Option<PathBuf> {
         self.root_cwd.clone().or_else(|| self.wanted_root.clone())
-    }
-
-    #[must_use]
-    pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {
-        let runs = self.runs.items().iter();
-        runs.filter(|it| it.project == *project).collect()
     }
 
     /// The thread that is seen in the panel.
@@ -514,12 +430,6 @@ impl Data {
         main_thread(worktree, self.threads.items())
     }
 
-    #[must_use]
-    pub fn running_run(&self) -> Option<&Run> {
-        let mut runs = self.runs.items().iter();
-        runs.find(|run| run.state == State::Running)
-    }
-
     /// The files whose text is not simply that of the disk.
     fn file_states(&self) -> Value {
         let files = self.files.iter().filter(|(_, it)| {
@@ -555,22 +465,15 @@ impl Data {
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],
             "places": self.places.count,
             "history": [self.back.len(), self.forward.len()],
-            "workflow_drafts": self.workflow_drafts.values()
-                .map(|it| format!("{:?}, unsaved: {}", it.workflow, it.is_unsaved()))
-                .collect::<Vec<_>>(),
-            "run": self.run.as_ref().map(RunId::as_str),
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
             "loaded": {
                 "profiles": self.profiles.summary(),
                 "threads": self.threads.summary(),
-                "workflows": self.workflows.summary(),
-                "runs": self.runs.summary(),
             },
             "opened": {
                 "thread": self.thread.status(),
                 "file": self.active_file().map(|it| it.document.status()),
-                "run": self.whole_run.status(),
             },
         })
     }

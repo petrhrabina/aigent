@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use domain::{Call, Tokens, Tool, ToolCall};
+use workflow::{Call, Tokens, Tool, ToolCall};
 
 use super::script::StepScript;
 

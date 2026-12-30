@@ -14,20 +14,20 @@ mod page_tools;
 mod projects;
 mod servers;
 mod threads;
-mod workflows;
 
+use paths::Directory;
+use serde_json::Value;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
+use workflow::LocalEngine;
 
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, Decision,
-    DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature, FileEdit,
-    Joint, Listing, NewRun, NewThread, OpenedDocument, Profile, ProfileId,
-    ProjectId, Result, Run, RunId, SchemaInfo, Thread, ThreadDetail, ThreadId,
-    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
-    WorktreeId,
+    Backend, BackendError, BackendEvent, ChatOption, Decision, DocumentCopy,
+    DocumentOrigin, DocumentText, EventSender, Feature, FileEdit, Listing,
+    NewThread, OpenedDocument, Profile, ProfileId, ProjectId, Result, Thread,
+    ThreadDetail, ThreadId, Workspace, WorkspaceId, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -38,7 +38,6 @@ use parking_lot::Mutex;
 use process::Environment;
 use record::Records;
 use rpc::{RpcError, proxy::ProxyNotification};
-use serde_json::Value;
 use store::Store;
 use workspace::LocalStore;
 
@@ -46,7 +45,6 @@ use root::{Error as NoAnswer, Root, Roots};
 
 use crate::notifications::Reader;
 use threads::Threads;
-use workflows::Workflows;
 
 pub use claude::ClaudeSettings;
 
@@ -70,7 +68,7 @@ pub struct LocalBackend {
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Grammars>,
     /// `None` offers no workflows.
-    workflows: Option<Arc<Workflows>>,
+    workflows: Option<Arc<LocalEngine>>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<LocalPages>>>,
     /// `None` starts the Claude that is found.
@@ -240,25 +238,48 @@ impl LocalBackend {
     ///
     /// Fails when the home folder cannot be used or the runs cannot be read.
     pub fn with_workflows(mut self) -> Result<Self> {
-        let claude = self.threads.as_ref().map(Threads::claude);
-        let (store, events) = (self.store.clone(), self.events.clone());
-        let workflows = Workflows::open(
-            store,
-            self.records.clone(),
+        let folder = |made: io::Result<PathBuf>| {
+            made.map_err(|error| {
+                BackendError::failed("The folder of workflows cannot be used", error)
+            })
+        };
+        let claude: workflow::ClaudeSource =
+            match self.threads.as_ref().map(Threads::claude) {
+                Some(claude) => Arc::new(move || {
+                    claude().map_err(|error| {
+                        let parts = [error.to_string()].into_iter();
+                        parts.chain(error.causes()).collect::<Vec<_>>().join(": ")
+                    })
+                }),
+                None => Arc::new(|| Err("There is no Claude".to_string())),
+            };
+        let environment = self.environment.clone();
+        let engine = LocalEngine::open(workflow::Setup {
+            database: self.store.database().clone(),
+            records: self.records.clone(),
+            worktrees: self.worktrees.clone(),
+            folders: workflow::Folders {
+                schemas: folder(Directory::schema_directory())?,
+                pages: folder(Directory::pages_directory())?,
+                runs: folder(Directory::runs_directory())?,
+            },
             claude,
-            events,
-            self.environment.clone(),
-        )?;
-        let workflows = Arc::new(workflows);
-        let tenant: Weak<Workflows> = Arc::downgrade(&workflows);
+            variables: Box::new(move |name| environment.text(name)),
+        })
+        .map_err(|error| {
+            BackendError::failed("The workflows cannot be used", error)
+        })?;
+        let engine = Arc::new(engine);
+        let tenant: Weak<LocalEngine> = Arc::downgrade(&engine);
         self.worktrees.let_to(tenant);
-        self.workflows = Some(workflows);
+        self.workflows = Some(engine);
         Ok(self)
     }
 
-    fn workflows(&self, call: &str) -> Result<&Workflows> {
-        let workflows = self.workflows.as_deref();
-        workflows.ok_or_else(|| BackendError::not_offered(call))
+    /// The engine of [`Self::with_workflows`].
+    #[must_use]
+    pub fn workflows(&self) -> Option<Arc<LocalEngine>> {
+        self.workflows.clone()
     }
 
     fn threads(&self, call: &str) -> Result<&Threads> {
@@ -327,7 +348,6 @@ impl Backend for LocalBackend {
         match feature {
             Feature::Files | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
-            Feature::Workflows => self.workflows.is_some(),
         }
     }
 
@@ -336,9 +356,6 @@ impl Backend for LocalBackend {
     }
 
     fn forget_workspace(&self, workspace: &Workspace) {
-        if let Some(workflows) = &self.workflows {
-            workflows.stop_all(&workspace.id);
-        }
         self.close_root(&workspace.cwd);
         if let Some(threads) = &self.threads {
             threads.forget(&workspace.id);
@@ -526,92 +543,6 @@ impl Backend for LocalBackend {
             .send_queued(id, message)
     }
 
-    fn workflows(&self, workspace: &WorkspaceId) -> Result<Listing<Arc<Workflow>>> {
-        self.workflows("workflows")?.list(workspace)
-    }
-
-    fn bricks(&self) -> Result<Vec<BrickInfo>> {
-        Ok(self.workflows("bricks of workflows")?.bricks())
-    }
-
-    fn schemas(&self) -> Result<Vec<SchemaInfo>> {
-        self.workflows("schemas of workflows")?.schemas()
-    }
-
-    fn workflow_joints(&self, definition: &Value) -> Result<Vec<Joint>> {
-        Ok(self.workflows("joints of a workflow")?.joints(definition))
-    }
-
-    fn busy_runs(&self) -> Vec<BusyRun> {
-        let workflows = self.workflows.as_ref();
-        workflows.map_or_default(|it| it.busy())
-    }
-
-    fn workflow_definition(&self, id: &WorkflowId) -> Result<Value> {
-        self.workflows("definition of a workflow")?.definition(id)
-    }
-
-    fn check_workflow(
-        &self,
-        workspace: &WorkspaceId,
-        project: Option<&ProjectId>,
-        definition: &Value,
-    ) -> Result<Vec<WorkflowProblem>> {
-        self.workflows("check a workflow")?
-            .check(workspace, project, definition)
-    }
-
-    fn save_workflow(
-        &self,
-        workspace: &WorkspaceId,
-        project: Option<&ProjectId>,
-        workflow: Option<&WorkflowId>,
-        definition: &Value,
-    ) -> Result<WorkflowId> {
-        self.workflows("save a workflow")?
-            .save(workspace, project, workflow, definition)
-    }
-
-    fn remove_workflow(&self, id: &WorkflowId) -> Result<()> {
-        self.workflows("remove a workflow")?.remove(id)
-    }
-
-    fn try_step(
-        &self,
-        workspace: &WorkspaceId,
-        project: Option<&ProjectId>,
-        step: &Value,
-        input: Option<&Value>,
-    ) -> Result<Trial> {
-        let workflows = self.workflows("try a step")?;
-        let cwd = self.main_folder(workspace)?;
-        workflows.try_step(workspace, project, &cwd, step, input)
-    }
-
-    fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run>> {
-        self.workflows("runs")?.runs(workspace)
-    }
-
-    fn run(&self, id: &RunId) -> Result<Run> {
-        self.workflows("run")?.run(id)
-    }
-
-    fn start_run(&self, new: &NewRun) -> Result<RunId> {
-        let workflows = self.workflows("start run")?;
-        let workspace = workflows.workspace_of(&new.workflow)?;
-        let cwd =
-            self.folder_of_run(&workspace, &new.project, new.worktree.as_ref())?;
-        workflows.start(new, cwd)
-    }
-
-    fn stop_run(&self, id: &RunId) -> Result<()> {
-        self.workflows("stop run")?.stop(id)
-    }
-
-    fn archive_run(&self, id: &RunId) -> Result<()> {
-        self.workflows("archive run")?.archive(id)
-    }
-
     fn diff_of_edit(
         &self,
         cwd: &Path,
@@ -630,9 +561,6 @@ impl Backend for LocalBackend {
     }
 
     fn end(&self) {
-        if let Some(workflows) = &self.workflows {
-            workflows.end();
-        }
         self.roots.end(TO_END);
     }
 

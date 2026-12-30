@@ -1,11 +1,12 @@
 //! The open files: a document for each tab, its save, and the question before a text would be lost.
 
 use std::path::{Path, PathBuf};
+use workflow::Draft;
 
 use document::{Document, DocumentState, NotSaved, SaveDue, Wish};
 use domain::{BackendError, Result, Thread, Worktree};
 use futures::future::join_all;
-use gpui_kit::{AppContext, Context, Entity, Task};
+use gpui_kit::{App, AppContext, Context, Entity, Task};
 use worktree::Loss;
 
 use crate::data::{
@@ -165,7 +166,7 @@ impl AppState {
         let Some(tab) = self.data.active_tab().cloned() else {
             return;
         };
-        self.note("save file", self.data.tab_name(&tab));
+        self.note("save file", self.tab_name(&tab, cx));
         self.save_tabs(vec![tab], cx).detach();
     }
 
@@ -173,9 +174,8 @@ impl AppState {
     pub fn save_all_files(&mut self, cx: &mut Context<Self>) {
         let unsaved = |tab: &&EditorTab| {
             if let TabKind::Workflow(number) = tab.kind {
-                let draft = self.data.draft(number);
-                return draft
-                    .is_some_and(super::definition::WorkflowDraft::is_unsaved);
+                let draft = self.draft(number, cx);
+                return draft.is_some_and(Draft::is_unsaved);
             }
             let file = self.data.files.get(tab);
             file.is_some_and(|it| it.state.is_unsaved)
@@ -209,7 +209,7 @@ impl AppState {
         });
         let drafts: Vec<_> = drafts.collect();
         let drafts = drafts.into_iter().filter_map(|(tab, number)| {
-            let end = self.save_workflow_draft(number, cx)?;
+            let end = self.save_workflow(number, cx)?;
             Some((tab, end))
         });
         let drafts: Vec<_> = drafts.collect();
@@ -341,7 +341,7 @@ impl AppState {
             && self.saving(&Leaving::Window, cx).is_empty()
             && self.ended_by(&Leaving::Window).is_empty()
             && self.programs_ended_by(&Leaving::Window, cx).is_empty()
-            && self.runs_ended_by(&Leaving::Window).is_empty();
+            && self.runs_ended_by(&Leaving::Window, cx).is_empty();
         if !is_safe {
             self.leave(Leaving::Window, cx);
         }
@@ -421,7 +421,7 @@ impl AppState {
         let asked = self.at_risk(&leaving, cx);
         let threads = self.ended_by(&leaving);
         let programs = self.programs_ended_by(&leaving, cx);
-        let runs = self.runs_ended_by(&leaving);
+        let runs = self.runs_ended_by(&leaving, cx);
         if worktree.is_none()
             && asked.is_empty()
             && threads.is_empty()
@@ -431,7 +431,7 @@ impl AppState {
             return self.go(leaving, cx);
         }
         let files = asked.iter().map(|(tab, _)| match tab.kind {
-            TabKind::Workflow(_) => self.data.tab_name(tab),
+            TabKind::Workflow(_) => self.tab_name(tab, cx),
             _ => tab.path.clone(),
         });
         let files: Vec<_> = files.collect();
@@ -481,7 +481,7 @@ impl AppState {
                 let is_same = now.iter().all(|it| asked.contains(it))
                     && self.ended_by(&leaving).is_empty()
                     && self.programs_ended_by(&leaving, cx).is_empty()
-                    && self.runs_ended_by(&leaving).is_empty();
+                    && self.runs_ended_by(&leaving, cx).is_empty();
                 if is_same
                     && let Leaving::RemovedWorktree(removed) = &mut leaving
                     && let Some((_, loss)) = worktree
@@ -549,9 +549,9 @@ impl AppState {
         let closed = self.closed_by(leaving).into_iter();
         let at_risk = closed.filter_map(|tab| {
             if let TabKind::Workflow(number) = tab.kind {
-                let draft = self.data.draft(number)?;
+                let draft = self.draft(number, cx)?;
                 let is_at_risk = draft.is_unsaved();
-                return is_at_risk.then(|| (tab.clone(), draft.revision));
+                return is_at_risk.then(|| (tab.clone(), draft.revision()));
             }
             let document = self.document_of(tab)?;
             let document = document.read(cx);
@@ -597,10 +597,36 @@ impl AppState {
     }
 
     /// Whether the workspace has a text that is nowhere else, so nothing may close it by itself.
-    pub(crate) fn has_unsaved(&self) -> bool {
-        let mut drafts = self.data.workflow_drafts.values();
+    pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
         self.data.files.values().any(|it| it.state.is_only_here)
-            || drafts.any(super::definition::WorkflowDraft::is_unsaved)
+            || self.has_unsaved_draft(cx)
+    }
+
+    /// Whether the selected tab has something to save.
+    #[must_use]
+    pub fn can_save(&self, cx: &App) -> bool {
+        let draft = self.active_draft(cx);
+        self.active_file().is_some_and(|it| it.state.can_save())
+            || draft.is_some_and(|(_, it)| it.is_unsaved() && !it.is_saving)
+    }
+
+    /// Whether some tab has something to save.
+    #[must_use]
+    pub fn has_unsaved_files(&self, cx: &App) -> bool {
+        self.data.files.values().any(|it| it.state.is_unsaved)
+            || self.has_unsaved_draft(cx)
+    }
+
+    /// The name on the tab.
+    #[must_use]
+    pub fn tab_name(&self, tab: &EditorTab, cx: &App) -> String {
+        match tab.kind {
+            TabKind::Workflow(number) => {
+                let draft = self.draft(number, cx);
+                draft.map_or("Workflow", Draft::name).to_string()
+            }
+            _ => tab.name().to_string(),
+        }
     }
 
     /// Nothing is lost any more, or the user wants it so.
@@ -611,7 +637,7 @@ impl AppState {
             Leaving::Workspace(workspace) => self.show_workspace(workspace, cx),
             Leaving::Window => {
                 // The end of the application asks once more, and finds nothing to lose.
-                self.forget_tabs();
+                self.forget_tabs(cx);
                 cx.emit(CloseWindow);
             }
             Leaving::RemovedWorkspace(ref id) => {

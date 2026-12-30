@@ -1,6 +1,5 @@
 //! What the engine and its runs share.
 
-use record::Records;
 use std::{
     collections::HashMap,
     io,
@@ -9,12 +8,20 @@ use std::{
     time::SystemTime,
 };
 
-use domain::{ProjectId, Result, RunId, State, WorkflowId, WorkspaceId, WorktreeId};
 use fs::{File, OpenOptions, TryLockError};
 use parking_lot::{Condvar, Mutex};
-use store::{StepRow, Store};
+use project::ProjectId;
+use record::Records;
+use workspace::WorkspaceId;
+use worktree::WorktreeId;
 
-use crate::{brick::Bricks, definition::Step, stop::Stop};
+use crate::{
+    Error, News, RunId, State, WorkflowId,
+    brick::Bricks,
+    definition::StepDefinition,
+    stop::Stop,
+    table::{StepRow, Table},
+};
 
 /// Held by the process that carries the run out. The system lets it go when the process ends in any
 /// way.
@@ -24,16 +31,13 @@ const LOCK: &str = "lock";
 pub(crate) const INTERRUPTED: &str = "Aigent has ended while the workflow was running. It does not go \
 on by itself, start it again";
 
-pub(crate) type Changed = Box<dyn Fn(&WorkspaceId, &RunId) + Send + Sync>;
-
 pub(crate) struct Shared {
-    pub(crate) store: Store,
+    pub(crate) table: Table,
     pub(crate) records: Records,
     pub(crate) bricks: Bricks,
     pub(crate) schemas: PathBuf,
     pub(crate) runs: PathBuf,
-    pub(crate) changed: Changed,
-    pub(crate) ended: Changed,
+    pub(crate) changed: events::Sender<News>,
     pub(crate) live: Mutex<HashMap<RunId, Live>>,
     /// Woken when a run leaves `live`.
     pub(crate) left: Condvar,
@@ -56,8 +60,10 @@ impl Shared {
         self.is_ending.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn tell(&self, workspace: &WorkspaceId, run: &RunId) {
-        (self.changed)(workspace, run);
+    pub(crate) fn tell(&self, workspace: &WorkspaceId) {
+        self.changed.send(&News::Run {
+            workspace: workspace.clone(),
+        });
     }
 
     /// The run has ended and all of it is written.
@@ -71,8 +77,8 @@ impl Shared {
     }
 
     /// Ends the runs that no process carries out any more.
-    pub(crate) fn interrupt_left(&self) -> Result<()> {
-        for run in self.store.running_runs()? {
+    pub(crate) fn interrupt_left(&self) -> Result<(), Error> {
+        for run in self.table.running_runs()? {
             let folder = self.folder(&run);
             match is_locked(&folder) {
                 Ok(false) => {}
@@ -83,14 +89,14 @@ impl Shared {
                 }
             }
             let last = last_change(&folder);
-            self.store.interrupt_run(&run, INTERRUPTED, last)?;
+            self.table.interrupt_run(&run, INTERRUPTED, last)?;
             tracing::warn!(%run, "a run has ended with an earlier Aigent");
         }
         Ok(())
     }
 }
 
-pub(crate) fn waiting(step: &Step) -> StepRow {
+pub(crate) fn waiting(step: &StepDefinition) -> StepRow {
     StepRow {
         step: step.id.clone(),
         state: State::Waiting,

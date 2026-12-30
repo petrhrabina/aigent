@@ -27,17 +27,26 @@ url              = { workspace = true }
 uuid             = { workspace = true }
 
 claude_agent = { workspace = true }
-domain       = { workspace = true }
+db           = { workspace = true }
+diagnostics  = { workspace = true }
+events       = { workspace = true }
 fs           = { workspace = true }
+gpui-kit     = { workspace = true }
 http_client  = { workspace = true }
 loadable     = { workspace = true }
 page         = { workspace = true }
+project      = { workspace = true }
 record       = { workspace = true }
-store        = { workspace = true }
+rusqlite     = { workspace = true }
+thiserror    = { workspace = true }
+transcript   = { workspace = true }
+workspace    = { workspace = true }
+worktree     = { workspace = true }
 
 [dev-dependencies]
-tempfile  = { workspace = true }
-workspace = { workspace = true }
+process  = { workspace = true }
+root     = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

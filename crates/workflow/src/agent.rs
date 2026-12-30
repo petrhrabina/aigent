@@ -16,7 +16,6 @@ use claude_agent::{
     Claude, Effort, Error, Message, Options, PermissionMode, SystemPrompt,
     TurnResult,
 };
-use domain::BrickInfo;
 use futures::{
     channel::oneshot,
     executor::block_on,
@@ -29,10 +28,11 @@ use record::{Owner, Records};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::BrickInfo;
 use crate::brick::{Brick, Plan, Work, Wrong};
 
 /// Gives the Claude Code of the account, and starts it when it does not run.
-pub type ClaudeSource = Arc<dyn Fn() -> domain::Result<Claude> + Send + Sync>;
+pub type ClaudeSource = Arc<dyn Fn() -> Result<Claude, String> + Send + Sync>;
 
 pub(crate) struct Agent {
     pub(crate) claude: ClaudeSource,
@@ -217,7 +217,7 @@ impl Brick for Agent {
         let prompt = prompt(&settings.instructions, work.input.as_ref(), &context);
         let options = options(&settings, work)?;
         let limit = Duration::from_secs(settings.minutes * 60);
-        let claude = (self.claude)().map_err(|error| told(&error))?;
+        let claude = (self.claude)()?;
         if work.stop.is_stopped() {
             return Err("It was stopped".to_string());
         }

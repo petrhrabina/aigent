@@ -95,12 +95,12 @@ impl AppState {
     }
 
     /// The files of another workspace. Nobody is asked here any more, see [`Leaving`].
-    pub(crate) fn forget_tabs(&mut self) {
+    pub(crate) fn forget_tabs(&mut self, cx: &mut Context<Self>) {
         self.data.tabs.clear();
         self.data.files.clear();
         self.diffs.clear();
         self.data.edits.clear();
-        self.data.workflow_drafts.clear();
+        self.close_draft(None, cx);
         self.data.tab = None;
     }
 
@@ -252,7 +252,7 @@ impl AppState {
             self.data.edits.remove(&number);
         }
         if let TabKind::Workflow(number) = tab.kind {
-            self.data.workflow_drafts.remove(&number);
+            self.close_draft(Some(number), cx);
         }
         let Some(selected) = self.data.tab else {
             // The tab of the page is selected, and it stays so.

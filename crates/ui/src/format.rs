@@ -2,9 +2,9 @@
 
 use std::time::{Duration, SystemTime};
 
-use domain::{Tokens, Tool};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, Hsla};
+use workflow::{Tokens, Tool};
 
 #[must_use]
 pub fn seconds(duration: Duration) -> String {

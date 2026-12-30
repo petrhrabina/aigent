@@ -9,7 +9,6 @@ use std::cell::Cell as Count;
 use std::rc::Rc;
 use std::time::Duration;
 
-use domain::{Cell, Rows};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, ElementId, Entity, Modifiers, ScrollDelta,
@@ -17,6 +16,7 @@ use gpui_kit::{
 };
 use page::{Block, Content, Problem};
 use page_view::{LinkClicked, PageView};
+use record::{Cell, Rows};
 
 struct Test {
     window: AnyWindowHandle,

@@ -2,13 +2,12 @@
 
 use std::{sync::mpsc, time::Instant};
 
-use domain::ErrorKind;
 use serde_json::json;
 use tempfile::TempDir;
-use workspace::LocalStore;
 
 use super::*;
 use crate::brick::Wrong;
+use crate::{BrickInfo, table::StepRow};
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -60,27 +59,40 @@ impl Brick for Act {
 
 struct Test {
     folder: TempDir,
-    store: Store,
+    database: Database,
     owner: Owner,
-    engine: Engine,
+    engine: LocalEngine,
     waiting: mpsc::Receiver<mpsc::Sender<()>>,
 }
 
 fn engine_over(
     folder: &Path,
-    store: &Store,
-) -> (Engine, mpsc::Receiver<mpsc::Sender<()>>) {
+    database: &Database,
+) -> (LocalEngine, mpsc::Receiver<mpsc::Sender<()>>) {
     let (sender, waiting) = mpsc::channel();
     let act = Act {
         waiting: Mutex::new(sender),
     };
-    let engine = Engine::with_bricks(
-        vec![Box::new(act)],
-        (store.clone(), Records::new(store.database().clone())),
-        folder.join("schema"),
-        folder.join("runs"),
-        [Box::new(|_, _| {}), Box::new(|_, _| {})],
-    );
+    let environment = process::Environment::inherited();
+    let setup = Setup {
+        database: database.clone(),
+        records: Records::new(database.clone()),
+        worktrees: worktree::LocalStore::new(
+            database.clone(),
+            project::LocalStore::new(database.clone()),
+            workspace::LocalStore::new(database.clone()),
+            root::Roots::new(root::IDLE, environment.clone()),
+            environment,
+        ),
+        folders: Folders {
+            schemas: folder.join("schema"),
+            pages: folder.join("pages"),
+            runs: folder.join("runs"),
+        },
+        claude: Arc::new(|| Err("No test asks Claude".to_string())),
+        variables: Box::new(|_| None),
+    };
+    let engine = LocalEngine::with_bricks(vec![Box::new(act)], setup);
     (engine.unwrap(), waiting)
 }
 
@@ -91,18 +103,18 @@ impl Test {
         let schema = json!({ "type": "object", "properties": { "a": {} } });
         let path = folder.path().join("schema/any.json");
         fs::write(path, schema.to_string()).unwrap();
-        let store = Store::open(&folder.path().join("aigent.db")).unwrap();
-        let row = LocalStore::new(store.database().clone())
+        let database = Database::open(&folder.path().join("aigent.db")).unwrap();
+        let row = workspace::LocalStore::new(database.clone())
             .add_as("app", folder.path())
             .unwrap();
-        let (engine, waiting) = engine_over(folder.path(), &store);
+        let (engine, waiting) = engine_over(folder.path(), &database);
         Self {
             owner: Owner {
                 workspace: row.id,
                 project: None,
             },
             folder,
-            store,
+            database,
             engine,
             waiting,
         }
@@ -118,18 +130,22 @@ impl Test {
             })
             .collect();
         let definition = json!({ "name": "Test", "steps": steps });
-        self.engine.save(None, &self.owner, &definition).unwrap()
+        self.engine.keep(None, &self.owner, &definition).unwrap()
     }
 
-    fn start(&self, workflow: &WorkflowId, project: &str) -> Result<RunId> {
-        self.engine.start(&Start {
+    fn start(&self, workflow: &WorkflowId, project: &str) -> Result<RunId, Error> {
+        let new = NewRun {
             workflow: workflow.clone(),
             project: ProjectId::new(project),
             worktree: None,
-            cwd: self.folder.path().to_path_buf(),
             input: None,
             max_cost_usd: 0.0,
-        })
+        };
+        self.engine.begin(&new, self.folder.path().to_path_buf())
+    }
+
+    fn row(&self, run: &RunId) -> RunRow {
+        self.engine.shared.table.run(run).unwrap()
     }
 
     fn next_waiting(&self) -> mpsc::Sender<()> {
@@ -139,9 +155,9 @@ impl Test {
     fn end_of(&self, run: &RunId) -> RunRow {
         let started = Instant::now();
         loop {
-            let row = self.store.run(run).unwrap();
+            let row = self.row(run);
             // It is written before the engine forgets it.
-            if row.state != State::Running && self.engine.stop(run).is_err() {
+            if row.state != State::Running && self.engine.ask_to_stop(run).is_err() {
                 return row;
             }
             assert!(started.elapsed() < LIMIT, "{row:?}");
@@ -168,7 +184,7 @@ fn only_so_many_steps_run_at_once() {
     let run = test.start(&workflow, "p").unwrap();
     let first: Vec<_> = (0..4).map(|_| test.next_waiting()).collect();
     let of_state = |state: State| {
-        let row = test.store.run(&run).unwrap();
+        let row = test.row(&run);
         states(&row).into_iter().filter(|it| *it == state).count()
     };
     assert_eq!((of_state(State::Running), of_state(State::Waiting)), (4, 2));
@@ -202,11 +218,11 @@ fn after_a_failure_what_runs_ends_and_nothing_else_begins() {
         let run = test.start(&workflow, "p").unwrap();
         let go = test.next_waiting();
         let started = Instant::now();
-        while test.store.run(&run).unwrap().steps[1].state != State::Failed {
+        while test.row(&run).steps[1].state != State::Failed {
             assert!(started.elapsed() < LIMIT);
             thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(test.store.run(&run).unwrap().state, State::Running);
+        assert_eq!(test.row(&run).state, State::Running);
         go.send(()).unwrap();
         let row = test.end_of(&run);
         let expected = [State::Done, State::Failed, State::Waiting, State::Waiting];
@@ -232,14 +248,14 @@ fn a_workflow_runs_once_at_a_time_in_a_project() {
     let run = test.start(&workflow, "p").unwrap();
     let go = test.next_waiting();
     let error = test.start(&workflow, "p").unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Refused);
+    assert!(matches!(error, Error::Running), "{error}");
     let other = test.start(&workflow, "q").unwrap();
     let go_other = test.next_waiting();
     // A change of the workflow does not reach the runs.
     let changed = json!({ "name": "New", "steps": [{ "id": "z", "brick": "act",
         "settings": "give", "output": "any" }] });
     test.engine
-        .save(Some(&workflow), &test.owner, &changed)
+        .keep(Some(&workflow), &test.owner, &changed)
         .unwrap();
     go.send(()).unwrap();
     assert_eq!(test.end_of(&run).steps[0].step, "a");
@@ -253,9 +269,9 @@ fn a_workflow_runs_once_at_a_time_in_a_project() {
 
     let missing = WorkflowId::new("nothing");
     let error = test.start(&missing, "p").unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotFound);
-    let error = test.engine.stop(&RunId::new("nothing")).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotFound);
+    assert!(matches!(error, Error::NoWorkflow(_)), "{error}");
+    let error = test.engine.ask_to_stop(&RunId::new("nothing")).unwrap_err();
+    assert!(matches!(error, Error::NoRun(_)), "{error}");
 }
 
 #[test]
@@ -265,8 +281,8 @@ fn another_engine_leaves_a_run_that_goes_on() {
     let run = test.start(&workflow, "p").unwrap();
     let go = test.next_waiting();
     // Another Aigent over the same home folder starts.
-    drop(engine_over(test.folder.path(), &test.store));
-    assert_eq!(test.store.run(&run).unwrap().state, State::Running);
+    drop(engine_over(test.folder.path(), &test.database));
+    assert_eq!(test.row(&run).state, State::Running);
     go.send(()).unwrap();
     assert_eq!(test.end_of(&run).state, State::Done);
 }
@@ -279,18 +295,54 @@ fn what_was_said_long_ago_is_deleted_and_the_run_stays() {
         let run = test.start(&workflow, "p").unwrap();
         test.end_of(&run);
         let ended = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
-        test.store.end_run(&run, State::Done, ended).unwrap();
+        test.engine
+            .shared
+            .table
+            .end_run(&run, State::Done, ended)
+            .unwrap();
         run
     });
     let folder = |run: &RunId| test.folder.path().join(format!("runs/{run}"));
     assert!(folder(&runs[0]).is_dir() && folder(&runs[1]).is_dir());
-    drop(engine_over(test.folder.path(), &test.store));
+    drop(engine_over(test.folder.path(), &test.database));
     let started = Instant::now();
     while folder(&runs[1]).exists() {
         assert!(started.elapsed() < LIMIT);
         thread::sleep(Duration::from_millis(5));
     }
     assert!(folder(&runs[0]).is_dir());
-    assert_eq!(test.store.run(&runs[1]).unwrap().state, State::Done);
+    assert_eq!(test.row(&runs[1]).state, State::Done);
     assert_eq!(test.engine.said(&runs[1], "a").unwrap(), []);
+}
+
+/// One that was killed has written nothing about its end.
+#[test]
+fn a_run_of_a_process_that_was_killed_is_over_and_does_not_go_on() {
+    let test = Test::new();
+    let workflow = test.save(&[("a", "give", &[])]);
+    let run = test.start(&workflow, "p").unwrap();
+    let ended = test.end_of(&run);
+    let killed = RunRow {
+        id: RunId::new("0d6a5b0e-6f0c-4b53-9c3e-6a4e1a0f7a11"),
+        state: State::Running,
+        ended: None,
+        steps: vec![StepRow {
+            state: State::Running,
+            ended: None,
+            ..ended.steps[0].clone()
+        }],
+        ..ended
+    };
+    test.engine.shared.table.add_run(&killed).unwrap();
+    let (engine, waiting) = engine_over(test.folder.path(), &test.database);
+    let row = test.row(&killed.id);
+    assert_eq!(
+        (row.state, states(&row)),
+        (State::Failed, vec![State::Failed])
+    );
+    let error = row.steps[0].error.as_deref().unwrap();
+    assert!(error.contains("Aigent has ended"), "{error}");
+    let stopped = engine.ask_to_stop(&killed.id).unwrap_err();
+    assert!(matches!(stopped, Error::Ended), "{stopped}");
+    assert!(waiting.try_recv().is_err(), "nothing began");
 }

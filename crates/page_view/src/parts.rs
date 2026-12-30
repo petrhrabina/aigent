@@ -1,6 +1,5 @@
 //! The parts of a page: what is drawn for each of its blocks.
 
-use domain::{Cell, Rows};
 use gpui_kit::component::{
     IconName, Sizable, StyledExt,
     alert::Alert,
@@ -15,6 +14,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Styled, TestSupportExt, Window, div,
 };
 use page::{Block, Problem};
+use record::{Cell, Rows};
 use ui::{code, markdown, message};
 
 use crate::{

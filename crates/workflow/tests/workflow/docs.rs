@@ -1,6 +1,7 @@
 //! The example of `docs/workflows.md` is right.
 
 use serde_json::Value;
+use workflow::Engine as _;
 
 use crate::support::World;
 
@@ -26,5 +27,5 @@ fn the_example_can_run() {
     world.page("rules", code_after("Šablona `rules.mdx`"));
     let engine = world.open();
     let definition: Value = serde_json::from_str(code_after("## Příklad")).unwrap();
-    assert_eq!(engine.check(&definition, &world.owner).unwrap(), []);
+    assert_eq!(engine.check(&world.owner, &definition).unwrap(), []);
 }

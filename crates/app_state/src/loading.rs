@@ -21,12 +21,6 @@ pub enum Slot {
     Threads,
     /// Those of the other workspaces, for the palette.
     ThreadsElsewhere,
-    Workflows,
-    Bricks,
-    Schemas,
-    Runs,
-    /// The open run, whole.
-    Run,
     Thread,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
@@ -40,11 +34,6 @@ impl Slot {
             Self::Threads | Self::ThreadsElsewhere | Self::Thread => {
                 Feature::Threads
             }
-            Self::Workflows
-            | Self::Bricks
-            | Self::Schemas
-            | Self::Runs
-            | Self::Run => Feature::Workflows,
             Self::File => Feature::Files,
         }
     }
@@ -96,12 +85,6 @@ impl AppState {
                 thread,
                 was,
             } => self.on_thread_listed(&workspace, &thread, was, cx),
-            BackendEvent::RunChanged { workspace, .. } => {
-                self.on_run_changed(&workspace, cx);
-            }
-            BackendEvent::RunEnded { workspace, run } => {
-                self.on_run_ended(workspace, run, cx);
-            }
             BackendEvent::MessageReturned { thread, text } => {
                 cx.emit(MessageReturned { thread, text });
             }
@@ -142,7 +125,6 @@ impl AppState {
 
     /// Loads the data again by what is selected now.
     pub fn reload(&mut self, slot: Slot, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
         match slot {
             Slot::Profiles => self.load_list(
                 slot,
@@ -161,38 +143,6 @@ impl AppState {
             ),
             Slot::Threads => self.load_threads(cx),
             Slot::ThreadsElsewhere => self.load_threads_elsewhere(cx),
-            Slot::Workflows => {
-                let Some(id) = workspace else { return };
-                self.load_list(
-                    slot,
-                    "workflows",
-                    id.to_string(),
-                    move |backend| backend.workflows(&id),
-                    |data| &mut data.workflows,
-                    |_, _| {},
-                    cx,
-                );
-            }
-            Slot::Bricks => self.load_list(
-                slot,
-                "bricks",
-                String::new(),
-                |backend| backend.bricks().map(Listing::from),
-                |data| &mut data.bricks,
-                |_, _| {},
-                cx,
-            ),
-            Slot::Schemas => self.load_list(
-                slot,
-                "schemas",
-                String::new(),
-                |backend| backend.schemas().map(Listing::from),
-                |data| &mut data.schemas,
-                |_, _| {},
-                cx,
-            ),
-            Slot::Runs => self.load_runs(false, cx),
-            Slot::Run => self.load_run(false, cx),
             Slot::Thread => self.load_thread(cx),
             Slot::File => self.load_tab(cx),
         }
@@ -210,8 +160,7 @@ impl AppState {
             }
             TabKind::Diff | TabKind::Edit(_) => self.load_diff(&tab, cx),
             TabKind::Workflow(number) => {
-                self.reload(Slot::Schemas, cx);
-                self.check_draft(number, None, cx);
+                self.look_at_draft(number, cx);
             }
         }
     }

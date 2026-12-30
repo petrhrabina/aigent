@@ -1,12 +1,13 @@
 //! The single items of the menu: projects, worktrees, runs and rows in place of them.
 
 use app_state::{AppState, View};
-use domain::{Project, Run, State, ThreadStatus, Worktree};
+use domain::{Project, ThreadStatus, Worktree};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
 };
 use std::error::Error;
 use ui::thread_icon;
+use workflow::{Run, State};
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -105,7 +106,7 @@ pub(crate) fn project_item(
 ) -> SidebarMenuItem {
     let id = project.id.clone();
     let waiting = state.read(cx).waiting_in(&id, cx);
-    let running = state.read(cx).running_run();
+    let running = state.read(cx).running_run(cx);
     let is_running = running.is_some_and(|run| run.project == id);
 
     let icon = Icon::new(assets::IconName::Layers)
@@ -149,7 +150,7 @@ pub(crate) fn run_item(
     };
     let id = run.id.clone();
     let is_open = matches!(state.read(cx).view, View::Workflow(_))
-        && state.read(cx).run.as_ref() == Some(&id);
+        && state.read(cx).open_run_id(cx) == Some(&id);
     let ago = ui::ago(run.started);
     let item = SidebarMenuItem::new(run.workflow.name.clone())
         .id(SharedString::from(id.to_string()))

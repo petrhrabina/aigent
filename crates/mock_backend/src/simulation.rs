@@ -8,9 +8,10 @@ pub(crate) mod written;
 use std::sync::Arc;
 use std::time::Duration;
 
-use domain::{Call, ProjectId, State, StepRun, Workflow};
+use domain::ProjectId;
 use serde_json::Value;
 use workflow::Definition;
+use workflow::{Call, State, StepRun, Workflow};
 
 use script::{Script, StepScript};
 

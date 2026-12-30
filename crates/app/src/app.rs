@@ -128,6 +128,8 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
     let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
+    let workflows = backend.workflows();
+    let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
     let workspaces = backend.workspaces().clone();
     let projects = backend.projects().clone();
     let worktrees = backend.worktrees().clone();
@@ -141,6 +143,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
         pages,
+        workflows,
         settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };
@@ -167,7 +170,7 @@ fn open(parts: Parts, layout: Layout, diagnostics: Diagnostics, cx: &mut App) {
             let saved = state.update(cx, AppState::save_waiting);
             let diagnostics = diagnostics.clone();
             // The window is gone, and GPUI waits for the rest too short for a language server.
-            state.read(cx).backend().end();
+            state.read(cx).end(cx);
             async move {
                 saved.await;
                 diagnostics.finish();

@@ -1,57 +1,63 @@
-//! The workflows and their runs. What a workflow looks like is known by the crate `workflow`, here it
-//! is a JSON. What the steps have said is in files, not here.
+//! The rows of workflows and their runs. What a workflow looks like is not known here, it is a JSON. What
+//! the steps have said is in files.
+
+#[cfg(test)]
+mod tests;
 
 use std::time::{Duration, SystemTime};
 
-use db::Changed;
-use domain::{
-    BackendError, ProjectId, Result, RunId, State, WorkflowId, WorkspaceId,
-    WorktreeId,
-};
+use db::{Changed, Database};
+use project::ProjectId;
 use record::Owner;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde_json::Value;
 
-use crate::{database::Store, fault::Attempt, views::RUNS};
+use workspace::WorkspaceId;
+use worktree::WorktreeId;
+
+use crate::{Error, RunId, State, WorkflowId};
+
+/// The view of the runs that pages read.
+const RUNS: &str = "runs";
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct WorkflowRow {
-    pub id: WorkflowId,
-    pub owner: Owner,
-    pub name: String,
-    pub definition: Value,
+pub(crate) struct WorkflowRow {
+    pub(crate) id: WorkflowId,
+    pub(crate) owner: Owner,
+    pub(crate) name: String,
+    pub(crate) definition: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct RunRow {
-    pub id: RunId,
+pub(crate) struct RunRow {
+    pub(crate) id: RunId,
     /// It can be gone since, or have another definition.
-    pub workflow: WorkflowId,
-    pub workspace: WorkspaceId,
-    pub project: ProjectId,
-    pub worktree: Option<WorktreeId>,
-    pub name: String,
+    pub(crate) workflow: WorkflowId,
+    pub(crate) workspace: WorkspaceId,
+    pub(crate) project: ProjectId,
+    pub(crate) worktree: Option<WorktreeId>,
+    pub(crate) name: String,
     /// The workflow as it was when the run began.
-    pub definition: Value,
-    pub input: Option<Value>,
-    pub state: State,
-    pub started: SystemTime,
-    pub ended: Option<SystemTime>,
-    pub is_archived: bool,
+    pub(crate) definition: Value,
+    pub(crate) input: Option<Value>,
+    pub(crate) state: State,
+    pub(crate) started: SystemTime,
+    pub(crate) ended: Option<SystemTime>,
+    pub(crate) is_archived: bool,
     /// In the order of the definition.
-    pub steps: Vec<StepRow>,
+    pub(crate) steps: Vec<StepRow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct StepRow {
-    pub step: String,
-    pub state: State,
-    pub started: Option<SystemTime>,
-    pub ended: Option<SystemTime>,
-    pub cost_usd: f64,
-    pub output: Option<Value>,
+pub(crate) struct StepRow {
+    pub(crate) step: String,
+    pub(crate) state: State,
+    pub(crate) started: Option<SystemTime>,
+    pub(crate) ended: Option<SystemTime>,
+    pub(crate) cost_usd: f64,
+    pub(crate) output: Option<Value>,
     /// Why it has failed, in words for the user.
-    pub error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
 const WORKFLOW: &str =
@@ -60,16 +66,15 @@ const RUN: &str =
     "SELECT id, workflow, workspace, project, worktree, name, definition,
                        input, state, started, ended, archived FROM run";
 
-impl Store {
+/// The tables. Copies are the same ones.
+#[derive(Clone)]
+pub(crate) struct Table(pub(crate) Database);
+
+impl Table {
     /// Keeps the workflow, in place of the one with its id.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such workspace, or the workflow is of
-    /// another one.
-    pub fn save_workflow(&self, workflow: &WorkflowRow) -> Result<()> {
+    pub(crate) fn save_workflow(&self, workflow: &WorkflowRow) -> Result<(), Error> {
         let row = workflow.clone();
-        self.write("The workflow could not be saved", move |it| {
+        self.0.write(move |it| {
             let changed = it.execute(
                 "INSERT INTO workflow (id, workspace, project, name, definition)
                  SELECT ?1, id, ?3, ?4, ?5 FROM workspace WHERE id = ?2
@@ -85,66 +90,51 @@ impl Store {
                 ],
             )?;
             if changed == 0 {
-                let what = format!("The workspace {}", row.owner.workspace);
-                return Err(BackendError::not_found(what).into());
+                return Err(Error::NoWorkspace(row.owner.workspace));
             }
             Ok(())
         })
     }
 
     /// Those of the workspace and of its projects, by their names.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be read.
-    pub fn workflows(&self, workspace: &WorkspaceId) -> Result<Vec<WorkflowRow>> {
-        self.read("The workflows could not be read", |it| {
+    pub(crate) fn workflows(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<WorkflowRow>, Error> {
+        Ok(self.0.read(|it| {
             it.prepare(&format!(
                 "{WORKFLOW} WHERE workspace = ?1 ORDER BY name, id"
             ))?
             .query_map([workspace.as_str()], workflow)?
             .collect()
-        })
+        })?)
     }
 
     /// One workflow by its id.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such workflow, or its workspace is gone.
-    pub fn workflow(&self, id: &WorkflowId) -> Result<WorkflowRow> {
-        let found = self.read("The workflow could not be read", |it| {
+    pub(crate) fn workflow(&self, id: &WorkflowId) -> Result<WorkflowRow, Error> {
+        let found = self.0.read(|it| {
             let sql = format!("{WORKFLOW} WHERE id = ?1 AND workspace IS NOT NULL");
             it.query_row(&sql, [id.as_str()], workflow).optional()
         })?;
-        found.ok_or_else(|| BackendError::not_found(format!("The workflow {id}")))
+        found.ok_or_else(|| Error::NoWorkflow(id.clone()))
     }
 
     /// Forgets the workflow. Its runs stay.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such workflow.
-    pub fn remove_workflow(&self, id: &WorkflowId) -> Result<()> {
+    pub(crate) fn remove_workflow(&self, id: &WorkflowId) -> Result<(), Error> {
         let id = id.clone();
-        self.write("The workflow could not be removed", move |it| {
+        self.0.write(move |it| {
             let sql = "DELETE FROM workflow WHERE id = ?1";
             if it.execute(sql, [id.as_str()])? == 0 {
-                let what = format!("The workflow {id}");
-                return Err(BackendError::not_found(what).into());
+                return Err(Error::NoWorkflow(id));
             }
             Ok(())
         })
     }
 
     /// Adds a run that begins, with all its steps.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such workspace.
-    pub fn add_run(&self, run: &RunRow) -> Result<()> {
+    pub(crate) fn add_run(&self, run: &RunRow) -> Result<(), Error> {
         let row = run.clone();
-        self.write("The run could not be saved", move |it| {
+        self.0.write(move |it| {
             let count = it.execute(
                 "INSERT INTO run (id, workflow, workspace, project, worktree, name, definition,
                                   input, state, started, ended, archived)
@@ -166,8 +156,7 @@ impl Store {
                 ],
             )?;
             if count == 0 {
-                let what = format!("The workspace {}", row.workspace);
-                return Err(BackendError::not_found(what).into());
+                return Err(Error::NoWorkspace(row.workspace));
             }
             for (position, step) in row.steps.iter().enumerate() {
                 it.execute(
@@ -183,14 +172,13 @@ impl Store {
     }
 
     /// Writes what is new of a step.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such run.
-    pub fn set_run_step(&self, run: &RunId, step: &StepRow) -> Result<()> {
+    pub(crate) fn set_run_step(
+        &self,
+        run: &RunId,
+        step: &StepRow,
+    ) -> Result<(), Error> {
         let (id, step) = (run.clone(), step.clone());
-        let what_failed = "The state of the run could not be saved";
-        let workspace = self.write(what_failed, move |it| {
+        let workspace = self.0.write(move |it| {
             set_step(it, &id, &step)?;
             workspace_of(it, &id)
         })?;
@@ -199,14 +187,14 @@ impl Store {
     }
 
     /// Writes how and when the run has ended.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such run.
-    pub fn end_run(&self, run: &RunId, state: State, at: SystemTime) -> Result<()> {
+    pub(crate) fn end_run(
+        &self,
+        run: &RunId,
+        state: State,
+        at: SystemTime,
+    ) -> Result<(), Error> {
         let id = run.clone();
-        let what_failed = "The end of the run could not be saved";
-        let workspace = self.write(what_failed, move |it| {
+        let workspace = self.0.write(move |it| {
             it.execute(
                 "UPDATE run SET state = ?2, ended = ?3 WHERE id = ?1",
                 params![id.as_str(), name_of(state), milliseconds(at)],
@@ -219,19 +207,14 @@ impl Store {
 
     /// Ends a run that nobody carries out any more: the steps that ran have failed because of `why`,
     /// or the first one that has not begun. `at` is the last time it is known to have run.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such run.
-    pub fn interrupt_run(
+    pub(crate) fn interrupt_run(
         &self,
         run: &RunId,
         why: &str,
         at: SystemTime,
-    ) -> Result<()> {
+    ) -> Result<(), Error> {
         let (id, why, at) = (run.clone(), why.to_string(), milliseconds(at));
-        let what_failed = "The end of the run could not be saved";
-        let workspace = self.write(what_failed, move |it| {
+        let workspace = self.0.write(move |it| {
             let id = id.as_str();
             let running = it.execute(
                 "UPDATE run_step SET state = 'failed', error = ?2, ended = max(started, ?3)
@@ -261,42 +244,40 @@ impl Store {
     }
 
     /// The runs that have not ended by what is written here.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be read.
-    pub fn running_runs(&self) -> Result<Vec<RunId>> {
+    pub(crate) fn running_runs(&self) -> Result<Vec<RunId>, Error> {
         self.run_ids("SELECT id FROM run WHERE state = 'running'", None)
     }
 
     /// The runs that have ended before `time`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be read.
-    pub fn runs_ended_before(&self, time: SystemTime) -> Result<Vec<RunId>> {
+    pub(crate) fn runs_ended_before(
+        &self,
+        time: SystemTime,
+    ) -> Result<Vec<RunId>, Error> {
         self.run_ids("SELECT id FROM run WHERE ended < ?1", Some(time))
     }
 
-    fn run_ids(&self, sql: &str, time: Option<SystemTime>) -> Result<Vec<RunId>> {
-        self.read("The runs could not be read", |it| {
+    fn run_ids(
+        &self,
+        sql: &str,
+        time: Option<SystemTime>,
+    ) -> Result<Vec<RunId>, Error> {
+        Ok(self.0.read(|it| {
             it.prepare(sql)?
                 .query_map(
                     rusqlite::params_from_iter(time.map(milliseconds)),
                     |row| Ok(RunId::new(row.get::<_, String>(0)?)),
                 )?
                 .collect()
-        })
+        })?)
     }
 
     /// The runs of all projects, the newest first, the archived ones too. Their steps have no outputs,
-    /// those can be large and only [`Store::run`] reads them.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be read.
-    pub fn runs(&self, workspace: &WorkspaceId) -> Result<Vec<RunRow>> {
-        self.read("The runs could not be read", |it| {
+    /// those can be large and only [`Table::run`] reads them.
+    pub(crate) fn runs(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<RunRow>, Error> {
+        Ok(self.0.read(|it| {
             let sql = format!(
                 "{RUN} WHERE workspace = ?1 ORDER BY started DESC, rowid DESC"
             );
@@ -311,16 +292,12 @@ impl Store {
                     .collect::<rusqlite::Result<_>>()?;
             }
             Ok(runs)
-        })
+        })?)
     }
 
     /// One run with the outputs of its steps.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::NotFound`] when there is no such run, or its workspace is gone.
-    pub fn run(&self, id: &RunId) -> Result<RunRow> {
-        let found = self.read("The run could not be read", |it| {
+    pub(crate) fn run(&self, id: &RunId) -> Result<RunRow, Error> {
+        let found = self.0.read(|it| {
             let sql = format!("{RUN} WHERE id = ?1 AND workspace IS NOT NULL");
             let found = it.query_row(&sql, [id.as_str()], run).optional()?;
             let Some(mut run) = found else {
@@ -332,18 +309,13 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Some(run))
         })?;
-        found.ok_or_else(|| BackendError::not_found(format!("The run {id}")))
+        found.ok_or_else(|| Error::NoRun(id.clone()))
     }
 
     /// Puts away a run that has ended.
-    ///
-    /// # Errors
-    ///
-    /// [`domain::ErrorKind::Refused`] when it has not ended yet, [`domain::ErrorKind::NotFound`]
-    /// when there is no such run.
-    pub fn archive_run(&self, id: &RunId) -> Result<()> {
+    pub(crate) fn archive_run(&self, id: &RunId) -> Result<(), Error> {
         let id = id.clone();
-        self.write("The run could not be archived", move |it| {
+        self.0.write(move |it| {
             let changed = it.execute(
                 "UPDATE run SET archived = 1 WHERE id = ?1 AND state <> 'running'",
                 [id.as_str()],
@@ -353,18 +325,18 @@ impl Store {
             }
             let sql = "SELECT 1 FROM run WHERE id = ?1";
             let error = if it.prepare(sql)?.exists([id.as_str()])? {
-                BackendError::refused("The run has not ended yet")
+                Error::NotEnded
             } else {
-                BackendError::not_found(format!("The run {id}"))
+                Error::NoRun(id)
             };
-            Err(error.into())
+            Err(error)
         })
     }
 
     /// A run of a workspace that is removed has nobody to be told to.
     fn tell_of_run(&self, workspace: Option<WorkspaceId>) {
         if workspace.is_some() {
-            self.tell(&Changed {
+            self.0.tell(&Changed {
                 views: [RUNS.to_string()].into(),
                 workspace: workspace.map(|it| it.to_string()),
             });
@@ -372,7 +344,11 @@ impl Store {
     }
 }
 
-fn set_step(connection: &Connection, run: &RunId, step: &StepRow) -> Attempt<()> {
+fn set_step(
+    connection: &Connection,
+    run: &RunId,
+    step: &StepRow,
+) -> Result<(), Error> {
     connection.execute(
         "UPDATE run_step SET state = ?3, started = ?4, ended = ?5, cost_usd = ?6,
              output = ?7, error = ?8
@@ -394,14 +370,14 @@ fn set_step(connection: &Connection, run: &RunId, step: &StepRow) -> Attempt<()>
 fn workspace_of(
     connection: &Connection,
     run: &RunId,
-) -> Attempt<Option<WorkspaceId>> {
+) -> Result<Option<WorkspaceId>, Error> {
     let sql = "SELECT workspace FROM run WHERE id = ?1";
     let found: Option<Option<String>> = connection
         .query_row(sql, [run.as_str()], |row| row.get(0))
         .optional()?;
     match found {
         Some(workspace) => Ok(workspace.map(WorkspaceId::new)),
-        None => Err(BackendError::not_found(format!("The run {run}")).into()),
+        None => Err(Error::NoRun(run.clone())),
     }
 }
 

@@ -21,14 +21,16 @@ use backend::LocalBackend;
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Failure as _;
 use domain::{
-    Backend, NewRun, Place, ProfileId, ProjectId, Thread, ThreadId, ThreadStatus,
-    Worktree, place,
+    Backend, Place, ProfileId, ProjectId, Thread, ThreadId, ThreadStatus, Worktree,
+    place,
 };
 use process::Environment;
 use project::Store as _;
 use project_rules::add;
+use record::Owner;
 use stand_in::StandIn;
 use store::Store;
+use workflow::{Engine as _, NewRun, RunId, State};
 use workspace::{Store as _, Workspace};
 use worktree::Loss;
 use worktree::{New, Store as _};
@@ -469,7 +471,11 @@ fn a_run_works_in_the_worktree_of_its_project() {
     let world = World::new();
     let test = world.open();
     let backend = test.backend.with_workflows().unwrap();
-    let workspace = &test.workspace.id;
+    let engine = backend.workflows().unwrap();
+    let owner = Owner {
+        workspace: test.workspace.id.clone(),
+        project: None,
+    };
     let schemas = paths::Directory::schema_directory().unwrap();
     let schema =
         r#"{ "type": "object", "properties": { "title": { "type": "string" } } }"#;
@@ -478,16 +484,14 @@ fn a_run_works_in_the_worktree_of_its_project() {
         "id": "load", "brick": "fetch", "output": "page",
         "settings": { "url": "http://localhost:1/" }
     }] });
-    let workflow = backend
-        .save_workflow(workspace, None, None, &definition)
-        .unwrap();
+    let workflow = engine.save(&owner, None, &definition).unwrap();
     let create =
         |main: &Path, name: &str| backend.projects().add(main, name, "").unwrap().id;
     let own = create(&test.main, "Returns");
     let other = create(&test.main, "Prices");
     let worktree = add(backend.worktrees(), &own, "returns").unwrap();
     let start = |project: &ProjectId, worktree: Option<&Worktree>| {
-        backend.start_run(&NewRun {
+        engine.start(&NewRun {
             workflow: workflow.clone(),
             project: project.clone(),
             worktree: worktree.map(|it| it.id.clone()),
@@ -496,7 +500,7 @@ fn a_run_works_in_the_worktree_of_its_project() {
         })
     };
     let refused =
-        |result: domain::Result<domain::RunId>| result.unwrap_err().message;
+        |result: Result<RunId, workflow::Error>| result.unwrap_err().to_string();
 
     let told = refused(start(&other, Some(&worktree)));
     assert_eq!(told, "The worktree belongs to another project");
@@ -507,10 +511,10 @@ fn a_run_works_in_the_worktree_of_its_project() {
     assert_eq!(told, "The project belongs to another workspace");
     let run = start(&own, Some(&worktree)).unwrap();
     assert_eq!(
-        backend.run(&run).unwrap().worktree,
+        engine.run(&run).unwrap().worktree,
         Some(worktree.id.clone())
     );
-    until(|| backend.run(&run).unwrap().state != domain::State::Running);
+    until(|| engine.run(&run).unwrap().state != State::Running);
 
     // The folder it would work in is that of the worktree.
     fs::remove_dir_all(&worktree.cwd).unwrap();

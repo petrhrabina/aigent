@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use app_state::{AppState, Layout, Panel, Parts, TabKind, View, WindowPlace};
 use diagnostics::{Capture, capture};
-use domain::{Backend, Mode, Place, ThreadId, ThreadStatus, WorkflowId};
+use domain::{Backend, Mode, Place, ThreadId, ThreadStatus};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -53,6 +53,7 @@ use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
 };
+use workflow::WorkflowId;
 use workspace::Workspace;
 
 struct Test<B = MockBackend> {
@@ -390,8 +391,8 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
                 (
                     state.projects(cx).items().to_vec(),
                     state.threads.items().to_vec(),
-                    state.runs.items().to_vec(),
-                    state.workflows.items().to_vec(),
+                    state.runs(cx).unwrap().items().to_vec(),
+                    state.workflows().unwrap().read(cx).list().items().to_vec(),
                 )
             });
         for project in projects {
@@ -487,17 +488,17 @@ fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
     });
     let start = |cx: &mut TestAppContext| {
         test.click("start-run", cx);
-        assert!(test.read(cx, |state| state.running_run().is_none()));
+        assert!(test.read_with(cx, |state, cx| state.running_run(cx).is_none()));
         test.click("confirm-start", cx);
         // The dialog has gone with the start.
         assert_eq!(test.count("confirm-start", cx), 0);
-        assert!(test.read(cx, |state| state.running_run().is_some()));
+        assert!(test.read_with(cx, |state, cx| state.running_run(cx).is_some()));
     };
     start(cx);
     test.click("stop-run", cx);
-    assert!(test.read(cx, |state| state.running_run().is_none()));
+    assert!(test.read_with(cx, |state, cx| state.running_run(cx).is_none()));
     test.click("archive-run", cx);
-    assert!(test.read(cx, |state| state.run.is_none()));
+    assert!(test.read_with(cx, |state, cx| state.open_run_id(cx).is_none()));
     start(cx);
     test.capture.expect_errors(&[]);
 }

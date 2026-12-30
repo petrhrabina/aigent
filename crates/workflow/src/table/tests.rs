@@ -1,21 +1,51 @@
 //! Workflows and their runs in the database.
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "a test fails by a panic, in its helpers too"
-)]
+use std::path::{Path, PathBuf};
 
-#[allow(dead_code, reason = "the other tests use the rest")]
-mod support;
-
-use std::time::{Duration, SystemTime};
-
-use domain::{ErrorKind, ProjectId, RunId, State, WorkflowId};
-use record::Owner;
+use record::Records;
 use serde_json::json;
-use store::{RunRow, StepRow, Store, WorkflowRow};
-use support::World;
-use workspace::Store as _;
+use tempfile::TempDir;
+use workspace::{LocalStore, Store as _};
+
+use super::*;
+
+struct World {
+    folder: TempDir,
+    table: Table,
+}
+
+impl World {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let table = open(&folder.path().join("aigent.db"));
+        Self { folder, table }
+    }
+
+    fn database(&self) -> PathBuf {
+        self.folder.path().join("aigent.db")
+    }
+
+    fn records(&self) -> Records {
+        Records::new(self.table.0.clone())
+    }
+
+    fn workspaces(&self) -> LocalStore {
+        LocalStore::new(self.table.0.clone())
+    }
+
+    fn workspace(&self, name: &str) -> Owner {
+        let cwd = Path::new("/code").join(name);
+        let row = self.workspaces().add_as(name, &cwd).unwrap();
+        Owner {
+            workspace: row.id,
+            project: None,
+        }
+    }
+}
+
+fn open(path: &Path) -> Table {
+    Table(Database::open(path).unwrap())
+}
 
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -74,30 +104,30 @@ fn done(name: &str) -> StepRow {
 fn a_workflow_is_kept_changed_and_removed() {
     let world = World::new();
     let (shop, other) = (world.workspace("shop"), world.workspace("other"));
-    let store = &world.store;
+    let table = &world.table;
     let mut row = workflow(&shop, "a");
-    store.save_workflow(&row).unwrap();
-    store.save_workflow(&workflow(&other, "b")).unwrap();
+    table.save_workflow(&row).unwrap();
+    table.save_workflow(&workflow(&other, "b")).unwrap();
     row.definition = json!({ "steps": [1] });
-    store.save_workflow(&row).unwrap();
-    assert_eq!(store.workflows(&shop.workspace).unwrap(), [row.clone()]);
-    assert_eq!(store.workflow(&row.id).unwrap(), row);
+    table.save_workflow(&row).unwrap();
+    assert_eq!(table.workflows(&shop.workspace).unwrap(), [row.clone()]);
+    assert_eq!(table.workflow(&row.id).unwrap(), row);
 
     // It cannot be taken to another workspace, nor be of none.
-    assert!(store.save_workflow(&workflow(&other, "a")).is_err());
+    assert!(table.save_workflow(&workflow(&other, "a")).is_err());
     let nowhere = Owner {
-        workspace: domain::WorkspaceId::new("nowhere"),
+        workspace: WorkspaceId::new("nowhere"),
         project: None,
     };
-    let error = store.save_workflow(&workflow(&nowhere, "c")).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotFound);
+    let error = table.save_workflow(&workflow(&nowhere, "c")).unwrap_err();
+    assert!(matches!(error, Error::NoWorkspace(_)), "{error}");
 
-    store.remove_workflow(&row.id).unwrap();
+    table.remove_workflow(&row.id).unwrap();
     for result in [
-        store.remove_workflow(&row.id),
-        store.workflow(&row.id).map(drop),
+        table.remove_workflow(&row.id),
+        table.workflow(&row.id).map(drop),
     ] {
-        assert_eq!(result.unwrap_err().kind, ErrorKind::NotFound);
+        assert!(matches!(result, Err(Error::NoWorkflow(_))));
     }
 }
 
@@ -105,39 +135,39 @@ fn a_workflow_is_kept_changed_and_removed() {
 fn a_run_is_kept_step_after_step() {
     let world = World::new();
     let shop = world.workspace("shop");
-    let store = &world.store;
+    let table = &world.table;
     let mut row = run(&shop, "r", 10);
-    store.add_run(&row).unwrap();
-    store.add_run(&run(&shop, "newer", 20)).unwrap();
-    assert_eq!(store.run(&row.id).unwrap(), row);
-    let refused = store.archive_run(&row.id).unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::Refused);
+    table.add_run(&row).unwrap();
+    table.add_run(&run(&shop, "newer", 20)).unwrap();
+    assert_eq!(table.run(&row.id).unwrap(), row);
+    let refused = table.archive_run(&row.id).unwrap_err();
+    assert!(matches!(refused, Error::NotEnded), "{refused}");
 
     row.steps[0] = done("a");
-    store.set_run_step(&row.id, &row.steps[0]).unwrap();
+    table.set_run_step(&row.id, &row.steps[0]).unwrap();
     // Also after a restart.
-    let store = Store::open(&world.database()).unwrap();
-    assert_eq!(store.run(&row.id).unwrap(), row);
-    assert_eq!(store.running_runs().unwrap().len(), 2);
+    let table = open(&world.database());
+    assert_eq!(table.run(&row.id).unwrap(), row);
+    assert_eq!(table.running_runs().unwrap().len(), 2);
 
-    store.end_run(&row.id, State::Cancelled, at(15)).unwrap();
-    store.archive_run(&row.id).unwrap();
+    table.end_run(&row.id, State::Cancelled, at(15)).unwrap();
+    table.archive_run(&row.id).unwrap();
     (row.state, row.ended, row.is_archived) = (State::Cancelled, Some(at(15)), true);
-    let runs = store.runs(&shop.workspace).unwrap();
+    let runs = table.runs(&shop.workspace).unwrap();
     assert_eq!(runs[0].id, RunId::new("newer"));
     row.steps[0].output = None;
     assert_eq!(runs[1], row, "the list has no outputs");
-    assert_eq!(store.runs_ended_before(at(16)).unwrap(), [row.id]);
-    assert_eq!(store.runs_ended_before(at(15)).unwrap(), []);
+    assert_eq!(table.runs_ended_before(at(16)).unwrap(), [row.id]);
+    assert_eq!(table.runs_ended_before(at(15)).unwrap(), []);
 
     let nobody = RunId::new("nobody");
     for result in [
-        store.archive_run(&nobody),
-        store.set_run_step(&nobody, &done("a")),
-        store.end_run(&nobody, State::Done, at(1)),
-        store.run(&nobody).map(drop),
+        table.archive_run(&nobody),
+        table.set_run_step(&nobody, &done("a")),
+        table.end_run(&nobody, State::Done, at(1)),
+        table.run(&nobody).map(drop),
     ] {
-        assert_eq!(result.unwrap_err().kind, ErrorKind::NotFound);
+        assert!(matches!(result, Err(Error::NoRun(_))));
     }
 }
 
@@ -145,7 +175,7 @@ fn a_run_is_kept_step_after_step() {
 fn an_interrupted_run_says_so_on_a_step() {
     let world = World::new();
     let shop = world.workspace("shop");
-    let store = &world.store;
+    let table = &world.table;
     let running = |name| StepRow {
         started: Some(at(12)),
         ..step(name, State::Running)
@@ -178,9 +208,9 @@ fn an_interrupted_run_says_so_on_a_step() {
     ] {
         let mut row = run(&shop, id, 10);
         row.steps = steps.into();
-        store.add_run(&row).unwrap();
-        store.interrupt_run(&row.id, "It ended", at(30)).unwrap();
-        let after = store.run(&row.id).unwrap();
+        table.add_run(&row).unwrap();
+        table.interrupt_run(&row.id, "It ended", at(30)).unwrap();
+        let after = table.run(&row.id).unwrap();
         let known: Vec<_> = after.steps.iter().map(|it| it.state).collect();
         assert_eq!(known, states, "{id}");
         let last = usize::from(states[0] != State::Failed);
@@ -189,7 +219,7 @@ fn an_interrupted_run_says_so_on_a_step() {
         assert_eq!(after.state == State::Done, is_done, "{id}");
         assert_eq!(after.ended, Some(at(30)));
     }
-    assert_eq!(store.running_runs().unwrap(), []);
+    assert_eq!(table.running_runs().unwrap(), []);
 }
 
 #[test]
@@ -197,10 +227,10 @@ fn a_page_reads_runs_and_nothing_private_of_them() {
     let world = World::new();
     let shop = world.workspace("shop");
     let row = run(&shop, "r", 0);
-    world.store.add_run(&row).unwrap();
-    world.store.set_run_step(&row.id, &done("a")).unwrap();
-    world.store.set_run_step(&row.id, &done("b")).unwrap();
-    world.store.end_run(&row.id, State::Done, at(3600)).unwrap();
+    world.table.add_run(&row).unwrap();
+    world.table.set_run_step(&row.id, &done("a")).unwrap();
+    world.table.set_run_step(&row.id, &done("b")).unwrap();
+    world.table.end_run(&row.id, State::Done, at(3600)).unwrap();
     let workspace = shop.workspace.as_str();
     let expected = [
         "r",
@@ -238,19 +268,19 @@ fn a_page_reads_runs_and_nothing_private_of_them() {
 fn workflows_and_runs_wait_for_a_workspace_that_was_removed() {
     let world = World::new();
     let shop = world.workspace("shop");
-    let store = &world.store;
-    store.save_workflow(&workflow(&shop, "w")).unwrap();
-    store.add_run(&run(&shop, "r", 10)).unwrap();
+    let table = &world.table;
+    table.save_workflow(&workflow(&shop, "w")).unwrap();
+    table.add_run(&run(&shop, "r", 10)).unwrap();
     world.workspaces().remove(&shop.workspace).unwrap();
-    assert!(store.workflow(&WorkflowId::new("w")).is_err());
-    assert!(store.run(&RunId::new("r")).is_err());
+    assert!(table.workflow(&WorkflowId::new("w")).is_err());
+    assert!(table.run(&RunId::new("r")).is_err());
     // It can end meanwhile.
-    store
+    table
         .end_run(&RunId::new("r"), State::Failed, at(11))
         .unwrap();
 
     let again = world.workspace("shop");
-    assert_eq!(store.workflows(&again.workspace).unwrap().len(), 1);
-    let runs = store.runs(&again.workspace).unwrap();
+    assert_eq!(table.workflows(&again.workspace).unwrap().len(), 1);
+    let runs = table.runs(&again.workspace).unwrap();
     assert_eq!(runs[0].state, State::Failed);
 }

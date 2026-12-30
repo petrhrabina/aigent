@@ -17,14 +17,16 @@ use std::{env, thread};
 
 use backend::{ClaudeSettings, LocalBackend};
 use domain::{
-    Backend, ChatOption, Decision, ItemContent, Mode, NewRun, NewThread, ProfileId,
-    Request, RequestKind, State, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    ToolState, WorkspaceId,
+    Backend, ChatOption, Decision, ItemContent, Mode, NewThread, ProfileId, Request,
+    RequestKind, Thread, ThreadDetail, ThreadId, ThreadStatus, ToolState,
+    WorkspaceId,
 };
 use fake_api::{FakeApi, Reply, text};
 use project::Store as _;
+use record::Owner;
 use serde_json::json;
 use store::Store;
+use workflow::{Engine as _, NewRun, State};
 use workspace::Store as _;
 
 const LIMIT: Duration = Duration::from_secs(60);
@@ -452,13 +454,16 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
         "settings": { "instructions": "Look around", "model": "haiku", "folder": true,
             "tools": ["Read", "Write"] }
     }] });
-    let workflow = backend
-        .save_workflow(&test.workspace, None, None, &definition)
-        .unwrap();
+    let engine = backend.workflows().unwrap();
+    let owner = Owner {
+        workspace: test.workspace.clone(),
+        project: None,
+    };
+    let workflow = engine.save(&owner, None, &definition).unwrap();
     let main = backend.workspaces().find(&test.workspace).unwrap().cwd;
     let project = backend.projects().add(&main, "Returns", "").unwrap().id;
-    let run = backend
-        .start_run(&NewRun {
+    let run = engine
+        .start(&NewRun {
             workflow,
             project,
             worktree: None,
@@ -468,7 +473,7 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
         .unwrap();
     let started = Instant::now();
     let ended = loop {
-        let found = backend.run(&run).unwrap();
+        let found = engine.run(&run).unwrap();
         if found.state != State::Running {
             break found;
         }

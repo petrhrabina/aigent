@@ -596,7 +596,7 @@ fn a_file_is_formatted_by_a_key_and_when_it_is_saved(cx: &mut TestAppContext) {
     test.pass_a_while(cx);
     assert_eq!(on_disk(), test.text(cx));
     assert!(on_disk().contains("//   d\n"));
-    let is_unsaved = test.read(cx, |it| it.has_unsaved_files());
+    let is_unsaved = test.read_with(cx, AppState::has_unsaved_files);
     assert!(!is_unsaved);
     test.capture.expect_errors(&[]);
 }

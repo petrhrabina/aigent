@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::{Joint, WorkflowProblem};
 use record::Owner;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
+    Joint, Problem,
     brick::{Bricks, Plan},
-    definition::{Definition, RUN, Step},
+    definition::{Definition, RUN, StepDefinition},
     shape::{Shape, gives, join},
 };
 
@@ -50,7 +50,7 @@ pub(crate) fn check(
     owner: &Owner,
     bricks: &Bricks,
     schema: impl Fn(&str) -> Option<Value>,
-) -> Result<Checked, Vec<WorkflowProblem>> {
+) -> Result<Checked, Vec<Problem>> {
     let mut problems = Problems::default();
     let mut definition = match Definition::deserialize(definition) {
         Ok(definition) => definition,
@@ -101,16 +101,16 @@ pub(crate) fn check(
 }
 
 #[derive(Default)]
-struct Problems(Vec<WorkflowProblem>);
+struct Problems(Vec<Problem>);
 
 impl Problems {
     fn add(
         &mut self,
-        step: Option<&Step>,
+        step: Option<&StepDefinition>,
         field: impl Into<String>,
         message: impl Into<String>,
     ) {
-        self.0.push(WorkflowProblem {
+        self.0.push(Problem {
             step: step.map(|it| it.id.clone()),
             field: field.into(),
             message: message.into(),
@@ -179,7 +179,7 @@ pub(crate) fn joints(
 
 fn can_take(
     definition: &Definition,
-    step: &Step,
+    step: &StepDefinition,
     from: &str,
     shapes: &BTreeMap<String, Shape>,
 ) -> Result<(), String> {
@@ -216,7 +216,7 @@ fn waits_for(definition: &Definition, step: &str, other: &str) -> bool {
         }
         let steps = definition.steps.iter().filter(|it| it.id == id);
         if seen.insert(id) {
-            next.extend(steps.flat_map(Step::needs));
+            next.extend(steps.flat_map(StepDefinition::needs));
         }
     }
     false
@@ -224,7 +224,7 @@ fn waits_for(definition: &Definition, step: &str, other: &str) -> bool {
 
 fn check_joint(
     definition: &Definition,
-    step: &Step,
+    step: &StepDefinition,
     shapes: &BTreeMap<String, Shape>,
     problems: &mut Problems,
 ) {
@@ -267,7 +267,7 @@ fn check_joint(
 }
 
 fn check_brick(
-    step: &Step,
+    step: &StepDefinition,
     owner: &Owner,
     bricks: &Bricks,
     shapes: &BTreeMap<String, Shape>,
@@ -307,7 +307,7 @@ fn check_brick(
 }
 
 fn check_record(
-    step: &Step,
+    step: &StepDefinition,
     shapes: &BTreeMap<String, Shape>,
     problems: &mut Problems,
 ) {

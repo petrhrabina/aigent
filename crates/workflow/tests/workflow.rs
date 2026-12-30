@@ -15,5 +15,7 @@ mod check;
 mod docs;
 #[path = "workflow/fetch.rs"]
 mod fetch;
+#[path = "workflow/local.rs"]
+mod local;
 #[path = "workflow/support.rs"]
 mod support;

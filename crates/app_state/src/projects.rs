@@ -111,10 +111,10 @@ impl AppState {
                 }
             }
             View::Workflow(id) => self
-                .find_workflow(id)
+                .find_workflow(id, cx)
                 .map(|it| it.name.clone())
                 // One that was removed is known only by its runs.
-                .or_else(|| self.shown_run().map(|it| it.workflow.name.clone()))
+                .or_else(|| self.shown_run(cx).map(|it| it.workflow.name.clone()))
                 .unwrap_or_else(|| "Workflow".into()),
             View::Problems => "Problems".into(),
             View::Settings => "Settings".into(),

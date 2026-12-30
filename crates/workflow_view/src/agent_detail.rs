@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use app_state::AppState;
-use domain::{Agent, Call, Run, RunId, Step, Tokens, Tool};
 use gpui_kit::component::{
     ActiveTheme, Icon, Sizable, StyledExt, accordion::Accordion,
     description_list::DescriptionList, h_flex, tag::Tag, v_flex,
@@ -18,6 +17,7 @@ use gpui_kit::{
 use ui::{
     agent_color, code, dollars, message, seconds, tokens, tool_dot, tool_item,
 };
+use workflow::{Agent, Call, Run, RunId, Step, Tokens, Tool};
 
 use crate::timeline::{Range, call_bar};
 
@@ -58,9 +58,9 @@ impl AgentDetail {
     }
 
     /// The whole run while it is open.
-    fn run<'a>(&self, state: &'a AppState) -> Option<&'a Run> {
-        let shown = state.shown_run().filter(|run| run.id == self.run);
-        shown.or_else(|| state.find_run(&self.run))
+    fn run<'a>(&self, state: &AppState, cx: &'a App) -> Option<&'a Run> {
+        let shown = state.shown_run(cx).filter(|run| run.id == self.run);
+        shown.or_else(|| state.find_run(&self.run, cx))
     }
 
     /// `None` when the run is gone meanwhile, such as after a switch of the workspace.
@@ -79,7 +79,7 @@ impl AgentDetail {
     /// The name of the agent and the step for the header of the panel.
     pub fn title(&self, cx: &App) -> AnyElement {
         let state = self.state.read(cx);
-        let Some(shown) = self.shown(self.run(state), cx) else {
+        let Some(shown) = self.shown(self.run(state, cx), cx) else {
             return div().into_any_element();
         };
         h_flex()
@@ -192,7 +192,7 @@ impl Render for AgentDetail {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let Some(shown) = self.shown(self.run(state), cx) else {
+        let Some(shown) = self.shown(self.run(state, cx), cx) else {
             return message("The run is not loaded any more.", cx);
         };
         let heading =

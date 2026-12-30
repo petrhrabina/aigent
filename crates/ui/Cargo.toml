@@ -27,6 +27,7 @@ math        = { workspace = true }
 mermaid     = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
+workflow    = { workspace = true }
 
 [dev-dependencies]
 fs         = { workspace = true }

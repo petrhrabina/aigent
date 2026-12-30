@@ -98,13 +98,13 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 
 ### Stránky
 
-- **Dotazy šablon** jsou v `crates/store/tests/queries.rs`. Nový způsob, jak přes ně něco změnit nebo přečíst něco soukromého, patří do seznamů v `nothing_can_be_changed` a `what_is_private_cannot_be_read`.
+- **Dotazy šablon** jsou v `crates/record/tests/queries.rs`. Nový způsob, jak přes ně něco změnit nebo přečíst něco soukromého, patří do seznamů v `nothing_can_be_changed` a `what_is_private_cannot_be_read`.
 - **Šablony** zkouší `crates/page/tests/pages.rs` nad skutečnou databází: stránka jako data, Markdown pro agenta, skrývání a řádek chyby. Příklad z [pages.md](pages.md) je jeden z testů, takže změna dokumentu mění i jeho.
 - **Co se pamatuje a co se po změně řekne**, zkouší `crates/page/tests/library.rs` nad odpověďmi, které počítají dotazy.
 - **Soubory, události, výchozí stránky a nástroje Clauda** zkouší `crates/backend/tests/pages.rs` se `StandInClaude`: `tool read_page {"page":"prices.mdx"}` zavolá nástroj a odpoví jeho výsledkem.
 - **Okno** zkouší `crates/workbench/tests/ui/pages.rs`, sdílené testy nad oběma backendy. V `mock_backend` je zápis šablony `write_template` a záznamů `write_records`. Druh, do kterého nikdo nic nezapsal, je pro dotaz chyba.
 - **View** zkouší `crates/page_view/tests/page_view.rs` nad vymyšlenými daty, bez databáze. Obrázek stránky nakreslí `cargo run --profile checks -p page_view --example page_preview`.
-- **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p pages --example speed [-- počet záznamů]`.
+- **Rychlost** nad sto tisíci záznamy změří `cargo run --release -p page --example speed [-- počet záznamů]`.
 
 ### Workflows
 
@@ -113,8 +113,8 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Nová chyba, kterou má říct kontrola**, je řádek tabulky v `tests/workflow/check.rs`, nové porovnání schémat v `shape.rs`.
 - **Příklad z [workflows.md](workflows.md)** je test, změna dokumentu mění i jeho.
 - **Editor, start a běh v okně** zkouší `crates/workbench/tests/ui/workflows.rs`, složení workflow nad oběma backendy. Nad skutečným se `StandInClaude`, serverem v testu a stránkou, na které se objeví záznam. Běh v `mock_backend` posune `skip`, krok s `fail` v nastavení selže.
-- **Formulář ze schématu** a cestu zpátky na stejný JSON zkouší `crates/workflow_view/src/form/tests.rs`. Úprava rozepsaného workflow je v `crates/app_state/src/definition.rs`.
-- Volání okna zkouší `crates/backend/tests/workflows.rs`, složku a nástroje agenta se skutečným Claude Code `claude_code.rs`.
+- **Formulář ze schématu** a cestu zpátky na stejný JSON zkouší `crates/workflow_view/src/form/tests.rs`. Úprava rozepsaného workflow je v `crates/workflow/src/draft.rs`.
+- **Volání okna** zkouší `crates/workflow/tests/workflow/local.rs`, řádky v databázi `crates/workflow/src/table/tests.rs`. Běh ve worktree je v `crates/backend/tests/projects.rs`, složka a nástroje agenta se skutečným Claude Code v `claude_code.rs`.
 
 ### Gramatiky
 

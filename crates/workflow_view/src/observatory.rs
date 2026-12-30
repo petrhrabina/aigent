@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use domain::{Agent, Run, State, Step, StepRun, Tokens};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
@@ -21,6 +20,7 @@ use gpui_kit::{
     Pixels, StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
 use ui::{agent_color, dollars, seconds, tokens};
+use workflow::{Agent, Run, State, Step, StepRun, Tokens};
 
 use crate::WorkflowView;
 use crate::timeline::{Range, call_bar};

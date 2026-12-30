@@ -1,6 +1,5 @@
 //! A table of a page, by the table of the kit, which draws only the rows that are seen.
 
-use domain::Rows;
 use gpui_kit::component::{
     Sizable, Size,
     table::{Column, DataTable, TableDelegate, TableState},
@@ -10,6 +9,7 @@ use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement,
     SharedString, Styled, Window, div, px,
 };
+use record::Rows;
 use ui::message;
 
 use crate::rows::{one_line, rest};

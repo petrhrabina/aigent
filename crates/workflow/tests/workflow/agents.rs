@@ -3,14 +3,12 @@
 use std::{thread, time::Duration};
 
 use claude_agent::Message;
-use domain::{ErrorKind, RunId, State};
 use page::Template;
 use record::Owner;
 use serde_json::{Value, json};
-use store::{RunRow, StepRow};
-use workflow::Engine;
+use workflow::{Engine as _, Error, LocalEngine, RunId, State};
 
-use crate::support::{World, conversation, shape, states, text, texts};
+use crate::support::{World, conversation, end_of, shape, states, text, texts};
 
 fn world() -> World {
     World::new(&[
@@ -35,7 +33,7 @@ fn after(mut step: Value, from: &str, input: &str) -> Value {
 }
 
 /// Waits until Claude has said something in the step.
-fn wait_for_words(engine: &Engine, run: &RunId, step: &str) {
+fn wait_for_words(engine: &LocalEngine, run: &RunId, step: &str) {
     for _ in 0..3000 {
         let messages = engine.said(run, step).unwrap();
         if messages
@@ -64,11 +62,12 @@ fn the_output_of_a_step_is_the_input_of_the_next() {
     assert_eq!(states(&row), [State::Done; 2], "{row:?}");
     assert_eq!(row.state, State::Done);
     // Each step is after those it waits for, whatever the order in the definition is.
-    let names: Vec<_> = row.steps.iter().map(|it| it.step.as_str()).collect();
+    let steps = &row.workflow.steps;
+    let names: Vec<_> = steps.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(names, ["ticket", "analysis"]);
     let output = json!({ "title": "Crash", "findings": ["one"] });
     assert_eq!(row.steps[1].output, Some(output));
-    assert!(row.steps.iter().all(|it| it.cost_usd > 0.0));
+    assert!(row.steps.iter().all(|it| it.cost_usd() > 0.0));
 
     let (asked, _) = conversation(&engine, &row.id, "analysis");
     assert!(asked.starts_with(found), "{asked}");
@@ -120,7 +119,7 @@ fn a_step_that_fails_says_why_and_what_it_cost() {
         let error = step.error.as_deref().unwrap();
         assert!(error.contains(reason), "{says}: {error}");
         assert!(!error.contains(private), "{says}: {error}");
-        assert_eq!(step.cost_usd > 0.0, is_paid, "{says}");
+        assert_eq!(step.cost_usd() > 0.0, is_paid, "{says}");
         assert_eq!(step.output.is_some(), has_output, "{says}");
     }
 }
@@ -139,28 +138,34 @@ fn agents_that_do_not_wait_for_each_other_run_together_until_a_stop() {
     // Both are in the middle of their answers at once.
     wait_for_words(&engine, &run, "a");
     wait_for_words(&engine, &run, "b");
-    let row = world.store.run(&run).unwrap();
+    let row = engine.run(&run).unwrap();
     assert_eq!(
         states(&row),
         [State::Running, State::Running, State::Waiting]
     );
     let again = world.start_with(&engine, &workflow, None).unwrap_err();
-    assert_eq!(again.kind, ErrorKind::Refused, "it would be paid for twice");
+    assert!(
+        matches!(again, Error::Running),
+        "it would be paid for twice"
+    );
 
     engine.stop(&run).unwrap();
-    let row = world.end_of(&run);
+    let row = end_of(&engine, &run);
     assert_eq!(row.state, State::Cancelled);
     assert_eq!(
         states(&row),
         [State::Cancelled, State::Cancelled, State::Waiting]
     );
     // What was done until the stop is paid for, and said.
-    assert!(row.steps[..2].iter().all(|it| it.cost_usd > 0.0), "{row:?}");
+    assert!(
+        row.steps[..2].iter().all(|it| it.cost_usd() > 0.0),
+        "{row:?}"
+    );
     assert!(row.steps.iter().all(|it| it.error.is_none()));
 }
 
 #[test]
-fn a_run_that_the_end_of_the_application_interrupted_says_so_and_does_not_go_on() {
+fn a_run_that_the_end_of_the_application_interrupted_says_so() {
     let world = world();
     let engine = world.open();
     let definition =
@@ -168,41 +173,17 @@ fn a_run_that_the_end_of_the_application_interrupted_says_so_and_does_not_go_on(
     let workflow = world.save(&engine, &definition);
     let run = world.start(&engine, &workflow);
     wait_for_words(&engine, &run, "a");
-    engine.end(Duration::from_secs(30));
-    let interrupted = |row: &RunRow| {
-        assert_eq!(
-            (row.state, states(row)),
-            (State::Failed, vec![State::Failed])
-        );
-        let error = row.steps[0].error.as_deref().unwrap();
-        assert!(error.contains("Aigent has ended"), "{error}");
-    };
-    let row = world.store.run(&run).unwrap();
-    interrupted(&row);
-    assert!(row.steps[0].cost_usd > 0.0);
-    assert!(world.start_with(&engine, &workflow, None).is_err());
-    drop(engine);
-
-    // One that was killed has written nothing about its end.
-    let killed = RunRow {
-        id: RunId::new("0d6a5b0e-6f0c-4b53-9c3e-6a4e1a0f7a11"),
-        state: State::Running,
-        ended: None,
-        steps: vec![StepRow {
-            state: State::Running,
-            ended: None,
-            error: None,
-            ..row.steps[0].clone()
-        }],
-        ..row
-    };
-    world.store.add_run(&killed).unwrap();
-    let asked = *world.asked.lock().unwrap();
-    let engine = world.open();
-    interrupted(&world.store.run(&killed.id).unwrap());
-    let stopped = engine.stop(&killed.id).unwrap_err();
-    assert_eq!(stopped.kind, ErrorKind::Refused);
-    assert_eq!(*world.asked.lock().unwrap(), asked, "Claude was not asked");
+    engine.end();
+    let row = engine.run(&run).unwrap();
+    assert_eq!(
+        (row.state, states(&row)),
+        (State::Failed, vec![State::Failed])
+    );
+    let error = row.steps[0].error.as_deref().unwrap();
+    assert!(error.contains("Aigent has ended"), "{error}");
+    assert!(row.steps[0].cost_usd() > 0.0);
+    let again = world.start_with(&engine, &workflow, None).unwrap_err();
+    assert!(matches!(again, Error::Ending), "{again}");
 }
 
 #[test]

@@ -1,11 +1,11 @@
 //! The check of workflows without an engine, for a world where none of them really runs.
 
-use domain::{BrickInfo, Joint, WorkflowProblem, WorkspaceId};
 use record::Owner;
 use serde_json::Value;
+use workspace::WorkspaceId;
 
 use crate::{
-    agent,
+    BrickInfo, Joint, Problem, agent,
     brick::{Brick, Bricks, Plan, Work, Wrong},
     check::{check, joints},
     definition::Definition,
@@ -52,6 +52,7 @@ impl Default for Checker {
 }
 
 impl Checker {
+    /// Those of the engine.
     #[must_use]
     pub fn bricks(&self) -> Vec<BrickInfo> {
         self.bricks.infos()
@@ -67,7 +68,7 @@ impl Checker {
         &self,
         definition: &Value,
         schema: impl Fn(&str) -> Option<Value>,
-    ) -> Result<Definition, Vec<WorkflowProblem>> {
+    ) -> Result<Definition, Vec<Problem>> {
         // It matters only to pages.
         let owner = Owner {
             workspace: WorkspaceId::new(""),

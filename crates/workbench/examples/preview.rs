@@ -31,7 +31,7 @@ use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
     Backend, BackendError, ChatOption, Item, Mode, NewThread, ProfileId, Relation,
-    ThreadId, ThreadStatus, WorkflowId,
+    ThreadId, ThreadStatus,
 };
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
@@ -52,6 +52,7 @@ use terminal::{LocalShells, Program, Programs, Shells};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
+use workflow::{Engine as _, WorkflowId};
 
 type Prepare = fn(&mut AppState, &mut Context<AppState>);
 
@@ -256,7 +257,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.open_workflow(WorkflowId::new("review"), cx);
     }),
     ("workflow-failed", 1, |state, cx| {
-        let run = state.runs.items()[0].id.clone();
+        let runs = state.runs(cx).expect("the mock runs workflows");
+        let run = runs.items()[0].id.clone();
         state.open_run(run, cx);
     }),
     // `show_workflow` saves the workflow of these and clicks in them.
@@ -295,7 +297,10 @@ fn show_workflow(
         cx.run_until_parked();
     };
     let workspace = cx.update(|cx| state.read(cx).workspace.clone());
-    let workspace = workspace.expect("a workspace is selected").id;
+    let owner = Owner {
+        workspace: workspace.expect("a workspace is selected").id,
+        project: None,
+    };
     let definition = json!({ "name": "Issue review", "input": "issue_ref",
         "description": "Finds what is not clear in an issue", "steps": [
         { "id": "issue", "brick": "fetch", "from": ["run"], "input": "issue_ref",
@@ -311,10 +316,12 @@ fn show_workflow(
                 "model": "sonnet", "effort": "medium", "max_cost_usd": 0.5 } }
     ] });
     let id = backend
-        .save_workflow(&workspace, None, None, &definition)
+        .save(&owner, None, &definition)
         .expect("the workflow is right");
     act(cx, &|state, cx| {
-        state.reload(app_state::Slot::Workflows, cx);
+        let workflows = state.workflows().expect("the mock runs them").clone();
+        let workspace = owner.workspace.clone();
+        workflows.update(cx, |it, cx| it.show(Some(workspace), cx));
     });
     match name {
         "workflow-editor-agent" => {
@@ -332,7 +339,8 @@ fn show_workflow(
             act(cx, &|state, cx| {
                 state.open_workflow(id.clone(), cx);
                 let input = Some(json!({ "number": 5 }));
-                state.start_run(id.clone(), input, 1.0, cx).detach();
+                let run = state.start_run(id.clone(), input, 1.0, cx);
+                run.expect("a project is there").detach();
             });
             backend.skip(Duration::from_secs(3));
             act(cx, &|_, _| {});
@@ -1156,6 +1164,8 @@ fn main() {
         let git = LocalRepositories::new(backend.roots().clone());
         let searcher = LocalSearcher::new(backend.roots().clone());
         let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
+        let workflows = backend.workflows();
+        let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
         let files = LocalFiles::new(backend.roots().clone());
         let parts = Parts {
             workspaces: Arc::new(backend.workspaces().clone()),
@@ -1167,6 +1177,7 @@ fn main() {
             searcher: Some(Arc::new(searcher)),
             files: Some(Arc::new(files)),
             pages,
+            workflows,
             settings: None,
             tasks,
         };

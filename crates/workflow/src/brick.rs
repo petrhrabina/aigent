@@ -3,12 +3,11 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use domain::BrickInfo;
 use parking_lot::Mutex;
 use record::Owner;
 use serde_json::Value;
 
-use crate::{said::Said, shape::Shape, stop::Stop};
+use crate::{BrickInfo, said::Said, shape::Shape, stop::Stop};
 
 /// A step as it was planned.
 #[derive(Clone, Copy)]

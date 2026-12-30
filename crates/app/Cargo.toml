@@ -43,6 +43,7 @@ terminal    = { workspace = true }
 thiserror   = { workspace = true }
 ui          = { workspace = true }
 workbench   = { workspace = true }
+workflow    = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

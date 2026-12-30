@@ -10,14 +10,16 @@ use std::time::Duration;
 
 use diagnostics::Failure as _;
 use domain::{
-    Backend, BackendEvent, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode,
-    NewRun, NewThread, Outcome, Place, ProfileId, ProjectId, RequestKind, State,
-    ThreadDetail, ThreadId, ThreadStatus, ToolState, WorkflowId, WorkspaceId, place,
+    Backend, Chat, ChatOption, Decision, ErrorKind, ItemContent, Mode, NewThread,
+    Outcome, Place, ProfileId, ProjectId, RequestKind, ThreadDetail, ThreadId,
+    ThreadStatus, ToolState, WorkspaceId, place,
 };
 use explorer::Files;
 use mock_backend::MockBackend;
 use page::{Block, Scope};
 use project_rules::World;
+use record::Owner;
+use workflow::{Engine, NewRun, News, State, WorkflowId};
 use workspace::Workspace;
 use worktree::{Loss, Store as _, Worktree};
 
@@ -35,6 +37,14 @@ fn aigent() -> WorkspaceId {
 fn workspace(id: &str) -> Workspace {
     let mut all = workspace::Store::list(&backend()).unwrap().into_iter();
     all.find(|it| it.id.as_str() == id).unwrap()
+}
+
+/// What is for all projects of the workspace.
+fn of(workspace: &WorkspaceId) -> Owner {
+    Owner {
+        workspace: workspace.clone(),
+        project: None,
+    }
 }
 
 fn world<'a>(backend: &'a MockBackend, workspace: &'a Workspace) -> World<'a> {
@@ -76,7 +86,8 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
     assert_ne!(inside, [] as [domain::ThreadId; 0]);
     let main_folder = workspace(AIGENT).cwd;
     let loss = backend.loss(&main_folder, &worktree.id).unwrap();
-    let removed = backend.remove(&main_folder, &worktree.id, &loss, false);
+    let removed =
+        worktree::Store::remove(&backend, &main_folder, &worktree.id, &loss, false);
     removed.unwrap();
     let worktrees = worktrees_of_aigent(&backend);
     for thread in backend.threads(&aigent(), &main).unwrap().items {
@@ -154,7 +165,8 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
         if agreed == &loss {
             backend.lock_worktree(&worktree.cwd, "an agent");
         }
-        let error = backend.remove(&main, &worktree.id, agreed, false);
+        let error =
+            worktree::Store::remove(&backend, &main, &worktree.id, agreed, false);
         assert!(error.unwrap_err().is_refusal());
     }
 }
@@ -352,24 +364,22 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
         input: None,
         max_cost_usd: 100.0,
     };
-    let refused = |new: &NewRun| {
-        backend.start_run(new).unwrap_err().kind == ErrorKind::Refused
-    };
+    let refused = |new: &NewRun| backend.start(new).unwrap_err().is_refusal();
     assert!(refused(&NewRun {
         max_cost_usd: 1.0,
         ..new("context")
     }));
-    let mut events = backend.events();
-    let run = backend.start_run(&new("context")).unwrap();
+    let mut news = Engine::changed(&backend);
+    let run = backend.start(&new("context")).unwrap();
     assert!(refused(&new("context")));
-    assert_eq!(backend.busy_runs()[0].run, run);
+    assert_eq!(backend.busy()[0].run, run);
     let mut ends = || {
-        let told = std::iter::from_fn(|| events.try_recv().ok());
-        let ends = told.filter(|it| matches!(it, BackendEvent::RunEnded { .. }));
+        let told = std::iter::from_fn(|| news.try_recv().ok());
+        let ends = told.filter(|it| matches!(it, News::Ended { .. }));
         ends.count()
     };
     assert_eq!(ends(), 0);
-    assert!(backend.archive_run(&run).is_err());
+    assert!(backend.archive(&run).is_err());
 
     backend.skip(Duration::from_mins(15));
     let runs = backend.runs(&aigent()).unwrap().items;
@@ -379,12 +389,12 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
         (alone.id, alone.steps),
         (runs[0].id.clone(), runs[0].steps.clone())
     );
-    assert_eq!((ends(), backend.busy_runs().len()), (1, 0));
+    assert_eq!((ends(), backend.busy().len()), (1, 0));
     backend.skip(Duration::from_secs(1));
     assert_eq!(ends(), 0);
-    assert!(backend.stop_run(&run).is_err());
-    backend.archive_run(&run).unwrap();
-    backend.start_run(&new("context")).unwrap();
+    assert!(backend.stop(&run).is_err());
+    backend.archive(&run).unwrap();
+    backend.start(&new("context")).unwrap();
 
     // An archived run stays in the history.
     assert!(
@@ -396,7 +406,7 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
             .any(|it| it.id == run && it.archived)
     );
     // A workflow of another workspace cannot be run.
-    assert!(backend.start_run(&new("release")).is_err());
+    assert!(backend.start(&new("release")).is_err());
 }
 
 #[test]
@@ -407,8 +417,8 @@ fn what_is_written_down_is_what_runs() {
     let workspaces = workspace::Store::list(&backend).unwrap();
     for workspace in &workspaces {
         for workflow in backend.workflows(&workspace.id).unwrap().items {
-            let known = backend.workflow_definition(&workflow.id).unwrap();
-            let problems = backend.check_workflow(&workspace.id, None, &known);
+            let known = backend.definition(&workflow.id).unwrap();
+            let problems = backend.check(&of(&workspace.id), &known);
             assert_eq!(problems.unwrap(), [], "{}", workflow.name);
         }
     }
@@ -421,12 +431,9 @@ fn what_is_written_down_is_what_runs() {
             step("one", &[], "https://a.example"), step("two", &["one"], url) ] })
     };
     let save = |id: Option<&WorkflowId>, url: &str| {
-        backend.save_workflow(&aigent(), None, id, &definition(url))
+        backend.save(&of(&aigent()), id, &definition(url))
     };
-    assert_eq!(
-        save(None, "file:///a").unwrap_err().kind,
-        ErrorKind::Refused
-    );
+    assert!(save(None, "file:///a").unwrap_err().is_refusal());
     let id = save(None, "https://b.example").unwrap();
     let mut new = NewRun {
         workflow: id.clone(),
@@ -435,9 +442,9 @@ fn what_is_written_down_is_what_runs() {
         input: None,
         max_cost_usd: 0.0,
     };
-    assert!(backend.start_run(&new).is_err());
+    assert!(backend.start(&new).is_err());
     new.input = Some(serde_json::json!({ "number": 5 }));
-    let run = backend.start_run(&new).unwrap();
+    let run = backend.start(&new).unwrap();
     backend.skip(Duration::from_secs(60));
     let ended = backend.run(&run).unwrap();
     assert_eq!((ended.state, &ended.input), (State::Done, &new.input));
@@ -445,12 +452,12 @@ fn what_is_written_down_is_what_runs() {
     assert_eq!(ended.steps[1].output, Some(sample));
 
     save(Some(&id), "https://b.example/fail").unwrap();
-    let run = backend.start_run(&new).unwrap();
+    let run = backend.start(&new).unwrap();
     backend.skip(Duration::from_secs(60));
     let failed = backend.run(&run).unwrap();
     assert_eq!(failed.failure().unwrap().0.name, "two");
-    backend.remove_workflow(&id).unwrap();
-    assert!(backend.workflow_definition(&id).is_err());
+    Engine::remove(&backend, &id).unwrap();
+    assert!(backend.definition(&id).is_err());
     assert_eq!(backend.run(&run).unwrap().workflow.name, "Two");
 }
 
@@ -466,7 +473,7 @@ fn broken_things_say_why() {
     assert!(backend.threads(&empty, &main).is_ok());
     assert_eq!(
         backend.workflows(&empty).unwrap().items,
-        [] as [std::sync::Arc<domain::Workflow>; 0]
+        [] as [std::sync::Arc<workflow::Workflow>; 0]
     );
 
     let builders = backend

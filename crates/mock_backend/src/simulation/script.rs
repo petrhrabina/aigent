@@ -1,7 +1,8 @@
 //! The scripts of workflows: the steps, their length and price. They match the project `builders`.
 
-use domain::{Agent, SchemaInfo, Step, Workflow, WorkflowId};
+use record::SchemaInfo;
 use serde_json::Value;
+use workflow::{Agent, Step, Workflow, WorkflowId};
 
 /// The script of one workflow.
 pub(crate) struct Script {

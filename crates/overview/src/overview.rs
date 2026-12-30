@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use app_state::{AppState, Panel, Slot};
-use domain::{Feature, Project, State, ThreadStatus, Workspace};
+use domain::{Feature, Project, ThreadStatus, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -25,6 +25,7 @@ use gpui_kit::{
 use loadable::Loadable;
 use project_view::worktree_row;
 use ui::{ago, failed, loading, message, section, thread_icon};
+use workflow::State;
 
 /// How many of the last events are shown.
 const RECENT: usize = 8;
@@ -59,10 +60,11 @@ impl Overview {
         let working = count(&state.threads, |thread| {
             !thread.archived && thread.status == ThreadStatus::Working
         });
-        let failed_runs = count(&state.runs, |run| {
-            !run.archived && run.state == State::Failed
-        });
-        let running = if state.running_run().is_some() {
+        let failed_runs = state.runs(cx).map_or_else(
+            || NOT_KNOWN.to_string(),
+            |it| count(it, |run| !run.archived && run.state == State::Failed),
+        );
+        let running = if state.running_run(cx).is_some() {
             "a workflow is running"
         } else {
             "no workflow is running"
@@ -80,7 +82,7 @@ impl Overview {
                 this.child(card("Waiting for you", waiting, "threads", cx))
                     .child(card("Working", working, "threads", cx))
             })
-            .when(state.offers(Feature::Workflows), |this| {
+            .when(state.offers_workflows(), |this| {
                 this.child(card("Failed runs", failed_runs, running, cx))
             })
     }
@@ -207,23 +209,23 @@ impl Overview {
 
     fn activity(&self, cx: &Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let (has_threads, has_runs) = (
-            state.offers(Feature::Threads),
-            state.offers(Feature::Workflows),
-        );
-        for (slot, is_offered, error) in [
-            (Slot::Threads, has_threads, state.threads.error()),
-            (Slot::Runs, has_runs, state.runs.error()),
-        ] {
-            if let Some(error) = error.filter(|_| is_offered) {
-                let state = self.state.clone();
-                return failed("retry-activity", error, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.retry(slot, cx));
-                });
-            }
+        let (has_threads, has_runs) =
+            (state.offers(Feature::Threads), state.offers_workflows());
+        if let Some(error) = state.threads.error().filter(|_| has_threads) {
+            let state = self.state.clone();
+            return failed("retry-activity", error, move |_, _, cx| {
+                state.update(cx, |state, cx| state.retry(Slot::Threads, cx));
+            });
+        }
+        let runs = state.runs(cx).filter(|_| has_runs);
+        if let Some(error) = runs.and_then(Loadable::error) {
+            let state = self.state.clone();
+            return failed("retry-activity", error, move |_, _, cx| {
+                state.update(cx, AppState::retry_workflows);
+            });
         }
         let is_loading = (has_threads && state.threads.ready().is_none())
-            || (has_runs && state.runs.ready().is_none());
+            || runs.is_some_and(|it| it.ready().is_none());
         if is_loading {
             return loading(cx);
         }
@@ -239,7 +241,7 @@ impl Overview {
                 open: Box::new(move |state, cx| state.open_thread(id.clone(), cx)),
             }
         });
-        let runs = state.runs.items().iter().map(|run| {
+        let runs = runs.map_or(&[][..], Loadable::items).iter().map(|run| {
             let id = run.id.clone();
             let project = state.find_project(&run.project, cx);
             Activity {
@@ -288,12 +290,15 @@ impl Overview {
 }
 
 /// The number of items that meet the condition. A dash means there are no data.
+/// In place of a number that is not loaded.
+const NOT_KNOWN: &str = "–";
+
 fn count<T, E>(
     items: &Loadable<Vec<T>, E>,
     is_counted: impl Fn(&T) -> bool,
 ) -> String {
     items.ready().map_or_else(
-        || "–".to_string(),
+        || NOT_KNOWN.to_string(),
         |items| {
             items
                 .iter()
@@ -350,7 +355,7 @@ impl Render for Overview {
             });
         };
         let has = |feature| state.offers(feature);
-        let has_activity = has(Feature::Threads) || has(Feature::Workflows);
+        let has_activity = has(Feature::Threads) || state.offers_workflows();
         let has_only_files = has(Feature::Files) && !has_activity;
         let loose = state.loose_worktrees(cx);
         page.child(

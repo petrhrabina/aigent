@@ -419,6 +419,7 @@ dependencies = [
  "tracing",
  "ui",
  "workbench",
+ "workflow",
 ]
 
 [[package]]
@@ -446,6 +447,7 @@ dependencies = [
  "taskfile",
  "terminal",
  "tracing",
+ "workflow",
  "workspace",
  "worktree",
 ]
@@ -7363,6 +7365,7 @@ dependencies = [
  "loadable",
  "project_view",
  "ui",
+ "workflow",
 ]
 
 [[package]]
@@ -7415,7 +7418,6 @@ name = "page_view"
 version = "0.4.6"
 dependencies = [
  "db",
- "domain",
  "fs",
  "gpui-kit",
  "page",
@@ -9678,6 +9680,7 @@ dependencies = [
  "search_view",
  "thiserror 1.0.69",
  "ui",
+ "workflow",
 ]
 
 [[package]]
@@ -9893,7 +9896,6 @@ version = "0.4.6"
 dependencies = [
  "db",
  "domain",
- "record",
  "rusqlite",
  "serde",
  "serde_json",
@@ -11071,6 +11073,7 @@ dependencies = [
  "serde_json",
  "settings",
  "tracing",
+ "workflow",
 ]
 
 [[package]]
@@ -13064,6 +13067,7 @@ dependencies = [
  "thread_view",
  "tracing",
  "ui",
+ "workflow",
  "workflow_view",
  "workspace",
  "worktree",
@@ -13074,9 +13078,12 @@ name = "workflow"
 version = "0.4.6"
 dependencies = [
  "claude_agent",
- "domain",
+ "db",
+ "diagnostics",
+ "events",
  "fs",
  "futures",
+ "gpui-kit",
  "http_client",
  "jiff 1.1.1",
  "jsonschema",
@@ -13084,17 +13091,23 @@ dependencies = [
  "page",
  "parking_lot",
  "percent-encoding",
+ "process",
+ "project",
  "record",
  "regex",
+ "root",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_json_path",
- "store",
  "tempfile",
+ "thiserror 1.0.69",
  "tracing",
+ "transcript",
  "url",
  "uuid",
  "workspace",
+ "worktree",
 ]
 
 [[package]]
@@ -13104,9 +13117,12 @@ dependencies = [
  "app_state",
  "domain",
  "gpui-kit",
+ "loadable",
+ "record",
  "serde_json",
  "tracing",
  "ui",
+ "workflow",
 ]
 
 [[package]]

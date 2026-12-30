@@ -17,13 +17,14 @@ use diagnostics::{Capture, capture};
 use document::Document;
 use domain::{
     Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId,
-    Saved, State, ThreadId, ThreadStatus, WorkflowId,
+    Saved, ThreadId, ThreadStatus,
 };
 use git::Changed;
 use gpui_kit::{App, AppContext as _, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
+use workflow::{State, WorkflowId};
 use workspace::Workspace;
 use worktree::{New, Store as _};
 
@@ -161,7 +162,7 @@ fn everything_of_the_first_workspace_is_loaded(cx: &mut TestAppContext) {
     test.read_with(cx, |state, cx| {
         assert_eq!(state.workspace.as_ref().unwrap().name, "aigent");
         assert_eq!(state.projects(cx).items().len(), 4);
-        assert_eq!(state.workflows.items().len(), 3);
+        assert_eq!(state.workflows().unwrap().read(cx).list().items().len(), 3);
         assert!(state.placed_threads(cx).ready().is_some());
         assert_eq!(state.view, View::Overview);
     });
@@ -268,11 +269,13 @@ fn failed_run_is_written_and_kept_in_the_history(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| {
         state.open_workflow(WorkflowId::new("release"), cx);
         let release = WorkflowId::new("release");
-        state.start_run(release, None, 100.0, cx).detach();
+        state.start_run(release, None, 100.0, cx).unwrap().detach();
     });
-    let run = test.read(cx, |state| state.run.clone()).unwrap();
+    let run = test
+        .read_with(cx, |state, cx| state.open_run_id(cx).cloned())
+        .unwrap();
     let run_state = |cx: &TestAppContext| {
-        test.read(cx, |state| state.find_run(&run).unwrap().state)
+        test.read_with(cx, |state, cx| state.find_run(&run, cx).unwrap().state)
     };
     assert_eq!(run_state(cx), State::Running);
 
@@ -302,7 +305,7 @@ fn a_run_out_of_sight_is_told_of_once_and_one_in_sight_is_not(
         let release = release.clone();
         test.act(cx, |state, cx| {
             state.open_workflow(release.clone(), cx);
-            state.start_run(release, None, 100.0, cx).detach();
+            state.start_run(release, None, 100.0, cx).unwrap().detach();
         });
     };
     let end = |cx: &mut TestAppContext| {
@@ -315,10 +318,18 @@ fn a_run_out_of_sight_is_told_of_once_and_one_in_sight_is_not(
     told.borrow_mut().clear();
     run(cx);
     assert_eq!(end(cx), 0);
-    test.read(cx, |state| {
-        let run = state.shown_run().unwrap();
+    test.read_with(cx, |state, cx| {
+        let run = state.shown_run(cx).unwrap();
         assert_eq!(run.state, State::Failed);
-        assert!(state.whole_run.ready().is_some());
+        assert!(
+            state
+                .workflows()
+                .unwrap()
+                .read(cx)
+                .whole()
+                .ready()
+                .is_some()
+        );
     });
     run(cx);
     test.act(cx, app_state::AppState::go_home);

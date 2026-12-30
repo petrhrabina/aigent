@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-use domain::BrickInfo;
 use http_client::{Answer, Proxy, Request};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::{Captures, Regex};
@@ -18,6 +17,7 @@ use serde_json_path::JsonPath;
 use url::{Host, Url};
 
 use crate::{
+    BrickInfo,
     brick::{Brick, Plan, Work, Wrong},
     shape::Shape,
 };

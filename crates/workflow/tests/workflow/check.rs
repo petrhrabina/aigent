@@ -1,7 +1,7 @@
 //! What is told when a workflow is made.
 
 use serde_json::{Value, json};
-use workflow::Engine;
+use workflow::{Engine as _, Error, Joint, LocalEngine};
 
 use crate::support::{World, shape, text, whole};
 
@@ -50,8 +50,8 @@ fn definition() -> Value {
 }
 
 /// The problems as `step field: message`.
-fn problems(engine: &Engine, world: &World, definition: &Value) -> Vec<String> {
-    let found = engine.check(definition, &world.owner).unwrap();
+fn problems(engine: &LocalEngine, world: &World, definition: &Value) -> Vec<String> {
+    let found = engine.check(&world.owner, definition).unwrap();
     found
         .into_iter()
         .map(|it| {
@@ -256,7 +256,7 @@ fn each_mistake_is_told_with_its_step_and_field() {
         let found = problems(&engine, &world, &changed);
         assert_eq!(found.len(), 1, "{place} {value}: {found:?}");
         assert!(found[0].starts_with(expected), "{place} {value}: {found:?}");
-        let refused = engine.save(None, &world.owner, &changed);
+        let refused = engine.save(&world.owner, None, &changed);
         assert!(refused.is_err(), "{place} {value}");
     }
 
@@ -294,7 +294,7 @@ fn the_input_of_a_run_is_checked_before_it_begins() {
         ),
     ] {
         let error = world.start_with(&engine, &workflow, input).unwrap_err();
-        assert!(error.message.contains(reason), "{error}");
+        assert!(error.to_string().contains(reason), "{error}");
     }
     let mut without = definition();
     without["steps"] = json!([{ "id": "a", "brick": "fetch", "output": "wide",
@@ -303,8 +303,8 @@ fn the_input_of_a_run_is_checked_before_it_begins() {
     let workflow = world.save(&engine, &without);
     let input = Some(json!({ "id": 1 }));
     let error = world.start_with(&engine, &workflow, input).unwrap_err();
-    assert!(error.message.contains("takes no input"), "{error}");
-    assert_eq!(world.store.runs(&world.owner.workspace).unwrap(), []);
+    assert!(error.to_string().contains("takes no input"), "{error}");
+    assert_eq!(engine.runs(&world.owner.workspace).unwrap().items, []);
 }
 
 #[test]
@@ -315,7 +315,7 @@ fn only_steps_that_can_give_something_are_offered() {
     let more = json!({ "id": "other", "brick": "fetch", "output": "titled",
         "settings": { "url": "https://example.com" } });
     definition["steps"].as_array_mut().unwrap().push(more);
-    engine.check(&definition, &world.owner).unwrap();
+    engine.check(&world.owner, &definition).unwrap();
     let said = |definition: &Value, step: &str| -> Vec<String> {
         let joints = engine.joints(definition).into_iter();
         let of_step = joints.filter(|it| it.step == step);
@@ -351,10 +351,7 @@ fn only_steps_that_can_give_something_are_offered() {
     definition["input"] = Value::Null;
     let found = said(&definition, "ticket");
     assert_eq!(found[0], "run: the workflow has no input");
-    assert_eq!(
-        engine.joints(&json!({ "steps": 5 })),
-        [] as [domain::Joint; 0]
-    );
+    assert_eq!(engine.joints(&json!({ "steps": 5 })), [] as [Joint; 0]);
 }
 
 #[test]
@@ -369,7 +366,8 @@ fn a_run_that_costs_more_than_was_agreed_does_not_begin() {
     let workflow = world.save(&engine, &definition);
     // The tests agree to ten dollars.
     let error = world.start_with(&engine, &workflow, None).unwrap_err();
-    assert!(error.message.contains("can cost 11.00 USD"), "{error}");
-    assert_eq!(world.store.runs(&world.owner.workspace).unwrap(), []);
+    assert!(matches!(error, Error::Dearer(_)), "{error}");
+    assert!(error.to_string().contains("can cost 11.00 USD"), "{error}");
+    assert_eq!(engine.runs(&world.owner.workspace).unwrap().items, []);
     assert_eq!(engine.busy(), []);
 }

@@ -138,6 +138,9 @@ fn parts_of(
         searcher: Some(Arc::new(searcher)),
         files: Some(Arc::new(files)),
         pages: backend.pages().map(|it| it as Arc<dyn page::Source>),
+        workflows: backend
+            .workflows()
+            .map(|it| it as Arc<dyn workflow::Engine>),
         settings: None,
         tasks,
     }
@@ -326,9 +329,8 @@ fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     let cwd = disk.folder("app", &["a.txt"]);
     fs::write(cwd.join("b.png"), [0x89, b'P', b'N', b'G', 0xff]).unwrap();
     let test = open_real("real-refused", &[&cwd], cx);
-    // The backend has no workflows yet. The window knows it and does not ask.
-    let runs = test.read(cx, |state| state.runs.error().cloned());
-    assert_eq!(runs.unwrap().kind, ErrorKind::NotOffered);
+    // Nobody can run workflows here. The window knows it and does not ask.
+    assert!(!test.read(cx, app_state::AppState::offers_workflows));
     let problems = test.capture.diagnostics.problems();
     let of_backend = problems
         .iter()

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use app_state::{AppState, update};
-use domain::{ProjectId, Workflow, WorkflowId};
+use domain::ProjectId;
 use gpui_kit::component::{
     ActiveTheme, Disableable, StyledExt, WindowExt,
     button::{Button, ButtonVariants},
@@ -17,6 +17,7 @@ use gpui_kit::{
     TestSupportExt, Window, div, px,
 };
 use ui::message;
+use workflow::{Workflow, WorkflowId};
 
 use crate::editor::price;
 use crate::form::SchemaForm;
@@ -39,7 +40,7 @@ pub fn open_start(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(workflow) = state.read(cx).find_workflow(workflow).cloned() else {
+    let Some(workflow) = state.read(cx).find_workflow(workflow, cx).cloned() else {
         tracing::warn!(%workflow, "a workflow that is not in the list cannot start");
         return;
     };
@@ -78,12 +79,16 @@ impl StartForm {
         let started = self
             .state
             .update(cx, |state, cx| state.start_run(id, input, most, cx));
+        let Some(started) = started else {
+            tracing::warn!("a workflow cannot start without a project");
+            return;
+        };
         self.starting = Some(cx.spawn_in(window, async move |this, cx| {
             let error = started.await.err();
             let has_begun = error.is_none();
             update(&this, cx, |this, cx| {
                 this.starting = None;
-                this.error = error.map(|error| error.message);
+                this.error = error.map(|error| error.to_string());
                 cx.notify();
             });
             if has_begun && let Err(error) = cx.update(WindowExt::close_dialog) {

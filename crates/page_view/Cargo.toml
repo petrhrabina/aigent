@@ -14,11 +14,10 @@ path = "src/page_view.rs"
 
 [dependencies]
 gpui-kit = { workspace = true }
+page     = { workspace = true }
+record   = { workspace = true }
 tracing  = { workspace = true }
-
-domain = { workspace = true }
-page   = { workspace = true }
-ui     = { workspace = true }
+ui       = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }
@@ -27,7 +26,6 @@ tempfile   = { workspace = true }
 
 db        = { workspace = true }
 fs        = { workspace = true }
-record    = { workspace = true }
 workspace = { workspace = true }
 
 [lints]

@@ -12,14 +12,13 @@ mod error;
 mod event;
 mod server;
 mod thread;
-mod workflow;
 mod workspace;
 
 pub use ::transcript::{
     EditTexts, FileEdit, Item, ItemContent, ItemId, Outcome, Subagent, ToolState,
     ToolUse, TurnEnd,
 };
-pub use backend::{Backend, Feature, Listing, NewRun, NewThread};
+pub use backend::{Backend, Feature, Listing, NewThread};
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
     Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
@@ -40,14 +39,9 @@ pub use server::{
     Signature, Signatures, Symbol, TextChange,
 };
 pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
-pub use workflow::{
-    Agent, BrickInfo, BusyRun, Call, Joint, Run, State, Step, StepRun, Tokens, Tool,
-    ToolCall, Trial, Workflow, WorkflowProblem,
-};
 pub use workspace::{Profile, checked_name};
 
 pub use ::project::{Project, ProjectId};
-pub use ::record::{Cell, Rows, SchemaInfo};
 pub use ::workspace::{Workspace, WorkspaceId};
 pub use ::worktree::{Worktree, WorktreeId};
 
@@ -76,4 +70,4 @@ macro_rules! ids {
     )*};
 }
 
-ids!(ProfileId, ThreadId, WorkflowId, RunId);
+ids!(ProfileId, ThreadId);

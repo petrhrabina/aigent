@@ -7,12 +7,13 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::thread;
 
-use app_state::{Notice, StepKey};
+use app_state::Notice;
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use domain::{RunId, State};
 use gpui_kit::{ElementId, SharedString, size};
+use record::Owner;
 use serde_json::{Value, json};
+use workflow::{Engine as _, RunId, State, StepKey, Workflows};
 use workspace::Store as _;
 
 use super::pages::{folders, table_of};
@@ -102,15 +103,25 @@ impl<B: Backend + 'static> Test<B> {
         self.draw(cx);
     }
 
+    fn look_at_workflows<T>(
+        &self,
+        cx: &TestAppContext,
+        read: impl FnOnce(&Workflows) -> T,
+    ) -> T {
+        self.read_with(cx, |state, cx| read(state.workflows().unwrap().read(cx)))
+    }
+
     fn definition(&self, cx: &TestAppContext) -> Value {
-        self.read(cx, |state| {
-            let (_, draft) = state.active_draft().unwrap();
+        self.read_with(cx, |state, cx| {
+            let (_, draft) = state.active_draft(cx).unwrap();
             draft.definition.ready().unwrap().clone()
         })
     }
 
     fn is_unsaved(&self, cx: &TestAppContext) -> bool {
-        self.read(cx, |state| state.active_draft().unwrap().1.is_unsaved())
+        self.read_with(cx, |state, cx| {
+            state.active_draft(cx).unwrap().1.is_unsaved()
+        })
     }
 
     /// Makes the workflow that fetches an issue and lets Claude look at it, all by the fields and the
@@ -172,8 +183,8 @@ impl<B: Backend + 'static> Test<B> {
         self.click("step-record", cx);
         self.choose_item("record-key", "title", cx);
         self.checked(cx);
-        let problems = self.read(cx, |state| {
-            state.active_draft().unwrap().1.problems.clone().unwrap()
+        let problems = self.read_with(cx, |state, cx| {
+            state.active_draft(cx).unwrap().1.problems.clone().unwrap()
         });
         assert_eq!(problems, []);
 
@@ -189,8 +200,8 @@ impl<B: Backend + 'static> Test<B> {
         assert!(self.is_unsaved(cx));
         self.press("cmd-s", cx);
         assert!(!self.is_unsaved(cx));
-        let names = self.read(cx, |state| {
-            let workflows = state.workflows.items().iter();
+        let names = self.look_at_workflows(cx, |it| {
+            let workflows = it.list().items().iter();
             workflows.map(|it| it.name.clone()).collect::<Vec<_>>()
         });
         assert!(names.contains(&"Research".to_string()), "{names:?}");
@@ -203,11 +214,13 @@ impl<B: Backend + 'static> Test<B> {
         // Without its input it does not begin, and the form says why.
         self.click("confirm-start", cx);
         assert_eq!(self.count("start-error", cx), 1);
-        assert_eq!(self.backend.busy_runs(), [] as [domain::BusyRun; 0]);
+        let busy = self.look_at_workflows(cx, Workflows::busy);
+        assert_eq!(busy, [] as [workflow::BusyRun; 0]);
         self.fill("start/number", "5", cx);
         self.click("confirm-start", cx);
         assert_eq!(self.count("confirm-start", cx), 0);
-        self.read(cx, |state| state.run.clone()).unwrap()
+        self.look_at_workflows(cx, |it| it.open_id().cloned())
+            .unwrap()
     }
 }
 
@@ -278,7 +291,7 @@ fn a_workflow_is_put_together_and_run_in_the_mock(cx: &mut TestAppContext) {
     assert_eq!(test.count("stop-run", cx), 1);
     test.backend.skip(Duration::from_secs(60));
     test.checked(cx);
-    let state = test.read(cx, |state| state.shown_run().unwrap().clone());
+    let state = test.look_at_workflows(cx, |it| it.open_run().unwrap().clone());
     assert_eq!((&state.id, state.state), (&run, State::Done));
     assert_eq!(state.input, Some(json!({ "number": 5 })));
     test.click(("node", 1usize), cx);
@@ -308,15 +321,15 @@ async fn a_run_over_the_real_engine_ends_as_a_record_on_a_page(
     test.act(cx, |state, cx| state.open_page(scope, page, cx));
     test.settle(cx, |_, state, cx| table_of(state, cx) == 1)
         .await;
-    test.wait_for(cx, |_, state| {
+    test.wait_until(cx, |state, cx| {
         state
-            .find_run(&run)
+            .find_run(&run, cx)
             .is_some_and(|it| it.state == State::Done)
     })
     .await;
 
     test.act(cx, |state, cx| state.open_run(run.clone(), cx));
-    let ended = test.read(cx, |state| state.shown_run().unwrap().clone());
+    let ended = test.look_at_workflows(cx, |it| it.open_run().unwrap().clone());
     let output = json!({ "title": "Crash", "findings": ["The cause"] });
     assert_eq!(ended.steps[1].output.as_ref(), Some(&output));
     let issue = json!({ "title": "The total is wrong",
@@ -329,7 +342,7 @@ async fn a_run_over_the_real_engine_ends_as_a_record_on_a_page(
     test.expect_rest(cx);
 
     // The step before gives what the next one is tried with, here the run itself.
-    let id = test.read(cx, |state| state.workflows.items()[0].id.clone());
+    let id = test.look_at_workflows(cx, |it| it.list().items()[0].id.clone());
     test.act(cx, |state, cx| state.edit_workflow(id, cx));
     test.click(("step", 0usize), cx);
     test.click("last-input", cx);
@@ -341,8 +354,8 @@ async fn a_run_over_the_real_engine_ends_as_a_record_on_a_page(
 
 /// The step that is open or the first one.
 fn first_key<B>(test: &Test<B>, cx: &TestAppContext) -> StepKey {
-    test.read(cx, |state| {
-        let (_, draft) = state.active_draft().unwrap();
+    test.read_with(cx, |state, cx| {
+        let (_, draft) = state.active_draft(cx).unwrap();
         draft.steps().next().unwrap().0
     })
 }
@@ -364,10 +377,11 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     // A name in the body that no input has is a problem, so it is another text.
     let mut definition = definition;
     definition["steps"][0]["settings"]["body"]["deep"][2]["a"] = json!("{b}");
-    let id = test
-        .backend
-        .save_workflow(&workspace, None, None, &definition)
-        .unwrap();
+    let owner = Owner {
+        workspace,
+        project: None,
+    };
+    let id = test.backend.save(&owner, None, &definition).unwrap();
     test.act(cx, |state, cx| state.edit_workflow(id.clone(), cx));
     test.click(("step", 0usize), cx);
     test.fill("settings/seconds", "20", cx);
@@ -375,7 +389,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     test.click("save-workflow", cx);
     definition["description"] = json!("New");
     definition["steps"][0]["settings"]["seconds"] = json!(20);
-    let saved = test.backend.workflow_definition(&id).unwrap();
+    let saved = test.backend.definition(&id).unwrap();
     assert_eq!(saved, definition);
 
     // Text that is no JSON is not saved in place of what was there.
@@ -384,7 +398,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     assert!(test.is_unsaved(cx));
     test.click("save-workflow", cx);
     assert!(test.is_unsaved(cx));
-    assert_eq!(test.backend.workflow_definition(&id).unwrap(), definition);
+    assert_eq!(test.backend.definition(&id).unwrap(), definition);
     test.capture.expect_errors(&[]);
 }
 
@@ -420,8 +434,8 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     test.run(CloseTab, cx);
     test.click("save-files", cx);
     assert_eq!(tabs(cx), 0);
-    let workflow = test.read(cx, |state| {
-        let mut workflows = state.workflows.items().iter();
+    let workflow = test.look_at_workflows(cx, |it| {
+        let mut workflows = it.list().items().iter();
         workflows.find(|it| it.name == "Notes").unwrap().id.clone()
     });
 
@@ -436,7 +450,7 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
     });
     test.click("discard-files", cx);
     assert_eq!(tabs(cx), 0);
-    let kept = test.backend.workflow_definition(&workflow).unwrap();
+    let kept = test.backend.definition(&workflow).unwrap();
     assert_eq!(kept["name"], "Notes");
     test.capture.expect_errors(&[]);
 }
@@ -462,8 +476,8 @@ fn steps_are_moved_copied_and_removed(cx: &mut TestAppContext) {
     let after = ids(cx);
     assert_eq!((&after[0], &after[1]), (&before[1], &before[0]));
     test.click(("remove-step", 1usize), cx);
-    assert!(test.read(cx, |state| {
-        state.active_draft().unwrap().1.step(first).is_none()
+    assert!(test.read_with(cx, |state, cx| {
+        state.active_draft(cx).unwrap().1.step(first).is_none()
     }));
     // Nobody waits for it any more.
     assert!(
@@ -481,9 +495,9 @@ fn steps_are_moved_copied_and_removed(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.open_workflow(context.clone(), cx));
     test.click("remove-workflow", cx);
     test.click_label("Remove", cx);
-    assert!(test.read(cx, |state| state.find_workflow(&context).is_none()));
-    let run = test.read(cx, |state| {
-        let mut runs = state.runs.items().iter();
+    assert!(test.look_at_workflows(cx, |it| it.find(&context).is_none()));
+    let run = test.look_at_workflows(cx, |it| {
+        let mut runs = it.runs().items().iter();
         runs.find(|it| it.workflow.id == context)
             .unwrap()
             .id
@@ -512,7 +526,7 @@ fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
         1
     );
     test.click("cancel-close", cx);
-    assert!(test.read(cx, |state| state.running_run().is_some()));
+    assert!(test.look_at_workflows(cx, |it| it.running().is_some()));
     // Another workspace does not end it.
     test.act(cx, |state, cx| {
         let next = state.workspaces(cx).items()[4].clone();

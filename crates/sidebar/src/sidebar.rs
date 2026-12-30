@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use app_state::{AppState, Panel, Slot, View};
+use app_state::{AppState, Panel, View};
 use domain::{Feature, Profile, ProjectId, WorkspaceId};
 use explorer::Explorer;
 use git_view::ChangesPanel;
@@ -537,28 +537,32 @@ impl SidebarPanel {
         let new = SidebarMenuItem::new("New workflow")
             .id("new-workflow")
             .icon(assets::IconName::Plus);
-        SidebarMenu::new()
-            .child(action(new, &self.state, AppState::new_workflow))
-            .children(placeholder(
-                &state.workflows,
-                ("retry-workflows", |state, cx| {
-                    state.retry(Slot::Workflows, cx);
-                }),
-                "No workflows in this workspace",
-                &self.state,
-                cx,
-            ))
-            .children(state.workflows.items().iter().map(|workflow| {
-                let id = workflow.id.clone();
-                let is_active = state.view == View::Workflow(id.clone());
-                let item = SidebarMenuItem::new(workflow.name.clone())
-                    .id(SharedString::from(format!("workflow-{id}")))
-                    .icon(assets::IconName::Workflow);
-                let item = action(item, &self.state, move |state, cx| {
-                    state.open_workflow(id.clone(), cx);
-                });
-                active(item, is_active, cx)
-            }))
+        let menu = SidebarMenu::new().child(action(
+            new,
+            &self.state,
+            AppState::new_workflow,
+        ));
+        let Some(workflows) = state.workflows().map(|it| it.read(cx)) else {
+            return menu;
+        };
+        menu.children(placeholder(
+            workflows.list(),
+            ("retry-workflows", |state, cx| state.retry_workflows(cx)),
+            "No workflows in this workspace",
+            &self.state,
+            cx,
+        ))
+        .children(workflows.list().items().iter().map(|workflow| {
+            let id = workflow.id.clone();
+            let is_active = state.view == View::Workflow(id.clone());
+            let item = SidebarMenuItem::new(workflow.name.clone())
+                .id(SharedString::from(format!("workflow-{id}")))
+                .icon(assets::IconName::Workflow);
+            let item = action(item, &self.state, move |state, cx| {
+                state.open_workflow(id.clone(), cx);
+            });
+            active(item, is_active, cx)
+        }))
     }
 
     /// The contents for the project the user has entered.
@@ -593,7 +597,7 @@ impl SidebarPanel {
             Section::menu(menu),
             Section::group("Worktrees", self.worktrees_menu(project, cx)),
         ];
-        if state.offers(Feature::Workflows) {
+        if state.offers_workflows() {
             sections.push(Section::group("Runs", self.runs_menu(project, cx)));
         }
         sections
@@ -630,17 +634,18 @@ impl SidebarPanel {
 
     fn runs_menu(&self, project: &ProjectId, cx: &Context<Self>) -> SidebarMenu {
         let state = self.state.read(cx);
-        let runs = state.runs_of(project);
-        if state.runs.ready().is_some() && runs.is_empty() {
+        let runs = state.runs_of(project, cx);
+        let Some(all) = state.runs(cx) else {
+            return SidebarMenu::new();
+        };
+        if all.ready().is_some() && runs.is_empty() {
             return SidebarMenu::new()
                 .child(SidebarMenuItem::new("No runs").disable(true));
         }
         SidebarMenu::new()
             .children(placeholder(
-                &state.runs,
-                ("retry-runs", |state, cx| {
-                    state.retry(Slot::Runs, cx);
-                }),
+                all,
+                ("retry-runs", |state, cx| state.retry_workflows(cx)),
                 "No runs",
                 &self.state,
                 cx,

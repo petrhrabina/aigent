@@ -9,7 +9,6 @@ mod code;
 mod code_data;
 mod conversation;
 mod data;
-mod definition;
 mod edits;
 mod explorer;
 mod files;
@@ -33,16 +32,17 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
+use workflow::{RunId, Workflows};
 
 use ::explorer::{Explorer, Files};
 use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
-use domain::{Backend, Feature, RunId, ThreadId};
+use domain::{Backend, Feature, ThreadId};
 use futures::StreamExt;
 use git::{Changes, Repositories};
 use gpui_kit::{
-    AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
+    App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
 use page::Pages;
 use project::Projects;
@@ -59,7 +59,6 @@ pub use data::{
     PanelSizes, Question, Reveal, RunningProgram, SymbolSearch, TabKind, ThrowAway,
     View, WindowPlace,
 };
-pub use definition::{StepKey, WorkflowChange, WorkflowDraft};
 pub use files::CloseWindow;
 pub use layout::Layout;
 pub use loading::{Slot, observe};
@@ -93,6 +92,7 @@ pub struct Parts {
     pub tasks: Option<Arc<dyn Tasks>>,
     pub files: Option<Arc<dyn Files>>,
     pub pages: Option<Arc<dyn page::Source>>,
+    pub workflows: Option<Arc<dyn workflow::Engine>>,
     /// Without it the default ones hold.
     pub settings: Option<Arc<dyn settings::Files>>,
 }
@@ -109,12 +109,12 @@ pub struct AppState {
     tasks: Option<Entity<Taskfile>>,
     explorer: Option<Entity<Explorer>>,
     pages: Option<Entity<Pages>>,
+    workflows: Option<Entity<Workflows>>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
     /// it.
     loads: HashMap<Slot, Task<()>>,
-    run_reads: workflows::RunReads,
     /// Waiting for the next read of the open conversation.
     chat_ticker: Option<Task<()>>,
     /// The open conversation has changed since its last read began.
@@ -184,6 +184,7 @@ impl AppState {
             tasks,
             files,
             pages,
+            workflows,
             settings,
         } = parts;
         // Before the first load, so that no change is missed.
@@ -224,6 +225,10 @@ impl AppState {
         if let Some(pages) = &pages {
             Self::follow_pages(pages, cx);
         }
+        let workflows = workflows.map(|it| cx.new(|cx| Workflows::new(it, cx)));
+        if let Some(workflows) = &workflows {
+            Self::follow_workflows(workflows, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -237,10 +242,10 @@ impl AppState {
             tasks,
             explorer,
             pages,
+            workflows,
             diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
-            run_reads: workflows::RunReads::default(),
             chat_ticker: None,
             is_thread_stale: false,
             starting: HashMap::new(),
@@ -297,6 +302,14 @@ impl AppState {
         .detach();
     }
 
+    /// The application ends. Waits for what has to end well, not for long.
+    pub fn end(&self, cx: &App) {
+        if let Some(workflows) = &self.workflows {
+            workflows.read(cx).end();
+        }
+        self.backend.end();
+    }
+
     #[must_use]
     pub fn backend(&self) -> Arc<dyn Backend> {
         self.backend.clone()
@@ -309,9 +322,7 @@ impl AppState {
         self.backend.offers(feature)
             && match feature {
                 Feature::Profiles => true,
-                Feature::Threads | Feature::Workflows => {
-                    self.data.workspace.is_some()
-                }
+                Feature::Threads => self.data.workspace.is_some(),
                 // These need the folder of the workspace too.
                 Feature::Files | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
@@ -327,6 +338,7 @@ impl AppState {
             Panel::Search => self.offers_search(),
             Panel::FileExplorer => self.offers_explorer(),
             Panel::Pages | Panel::ProjectPages => self.offers_pages(),
+            Panel::Workflows => self.offers_workflows(),
             Panel::Project => self.data.workspace.is_some(),
             panel => panel.feature().is_none_or(|feature| self.offers(feature)),
         }
@@ -398,6 +410,7 @@ impl AppState {
         snapshot["settings"] = self.preferences.read(cx).snapshot();
         let tasks = self.tasks.as_ref();
         snapshot["tasks"] = tasks.map(|it| it.read(cx).tasks().summary()).into();
+        snapshot["workflows"] = self.workflows_snapshot(cx);
         snapshot["pages"] = self.pages_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);
         self.diagnostics.set_state(snapshot);

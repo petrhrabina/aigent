@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::State;
 use futures::channel::mpsc::UnboundedReceiver;
 use project::ProjectId;
+use workflow::State;
 use worktree::{Error, Loss, LostFile, New, Store, Worktree, WorktreeId};
 
 use crate::{Data, MockBackend};

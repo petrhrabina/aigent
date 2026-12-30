@@ -8,25 +8,32 @@ use crate::agent::{self, AGENT};
 /// In `from`, the input of the run itself.
 pub(crate) const RUN: &str = "run";
 
+/// A workflow.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
+    /// What the user calls it.
     pub name: String,
+    /// What it is for.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     /// The schema of what the run is given at its start. Without it, it is given nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
-    pub steps: Vec<Step>,
+    /// Each once, in any order.
+    pub steps: Vec<StepDefinition>,
 }
 
+/// One step of it.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Step {
+pub struct StepDefinition {
     /// Small letters, digits, `_` and `-`. It is also the name of its file.
     pub id: String,
+    /// What it does, for the user.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// The kind of the step.
     pub brick: String,
     /// By the schema of the brick.
     #[serde(default = "nothing")]
@@ -44,6 +51,7 @@ pub struct Step {
     pub record: Option<Record>,
 }
 
+/// How an output becomes a record.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Record {
@@ -57,7 +65,7 @@ fn nothing() -> Value {
     Value::Object(serde_json::Map::new())
 }
 
-impl Step {
+impl StepDefinition {
     /// The most it may cost in one run.
     #[must_use]
     pub fn max_cost_usd(&self) -> f64 {
@@ -76,7 +84,7 @@ impl Step {
 impl Definition {
     /// The most that a run can cost, each step is carried out at most once.
     pub(crate) fn max_cost_usd(&self) -> f64 {
-        self.steps.iter().map(Step::max_cost_usd).sum()
+        self.steps.iter().map(StepDefinition::max_cost_usd).sum()
     }
 
     /// The schema of what the step gives, or of what the run is given.
