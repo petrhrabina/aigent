@@ -1,74 +1,81 @@
-//! The records: what programs and agents found out, each of a kind that has a schema.
+//! The records in the database of the application.
 
-use std::{
-    collections::HashSet,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use db::Changed;
-use domain::{BackendError, ProjectId, Result, RunId, WorkspaceId};
+use db::{Changed, Database};
+use project::ProjectId;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
 
-use crate::{database::Store, fault::Attempt};
+use crate::schema::Schemas;
+use crate::{Error, Owner, Queries, Record, Which};
 
-/// Whose the records are, and for whom a page is drawn.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Owner {
-    pub workspace: WorkspaceId,
-    /// `None` is the workspace itself, not all its projects.
-    pub project: Option<ProjectId>,
+/// Those of the person who runs the application. Copies are the same ones, with the same schemas.
+#[derive(Clone)]
+pub struct Records {
+    database: Database,
+    schemas: Arc<Schemas>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Record {
-    pub kind: String,
-    pub owner: Owner,
-    /// A record of the same kind, owner and key is replaced. Without a key it is always a new one.
-    pub key: Option<String>,
-    /// They have to fit the schema of the kind.
-    pub data: Value,
-    /// The run of a workflow that writes it.
-    pub run: Option<RunId>,
-}
+impl Records {
+    /// Over the tables of the database. No kind can be written until
+    /// [`load_schemas`](Self::load_schemas).
+    #[must_use]
+    pub fn new(database: Database) -> Self {
+        Self {
+            database,
+            schemas: Arc::default(),
+        }
+    }
 
-/// Which records of a kind and an owner.
-#[derive(Clone, Copy, Debug)]
-pub enum Which<'a> {
-    All,
-    Key(&'a str),
-}
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
 
-impl Store {
+    pub(crate) fn schemas(&self) -> &Schemas {
+        &self.schemas
+    }
+
+    /// Opens the database for the queries of a page of `owner`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the database cannot be opened.
+    pub fn queries(&self, owner: Owner) -> Result<Queries, Error> {
+        let connection = self.database.connect_to_read()?;
+        Ok(Queries::over(connection, owner)?)
+    }
+
     /// Writes all of `records` in one step, or none of them when one cannot be written.
     ///
     /// # Errors
     ///
-    /// [`domain::ErrorKind::NotFound`] when a kind has no schema or an owner is gone,
-    /// [`domain::ErrorKind::Refused`] when a record does not fit its schema or two have one key.
-    pub fn write_records(&self, records: Vec<Record>) -> Result<()> {
+    /// [`Error::NoSchema`], [`Error::NoWorkspace`], [`Error::Unfit`] or [`Error::SameKey`] when a
+    /// record cannot be one, [`Error::Database`] when they cannot be written.
+    pub fn write(&self, records: Vec<Record>) -> Result<(), Error> {
         let mut keys = HashSet::new();
         for (index, record) in records.iter().enumerate() {
             let Record {
                 kind, owner, key, ..
             } = record;
-            let schema = self.schemas().get(kind).ok_or_else(|| {
-                BackendError::not_found(format!("The schema {kind}.json"))
-            })?;
-            let refused = |reason: String| {
+            let schema = self
+                .schemas
+                .get(kind)
+                .ok_or_else(|| Error::NoSchema(kind.clone()))?;
+            let place = || {
                 let key = key.as_ref().map(|key| format!(" ({key})"));
-                BackendError::refused(format!(
-                    "Nothing was written, record {}{} of {kind} {reason}",
-                    index + 1,
-                    key.unwrap_or_default(),
-                ))
+                format!("record {}{} of {kind}", index + 1, key.unwrap_or_default())
             };
             if let Some(problem) = schema.problem(&record.data) {
-                return Err(refused(format!("does not fit its schema: {problem}")));
+                return Err(Error::Unfit {
+                    place: place(),
+                    problem,
+                });
             }
             // The second would replace the first and nobody would know.
             if key.is_some() && !keys.insert((kind, owner, key)) {
-                return Err(refused("has the key of an earlier one".to_string()));
+                return Err(Error::SameKey(place()));
             }
         }
 
@@ -88,11 +95,10 @@ impl Store {
                 }),
             }
         }
-        self.write("The records could not be written", move |transaction| {
-            insert(transaction, &records)
-        })?;
+        self.database
+            .write(move |transaction| insert(transaction, &records))?;
         for change in changes {
-            self.tell(&change);
+            self.database.tell(&change);
         }
         Ok(())
     }
@@ -102,19 +108,19 @@ impl Store {
     /// # Errors
     ///
     /// Fails when the database cannot be written.
-    pub fn remove_records(
+    pub fn remove(
         &self,
         kind: &str,
         owner: &Owner,
         which: Which,
-    ) -> Result<usize> {
+    ) -> Result<usize, Error> {
         let (of, project) = (kind.to_string(), owner.project.clone());
         let workspace = owner.workspace.clone();
         let key = match which {
             Which::All => None,
             Which::Key(key) => Some(key.to_string()),
         };
-        let count = self.write("The records could not be removed", move |it| {
+        let count = self.database.write(move |it| {
             let project = project.as_ref().map(ProjectId::as_str);
             let count = it.execute(
                 "DELETE FROM record
@@ -122,10 +128,10 @@ impl Store {
                      AND (?4 IS NULL OR key = ?4)",
                 params![of, workspace.as_str(), project, key],
             )?;
-            Ok(count)
+            Ok::<_, Error>(count)
         })?;
         if count > 0 {
-            self.tell(&Changed {
+            self.database.tell(&Changed {
                 views: [kind.to_string()].into(),
                 workspace: Some(owner.workspace.to_string()),
             });
@@ -134,7 +140,7 @@ impl Store {
     }
 }
 
-fn insert(connection: &Connection, records: &[Record]) -> Attempt<()> {
+fn insert(connection: &Connection, records: &[Record]) -> Result<(), Error> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
@@ -158,8 +164,7 @@ fn insert(connection: &Connection, records: &[Record]) -> Attempt<()> {
                 .optional()?
                 .is_some();
             if !is_there {
-                let what = format!("The workspace {workspace}");
-                return Err(BackendError::not_found(what).into());
+                return Err(Error::NoWorkspace(workspace.clone()));
             }
             known.insert(workspace);
         }
@@ -170,7 +175,7 @@ fn insert(connection: &Connection, records: &[Record]) -> Attempt<()> {
             record.key,
             record.data.to_string(),
             now,
-            record.run.as_ref().map(RunId::as_str),
+            record.run,
         ])?;
     }
     Ok(())

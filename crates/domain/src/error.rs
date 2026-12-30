@@ -170,3 +170,24 @@ impl From<worktree::Error> for BackendError {
         }
     }
 }
+
+/// As [`From<workspace::Error>`].
+impl From<record::Error> for BackendError {
+    fn from(error: record::Error) -> Self {
+        let message = error.to_string();
+        match error {
+            record::Error::NoSchema(_) | record::Error::NoWorkspace(_) => {
+                Self::new(ErrorKind::NotFound, message)
+            }
+            record::Error::NoView { source, .. } => Self::failed(message, source),
+            record::Error::NotRead { source, .. }
+            | record::Error::NoFolder { source, .. } => {
+                Self::failed(message, source)
+            }
+            record::Error::Database(error) => {
+                Self::failed("The records cannot be read or written", error)
+            }
+            _ => Self::refused(message),
+        }
+    }
+}

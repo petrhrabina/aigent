@@ -8,9 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use db::Database;
 use pages::Template;
+use record::{Owner, Record, Records};
 use serde_json::json;
-use store::{Owner, Record, Store};
 use workspace::LocalStore;
 
 fn main() {
@@ -18,7 +19,9 @@ fn main() {
         it.parse().expect("the argument is the number of records")
     });
     let folder = tempfile::tempdir().expect("a temporary folder");
-    let store = Store::open(&folder.path().join("aigent.db")).expect("a database");
+    let database = Database::open(&folder.path().join("aigent.db"));
+    let database = database.expect("a database");
+    let store = Records::new(database.clone());
     let schemas = folder.path().join("schema");
     fs::create_dir(&schemas).expect("a folder for schemas");
     let schema = json!({
@@ -35,7 +38,7 @@ fn main() {
     let problems = store.load_schemas(&schemas).expect("schemas").problems;
     assert!(problems.is_empty(), "{problems:?}");
     let owner = Owner {
-        workspace: LocalStore::new(store.database().clone())
+        workspace: LocalStore::new(database)
             .add_as("shop", "/code/shop".as_ref())
             .expect("a workspace")
             .id,
@@ -56,7 +59,7 @@ fn main() {
         })
         .collect();
     let start = Instant::now();
-    store.write_records(records).expect("records");
+    store.write(records).expect("records");
     println!(
         "write of {count} records in one step: {:?}",
         start.elapsed()
@@ -115,7 +118,7 @@ fn measure(what: &str, run: impl Fn()) {
 }
 
 /// How long it takes to know which pages have something to show.
-fn measure_offers(store: &Store, owner: &Owner) {
+fn measure_offers(store: &Records, owner: &Owner) {
     let templates = |query: &str| -> Vec<_> {
         let section = format!(
             "<Section title=\"A\">\n<Table query=\"{query}\"/>\n</Section>\n\n"

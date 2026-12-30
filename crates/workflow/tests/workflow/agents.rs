@@ -5,8 +5,9 @@ use std::{thread, time::Duration};
 use claude_agent::Message;
 use domain::{ErrorKind, RunId, State};
 use pages::Template;
+use record::Owner;
 use serde_json::{Value, json};
-use store::{Owner, RunRow, StepRow};
+use store::{RunRow, StepRow};
 use workflow::Engine;
 
 use crate::support::{World, conversation, shape, states, text, texts};
@@ -288,7 +289,7 @@ fn an_output_is_a_record_that_a_page_shows() {
             project: None,
             ..world.owner.clone()
         };
-        let mut queries = world.store.queries(owner).unwrap();
+        let mut queries = world.records().queries(owner).unwrap();
         pages::markdown(&template.evaluate(&mut queries).0)
     };
     let mut step = agent("ticket", r#"json {"title":"Crash"}"#, "ticket");
@@ -299,7 +300,7 @@ fn an_output_is_a_record_that_a_page_shows() {
     assert_eq!(markdown(), expected);
     // The same key is the same record, there are only more runs of it.
     world.run(&engine, &json!([step]));
-    let mut queries = world.store.queries(world.owner.clone()).unwrap();
+    let mut queries = world.records().queries(world.owner.clone()).unwrap();
     let count = queries.rows("select count(*) from ticket", 1).unwrap();
     assert_eq!(count.rows[0][0].to_string(), "1");
 }

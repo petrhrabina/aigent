@@ -835,6 +835,7 @@ dependencies = [
  "process",
  "project",
  "proxy",
+ "record",
  "root",
  "rpc",
  "schemars",
@@ -2268,6 +2269,7 @@ dependencies = [
  "language",
  "loadable",
  "project",
+ "record",
  "serde_json",
  "workspace",
  "worktree",
@@ -7381,12 +7383,13 @@ dependencies = [
 name = "page_view"
 version = "0.4.6"
 dependencies = [
+ "db",
  "domain",
  "fs",
  "gpui-kit",
  "pages",
+ "record",
  "serde_json",
- "store",
  "tempfile",
  "tracing",
  "ui",
@@ -7397,13 +7400,14 @@ dependencies = [
 name = "pages"
 version = "0.4.6"
 dependencies = [
+ "db",
  "domain",
  "fs",
  "markdown",
  "proptest",
+ "record",
  "serde",
  "serde_json",
- "store",
  "tempfile",
  "workspace",
  "yaml_serde",
@@ -8604,6 +8608,24 @@ dependencies = [
  "once_cell",
  "smallvec",
  "yoke",
+]
+
+[[package]]
+name = "record"
+version = "0.4.6"
+dependencies = [
+ "db",
+ "diagnostics",
+ "fs",
+ "jsonschema",
+ "paths",
+ "project",
+ "proptest",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "workspace",
 ]
 
 [[package]]
@@ -9854,11 +9876,7 @@ version = "0.4.6"
 dependencies = [
  "db",
  "domain",
- "fs",
- "jsonschema",
- "paths",
- "project",
- "proptest",
+ "record",
  "rusqlite",
  "serde",
  "serde_json",
@@ -12998,6 +13016,7 @@ dependencies = [
  "process",
  "project",
  "project_view",
+ "record",
  "search",
  "serde_json",
  "settings",
@@ -13027,9 +13046,11 @@ dependencies = [
  "http_client",
  "jiff 1.1.1",
  "jsonschema",
+ "loadable",
  "pages",
  "parking_lot",
  "percent-encoding",
+ "record",
  "regex",
  "serde",
  "serde_json",

@@ -9,11 +9,11 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use domain::{Cell, ProjectId, ThreadId};
-use project::Store as _;
+use db::Database;
+use project::{ProjectId, Store as _};
+use record::{Cell, Owner};
 use rusqlite::Connection;
 use serde_json::json;
-use store::{Owner, ThreadMeta};
 use support::{World, price, prices, texts};
 
 #[test]
@@ -28,7 +28,7 @@ fn the_parameters_are_of_the_page() {
         price(&project, "a", "Pear", 2.0),
         price(&world.workspace("other"), "a", "Plum", 3.0),
     ];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     let of_project =
         "with mine as (select * from price_list where workspace = :workspace)
                       select name from mine where project is :project";
@@ -49,7 +49,7 @@ fn the_parameters_are_of_the_page() {
 #[test]
 fn the_views_of_the_application_have_their_columns() {
     let (world, shop) = World::with_prices();
-    world.store.set_thread_meta(&private(&shop)).unwrap();
+    add_thread(&world.database, &shop);
     let workspaces = world.query(&shop, "select * from workspaces").unwrap();
     assert_eq!(workspaces.columns, ["id", "name", "cwd", "position"]);
     assert_eq!(texts(&workspaces)[0][1..], ["shop", "/code/shop", "0"]);
@@ -76,31 +76,30 @@ fn the_views_of_the_application_have_their_columns() {
     assert_eq!(texts(&projects), [expected]);
 }
 
-fn private(owner: &Owner) -> ThreadMeta {
-    ThreadMeta {
-        thread: ThreadId::new("t"),
-        workspace: Some(owner.workspace.clone()),
-        cwd: "/code/shop".into(),
-        project: None,
-        is_placed: false,
-        unread: true,
-        draft: "secret".into(),
-        created: None,
-        options: Some(json!("secret")),
-        queue: vec!["secret".into()],
-    }
+/// A thread `t` of `owner`, with what no page can read.
+fn add_thread(database: &Database, owner: &Owner) {
+    let workspace = owner.workspace.to_string();
+    let add = move |it: &rusqlite::Transaction| {
+        it.execute(
+            "INSERT INTO thread_meta (conversation, workspace, cwd, unread, draft, options, queue)
+             VALUES ('t', ?1, '/code/shop', 1, 'secret', '\"secret\"', '[\"secret\"]')",
+            [workspace],
+        )?;
+        Ok::<_, db::Error>(())
+    };
+    database.write(add).unwrap();
 }
 
 #[test]
 fn nothing_can_be_changed() {
     let (world, shop) = World::with_prices();
     let records = vec![price(&shop, "a", "Apple", 1.0)];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     let folder = world.schemas();
     let file = folder.join("out.db");
     let file = file.display();
     let state = || {
-        let connection = Connection::open(world.database()).unwrap();
+        let connection = Connection::open(world.file()).unwrap();
         let state: String = connection
             .query_row(
                 "SELECT json_array((SELECT group_concat(sql) FROM sqlite_schema),
@@ -166,7 +165,7 @@ fn nothing_can_be_changed() {
         let result = world.query(&shop, sql);
         let error = result.err().unwrap_or_else(|| panic!("allowed: {sql}"));
         assert_ne!(error, "");
-        let mut queries = world.store.queries(shop.clone()).unwrap();
+        let mut queries = world.records.queries(shop.clone()).unwrap();
         assert!(queries.has_rows(sql, false).is_err(), "{sql}");
         // The connection is as it was.
         let rows = queries.rows("select name from price_list", 9).unwrap();
@@ -179,12 +178,8 @@ fn nothing_can_be_changed() {
 #[test]
 fn what_is_private_cannot_be_read() {
     let (world, shop) = World::with_prices();
-    world.store.set_thread_meta(&private(&shop)).unwrap();
-    world
-        .store
-        .database()
-        .set_state("key", &json!("secret"))
-        .unwrap();
+    add_thread(&world.database, &shop);
+    world.database.set_state("key", &json!("secret")).unwrap();
     for sql in [
         "select draft from thread_meta",
         "select * from main.thread_meta",
@@ -237,7 +232,7 @@ fn what_sql_can_do_with_views_is_allowed() {
         price(&shop, "a", "Apple", 1.0),
         price(&shop, "b", "Bread", 200.5),
     ];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     for (sql, expected) in [
         ("select count(*) from price_list", "2"),
         ("select sum(price) from price_list", "201.5"),
@@ -276,7 +271,7 @@ fn what_sql_can_do_with_views_is_allowed() {
 #[test]
 fn a_query_without_end_is_stopped() {
     let (world, shop) = World::with_prices();
-    let mut queries = world.store.queries(shop).unwrap();
+    let mut queries = world.records.queries(shop).unwrap();
     let endless = "with recursive n(i) as (select 1 union all select i + 1 from n)
                    select count(*) from n";
     for is_look in [false, true] {
@@ -297,7 +292,7 @@ fn a_query_without_end_is_stopped() {
 #[test]
 fn many_or_large_rows_are_cut() {
     let (world, shop) = World::with_prices();
-    let mut queries = world.store.queries(shop).unwrap();
+    let mut queries = world.records.queries(shop).unwrap();
     let numbers = "with recursive n(i) as (select 1 union all select i + 1 from n)
                    select i from n";
     let read = queries.rows(numbers, 10).unwrap();
@@ -337,8 +332,8 @@ fn an_error_says_where_it_is() {
 fn a_look_agrees_with_what_the_query_gives() {
     let (world, shop) = World::with_prices();
     let records = vec![price(&shop, "a", "Apple", 1.0)];
-    world.store.write_records(records).unwrap();
-    let mut queries = world.store.queries(shop).unwrap();
+    world.records.write(records).unwrap();
+    let mut queries = world.records.queries(shop).unwrap();
     for (sql, is_value, expected) in [
         ("select name from price_list order by price", false, true),
         ("select name from price_list where price > 5;", false, false),
@@ -372,10 +367,10 @@ fn a_look_agrees_with_what_the_query_gives() {
 #[test]
 fn all_queries_of_a_page_see_one_state() {
     let (world, shop) = World::with_prices();
-    let mut queries = world.store.queries(shop.clone()).unwrap();
+    let mut queries = world.records.queries(shop.clone()).unwrap();
     assert!(queries.read_views().is_empty());
     let records = vec![price(&shop, "a", "Apple", 1.0)];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     let mut wider = prices();
     wider["properties"]["unit"] = json!({});
     world.schema("price_list", &wider);

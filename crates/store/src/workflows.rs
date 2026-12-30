@@ -8,10 +8,11 @@ use domain::{
     BackendError, ProjectId, Result, RunId, State, WorkflowId, WorkspaceId,
     WorktreeId,
 };
+use record::Owner;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
 use serde_json::Value;
 
-use crate::{database::Store, fault::Attempt, records::Owner, views::RUNS};
+use crate::{database::Store, fault::Attempt, views::RUNS};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkflowRow {

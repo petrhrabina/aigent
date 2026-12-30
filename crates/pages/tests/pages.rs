@@ -54,7 +54,7 @@ fn a_template_is_a_page_of_data() {
         ],
     };
     assert_eq!(page.blocks, [section]);
-    let mut queries = world.store.queries(world.shop.clone()).unwrap();
+    let mut queries = world.records.queries(world.shop.clone()).unwrap();
     let (_, reads) = template.evaluate(&mut queries);
     assert_eq!(reads, Reads::Views(["price_list".to_string()].into()));
     assert_eq!(
@@ -125,7 +125,7 @@ fn a_page_with_nothing_to_show_is_not_offered() {
     let world = World::new();
     let is_offered = |template: &str| {
         let template = Template::parse("page", template);
-        let mut queries = world.store.queries(world.empty.clone()).unwrap();
+        let mut queries = world.records.queries(world.empty.clone()).unwrap();
         template.is_offered(&mut queries).0
     };
     let hidden =
@@ -496,30 +496,31 @@ fn the_example_of_the_document_works() {
         &inside[..inside.find("\n```").unwrap()]
     };
     let folder = tempfile::tempdir().unwrap();
-    let store = store::Store::open(&folder.path().join("aigent.db")).unwrap();
+    let database = db::Database::open(&folder.path().join("aigent.db")).unwrap();
     let schemas = folder.path().join("schema");
     fs::create_dir(&schemas).unwrap();
     fs::write(schemas.join("price_list.json"), block("json")).unwrap();
-    assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
-    let shop = LocalStore::new(store.database().clone())
+    let records = record::Records::new(database.clone());
+    assert!(records.load_schemas(&schemas).unwrap().problems.is_empty());
+    let shop = LocalStore::new(database)
         .add_as("Shop", "/code/shop".as_ref())
         .unwrap();
-    let owner = store::Owner {
+    let owner = record::Owner {
         workspace: shop.id,
         project: None,
     };
-    let price = |key: &str, price: f64, active: bool| store::Record {
+    let price = |key: &str, price: f64, active: bool| record::Record {
         kind: "price_list".to_string(),
         owner: owner.clone(),
         key: Some(key.to_string()),
         data: json!({ "name": key, "price": price, "active": active }),
         run: None,
     };
-    let records = vec![price("Jablka", 39.9, true), price("Chleba", 1050.0, false)];
-    store.write_records(records).unwrap();
+    let prices = vec![price("Jablka", 39.9, true), price("Chleba", 1050.0, false)];
+    records.write(prices).unwrap();
 
     let template = Template::parse("price_list", block("mdx"));
-    let (page, _) = template.evaluate(&mut store.queries(owner).unwrap());
+    let (page, _) = template.evaluate(&mut records.queries(owner).unwrap());
     assert_eq!(problems(&page.blocks), []);
     assert_eq!(markdown(&page).trim_end(), block("md"));
 }
@@ -551,7 +552,7 @@ fn a_section_can_be_taken_by_its_id() {
 <List query="select 1 from nowhere"/>
 </Section>"#,
     );
-    let mut queries = world.store.queries(world.shop.clone()).unwrap();
+    let mut queries = world.records.queries(world.shop.clone()).unwrap();
     let (cheap, _) = template.section("cheap").unwrap().evaluate(&mut queries);
     // The query of the broken one was not asked.
     assert_eq!(markdown(&cheap), "# page\n\n## Cheap\n\n- Salt\n");

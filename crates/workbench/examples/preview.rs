@@ -41,10 +41,11 @@ use gpui_kit::{
     open_window, platform, px, size,
 };
 use mock_backend::MockBackend;
+use record::{Owner, Record};
 use search::{LocalSearcher, Query};
 use serde_json::json;
 use stand_in::StandIn;
-use store::{Owner, Record, Store};
+use store::Store;
 use taskfile::{LocalTasks, Tasks};
 use terminal::{LocalShells, Program, Programs, Shells};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
@@ -667,7 +668,7 @@ enum Folder {
 fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
     let store = Store::open(&folder.join(format!("{name}.db")));
     let store = store.expect("a new database opens");
-    let backend = LocalBackend::new(store.clone());
+    let backend = LocalBackend::new(store);
     if matches!(kind, Folder::None) {
         return backend;
     }
@@ -700,7 +701,7 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
         Folder::Claude(_) | Folder::BrokenClaude => {
             with_claude(backend, &folder.join(name), kind)
         }
-        Folder::Pages => with_pages(backend, &store, &folder.join(name)),
+        Folder::Pages => with_pages(backend, &folder.join(name)),
         Folder::None | Folder::There => backend,
     }
 }
@@ -734,7 +735,7 @@ More is in [the workspace](../workspace.mdx) and in [the total](src/total.rs:1).
 <Table query="select prise from decision" />
 "#;
 
-fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBackend {
+fn with_pages(backend: LocalBackend, folder: &Path) -> LocalBackend {
     let folders = PageFolders {
         pages: folder.join("pages"),
         of_projects: "projects".into(),
@@ -805,7 +806,8 @@ fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBacke
         decision(Some(&export), "2026-12-05", "PDF before CSV"),
         decision(Some(&export), "2026-12-07", "One file for each invoice"),
     ];
-    store.write_records(records).expect("they fit the schema");
+    let written = backend.records().write(records);
+    written.expect("they fit the schema");
     backend
 }
 

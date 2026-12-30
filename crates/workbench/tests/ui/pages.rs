@@ -7,8 +7,8 @@ use diagnostics::capture_all_threads;
 use domain::{Cell, PageBlock, Rows, WorkspaceId};
 use gpui_kit::ElementId;
 use project::Store as _;
+use record::{Owner, Record, Records};
 use serde_json::json;
-use store::{Owner, Record, Store};
 use workspace::Store as _;
 
 use super::real::{Disk, open_again, open_store};
@@ -106,7 +106,7 @@ pub(super) fn folders() -> PageFolders {
     }
 }
 
-fn write_price(store: &Store, owner: Owner, name: &str) {
+fn write_price(records: &Records, owner: Owner, name: &str) {
     let record = Record {
         kind: "price".into(),
         owner,
@@ -114,7 +114,7 @@ fn write_price(store: &Store, owner: Owner, name: &str) {
         data: json!({ "name": name, "price": 5 }),
         run: None,
     };
-    store.write_records(vec![record]).unwrap();
+    records.write(vec![record]).unwrap();
 }
 
 const PRICE: &str = r#"{ "type": "object", "properties": {
@@ -128,9 +128,9 @@ impl World for LocalBackend {
         fs::write(folders.schemas.join("price.json"), PRICE).unwrap();
         fs::write(folders.pages.join("prices.mdx"), PRICES).unwrap();
         fs::write(folders.pages.join("links.mdx"), LINKS).unwrap();
-        let store = open_store();
-        let backend = LocalBackend::new(store.clone());
+        let backend = LocalBackend::new(open_store());
         let backend = backend.with_pages(folders.clone()).unwrap();
+        let records = backend.records().clone();
         backend.workspaces().add(&cwd).unwrap();
         let test = open_again(capture_all_threads(name), backend, cx);
         let workspace = workspace_of(&test, cx);
@@ -143,7 +143,7 @@ impl World for LocalBackend {
                     PageScope::Project(project) => Some(project.clone()),
                 };
                 let workspace = workspace.clone();
-                write_price(&store, Owner { workspace, project }, name);
+                write_price(&records, Owner { workspace, project }, name);
             }),
             write: Box::new(move |_, _, id, source| {
                 let path = folders.pages.join(id);
@@ -395,9 +395,9 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
         .replace("title: Prices", "title: Prices of the project");
     let path = folders.pages.join("projects/prices.mdx");
     fs::write(path, of_project).unwrap();
-    let store = open_store();
-    let backend = LocalBackend::new(store.clone());
+    let backend = LocalBackend::new(open_store());
     let backend = backend.with_pages(folders).unwrap();
+    let records = backend.records().clone();
     let workspace = backend.workspaces().add(&cwd).unwrap();
     let shop = backend.projects().add(&workspace.cwd, "Shop", "");
     let project = shop.unwrap().id;
@@ -421,7 +421,7 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
         workspace: workspace.id,
         project: Some(project),
     };
-    write_price(&store, owner, "Cake");
+    write_price(&records, owner, "Cake");
     test.settle(cx, |_, state| context(state).len() == 2).await;
     test.draw(cx);
     test.click("From the project-prices.mdx", cx);

@@ -4,12 +4,11 @@
 
 use std::{
     collections::BTreeSet,
-    fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
-use domain::{BackendError, Cell, ProjectId, Result, Rows};
+use project::ProjectId;
 use rusqlite::{
     Connection, ErrorCode, Statement,
     hooks::{AuthAction, AuthContext, Authorization},
@@ -17,7 +16,7 @@ use rusqlite::{
     types::ValueRef,
 };
 
-use crate::{database::Store, records::Owner};
+use crate::{Cell, Owner, QueryError, Rows};
 
 /// Then a query is stopped.
 const TIME_LIMIT: Duration = Duration::from_secs(2);
@@ -94,35 +93,11 @@ struct Seen {
     refused: Option<String>,
 }
 
-/// Why a query gave no rows, in words for who wrote it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryError(String);
-
-impl fmt::Display for QueryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for QueryError {}
-
-impl Store {
-    /// Opens the database for the queries of a page of `owner`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the database cannot be opened.
-    pub fn queries(&self, owner: Owner) -> Result<Queries> {
-        self.connect_to_read()
-            .and_then(|connection| Queries::over(connection, owner))
-            .map_err(|cause| {
-                BackendError::failed("The database could not be read", cause)
-            })
-    }
-}
-
 impl Queries {
-    fn over(mut connection: Connection, owner: Owner) -> rusqlite::Result<Self> {
+    pub(crate) fn over(
+        mut connection: Connection,
+        owner: Owner,
+    ) -> rusqlite::Result<Self> {
         // The state of the database is that of the first read, until the connection closes.
         connection.execute_batch("BEGIN")?;
         let names = |kind| -> rusqlite::Result<BTreeSet<String>> {
@@ -178,11 +153,7 @@ impl Queries {
     /// # Errors
     ///
     /// [`QueryError`] when the query is wrong, reads what it must not, or takes too long.
-    pub fn rows(
-        &mut self,
-        sql: &str,
-        limit: usize,
-    ) -> std::result::Result<Rows, QueryError> {
+    pub fn rows(&mut self, sql: &str, limit: usize) -> Result<Rows, QueryError> {
         self.start()?;
         self.read(sql, limit)
             .map_err(|error| self.explained(sql, error))
@@ -198,14 +169,14 @@ impl Queries {
         &mut self,
         sql: &str,
         is_value: bool,
-    ) -> std::result::Result<bool, QueryError> {
+    ) -> Result<bool, QueryError> {
         self.start()?;
         self.look(sql, is_value)
             .map_err(|error| self.explained(sql, error))
     }
 
     /// Gives the next query its time.
-    fn start(&mut self) -> std::result::Result<(), QueryError> {
+    fn start(&mut self) -> Result<(), QueryError> {
         lock(&self.seen).refused = None;
         let end = Instant::now() + TIME_LIMIT;
         self.connection

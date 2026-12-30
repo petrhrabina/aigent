@@ -1,8 +1,8 @@
 //! The check of workflows without an engine, for a world where none of them really runs.
 
 use domain::{BrickInfo, Joint, WorkflowProblem, WorkspaceId};
+use record::Owner;
 use serde_json::Value;
-use store::Owner;
 
 use crate::{
     agent,

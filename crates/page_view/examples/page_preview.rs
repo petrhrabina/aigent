@@ -5,6 +5,7 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
+use db::Database;
 use gpui_kit::{
     AppContext, Bounds, Context, Entity, HeadlessAppContext, IntoElement,
     ParentElement, Point, Render, Styled, Window, WindowBounds, WindowOptions, div,
@@ -12,8 +13,8 @@ use gpui_kit::{
 };
 use page_view::PageView;
 use pages::Template;
+use record::{Owner, Record, Records};
 use serde_json::json;
-use store::{Owner, Record, Store};
 use workspace::LocalStore;
 
 const TEMPLATE: &str = r#"---
@@ -115,7 +116,8 @@ impl Render for Padded {
 fn page(
     home: &Path,
 ) -> std::result::Result<domain::PageContent, Box<dyn std::error::Error>> {
-    let store = Store::open(&home.join("aigent.db"))?;
+    let database = Database::open(&home.join("aigent.db"))?;
+    let store = Records::new(database.clone());
     let schemas = home.join("schema");
     fs::create_dir(&schemas)?;
     let schema = json!({
@@ -124,7 +126,7 @@ fn page(
     });
     fs::write(schemas.join("price_list.json"), schema.to_string())?;
     store.load_schemas(&schemas)?;
-    let workspace = LocalStore::new(store.database().clone())
+    let workspace = LocalStore::new(database)
         .add_as("shop", "/code/shop".as_ref())?
         .id;
     let owner = Owner {
@@ -149,7 +151,7 @@ fn page(
             run: None,
         })
         .collect();
-    store.write_records(records)?;
+    store.write(records)?;
     let template = Template::parse("page", TEMPLATE);
     Ok(template.evaluate(&mut store.queries(owner)?).0)
 }

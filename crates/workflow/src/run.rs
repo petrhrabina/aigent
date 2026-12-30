@@ -10,8 +10,9 @@ use std::{
 
 use domain::{RunId, State};
 use fs::File;
+use record::Owner;
 use serde_json::{Map, Value};
-use store::{Owner, StepRow};
+use store::StepRow;
 
 use crate::{
     brick::{Plan, Work},
@@ -275,14 +276,14 @@ impl Running {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         });
-        let record = store::Record {
+        let record = record::Record {
             kind: step.output.clone(),
             owner: self.owner.clone(),
             key,
             data: output.clone(),
-            run: Some(self.id.clone()),
+            run: Some(self.id.to_string()),
         };
-        let written = self.shared.store.write_records(vec![record]);
+        let written = self.shared.records.write(vec![record]);
         written.map_err(|error| format!("The output is not a record: {error}"))
     }
 }

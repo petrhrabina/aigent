@@ -18,7 +18,8 @@ use domain::{
 };
 use fs::{Depth, Watch};
 use pages::{Answers, Library, Templates};
-use store::{Owner, Store};
+use record::{Owner, Records};
+use store::Store;
 use workspace::{LocalStore, Store as _};
 
 /// Changes are gathered for this long: an editor saves a file in more steps, and an agent writes many
@@ -36,6 +37,7 @@ pub struct PageFolders {
 
 pub(crate) struct Pages {
     store: Store,
+    records: Records,
     /// The templates for each workspace, and those for each project.
     of_workspace: Library,
     of_project: Library,
@@ -99,19 +101,21 @@ impl Pages {
     /// Reads nothing yet, the thread does. The calls wait for it.
     pub fn start(
         store: &Store,
+        records: &Records,
         folders: PageFolders,
         events: EventSender,
     ) -> Result<Arc<Self>> {
         let (news, heard) = unbounded();
         let library = || {
-            let store = store.clone();
+            let (store, records) = (store.clone(), records.clone());
             Library::new(Templates::default(), move |scope| {
-                let queries = store.queries(owner_of(&store, scope)?)?;
+                let queries = records.queries(owner_of(&store, scope)?)?;
                 Ok(Box::new(queries) as Box<dyn Answers>)
             })
         };
         let pages = Arc::new(Self {
             store: store.clone(),
+            records: records.clone(),
             of_workspace: library(),
             of_project: library(),
             is_ready: Arc::default(),
@@ -316,10 +320,11 @@ impl Keeper {
     }
 
     fn read_schemas(&mut self, pages: &Pages) {
-        let now = match pages.store.load_schemas(&self.folders.schemas) {
-            Ok(listing) => listing.problems,
+        let now = match pages.records.load_schemas(&self.folders.schemas) {
+            Ok(loaded) => loaded.problems,
             Err(error) => vec![error],
         };
+        let now = now.into_iter().map(BackendError::from).collect();
         let problems = &mut self.problems;
         Problems::replace(&mut problems.of_schemas, &mut problems.untold, now);
     }

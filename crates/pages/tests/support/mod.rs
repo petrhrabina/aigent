@@ -1,15 +1,16 @@
 //! A database with prices of two workspaces, and pages over it.
 
+use db::Database;
 use domain::{PageBlock, PageContent, PageProblem, WorkspaceId};
 use pages::Template;
+use record::{Owner, Record, Records};
 use serde_json::{Value, json};
-use store::{Owner, Record, Store};
 use tempfile::TempDir;
 use workspace::LocalStore;
 
 pub struct World {
     _folder: TempDir,
-    pub store: Store,
+    pub records: Records,
     /// Has the prices.
     pub shop: Owner,
     /// Has nothing.
@@ -19,7 +20,7 @@ pub struct World {
 impl World {
     pub fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let store = Store::open(&folder.path().join("aigent.db")).unwrap();
+        let database = Database::open(&folder.path().join("aigent.db")).unwrap();
         let schema = json!({
             "type": "object",
             "properties": {
@@ -32,10 +33,11 @@ impl World {
         let schemas = folder.path().join("schema");
         fs::create_dir(&schemas).unwrap();
         fs::write(schemas.join("price_list.json"), schema.to_string()).unwrap();
-        assert_eq!(store.load_schemas(&schemas).unwrap().problems, []);
+        let records = Records::new(database.clone());
+        assert!(records.load_schemas(&schemas).unwrap().problems.is_empty());
         let owner = |name: &str| Owner {
             workspace: WorkspaceId::new(
-                LocalStore::new(store.database().clone())
+                LocalStore::new(database.clone())
                     .add_as(name, format!("/code/{name}").as_ref())
                     .unwrap()
                     .id
@@ -47,7 +49,7 @@ impl World {
             shop: owner("shop"),
             empty: owner("empty"),
             _folder: folder,
-            store,
+            records,
         };
         world.write(
             "apple",
@@ -72,15 +74,15 @@ impl World {
             data,
             run: None,
         };
-        self.store.write_records(vec![record]).unwrap();
+        self.records.write(vec![record]).unwrap();
     }
 
     pub fn page(&self, owner: &Owner, template: &str) -> PageContent {
         let template = Template::parse("page", template);
         let (page, _) =
-            template.evaluate(&mut self.store.queries(owner.clone()).unwrap());
+            template.evaluate(&mut self.records.queries(owner.clone()).unwrap());
         // The quick answer is that of the whole page.
-        let mut queries = self.store.queries(owner.clone()).unwrap();
+        let mut queries = self.records.queries(owner.clone()).unwrap();
         assert_eq!(template.is_offered(&mut queries).0, !page.blocks.is_empty());
         page
     }

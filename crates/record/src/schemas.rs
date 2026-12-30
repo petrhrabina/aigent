@@ -8,21 +8,26 @@ use std::{
 };
 
 use db::Changed;
-use domain::{BackendError, Listing, Result, SchemaInfo};
 use rusqlite::Connection;
 use serde_json::Value;
 
-use crate::{
-    database::Store,
-    fault::Attempt,
-    schema::{Kind, Schema, quoted},
-};
+use crate::schema::{Kind, Schema, quoted};
+use crate::{Error, Records, SchemaInfo};
+
+/// What came of the files with the schemas.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    /// The kinds whose records can be written and read.
+    pub kinds: Vec<Kind>,
+    /// What the user should know of the rest.
+    pub problems: Vec<Error>,
+}
 
 /// What the files say: the schemas that can be used, and the names of those that cannot.
 struct Read {
     schemas: Vec<Schema>,
     broken: BTreeSet<String>,
-    problems: Vec<BackendError>,
+    problems: Vec<Error>,
 }
 
 fn read(folder: &Path) -> io::Result<Read> {
@@ -48,9 +53,9 @@ fn read(folder: &Path) -> io::Result<Read> {
             continue;
         }
         let schema = fs::read_to_string(&path)
-            .map_err(|cause| {
-                let what = format!("The schema {name}.json could not be read");
-                BackendError::failed(what, cause)
+            .map_err(|cause| Error::NotRead {
+                name: name.to_string(),
+                source: Arc::new(cause),
             })
             .and_then(|text| Schema::new(&name, &text));
         match schema {
@@ -65,7 +70,7 @@ fn read(folder: &Path) -> io::Result<Read> {
 }
 
 /// Leaves only those schemas whose view SQLite can make and read, also by a name without quotes.
-fn keep_usable(read: &mut Read) -> Attempt<()> {
+fn keep_usable(read: &mut Read) -> Result<(), Error> {
     let mut scratch = Connection::open_in_memory()?;
     db::make_tables(&mut scratch)?;
     for schema in std::mem::take(&mut read.schemas) {
@@ -77,12 +82,10 @@ fn keep_usable(read: &mut Read) -> Attempt<()> {
             Ok(()) => read.schemas.push(schema),
             Err(cause) => {
                 read.broken.insert(name.clone());
-                read.problems.push(BackendError::failed(
-                    format!(
-                        "The schema {name}.json cannot be used, a query could not read {name}"
-                    ),
-                    cause,
-                ));
+                read.problems.push(Error::NoView {
+                    name: name.clone(),
+                    source: cause.into(),
+                });
             }
         }
     }
@@ -95,7 +98,7 @@ fn update_views(
     connection: &Connection,
     wanted: &[(String, String, String)],
     broken: &BTreeSet<String>,
-) -> Attempt<(BTreeSet<String>, BTreeSet<String>)> {
+) -> Result<(BTreeSet<String>, BTreeSet<String>), Error> {
     let mut changed = BTreeSet::new();
     for (name, schema, view) in wanted {
         let (known, made): (Option<String>, Option<String>) = connection.query_row(
@@ -142,7 +145,7 @@ fn stored(connection: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
         .collect()
 }
 
-impl Store {
+impl Records {
     /// The JSON Schema of a kind, `None` when there is none that can be used.
     #[must_use]
     pub fn schema(&self, kind: &str) -> Option<Value> {
@@ -171,15 +174,15 @@ impl Store {
     /// # Errors
     ///
     /// Fails when the folder or the database cannot be read. One schema that cannot be is only a
-    /// problem of the listing.
-    pub fn load_schemas(&self, folder: &Path) -> Result<Listing<Kind>> {
-        let what_failed =
-            format!("The schemas in {} could not be loaded", folder.display());
+    /// problem of what was loaded.
+    pub fn load_schemas(&self, folder: &Path) -> Result<Loaded, Error> {
         // Two at once would end with the views of one and the schemas of the other.
         let mut current = self.schemas().lock();
-        let mut read = read(folder)
-            .map_err(|cause| BackendError::failed(what_failed.clone(), cause))?;
-        keep_usable(&mut read).map_err(|fault| fault.told(what_failed.clone()))?;
+        let mut read = read(folder).map_err(|cause| Error::NoFolder {
+            folder: folder.to_path_buf(),
+            source: Arc::new(cause),
+        })?;
+        keep_usable(&mut read)?;
 
         let wanted: Vec<_> = read
             .schemas
@@ -187,9 +190,9 @@ impl Store {
             .map(|it| (it.kind.name.clone(), it.text.clone(), it.view()))
             .collect();
         let broken = read.broken.clone();
-        let (changed, gone) = self.write(&what_failed, move |transaction| {
-            update_views(transaction, &wanted, &broken)
-        })?;
+        let (changed, gone) = self
+            .database()
+            .write(move |transaction| update_views(transaction, &wanted, &broken))?;
 
         let mut schemas: BTreeMap<_, _> = read
             .schemas
@@ -197,7 +200,7 @@ impl Store {
             .map(|it| (it.kind.name.clone(), Arc::new(it)))
             .collect();
         let mut problems = read.problems;
-        for (name, text) in self.read(&what_failed, stored)? {
+        for (name, text) in self.database().read(stored)? {
             if !read.broken.contains(&name) {
                 continue;
             }
@@ -211,23 +214,22 @@ impl Store {
         }
 
         for name in &changed {
-            let unfit = self.read(&what_failed, |connection| {
-                unfit_records(connection, &schemas[name])
-            })?;
+            let unfit = self
+                .database()
+                .read(|connection| unfit_records(connection, &schemas[name]))?;
             problems.extend(unfit);
         }
-        problems.extend(self.read(&what_failed, |connection| {
-            records_without_schema(connection, &schemas)
-        })?);
+        problems.extend(
+            self.database()
+                .read(|connection| records_without_schema(connection, &schemas))?,
+        );
 
         let kinds = schemas.values().map(|it| it.kind.clone()).collect();
         *current = schemas;
         drop(current);
-        self.tell(&Changed::everywhere(changed.into_iter().chain(gone)));
-        Ok(Listing {
-            items: kinds,
-            problems,
-        })
+        self.database()
+            .tell(&Changed::everywhere(changed.into_iter().chain(gone)));
+        Ok(Loaded { kinds, problems })
     }
 }
 
@@ -235,7 +237,7 @@ impl Store {
 fn unfit_records(
     connection: &Connection,
     schema: &Schema,
-) -> rusqlite::Result<Option<BackendError>> {
+) -> rusqlite::Result<Option<Error>> {
     let name = &schema.kind.name;
     let (mut all, mut unfit, mut first) = (0, 0, None);
     let mut statement =
@@ -257,18 +259,18 @@ fn unfit_records(
             }
         }
     }
-    Ok(first.map(|first| {
-        BackendError::refused(format!(
-            "{unfit} of {all} records of {name} do not fit its new schema. They stay as they are. \
-             The first: {first}"
-        ))
+    Ok(first.map(|first| Error::Outdated {
+        unfit,
+        all,
+        kind: name.clone(),
+        first,
     }))
 }
 
 fn records_without_schema(
     connection: &Connection,
     schemas: &BTreeMap<String, Arc<Schema>>,
-) -> rusqlite::Result<Vec<BackendError>> {
+) -> rusqlite::Result<Vec<Error>> {
     let mut problems = Vec::new();
     let mut statement =
         connection.prepare("SELECT kind, count(*) FROM record GROUP BY kind")?;
@@ -276,10 +278,7 @@ fn records_without_schema(
     while let Some(row) = rows.next()? {
         let (kind, count): (String, u64) = (row.get(0)?, row.get(1)?);
         if !schemas.contains_key(&kind) {
-            problems.push(BackendError::refused(format!(
-                "The schema {kind}.json is gone. Its records, {count} of them, stay, and pages read \
-                 them again when it comes back"
-            )));
+            problems.push(Error::Gone { kind, count });
         }
     }
     Ok(problems)

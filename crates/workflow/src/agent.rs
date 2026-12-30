@@ -24,9 +24,9 @@ use futures::{
 };
 use pages::Template;
 use parking_lot::Mutex;
+use record::{Owner, Records};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use store::{Owner, Store};
 
 use crate::brick::{Brick, Plan, Work, Wrong};
 
@@ -35,7 +35,7 @@ pub type ClaudeSource = Arc<dyn Fn() -> domain::Result<Claude> + Send + Sync>;
 
 pub(crate) struct Agent {
     pub(crate) claude: ClaudeSource,
-    pub(crate) store: Store,
+    pub(crate) records: Records,
     /// The folder of the templates.
     pub(crate) pages: PathBuf,
 }
@@ -381,8 +381,8 @@ fn reason(error: &Error, end: Option<&TurnResult>, settings: &Settings) -> Strin
 }
 
 /// An error with its causes in one sentence.
-fn told(error: &domain::BackendError) -> String {
-    let causes = error.causes();
+fn told(error: &dyn std::error::Error) -> String {
+    let causes = loadable::causes(error);
     let parts = std::iter::once(error.to_string()).chain(causes);
     parts.collect::<Vec<_>>().join(": ")
 }
@@ -473,7 +473,7 @@ impl Agent {
             project: owner.project.clone().filter(|_| is_of_project),
             ..owner.clone()
         };
-        let queries = self.store.queries(owner);
+        let queries = self.records.queries(owner);
         let mut queries = queries.map_err(|error| told(&error))?;
         let (page, _) = template.evaluate(&mut queries);
         if let Some(problem) = problem_in(&page.blocks) {

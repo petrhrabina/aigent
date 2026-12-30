@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use domain::BrickInfo;
 use parking_lot::Mutex;
+use record::Owner;
 use serde_json::Value;
-use store::Owner;
 
 use crate::{said::Said, shape::Shape, stop::Stop};
 

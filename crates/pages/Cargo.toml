@@ -19,9 +19,10 @@ yaml_serde = { workspace = true }
 
 domain = { workspace = true }
 fs     = { workspace = true }
-store  = { workspace = true }
+record = { workspace = true }
 
 [dev-dependencies]
+db         = { workspace = true }
 proptest   = { workspace = true }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }

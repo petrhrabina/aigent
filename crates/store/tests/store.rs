@@ -6,8 +6,10 @@
 )]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use db::Changed;
 use domain::{ProjectId, ThreadId, WorkspaceId};
 use serde_json::json;
 use store::{Store, ThreadMeta};
@@ -122,4 +124,28 @@ fn a_thread_that_was_put_somewhere_has_a_record_also_without_a_project() {
     thread.is_placed = false;
     store.set_thread_meta(&thread).unwrap();
     assert_eq!(store.thread_metas().unwrap(), []);
+}
+
+#[test]
+fn pages_hear_of_a_thread_only_when_they_can_see_the_change() {
+    let (_folder, path) = place();
+    let store = Store::open(&path).unwrap();
+    let ids = add(&store, &["shop"]);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let listener = heard.clone();
+    store
+        .database()
+        .on_changed(move |it| listener.lock().unwrap().push(it.clone()));
+    let news = || std::mem::take(&mut *heard.lock().unwrap());
+    let change = [Changed::everywhere(["threads".to_string()])];
+
+    let mut meta = meta("t", &ids[0], "/code/shop");
+    store.set_thread_meta(&meta).unwrap();
+    assert_eq!(news(), change);
+    // No page can see a draft.
+    meta.draft = "ab".into();
+    store.set_thread_meta(&meta).unwrap();
+    assert_eq!(news(), []);
+    store.remove_thread_meta(&meta.thread).unwrap();
+    assert_eq!(news(), change);
 }

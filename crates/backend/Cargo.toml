@@ -43,6 +43,7 @@ paths        = { workspace = true }
 process      = { workspace = true }
 project      = { workspace = true }
 proxy        = { workspace = true }
+record       = { workspace = true }
 root         = { workspace = true }
 rpc          = { workspace = true }
 settings     = { workspace = true }

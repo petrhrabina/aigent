@@ -14,33 +14,38 @@ use std::{
 };
 
 use db::Changed;
-use domain::{ErrorKind, ProjectId, RunId, ThreadId, WorkspaceId};
+use db::Database;
 use paths::Directory;
-use project::Store as _;
+use project::{ProjectId, Store as _};
 use proptest::prelude::*;
+use record::{Error, Kind, Owner, Records, Which};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
-use store::{Owner, Store, ThreadMeta, Which};
 use support::{World, owner, price, prices, record};
-use workspace::Store as _;
+use workspace::{Store as _, WorkspaceId};
 
 const ALL: &str = "select key, name, price, active from price_list
                    where workspace = :workspace order by key";
+
+fn told(problem: &Error) -> String {
+    problem.to_string()
+}
 
 #[test]
 fn schemas_are_in_the_home_folder() {
     let folder = tempfile::tempdir().unwrap();
     Directory::set_home(folder.path()).unwrap();
-    let store = Store::open(&Directory::database_path().unwrap()).unwrap();
-    let loaded = store.load_schemas(&Directory::schema_directory().unwrap());
-    assert_eq!(loaded.unwrap().items, [] as [store::Kind; 0]);
+    let database = Database::open(&Directory::database_path().unwrap()).unwrap();
+    let records = Records::new(database);
+    let loaded = records.load_schemas(&Directory::schema_directory().unwrap());
+    assert_eq!(loaded.unwrap().kinds, [] as [Kind; 0]);
 }
 
 #[test]
 fn a_schema_is_a_view_with_its_properties() {
     let world = World::new();
     world.schema("price_list", &prices());
-    let kinds = world.load().items;
+    let kinds = world.load().kinds;
     assert_eq!(kinds.len(), 1);
     assert_eq!(kinds[0].name, "price_list");
     assert_eq!(
@@ -54,8 +59,8 @@ fn a_schema_is_a_view_with_its_properties() {
     let shop = world.workspace("shop");
     let other = world.workspace("other");
     world
-        .store
-        .write_records(vec![
+        .records
+        .write(vec![
             price(&shop, "b", "Bread", 42.5),
             price(&shop, "a", "O'Apple \"x\"", 120.0),
             price(&other, "a", "Of another", 1.0),
@@ -77,7 +82,7 @@ fn a_key_writes_the_record_anew() {
         project: Some(ProjectId::new("p")),
         ..shop.clone()
     };
-    let write = |records| world.store.write_records(records).unwrap();
+    let write = |records| world.records.write(records).unwrap();
     write(vec![price(&shop, "a", "Apple", 1.0)]);
     write(vec![
         price(&shop, "a", "Pear", 2.0),
@@ -96,7 +101,7 @@ fn a_key_writes_the_record_anew() {
     assert_eq!(world.rows(&project, count), [["3"]]);
 
     let remove = |owner, which| {
-        let removed = world.store.remove_records("price_list", owner, which);
+        let removed = world.records.remove("price_list", owner, which);
         removed.unwrap()
     };
     assert_eq!(remove(&shop, Which::Key("nothing")), 0);
@@ -109,7 +114,7 @@ fn a_key_writes_the_record_anew() {
 fn a_record_that_does_not_fit_stops_all_of_them() {
     let (world, shop) = World::with_prices();
     let refused = |records| {
-        let error = world.store.write_records(records).unwrap_err();
+        let error = world.records.write(records).unwrap_err();
         assert_eq!(
             world.rows(&shop, ALL),
             [] as [std::vec::Vec<std::string::String>; 0]
@@ -122,27 +127,30 @@ fn a_record_that_does_not_fit_stops_all_of_them() {
         good(),
         record(&shop, "price_list", Some("b"), json!({ "price": "1" })),
     ]);
-    assert_eq!(error.kind, ErrorKind::Refused);
+    assert!(matches!(error, Error::Unfit { .. }));
     for part in ["record 2 (b) of price_list", "/price: ", "\"name\""] {
-        assert!(error.message.contains(part), "{error}");
+        assert!(error.to_string().contains(part), "{error}");
     }
     let error = refused(vec![good(), good()]);
-    assert!(error.message.contains("the key of an earlier"), "{error}");
+    assert!(
+        error.to_string().contains("the key of an earlier"),
+        "{error}"
+    );
     let error = refused(vec![good(), record(&shop, "bread", None, json!({}))]);
-    assert_eq!(error.kind, ErrorKind::NotFound);
-    assert!(error.message.contains("bread.json"), "{error}");
+    assert!(matches!(error, Error::NoSchema(_)));
+    assert!(error.to_string().contains("bread.json"), "{error}");
     let nobody = owner(WorkspaceId::new("nobody"));
     let error = refused(vec![good(), price(&nobody, "a", "Apple", 1.0)]);
-    assert_eq!(error.kind, ErrorKind::NotFound);
+    assert!(matches!(error, Error::NoWorkspace(_)));
 }
 
 #[test]
 fn a_record_knows_its_run_and_time() {
     let (world, shop) = World::with_prices();
     let mut written = price(&shop, "a", "Apple", 1.0);
-    written.run = Some(RunId::new("run-1"));
-    world.store.write_records(vec![written]).unwrap();
-    let connection = Connection::open(world.database()).unwrap();
+    written.run = Some("run-1".to_string());
+    world.records.write(vec![written]).unwrap();
+    let connection = Connection::open(world.file()).unwrap();
     let is_there: bool = connection
         .query_row(
             "SELECT run = 'run-1' AND abs(time - 1000 * unixepoch()) < 60000 FROM record",
@@ -180,29 +188,29 @@ fn a_broken_schema_is_told_and_the_others_work() {
     ] {
         world.schema(kind, &schema);
         let loaded = world.load();
-        assert_eq!(loaded.items.len(), 1, "{kind}");
+        assert_eq!(loaded.kinds.len(), 1, "{kind}");
         let [problem] = &loaded.problems[..] else {
             panic!("{kind}: {:?}", loaded.problems);
         };
         assert!(
-            problem.message.contains(&format!("{kind}.json"))
-                && problem.message.contains(reason),
+            told(problem).contains(&format!("{kind}.json"))
+                && told(problem).contains(reason),
             "{kind}: {problem}"
         );
         fs::remove_file(world.schemas().join(format!("{kind}.json"))).unwrap();
     }
     world.schema_text("half", "{ \"type\"");
     let problems = world.load().problems;
-    assert!(problems[0].message.contains("line 1"), "{problems:?}");
+    assert!(told(&problems[0]).contains("line 1"), "{problems:?}");
 
-    assert!(world.store.load_schemas(Path::new("/nowhere")).is_err());
+    assert!(world.records.load_schemas(Path::new("/nowhere")).is_err());
 }
 
 /// The rule for names is written by hand, so it has to know each table there is.
 #[test]
 fn no_kind_takes_the_name_of_the_application() {
     let world = World::new();
-    let connection = Connection::open(world.database()).unwrap();
+    let connection = Connection::open(world.file()).unwrap();
     let mut names = connection
         .prepare("SELECT name FROM sqlite_schema WHERE type IN ('table', 'view')")
         .unwrap();
@@ -213,8 +221,8 @@ fn no_kind_takes_the_name_of_the_application() {
         count += 1;
     }
     let loaded = world.load();
-    assert_eq!(loaded.items, [] as [store::Kind; 0]);
-    let belongs = |it: &&domain::BackendError| it.message.contains("belongs to");
+    assert_eq!(loaded.kinds, [] as [Kind; 0]);
+    let belongs = |it: &&Error| told(it).contains("belongs to");
     assert_eq!(loaded.problems.iter().filter(belongs).count(), count);
 }
 
@@ -222,14 +230,14 @@ fn no_kind_takes_the_name_of_the_application() {
 fn records_outlive_a_change_of_their_schema() {
     let (world, shop) = World::with_prices();
     world
-        .store
-        .write_records(vec![
+        .records
+        .write(vec![
             price(&shop, "a", "Apple", 1.0),
             price(&shop, "b", "Bread", 200.0),
         ])
         .unwrap();
     // The same schema again is no change.
-    assert_eq!(world.load().problems, []);
+    world.load_well();
 
     let mut changed = prices();
     changed["properties"]["price"]["maximum"] = json!(100);
@@ -243,7 +251,7 @@ fn records_outlive_a_change_of_their_schema() {
     let problems = world.load().problems;
     assert_eq!(problems.len(), 1);
     for part in ["1 of 2 records of price_list", "b: /price: "] {
-        assert!(problems[0].message.contains(part), "{problems:?}");
+        assert!(told(&problems[0]).contains(part), "{problems:?}");
     }
     assert_eq!(
         world.rows(&shop, "select name, price, unit from price_list"),
@@ -252,7 +260,7 @@ fn records_outlive_a_change_of_their_schema() {
     let gone = world.query(&shop, ALL).unwrap_err();
     assert!(gone.contains("no such column: active"), "{gone}");
     // It is told once, with the change.
-    assert_eq!(world.load().problems, []);
+    world.load_well();
 }
 
 #[test]
@@ -261,32 +269,30 @@ fn a_schema_that_broke_leaves_the_last_good_one() {
     world.schema_text("price_list", "{");
     for _ in 0..2 {
         let loaded = world.load();
-        assert_eq!((loaded.items.len(), loaded.problems.len()), (1, 1));
+        assert_eq!((loaded.kinds.len(), loaded.problems.len()), (1, 1));
         let records = vec![price(&shop, "a", "Apple", 1.0)];
-        world.store.write_records(records).unwrap();
+        world.records.write(records).unwrap();
         assert_eq!(world.rows(&shop, ALL).len(), 1);
     }
     // Also after a restart.
-    let again = Store::open(&world.database()).unwrap();
-    assert_eq!(again.load_schemas(&world.schemas()).unwrap().items.len(), 1);
+    let again = Records::new(Database::open(&world.file()).unwrap());
+    assert_eq!(again.load_schemas(&world.schemas()).unwrap().kinds.len(), 1);
     let bad = vec![record(&shop, "price_list", None, json!({}))];
-    assert_eq!(
-        again.write_records(bad).unwrap_err().kind,
-        ErrorKind::Refused
-    );
+    let error = again.write(bad).unwrap_err();
+    assert!(matches!(error, Error::Unfit { .. }), "{error}");
 }
 
 #[test]
 fn records_wait_for_a_schema_that_is_gone() {
     let (world, shop) = World::with_prices();
     let apple = || vec![price(&shop, "a", "Apple", 1.0)];
-    world.store.write_records(apple()).unwrap();
+    world.records.write(apple()).unwrap();
     let file = world.schemas().join("price_list.json");
     fs::remove_file(&file).unwrap();
     for _ in 0..2 {
         let loaded = world.load();
-        assert_eq!(loaded.items, [] as [store::Kind; 0]);
-        let problem = &loaded.problems[0].message;
+        assert_eq!(loaded.kinds, [] as [Kind; 0]);
+        let problem = told(&loaded.problems[0]);
         assert!(problem.contains("price_list.json is gone"), "{problem}");
         assert!(problem.contains("1 of them"), "{problem}");
     }
@@ -296,10 +302,10 @@ fn records_wait_for_a_schema_that_is_gone() {
         error.contains("There are: projects, runs, threads, workspaces"),
         "{error}"
     );
-    assert!(world.store.write_records(apple()).is_err());
+    assert!(world.records.write(apple()).is_err());
 
     world.schema("price_list", &prices());
-    assert_eq!(world.load().problems, []);
+    world.load_well();
     assert_eq!(world.rows(&shop, ALL).len(), 1);
 }
 
@@ -311,7 +317,7 @@ fn records_wait_for_a_workspace_that_was_removed() {
         price(&shop, "a", "Apple", 1.0),
         price(&other, "a", "Bread", 2.0),
     ];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     let names = "select name from price_list order by name";
 
     world.workspaces().remove(&shop.workspace).unwrap();
@@ -329,8 +335,7 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     let heard = Arc::new(Mutex::new(Vec::new()));
     let listener = heard.clone();
     world
-        .store
-        .database()
+        .database
         .on_changed(move |it| listener.lock().unwrap().push(it.clone()));
     let news = || std::mem::take(&mut *heard.lock().unwrap());
     let change = |views: &[&str], of: Option<&Owner>| Changed {
@@ -342,13 +347,13 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
         price(&shop, "a", "Apple", 1.0),
         price(&shop, "b", "Bread", 1.0),
     ];
-    world.store.write_records(records).unwrap();
+    world.records.write(records).unwrap();
     assert_eq!(news(), [change(&["price_list"], Some(&shop))]);
     let bad = vec![record(&shop, "price_list", None, json!({}))];
-    world.store.write_records(bad).unwrap_err();
+    world.records.write(bad).unwrap_err();
     let remove = |key| {
         let which = Which::Key(key);
-        world.store.remove_records("price_list", &shop, which)
+        world.records.remove("price_list", &shop, which)
     };
     remove("nothing").unwrap();
     assert_eq!(news(), []);
@@ -362,27 +367,6 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     world.schema("price_list", &wider);
     world.load();
     assert_eq!(news(), [change(&["price_list"], None)]);
-
-    let mut meta = ThreadMeta {
-        thread: ThreadId::new("t"),
-        workspace: Some(shop.workspace.clone()),
-        cwd: "/code/shop".into(),
-        project: None,
-        is_placed: false,
-        unread: true,
-        draft: "a".into(),
-        created: None,
-        options: None,
-        queue: Vec::new(),
-    };
-    world.store.set_thread_meta(&meta).unwrap();
-    assert_eq!(news(), [change(&["threads"], None)]);
-    // No page can see a draft.
-    meta.draft = "ab".into();
-    world.store.set_thread_meta(&meta).unwrap();
-    assert_eq!(news(), []);
-    world.store.remove_thread_meta(&meta.thread).unwrap();
-    assert_eq!(news(), [change(&["threads"], None)]);
 
     world.workspaces().rename(&shop.workspace, "Shop").unwrap();
     world.workspaces().move_to(&shop.workspace, 0).unwrap();
@@ -438,7 +422,7 @@ mod properties {
                 names.iter().map(|it| (it.clone(), json!({}))).collect();
             world.schema("thing", &json!({ "type": "object", "properties": properties }));
             let loaded = world.load();
-            prop_assert_eq!(&loaded.problems, &[]);
+            prop_assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
             let shop = world.workspace("shop");
             let data: Map<_, _> = names
                 .iter()
@@ -446,10 +430,10 @@ mod properties {
                 .map(|(index, it)| (it.clone(), json!(format!("value {index}"))))
                 .collect();
             let records = vec![record(&shop, "thing", None, Value::Object(data))];
-            world.store.write_records(records).unwrap();
+            world.records.write(records).unwrap();
 
             let read = world.query(&shop, "select * from thing").unwrap();
-            prop_assert_eq!(&read.columns, &loaded.items[0].columns);
+            prop_assert_eq!(&read.columns, &loaded.kinds[0].columns);
             for (index, name) in names.iter().enumerate() {
                 let at = read.columns.iter().position(|it| it == name).unwrap();
                 prop_assert_eq!(read.rows[0][at].to_string(), format!("value {index}"));

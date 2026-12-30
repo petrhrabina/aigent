@@ -1,5 +1,6 @@
 //! Workflows, their runs and what agents did in them.
 
+use record::SchemaInfo;
 use std::fmt;
 use std::iter::Sum;
 use std::ops::Add;
@@ -23,13 +24,6 @@ pub struct Workflow {
     pub input: Option<SchemaInfo>,
     /// A step is always in the list after the steps it waits for.
     pub steps: Vec<Step>,
-}
-
-/// A JSON Schema of the user, which is also a kind of records.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SchemaInfo {
-    pub name: String,
-    pub schema: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]

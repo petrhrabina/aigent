@@ -24,9 +24,10 @@ gpui-kit   = { workspace = true, features = ["test-support"] }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
+db        = { workspace = true }
 fs        = { workspace = true }
 pages     = { workspace = true }
-store     = { workspace = true }
+record    = { workspace = true }
 workspace = { workspace = true }
 
 [lints]

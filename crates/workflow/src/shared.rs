@@ -1,5 +1,6 @@
 //! What the engine and its runs share.
 
+use record::Records;
 use std::{
     collections::HashMap,
     io,
@@ -27,6 +28,7 @@ pub(crate) type Changed = Box<dyn Fn(&WorkspaceId, &RunId) + Send + Sync>;
 
 pub(crate) struct Shared {
     pub(crate) store: Store,
+    pub(crate) records: Records,
     pub(crate) bricks: Bricks,
     pub(crate) schemas: PathBuf,
     pub(crate) runs: PathBuf,

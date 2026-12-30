@@ -74,6 +74,7 @@ const OWN_CRATES: &[&str] = &[
     "project_view",
     "proxy",
     "pty",
+    "record",
     "release_channel",
     "root",
     "rpc",

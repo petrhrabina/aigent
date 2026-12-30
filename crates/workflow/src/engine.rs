@@ -20,9 +20,10 @@ use domain::{
     State, Trial, WorkflowId, WorkflowProblem, WorkspaceId, WorktreeId,
 };
 use parking_lot::{Condvar, Mutex};
+use record::{Owner, Records};
 use serde::Deserialize;
 use serde_json::Value;
-use store::{Owner, RunRow, Store, WorkflowRow};
+use store::{RunRow, Store, WorkflowRow};
 use uuid::Uuid;
 
 use crate::{
@@ -51,6 +52,8 @@ const EMPTY: &str = "empty";
 /// What the engine works with.
 pub struct Setup {
     pub store: Store,
+    /// Where the outputs go, with the schemas of both.
+    pub records: Records,
     /// The folder of the schemas.
     pub schemas: PathBuf,
     /// The folder of the templates of pages.
@@ -95,7 +98,7 @@ impl Engine {
     pub fn open(setup: Setup) -> Result<Self> {
         let agent = Agent {
             claude: setup.claude,
-            store: setup.store.clone(),
+            records: setup.records.clone(),
             pages: setup.pages,
         };
         let fetch = Fetch {
@@ -103,7 +106,7 @@ impl Engine {
         };
         Self::with_bricks(
             vec![Box::new(agent), Box::new(fetch)],
-            setup.store,
+            (setup.store, setup.records),
             setup.schemas,
             setup.runs,
             [setup.changed, setup.ended],
@@ -112,13 +115,14 @@ impl Engine {
 
     fn with_bricks(
         bricks: Vec<Box<dyn Brick>>,
-        store: Store,
+        (store, records): (Store, Records),
         schemas: PathBuf,
         runs: PathBuf,
         [changed, ended]: [Changed; 2],
     ) -> Result<Self> {
         let shared = Shared {
             store,
+            records,
             bricks: Bricks::new(bricks),
             schemas,
             runs,
@@ -164,14 +168,14 @@ impl Engine {
     /// Fails when the folder of the schemas cannot be read.
     pub fn schemas(&self) -> Result<Vec<SchemaInfo>> {
         self.load_schemas()?;
-        Ok(self.shared.store.known_schemas())
+        Ok(self.shared.records.known_schemas())
     }
 
     /// From which others each step of a definition can take its input, by the schemas as they were at
     /// the last check.
     #[must_use]
     pub fn joints(&self, definition: &Value) -> Vec<Joint> {
-        joints(definition, |name| self.shared.store.schema(name))
+        joints(definition, |name| self.shared.records.schema(name))
     }
 
     /// The runs that this process carries out, of all workspaces.
@@ -411,7 +415,7 @@ impl Engine {
         }
         self.load_schemas()?;
         let shape = |name: &str| {
-            let schema = self.shared.store.schema(name);
+            let schema = self.shared.records.schema(name);
             let schema = schema.ok_or_else(|| {
                 BackendError::not_found(format!("The schema {name}"))
             })?;
@@ -447,8 +451,8 @@ impl Engine {
     }
 
     /// Reads the schemas again, the user could have changed them. Returns what is wrong with them.
-    fn load_schemas(&self) -> Result<Vec<BackendError>> {
-        let loaded = self.shared.store.load_schemas(&self.shared.schemas)?;
+    fn load_schemas(&self) -> Result<Vec<record::Error>> {
+        let loaded = self.shared.records.load_schemas(&self.shared.schemas)?;
         Ok(loaded.problems)
     }
 
@@ -461,7 +465,7 @@ impl Engine {
             // It was told at the start, and what of it matters here is told by the check.
             tracing::debug!(%problem, "a schema of workflows has a problem");
         }
-        let schema = |name: &str| self.shared.store.schema(name);
+        let schema = |name: &str| self.shared.records.schema(name);
         Ok(check(definition, owner, &self.shared.bricks, schema))
     }
 

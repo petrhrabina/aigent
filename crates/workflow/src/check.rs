@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::{Joint, WorkflowProblem};
+use record::Owner;
 use serde::Deserialize;
 use serde_json::Value;
-use store::Owner;
 
 use crate::{
     brick::{Bricks, Plan},

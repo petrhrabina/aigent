@@ -10,8 +10,9 @@ use std::{
 use claude_agent::{Claude, Message, Settings};
 use domain::{BackendError, ProjectId, RunId, State, WorkflowId};
 use futures::executor::block_on;
+use record::{Owner, Records};
 use serde_json::{Value, json};
-use store::{Owner, RunRow, Store};
+use store::{RunRow, Store};
 use tempfile::TempDir;
 use workflow::{ClaudeSource, Engine, Setup, Start};
 use workspace::LocalStore;
@@ -78,6 +79,10 @@ impl World {
         }
     }
 
+    pub fn records(&self) -> Records {
+        Records::new(self.store.database().clone())
+    }
+
     pub fn root(&self) -> PathBuf {
         self.folder.path().canonicalize().unwrap()
     }
@@ -95,6 +100,7 @@ impl World {
     pub fn open(&self) -> Engine {
         let setup = Setup {
             store: self.store.clone(),
+            records: self.records(),
             schemas: self.root().join("schema"),
             pages: self.root().join("pages"),
             runs: self.root().join("runs"),

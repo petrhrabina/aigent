@@ -76,7 +76,7 @@ fn engine_over(
     };
     let engine = Engine::with_bricks(
         vec![Box::new(act)],
-        store.clone(),
+        (store.clone(), Records::new(store.database().clone())),
         folder.join("schema"),
         folder.join("runs"),
         [Box::new(|_, _| {}), Box::new(|_, _| {})],

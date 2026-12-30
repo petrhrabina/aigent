@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use domain::{Cell, PageBlock, PageContent, PageProblem, Rows};
-use store::Queries;
+use record::Queries;
 
 use crate::{
     escape::escape,

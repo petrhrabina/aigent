@@ -38,6 +38,7 @@ use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
 use process::Environment;
+use record::Records;
 use rpc::{RpcError, proxy::ProxyNotification};
 use serde_json::Value;
 use store::Store;
@@ -60,6 +61,7 @@ const TO_END: Duration = Duration::from_secs(4);
 
 pub struct LocalBackend {
     store: Store,
+    records: Records,
     workspaces: LocalStore,
     projects: project::LocalStore,
     worktrees: worktree::LocalStore,
@@ -106,6 +108,7 @@ impl LocalBackend {
         let database = store.database().clone();
         let workspaces = LocalStore::new(database.clone());
         let projects = project::LocalStore::new(database.clone());
+        let records = Records::new(database.clone());
         let roots = Roots::new(idle, environment.clone());
         let worktrees = worktree::LocalStore::new(
             database,
@@ -116,6 +119,7 @@ impl LocalBackend {
         );
         let backend = Self {
             store,
+            records,
             workspaces,
             projects,
             worktrees,
@@ -171,6 +175,12 @@ impl LocalBackend {
         &self.projects
     }
 
+    /// The records that pages and workflows read, with the schemas that both follow.
+    #[must_use]
+    pub fn records(&self) -> &Records {
+        &self.records
+    }
+
     /// The worktrees that it knows of.
     #[must_use]
     pub fn worktrees(&self) -> &worktree::LocalStore {
@@ -189,7 +199,8 @@ impl LocalBackend {
     ///
     /// Fails when the thread of the pages does not start.
     pub fn with_pages(self, folders: PageFolders) -> Result<Self> {
-        let pages = Pages::start(&self.store, folders, self.events.clone())?;
+        let pages =
+            Pages::start(&self.store, &self.records, folders, self.events.clone())?;
         if self.pages.set(pages).is_err() {
             tracing::error!("the folders of pages cannot be set twice");
         }
@@ -227,8 +238,13 @@ impl LocalBackend {
     pub fn with_workflows(mut self) -> Result<Self> {
         let claude = self.threads.as_ref().map(Threads::claude);
         let (store, events) = (self.store.clone(), self.events.clone());
-        let workflows =
-            Workflows::open(store, claude, events, self.environment.clone())?;
+        let workflows = Workflows::open(
+            store,
+            self.records.clone(),
+            claude,
+            events,
+            self.environment.clone(),
+        )?;
         let workflows = Arc::new(workflows);
         let tenant: Weak<Workflows> = Arc::downgrade(&workflows);
         self.worktrees.let_to(tenant);

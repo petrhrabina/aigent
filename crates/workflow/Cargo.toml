@@ -30,7 +30,9 @@ claude_agent = { workspace = true }
 domain       = { workspace = true }
 fs           = { workspace = true }
 http_client  = { workspace = true }
+loadable     = { workspace = true }
 pages        = { workspace = true }
+record       = { workspace = true }
 store        = { workspace = true }
 
 [dev-dependencies]

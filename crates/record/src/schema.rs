@@ -5,9 +5,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use domain::{BackendError, Result};
 use jsonschema::{ValidationError, Validator};
 use serde_json::Value;
+
+use crate::Error;
 
 /// The columns that the view of each kind has besides those of its schema.
 const OWN_COLUMNS: [&str; 3] = ["workspace", "project", "key"];
@@ -63,11 +64,10 @@ pub(crate) struct Schema {
 }
 
 impl Schema {
-    pub(crate) fn new(name: &str, text: &str) -> Result<Self> {
-        let refused = |reason: String| {
-            BackendError::refused(format!(
-                "The schema {name}.json cannot be used: {reason}"
-            ))
+    pub(crate) fn new(name: &str, text: &str) -> Result<Self, Error> {
+        let refused = |reason: String| Error::Unusable {
+            name: name.to_string(),
+            reason,
         };
         check_name(name).map_err(refused)?;
         let value: Value = serde_json::from_str(text)
@@ -135,7 +135,7 @@ impl Schema {
 }
 
 /// The name of a kind goes to SQL as it is, also to that of the user, so it needs no quotes there.
-fn check_name(name: &str) -> std::result::Result<(), String> {
+fn check_name(name: &str) -> Result<(), String> {
     let is_plain = name.starts_with(|it: char| it.is_ascii_lowercase())
         && name
             .chars()
@@ -158,7 +158,7 @@ fn check_name(name: &str) -> std::result::Result<(), String> {
 /// A property can have almost any name, it is always in quotes.
 fn columns<'a>(
     properties: impl Iterator<Item = &'a String>,
-) -> std::result::Result<Vec<String>, String> {
+) -> Result<Vec<String>, String> {
     let mut columns: Vec<_> = OWN_COLUMNS.map(str::to_string).into();
     // SQLite does not tell `Name` from `name`.
     let mut known: HashSet<_> = columns.iter().cloned().collect();

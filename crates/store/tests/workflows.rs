@@ -11,8 +11,9 @@ mod support;
 use std::time::{Duration, SystemTime};
 
 use domain::{ErrorKind, ProjectId, RunId, State, WorkflowId};
+use record::Owner;
 use serde_json::json;
-use store::{Owner, RunRow, StepRow, Store, WorkflowRow};
+use store::{RunRow, StepRow, Store, WorkflowRow};
 use support::World;
 use workspace::Store as _;
 
@@ -193,7 +194,8 @@ fn an_interrupted_run_says_so_on_a_step() {
 
 #[test]
 fn a_page_reads_runs_and_nothing_private_of_them() {
-    let (world, shop) = World::with_prices();
+    let world = World::new();
+    let shop = world.workspace("shop");
     let row = run(&shop, "r", 0);
     world.store.add_run(&row).unwrap();
     world.store.set_run_step(&row.id, &done("a")).unwrap();
@@ -211,7 +213,13 @@ fn a_page_reads_runs_and_nothing_private_of_them() {
         "1970-01-01 01:00:00",
         "0.5",
     ];
-    assert_eq!(world.rows(&shop, "select * from runs"), [expected]);
+    let mut queries = world.records().queries(shop.clone()).unwrap();
+    let runs = queries.rows("select * from runs", 9).unwrap().rows;
+    let read: Vec<_> = runs[0].iter().map(ToString::to_string).collect();
+    assert_eq!(
+        (runs.len(), &read[..]),
+        (1, &expected.map(str::to_string)[..])
+    );
     for sql in [
         "select * from run",
         "select output from run_step",
@@ -221,7 +229,7 @@ fn a_page_reads_runs_and_nothing_private_of_them() {
         "with runs as (select input from run) select * from runs",
         "with runs as (select definition from workflow) select * from runs",
     ] {
-        let error = world.query(&shop, sql).unwrap_err();
+        let error = queries.rows(sql, 9).unwrap_err().to_string();
         assert!(!error.contains("secret"), "{sql}: {error}");
     }
 }

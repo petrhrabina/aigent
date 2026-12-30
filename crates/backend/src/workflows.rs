@@ -13,9 +13,10 @@ use domain::{
 };
 use paths::Directory;
 use process::Environment;
+use record::{Owner, Records};
 use serde::Deserialize;
 use serde_json::Value;
-use store::{Owner, RunRow, StepRow, Store};
+use store::{RunRow, StepRow, Store};
 use workflow::{ClaudeSource, Definition, Engine, Setup, Start};
 use worktree::Tenant;
 
@@ -50,6 +51,7 @@ impl Tenant for Workflows {
 impl Workflows {
     pub fn open(
         store: Store,
+        records: Records,
         claude: Option<impl Fn() -> Result<Claude> + Send + Sync + 'static>,
         events: EventSender,
         environment: Environment,
@@ -65,6 +67,7 @@ impl Workflows {
         };
         let engine = Engine::open(Setup {
             store: store.clone(),
+            records,
             schemas: folder(Directory::schema_directory())?,
             pages: folder(Directory::pages_directory())?,
             runs: folder(Directory::runs_directory())?,
