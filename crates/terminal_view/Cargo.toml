@@ -1,6 +1,6 @@
 [package]
 name         = "terminal_view"
-description  = "The terminals in the bottom panel: their tabs and splits, the screen of each, and its keys"
+description  = "The terminals in the bottom panel: their tabs and splits, the drawing of each, its keys and the mouse"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,10 +13,11 @@ name = "terminal_view"
 path = "src/terminal_view.rs"
 
 [dependencies]
-alacritty_terminal = { workspace = true }
-gpui-kit           = { workspace = true }
-serde_json         = { workspace = true }
-tracing            = { workspace = true }
+gpui-kit      = { workspace = true }
+image         = { workspace = true }
+libghostty-vt = { workspace = true }
+serde_json    = { workspace = true }
+tracing       = { workspace = true }
 
 settings  = { workspace = true }
 terminal  = { workspace = true }

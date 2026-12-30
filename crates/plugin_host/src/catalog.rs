@@ -1012,14 +1012,9 @@ impl PluginCatalog {
                     );
                 }
             }
-            DapProcessId {
-                dap_id,
-                process_id,
-                term_id,
-            } => {
+            DapProcessId { dap_id, process_id } => {
                 if let Some(dap) = self.daps.get(&dap_id)
-                    && let Err(err) =
-                        dap.termain_process_tx.send((term_id, process_id))
+                    && let Err(err) = dap.terminal_process_tx.send(process_id)
                 {
                     tracing::error!("{:?}", err);
                 }
@@ -1145,7 +1140,7 @@ mod tests {
     use floem_rope::RopeDelta;
     use lsp_types::{Url, VersionedTextDocumentIdentifier};
     use process::Environment;
-    use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
+    use rpc::core::CoreRpcHandler;
 
     use super::*;
 
@@ -1153,7 +1148,7 @@ mod tests {
     /// the queue of the catalog, would give a later text and the change would come twice.
     #[test]
     fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
-        let (core_rpc, proxy_rpc) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
+        let core_rpc = CoreRpcHandler::new();
         let folder = tempfile::tempdir().unwrap();
         paths::Directory::set_home(folder.path()).unwrap();
         let mut catalog = PluginCatalog::new(
@@ -1161,11 +1156,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             HashMap::new(),
-            PluginCatalogRpcHandler::new(
-                core_rpc,
-                proxy_rpc,
-                Environment::inherited(),
-            ),
+            PluginCatalogRpcHandler::new(core_rpc, Environment::inherited()),
         );
         let uri = Url::parse("file:///a.rs").unwrap();
         let change = |version: i32, before: &str, after: &str| {

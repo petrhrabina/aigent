@@ -41,6 +41,9 @@ pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
             title: Some(NAME.into()),
             ..TitleBar::title_bar_options()
         }),
+        // Of the same space as the display. GPUI draws the numbers of a colour as they are, with it and
+        // without it, but only so a terminal can say which colour it means.
+        use_display_p3: true,
         ..TitleBar::window_options()
     }
 }

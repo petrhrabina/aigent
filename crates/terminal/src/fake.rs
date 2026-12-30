@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use futures::channel::mpsc::{UnboundedSender, unbounded};
+use crossbeam_channel::{Sender, unbounded};
 
 use crate::{Opened, Output, Process, Size, Start};
 
@@ -14,7 +14,7 @@ pub struct FakeShell(Arc<Mutex<Shell>>);
 
 struct Shell {
     /// `None` after the end.
-    output: Option<UnboundedSender<Output>>,
+    output: Option<Sender<Output>>,
     folder: PathBuf,
     branch: String,
     /// What `git status` prints.
@@ -114,8 +114,8 @@ impl FakeShell {
 struct FakeProcess(FakeShell);
 
 impl Process for FakeProcess {
-    fn write(&self, text: String) {
-        self.0.shell().take(&text);
+    fn write(&self, bytes: Vec<u8>) {
+        self.0.shell().take(&String::from_utf8_lossy(&bytes));
     }
 
     fn resize(&self, size: Size) {
@@ -148,7 +148,7 @@ impl Drop for FakeProcess {
 impl Shell {
     fn say(&self, output: Output) {
         // A window that does not listen has closed the terminal.
-        let output = self.output.as_ref().map(|it| it.unbounded_send(output));
+        let output = self.output.as_ref().map(|it| it.send(output));
         drop(output);
     }
 
@@ -265,18 +265,17 @@ mod tests {
             folder: cwd,
             task: None,
             shell: None,
+            does_cursor_blink: false,
             size: Size {
                 columns: 80,
                 lines: 24,
+                ..Size::default()
             },
         };
         let (shell, opened) =
             FakeShell::open(&new, "main".into(), "nothing to commit\r\n".into());
-        let Opened {
-            process,
-            mut output,
-        } = opened;
-        let mut printed = || {
+        let Opened { process, output } = opened;
+        let printed = || {
             let mut text = String::new();
             while let Ok(Output::Bytes(bytes)) = output.try_recv() {
                 text += &String::from_utf8(bytes).unwrap();
@@ -285,16 +284,16 @@ mod tests {
         };
         let prompt = printed();
         assert!(prompt.ends_with("\x1b[35m main\x1b[0m\r\n$ "), "{prompt:?}");
-        process.write("git statuz\x7fs\r".into());
+        process.write(b"git statuz\x7fs\r".into());
         let status = "nothing to commit\r\n";
         let echo = "git statuz\x08 \x08s\r\n";
         assert_eq!(printed(), format!("{echo}{status}{prompt}"));
 
-        process.write("sleep 5\r".into());
+        process.write(b"sleep 5\r".into());
         assert_eq!(process.running().as_deref(), Some("sleep"));
-        process.write("\x03".into());
+        process.write(b"\x03".into());
         assert_eq!(process.running(), None);
-        process.write("exit 3\r".into());
+        process.write(b"exit 3\r".into());
         drop(process);
         assert!(shell.is_closed());
         let rest: Vec<_> = std::iter::from_fn(|| output.try_recv().ok()).collect();

@@ -887,6 +887,18 @@ fn sample() -> String {
     text
 }
 
+/// The emulators of the terminals are on threads of their own, this takes what they have done.
+fn settle_terminals(cx: &mut HeadlessAppContext, state: &Entity<WindowState>) {
+    cx.update(|cx| {
+        let terminals = state.read(cx).terminals().map(|it| it.read(cx).all());
+        let open = terminals.unwrap_or_default().iter();
+        let open: Vec<_> = open.map(|it| it.terminal.clone()).collect();
+        for terminal in open {
+            terminal.update(cx, terminal::Terminal::settle);
+        }
+    });
+}
+
 fn split_terminals(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -1014,6 +1026,7 @@ fn open(
 fn save(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    state: &Entity<WindowState>,
     capture: &Capture,
     file: &Path,
     name: &str,
@@ -1033,6 +1046,7 @@ fn save(
     // The animations and the tree need a few frames.
     for _ in 0..3 {
         cx.run_until_parked();
+        settle_terminals(cx, state);
         cx.advance_clock(Duration::from_millis(400));
         cx.update_window(window, |_, window, cx| {
             window.refresh();
@@ -1121,7 +1135,10 @@ fn main() {
                     let terminals = state.terminals().expect("it has shells");
                     let open = terminals.read(cx).find(id).expect("it is open");
                     let terminal = open.terminal.clone();
-                    terminal.update(cx, |it, cx| it.write("sleep 60\r", cx));
+                    terminal.update(cx, |it, cx| {
+                        it.write("sleep 60\r");
+                        it.settle(cx);
+                    });
                     state.close_terminal(id, cx);
                 });
             });
@@ -1152,7 +1169,7 @@ fn main() {
             cx.update(|cx| state.update(cx, |state, cx| state.close_tab(0, cx)));
         }
         let file = folder.join(format!("{name}.png"));
-        save(&mut cx, window, &capture, &file, name);
+        save(&mut cx, window, &state, &capture, &file, name);
     }
 
     let disk = tempfile::tempdir().expect("a temporary folder can be made");
@@ -1176,9 +1193,10 @@ fn main() {
                 cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
                     .expect("the window is still open");
                 std::thread::sleep(Duration::from_millis(50));
+                settle_terminals(&mut cx, &state);
             }
         }
         let file = folder.join(format!("{name}.png"));
-        save(&mut cx, window, &capture, &file, name);
+        save(&mut cx, window, &state, &capture, &file, name);
     }
 }

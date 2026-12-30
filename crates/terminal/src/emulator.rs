@@ -1,17 +1,19 @@
 //! The terminal itself, by the library of Ghostty. It lives on a thread of its own: it reads what the
 //! program prints, turns keys and the mouse to what the program understands, and gives the window a
-//! [`Frame`] each time the window is ready for another one.
+//! [`Frame`] each time the window has drawn the last one.
 
 use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::thread;
+use std::sync::{Arc, Once, Weak};
 use std::time::{Duration, Instant};
+use std::{io, thread};
 
-use crossbeam_channel::{Receiver, Sender, never, select, unbounded};
+#[cfg(feature = "test-support")]
+use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, never, select};
 use futures::channel::mpsc::UnboundedSender;
+use futures::channel::oneshot;
 use libghostty_vt::color::PaletteIndex;
 use libghostty_vt::effect::{
     ClipboardMime, ClipboardWrite, ConformanceLevel, DeviceAttributeFeature,
@@ -32,16 +34,13 @@ use libghostty_vt::selection::gesture::{
     ReleaseEvent,
 };
 use libghostty_vt::style::StyleColor;
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Terminal, fmt, focus, key, mouse};
-use rpc::core::CoreRpc;
+use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
+use libghostty_vt::{Error, Terminal, fmt, focus, key, mouse, sys};
 
-use crate::config::{Config, OptionAsAlt};
-use crate::error::Error;
 use crate::frame::{Frame, Link, Marks, Screen, Span};
-use crate::keybinds::Scroll;
 use crate::links;
-use crate::shell::{Output, Shell, Size};
+use crate::options::Options;
+use crate::shells::{Output, Process, Size};
 
 /// A program that has stopped the drawing and does not go on is not waited for any longer.
 const HOLD: Duration = Duration::from_secs(1);
@@ -52,8 +51,12 @@ const AUTOSCROLL: Duration = Duration::from_millis(15);
 /// How much output is read before the window has its turn.
 const BATCH: usize = 1 << 20;
 
-/// Two presses within this time are a double click.
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+/// The library knows a double click by the time between two presses. How long it can be is up to the
+/// system, which counts the clicks: those that follow each other have the same time, others this one.
+const APART: Duration = Duration::from_secs(1);
+
+/// How many bytes the history of a terminal can have, however long its lines are.
+const HISTORY: usize = 50_000_000;
 
 /// How many bytes the pictures of a terminal can have.
 const PICTURES: u64 = 320_000_000;
@@ -63,57 +66,95 @@ const LINK_LINES: u16 = 20;
 
 /// What a key press is for the terminal.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct KeyInput {
+pub struct KeyInput {
+    /// Whether it was pressed, held or let go.
     pub action: key::Action,
+    /// Which key it is, by its place on an American keyboard.
     pub key: key::Key,
+    /// Those that were held with it.
     pub modifiers: key::Mods,
     /// Those that the keyboard has used to make the text.
     pub consumed: key::Mods,
+    /// What it writes.
     pub text: Option<String>,
     /// What the key writes alone.
     pub unshifted: char,
 }
 
+/// What the mouse has done.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum MouseAction {
+pub enum MouseAction {
+    /// A button was pressed.
     Press(mouse::Button),
+    /// A button was let go.
     Release(mouse::Button),
+    /// It is elsewhere.
     Move,
-    /// By that many lines, up is positive.
+    /// The wheel was turned by that many lines, up is positive.
     Wheel(i32),
 }
 
-/// The place is from the first cell, in the pixels of the display.
+/// What the mouse has done and where. The place is from the first cell, in the pixels of the display.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MouseInput {
+pub struct MouseInput {
+    /// What it was.
     pub action: MouseAction,
+    /// From the left.
     pub x: f32,
+    /// From the top.
     pub y: f32,
+    /// The keys that were held.
     pub modifiers: key::Mods,
+    /// Which of the presses that follow each other at one place it is, from one.
+    pub clicks: usize,
     /// The press has only brought the user to this terminal.
     pub is_coming: bool,
 }
 
-/// What the window tells the terminal.
+/// Where the history is to be moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    /// To its beginning.
+    Top,
+    /// To its end, where the program writes.
+    Bottom,
+    /// By pages, up is negative.
+    Pages(isize),
+    /// By commands, up is negative. The shell has to mark where they begin.
+    Prompts(isize),
+}
+
+/// What a terminal is told.
 #[derive(Debug)]
-pub(crate) enum Command {
+pub enum Command {
     /// The last frame is drawn, so there can be another one.
     Drawn,
+    /// Its place on the screen is another.
     Resize(Size),
-    Configure(Arc<Config>),
+    /// The user has other settings.
+    Configure(Arc<Options>),
+    /// A key.
     Key(KeyInput),
     /// A text for the program as it is.
     Write(Vec<u8>),
+    /// A text from the clipboard.
     Paste {
+        /// What is to be written.
         text: String,
         /// The user knows that a line of it is run at once.
         is_allowed: bool,
     },
+    /// The mouse.
     Mouse(MouseInput),
+    /// The user has come to it, or has left it.
     Focus(bool),
+    /// Shows another part of the history.
     Scroll(Scroll),
+    /// Selects all with the history.
     SelectAll,
+    /// Moves the end of the selection.
     AdjustSelection(Adjustment),
+    /// Asks for the selected text.
     Copy,
     /// The text to look for, an empty one ends the search.
     Search(String),
@@ -121,77 +162,73 @@ pub(crate) enum Command {
     SearchSelection,
     /// Whether to the next one, which is the older one.
     NavigateSearch(bool),
+    /// Forgets what is on the screen and in the history.
     ClearScreen,
-    Reset,
+    /// Drops the sender once all before it is done and the output is read, so that a test can wait.
+    #[cfg(feature = "test-support")]
+    Settle(Sender<()>),
 }
 
-/// What the terminal tells the window.
+/// What has happened in the terminal. What is done about it is up to who listens.
 #[derive(Debug)]
 pub(crate) enum Event {
-    /// The shell runs, that is the number of its process.
-    Started(u32),
-    Frame(Box<Frame>),
-    Title(String),
-    Bell,
-    Copy(String),
-    /// The text can run a command by itself, so the user is asked first.
-    UnsafePaste(String),
-    Open(String),
-    /// The selected text that is now looked for.
-    Searched(String),
+    ScreenChanged(Box<Frame>),
+    TitleChanged(String),
+    BellRang,
+    /// By the user, or by the program for the clipboard.
+    TextCopied(String),
+    /// A pasted text was not given to the program, as it can run a command by itself.
+    PasteHeld(String),
+    /// With the address of the link.
+    LinkClicked(String),
+    /// The selected text was made the one that is looked for.
+    SelectionSearched(String),
     /// With the exit code, `None` after a signal.
     Ended(Option<i32>),
     Failed(String),
 }
 
-/// The way to a terminal. It ends when this is dropped, with all that runs in it.
-pub(crate) struct Emulator {
-    commands: Sender<Command>,
+/// What a terminal stands on.
+pub(crate) struct Setup {
+    pub options: Arc<Options>,
+    pub size: Size,
+    /// Not the one that holds it: the end of the program is up to who has the terminal.
+    pub process: Weak<dyn Process>,
+    pub output: Receiver<Output>,
+    /// It ends when nobody can send them any more.
+    pub commands: Receiver<Command>,
+    pub events: UnboundedSender<Event>,
+    /// Is dropped once the program has ended.
+    pub ended: oneshot::Sender<()>,
 }
 
-impl Emulator {
-    /// Starts the shell in the folder. Whether it runs is said by the events.
-    pub fn start(
-        config: Arc<Config>,
-        folder: PathBuf,
-        size: Size,
-        events: UnboundedSender<Event>,
-    ) -> Result<Self, Error> {
-        let (commands, received) = unbounded();
-        let run = move || {
-            let heard = events.clone();
-            let ran = Shell::start(&config, &folder, size).and_then(|shell| {
-                let shown = heard.unbounded_send(Event::Started(shell.pid()));
-                if shown.is_err() {
-                    tracing::debug!("the window has gone before its shell");
-                }
-                let core = Core::new(&config, size, Some(shell), events)?;
-                core.run(&received);
-                Ok(())
-            });
-            if let Err(error) = ran {
-                tracing::error!("a terminal does not run: {error}");
-                if heard
-                    .unbounded_send(Event::Failed(error.to_string()))
-                    .is_err()
-                {
-                    tracing::debug!("nobody is there to be told of it");
-                }
+/// Starts the thread of a terminal.
+pub(crate) fn start(setup: Setup) -> io::Result<()> {
+    install_decoder();
+    let run = move || {
+        let heard = setup.events.clone();
+        if let Err(error) = Core::new(setup).map(Core::run) {
+            tracing::error!("a terminal does not run: {error}");
+            let failed = Event::Failed(error.to_string());
+            if heard.unbounded_send(failed).is_err() {
+                tracing::debug!("nobody is there to be told of it");
             }
-        };
-        thread::Builder::new()
-            .name("ghostty".into())
-            .spawn(run)
-            .map_err(Error::Thread)?;
-        Ok(Self { commands })
-    }
-
-    pub fn tell(&self, command: Command) {
-        if self.commands.send(command).is_err() {
-            // It has said why before.
-            tracing::debug!("a terminal that does not run is told something");
         }
-    }
+    };
+    thread::Builder::new().name("terminal".into()).spawn(run)?;
+    Ok(())
+}
+
+/// The library takes it only before it is used for the first time.
+fn install_decoder() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        let decoder = sys::PNG_DECODER
+            .install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new())));
+        if let Err(error) = decoder {
+            tracing::error!("pictures in PNG cannot be shown: {error}");
+        }
+    });
 }
 
 /// What the library calls while it reads the output has only this, not the whole [`Core`].
@@ -230,14 +267,14 @@ impl OnPtyWrite for Answers {
 
 impl OnBell for Answers {
     fn on_bell(&mut self, _: &Terminal<'_>) {
-        self.tell(Event::Bell);
+        self.tell(Event::BellRang);
     }
 }
 
 impl OnTitleChanged for Answers {
     fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
         match terminal.title() {
-            Ok(title) => self.tell(Event::Title(text(title))),
+            Ok(title) => self.tell(Event::TitleChanged(text(title))),
             Err(error) => tracing::error!("the title cannot be read: {error}"),
         }
     }
@@ -247,7 +284,7 @@ impl OnSize for Answers {
     fn on_size(&mut self, _: &Terminal<'_>) -> Option<SizeReportSize> {
         let size = self.size.get();
         Some(SizeReportSize {
-            rows: size.rows,
+            rows: size.lines,
             columns: size.columns,
             cell_width: size.cell_width.into(),
             cell_height: size.cell_height.into(),
@@ -312,7 +349,7 @@ impl OnClipboardWrite for Answers {
             .contents()
             .find(|it| it.mime.starts_with(b"text/plain"));
         if let Some(copied) = copied {
-            self.tell(Event::Copy(text(copied.data)));
+            self.tell(Event::TextCopied(text(copied.data)));
         }
         write.reply(Ok(())).finish()
     }
@@ -348,15 +385,21 @@ struct Selecting {
     tick: AutoscrollTickEvent<'static>,
     /// The mouse button is held and makes a selection.
     is_on: bool,
+    /// The time of the last press, see [`APART`].
+    pressed: Duration,
     /// When the history moves by itself, as the mouse is over the edge.
     next_tick: Option<Instant>,
 }
 
 struct Core {
     terminal: Terminal<'static>,
-    shell: Option<Shell>,
+    process: Weak<dyn Process>,
+    /// Nothing comes from it after the end of the program.
+    output: Receiver<Output>,
+    commands: Receiver<Command>,
     events: UnboundedSender<Event>,
-    config: Arc<Config>,
+    ended: Option<oneshot::Sender<()>>,
+    options: Arc<Options>,
     size: Rc<Cell<Size>>,
     replies: Rc<RefCell<Vec<u8>>>,
     screen: Rc<RefCell<Screen>>,
@@ -378,26 +421,33 @@ struct Core {
     matches: MatchBuffer,
     marks: Marks,
 
-    /// The clock for selections and for moving pictures.
+    /// The clock for moving pictures.
     start: Instant,
     next_picture: Option<Instant>,
     /// The window waits for a frame.
     is_wanted: bool,
     /// Something has happened since the last frame.
     is_changed: bool,
+    /// The tests that wait until there is nothing to do.
+    #[cfg(feature = "test-support")]
+    settling: Vec<Sender<()>>,
 }
 
 impl Core {
-    fn new(
-        config: &Arc<Config>,
-        size: Size,
-        shell: Option<Shell>,
-        events: UnboundedSender<Event>,
-    ) -> Result<Self, Error> {
-        let mut terminal = Terminal::new(size.columns, size.rows)?;
+    fn new(setup: Setup) -> Result<Self, Error> {
+        let Setup {
+            options,
+            size,
+            process,
+            output,
+            commands,
+            events,
+            ended,
+        } = setup;
+        let mut terminal = Terminal::new(size.columns, size.lines)?;
         let replies = Rc::default();
         let hold = Rc::default();
-        let screen = Rc::new(RefCell::new(Screen::new(config)?));
+        let screen = Rc::new(RefCell::new(Screen::new(&options)?));
         let size = Rc::new(Cell::new(size));
         terminal
             .register_effects(Answers {
@@ -425,12 +475,15 @@ impl Core {
             .set_kitty_image_temp_file_dir(&*std::env::temp_dir())?
             .allow_kitty_image_from_shared_mem(true)?;
         let mut press = PressEvent::new()?;
-        press.set_repeat_interval(DOUBLE_CLICK)?;
+        press.set_repeat_interval(APART / 2)?;
         let mut core = Self {
             terminal,
-            shell,
+            process,
+            output,
+            commands,
             events,
-            config: config.clone(),
+            ended: Some(ended),
+            options,
             size,
             replies,
             screen,
@@ -449,6 +502,7 @@ impl Core {
                 release: ReleaseEvent::new()?,
                 tick: AutoscrollTickEvent::new()?,
                 is_on: false,
+                pressed: Duration::ZERO,
                 next_tick: None,
             },
             search: None,
@@ -458,6 +512,8 @@ impl Core {
             next_picture: None,
             is_wanted: true,
             is_changed: true,
+            #[cfg(feature = "test-support")]
+            settling: Vec::new(),
         };
         core.configure()?;
         core.fit()?;
@@ -465,17 +521,17 @@ impl Core {
     }
 
     fn configure(&mut self) -> Result<(), Error> {
-        let config = &self.config;
+        let options = &self.options;
         self.terminal
-            .set_default_fg_color(config.foreground)?
-            .set_default_bg_color(config.background)?
-            .set_default_cursor_color(config.cursor_color)?
-            .set_default_color_palette(config.whole_palette())?
-            .set_default_cursor_style(config.cursor_style)?
-            .enable_default_cursor_blink(config.cursor_blink.unwrap_or(true))?
-            .set_scrollback_max_bytes(Some(config.scrollback_bytes))?
-            .set_scrollback_max_lines(config.scrollback_lines)?;
-        self.screen.borrow_mut().configure(config);
+            .set_default_fg_color(options.foreground)?
+            .set_default_bg_color(options.background)?
+            .set_default_cursor_color(options.cursor)?
+            .set_default_color_palette(options.whole_palette())?
+            .set_default_cursor_style(CursorStyle::Block)?
+            .enable_default_cursor_blink(options.does_cursor_blink)?
+            .set_scrollback_max_bytes(Some(HISTORY))?
+            .set_scrollback_max_lines(Some(options.scrollback_lines))?;
+        self.screen.borrow_mut().configure(options);
         Ok(())
     }
 
@@ -484,13 +540,13 @@ impl Core {
         let size = self.size.get();
         self.terminal.resize(
             size.columns,
-            size.rows,
+            size.lines,
             size.cell_width.into(),
             size.cell_height.into(),
         )?;
         self.mice.set_size(mouse::EncoderSize {
             screen_width: u32::from(size.columns) * u32::from(size.cell_width),
-            screen_height: u32::from(size.rows) * u32::from(size.cell_height),
+            screen_height: u32::from(size.lines) * u32::from(size.cell_height),
             // They cannot be zeros.
             cell_width: size.cell_width.max(1).into(),
             cell_height: size.cell_height.max(1).into(),
@@ -500,19 +556,18 @@ impl Core {
     }
 
     /// Until the window lets it go.
-    fn run(mut self, commands: &Receiver<Command>) {
-        let nothing = never();
+    fn run(mut self) {
+        let commands = self.commands.clone();
         loop {
-            let shell = self.shell.as_ref();
-            let output = shell.map_or(&nothing, Shell::messages).clone();
+            let output = self.output.clone();
             select! {
                 recv(commands) -> command => match command {
                     Ok(command) => self.obey(command),
                     Err(_) => return,
                 },
-                recv(output) -> message => match message {
-                    Ok(message) => { self.hear(message); }
-                    Err(_) => self.shell = None,
+                recv(output) -> heard => match heard {
+                    Ok(heard) => { self.hear(heard); }
+                    Err(_) => self.lost(),
                 },
                 default(self.pause()) => {}
             }
@@ -528,9 +583,9 @@ impl Core {
                     Err(_) => {}
                 }
                 match output.try_recv() {
-                    Ok(message) if read < BATCH => read += self.hear(message),
-                    Ok(message) => {
-                        self.hear(message);
+                    Ok(heard) if read < BATCH => read += self.hear(heard),
+                    Ok(heard) => {
+                        self.hear(heard);
                         break;
                     }
                     Err(_) => break,
@@ -538,6 +593,10 @@ impl Core {
             }
             if let Err(error) = self.go_on() {
                 tracing::error!("a terminal cannot go on as it should: {error}");
+            }
+            #[cfg(feature = "test-support")]
+            if self.output.is_empty() && commands.is_empty() {
+                self.settling.clear();
             }
         }
     }
@@ -559,24 +618,32 @@ impl Core {
     }
 
     /// Returns how many bytes it was.
-    fn hear(&mut self, message: CoreRpc) -> usize {
+    fn hear(&mut self, output: Output) -> usize {
         self.is_changed = true;
-        match Shell::output(message) {
-            Some(Output::Bytes(bytes)) => {
+        match output {
+            Output::Bytes(bytes) => {
                 self.terminal.vt_write(&bytes);
                 self.reply();
-                if let Some(shell) = &self.shell {
-                    shell.took(bytes.len());
+                if let Some(process) = self.process.upgrade() {
+                    process.took(bytes.len());
                 }
-                bytes.len()
+                return bytes.len();
             }
-            Some(Output::Ended(code)) => {
-                self.shell = None;
-                self.tell(Event::Ended(code));
-                0
-            }
-            None => 0,
+            Output::Ended(code) => self.end(Event::Ended(code)),
+            Output::Failed(reason) => self.end(Event::Failed(reason)),
         }
+        0
+    }
+
+    /// The output has stopped without an end.
+    fn lost(&mut self) {
+        self.end(Event::Failed("Its program was lost".into()));
+    }
+
+    fn end(&mut self, event: Event) {
+        self.output = never();
+        self.ended = None;
+        self.tell(event);
     }
 
     /// What the library has answered to the program.
@@ -586,17 +653,35 @@ impl Core {
     }
 
     fn write(&mut self, bytes: Vec<u8>) {
-        if let Some(shell) = self.shell.as_ref().filter(|_| !bytes.is_empty()) {
-            shell.write(bytes);
+        if bytes.is_empty() {
+            return;
+        }
+        // It is gone after the terminal was closed.
+        if let Some(process) = self.process.upgrade() {
+            process.write(bytes);
         }
     }
 
     fn obey(&mut self, command: Command) {
-        if matches!(command, Command::Drawn) {
-            self.is_wanted = true;
-            return;
+        match command {
+            Command::Drawn => {
+                self.is_wanted = true;
+                return;
+            }
+            #[cfg(feature = "test-support")]
+            Command::Settle(waiting) => return self.settling.push(waiting),
+            _ => {}
         }
-        self.is_changed = true;
+        // What only goes to the program is seen by its answer. A frame without it would make the answer
+        // wait until the window has drawn that frame.
+        self.is_changed |= !matches!(
+            command,
+            Command::Key(_)
+                | Command::Write(_)
+                | Command::Paste { .. }
+                | Command::Focus(_)
+                | Command::Copy
+        );
         if let Err(error) = self.try_to_obey(command) {
             tracing::error!("a terminal cannot do what it is told: {error}");
         }
@@ -606,15 +691,17 @@ impl Core {
     fn try_to_obey(&mut self, command: Command) -> Result<(), Error> {
         match command {
             Command::Drawn => {}
+            #[cfg(feature = "test-support")]
+            Command::Settle(_) => {}
             Command::Resize(size) => {
                 self.size.set(size);
                 self.fit()?;
-                if let Some(shell) = &self.shell {
-                    shell.resize(size);
+                if let Some(process) = self.process.upgrade() {
+                    process.resize(size);
                 }
             }
-            Command::Configure(config) => {
-                self.config = config;
+            Command::Configure(options) => {
+                self.options = options;
                 self.configure()?;
             }
             Command::Key(input) => self.press_key(&input)?,
@@ -650,25 +737,26 @@ impl Core {
             }
             Command::Copy => {
                 if let Some(text) = self.selected()? {
-                    self.tell(Event::Copy(text));
+                    self.tell(Event::TextCopied(text));
                 }
             }
             Command::Search(needle) => self.search(&needle)?,
             Command::SearchSelection => {
                 if let Some(text) = self.selected()? {
                     self.search(&text)?;
-                    self.tell(Event::Searched(text));
+                    self.tell(Event::SelectionSearched(text));
                 }
             }
             Command::NavigateSearch(is_next) => self.go_to_found(is_next)?,
             Command::ClearScreen => self.clear()?,
-            Command::Reset => self.terminal.reset(),
         }
         Ok(())
     }
 
     /// The history comes back to its end and the selection goes away when the user types.
     fn typed(&mut self) -> Result<(), Error> {
+        self.is_changed |= self.terminal.selection()?.is_some()
+            || !self.terminal.viewport_active()?;
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
         self.terminal.set_selection(None)?;
         self.marks.is_selection_found = false;
@@ -687,12 +775,6 @@ impl Core {
     }
 
     fn encoded(&mut self, input: &KeyInput) -> Result<Vec<u8>, Error> {
-        let option_as_alt = match self.config.option_as_alt {
-            OptionAsAlt::No => key::OptionAsAlt::False,
-            OptionAsAlt::Yes => key::OptionAsAlt::True,
-            OptionAsAlt::Left => key::OptionAsAlt::Left,
-            OptionAsAlt::Right => key::OptionAsAlt::Right,
-        };
         self.key
             .set_action(input.action)
             .set_key(input.key)
@@ -703,8 +785,15 @@ impl Core {
         let mut bytes = Vec::new();
         self.keys
             .set_options_from_terminal(&self.terminal)
-            .set_macos_option_as_alt(option_as_alt)
+            // It writes the other characters of the keyboard.
+            .set_macos_option_as_alt(key::OptionAsAlt::False)
             .encode_to_vec(&self.key, &mut bytes)?;
+        // The library knows only control and `_`, which is the same key with shift.
+        let is_minus =
+            (input.key, input.modifiers) == (key::Key::Minus, key::Mods::CTRL);
+        if is_minus && bytes.is_empty() && input.action != key::Action::Release {
+            bytes.push(0x1f);
+        }
         Ok(bytes)
     }
 
@@ -716,21 +805,20 @@ impl Core {
             .paste(options, &kinds, |_, to| to.write_all(text.as_bytes()));
         match pasted {
             Ok(_) => self.typed(),
-            Err(libghostty_vt::Error::Rejected) => {
-                self.tell(Event::UnsafePaste(text));
+            Err(Error::Rejected) => {
+                self.tell(Event::PasteHeld(text));
                 Ok(())
             }
-            Err(error) => Err(error.into()),
+            Err(error) => Err(error),
         }
     }
 
     fn scroll(&mut self, scroll: Scroll) -> Result<(), Error> {
-        let rows = isize::try_from(self.size.get().rows).unwrap_or(isize::MAX);
+        let rows = isize::try_from(self.size.get().lines).unwrap_or(isize::MAX);
         self.terminal.scroll_viewport(match scroll {
             Scroll::Top => ScrollViewport::Top,
             Scroll::Bottom => ScrollViewport::Bottom,
             Scroll::Pages(pages) => ScrollViewport::Delta(pages * rows),
-            Scroll::Lines(lines) => ScrollViewport::Delta(lines),
             Scroll::Prompts(prompts) => ScrollViewport::DeltaPrompt(prompts),
         })?;
         Ok(())
@@ -779,7 +867,7 @@ impl Core {
         };
         Coordinate {
             x: nth(x, size.cell_width, size.columns),
-            y: nth(y, size.cell_height, size.rows).into(),
+            y: nth(y, size.cell_height, size.lines).into(),
         }
     }
 
@@ -805,7 +893,7 @@ impl Core {
                 if let (Some(pressed), Some(link)) = (pressed, &link)
                     && pressed == link.address
                 {
-                    self.tell(Event::Open(pressed));
+                    self.tell(Event::LinkClicked(pressed));
                 }
                 if let Some(at) = self.held.iter().position(|it| *it == button) {
                     self.held.remove(at);
@@ -907,13 +995,16 @@ impl Core {
         {
             return self.extend_selection(input);
         }
+        if input.clicks <= 1 {
+            self.selecting.pressed += APART;
+        }
         let at = Point::Viewport(self.cell_at(input.x, input.y));
         let cell = self.terminal.grid_ref(at)?;
         let selection = self
             .selecting
             .press
             .set_repeat_distance(f64::from(self.size.get().cell_width))?
-            .set_time(self.start.elapsed())?
+            .set_time(self.selecting.pressed)?
             .set_position(input.x.into(), input.y.into())?
             .apply(&mut self.selecting.gesture, &self.terminal, cell)?;
         self.terminal.set_selection(selection)?;
@@ -926,7 +1017,7 @@ impl Core {
             columns: size.columns.into(),
             cell_width: size.cell_width.max(1).into(),
             padding_left: 0,
-            screen_height: u32::from(size.rows) * u32::from(size.cell_height),
+            screen_height: u32::from(size.lines) * u32::from(size.cell_height),
         }
     }
 
@@ -983,13 +1074,8 @@ impl Core {
             &self.terminal,
             cell,
         )?;
-        if self.config.does_copy_on_select
-            && let Some(text) = self.selected()?
-        {
-            self.tell(Event::Copy(text));
-        }
         let is_plain = input.modifiers.is_empty() && !input.is_coming;
-        if is_click && is_plain && self.config.does_click_move {
+        if is_click && is_plain && self.options.does_click_move {
             let arrows = self.arrows_to(self.cell_at(input.x, input.y))?;
             self.write(arrows);
         }
@@ -998,8 +1084,9 @@ impl Core {
 
     // The cursor in a command
 
-    /// The arrows that move the cursor in the command that the user writes to a cell. The shell has to mark its prompt, as the integration does. A place in its lines but
-    /// out of it is taken for its nearer end.
+    /// The arrows that move the cursor in the command that the user writes to a cell. The shell has to
+    /// mark its prompt, as the integration does. A place in its lines but out of it is taken for its
+    /// nearer end.
     fn arrows_to(&mut self, to: Coordinate) -> Result<Vec<u8>, Error> {
         let is_possible = self.terminal.is_cursor_at_prompt()?
             && self.terminal.viewport_active()?
@@ -1036,7 +1123,7 @@ impl Core {
 
     fn cell(&self, x: u16, y: u32) -> Result<libghostty_vt::screen::Cell, Error> {
         let at = Point::Viewport(Coordinate { x, y });
-        Ok(self.terminal.grid_ref(at)?.cell()?)
+        self.terminal.grid_ref(at)?.cell()
     }
 
     /// Whether the line has a part of the command in it, and whether it has a prompt.
@@ -1058,7 +1145,7 @@ impl Core {
         while first > 0 && !self.holds(first)?.1 {
             first -= 1;
         }
-        while last + 1 < self.size.get().rows.into()
+        while last + 1 < self.size.get().lines.into()
             && self.holds(last + 1)? == (true, false)
         {
             last += 1;
@@ -1118,7 +1205,7 @@ impl Core {
         let is_in = input.x >= 0.
             && input.y >= 0.
             && input.x < f32::from(size.columns) * f32::from(size.cell_width)
-            && input.y < f32::from(size.rows) * f32::from(size.cell_height);
+            && input.y < f32::from(size.lines) * f32::from(size.cell_height);
         if !is_in || !input.modifiers.contains(key::Mods::SUPER) {
             return Ok(None);
         }
@@ -1136,7 +1223,7 @@ impl Core {
         let cell = self.terminal.grid_ref(at)?;
         let mut address = vec![0; 256];
         let length = match cell.hyperlink_uri(&mut address) {
-            Err(libghostty_vt::Error::OutOfSpace { required }) => {
+            Err(Error::OutOfSpace { required }) => {
                 address.resize(required, 0);
                 cell.hyperlink_uri(&mut address)?
             }
@@ -1183,7 +1270,7 @@ impl Core {
             first -= 1;
         }
         let mut last = row;
-        while last + 1 < size.rows.min(row + LINK_LINES)
+        while last + 1 < size.lines.min(row + LINK_LINES)
             && line(last)?.is_wrapped()?
         {
             last += 1;
@@ -1302,7 +1389,7 @@ impl Core {
             else {
                 continue;
             };
-            for y in start.y..=end.y.min(u32::from(size.rows)) {
+            for y in start.y..=end.y.min(u32::from(size.lines)) {
                 let from = if y == start.y { start.x } else { 0 };
                 let to = if y == end.y { end.x + 1 } else { size.columns };
                 self.marks.found.push(Span {
@@ -1358,7 +1445,7 @@ impl Core {
         };
         if let Some(frame) = frame {
             self.is_wanted = false;
-            self.tell(Event::Frame(Box::new(frame)));
+            self.tell(Event::ScreenChanged(Box::new(frame)));
         }
         Ok(())
     }
@@ -1366,21 +1453,51 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use futures::channel::mpsc::UnboundedReceiver;
 
     use super::*;
+
+    /// The process of a terminal without one.
+    struct Nobody;
+
+    impl Process for Nobody {
+        fn write(&self, _: Vec<u8>) {}
+
+        fn resize(&self, _: Size) {}
+
+        fn took(&self, _: usize) {}
+
+        fn running(&self) -> Option<String> {
+            None
+        }
+
+        fn folder(&self) -> Option<PathBuf> {
+            None
+        }
+    }
 
     /// A terminal without a shell, whose cell has ten by twenty pixels.
     fn core(text: &str) -> (Core, UnboundedReceiver<Event>) {
         let size = Size {
             columns: 20,
-            rows: 4,
+            lines: 4,
             cell_width: 10,
             cell_height: 20,
         };
         let (events, heard) = futures::channel::mpsc::unbounded();
-        let config = Arc::new(Config::default());
-        let mut core = Core::new(&config, size, None, events).unwrap();
+        let gone: Weak<dyn Process> = Weak::<Nobody>::new();
+        let mut core = Core::new(Setup {
+            options: Arc::default(),
+            size,
+            process: gone,
+            output: never(),
+            commands: never(),
+            events,
+            ended: oneshot::channel().0,
+        })
+        .unwrap();
         core.terminal.vt_write(text.as_bytes());
         (core, heard)
     }
@@ -1396,6 +1513,7 @@ mod tests {
             x: column * 10.,
             y: row * 20.,
             modifiers,
+            clicks: 1,
             is_coming: false,
         }));
     }
@@ -1414,8 +1532,15 @@ mod tests {
         mouse(&mut core, MouseAction::Move, (5.9, 0.5), none);
         mouse(&mut core, MouseAction::Release(LEFT), (5.9, 0.5), none);
         assert_eq!(core.selected().unwrap().as_deref(), Some("ne tw"));
-        for _ in 0..2 {
-            mouse(&mut core, MouseAction::Press(LEFT), (9.5, 0.5), none);
+        for clicks in 1..=2 {
+            core.obey(Command::Mouse(MouseInput {
+                action: MouseAction::Press(LEFT),
+                x: 95.,
+                y: 10.,
+                modifiers: none,
+                clicks,
+                is_coming: false,
+            }));
             mouse(&mut core, MouseAction::Release(LEFT), (9.5, 0.5), none);
         }
         assert_eq!(core.selected().unwrap().as_deref(), Some("three"));
@@ -1438,7 +1563,7 @@ mod tests {
         mouse(&mut core, MouseAction::Release(LEFT), (5.5, 0.5), command);
         let opened = events(&mut heard);
         assert!(
-            matches!(&opened[..], [Event::Open(it)] if *it == link.address),
+            matches!(&opened[..], [Event::LinkClicked(it)] if *it == link.address),
             "{opened:?}"
         );
     }
@@ -1485,11 +1610,48 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_shown_by_its_echo_and_not_before() {
+        let (mut core, mut heard) = core("text");
+        let mut shown = |core: &mut Core| {
+            core.go_on().unwrap();
+            let is_frame = |it: &Event| matches!(it, Event::ScreenChanged(_));
+            events(&mut heard).iter().filter(|it| is_frame(it)).count()
+        };
+        let letter = || {
+            Command::Key(KeyInput {
+                action: key::Action::Press,
+                key: key::Key::A,
+                modifiers: key::Mods::empty(),
+                consumed: key::Mods::empty(),
+                text: Some("a".into()),
+                unshifted: 'a',
+            })
+        };
+        assert_eq!(shown(&mut core), 1);
+        core.obey(Command::Drawn);
+        // A frame without the echo would make the echo wait until the window has drawn it.
+        core.obey(letter());
+        assert_eq!(shown(&mut core), 0);
+        core.hear(Output::Bytes(b"a".to_vec()));
+        assert_eq!(shown(&mut core), 1);
+
+        // The selection goes away by the key itself.
+        core.obey(Command::SelectAll);
+        core.obey(Command::Drawn);
+        assert_eq!(shown(&mut core), 1);
+        core.obey(Command::Drawn);
+        core.obey(letter());
+        assert_eq!(shown(&mut core), 1);
+    }
+
+    #[test]
     fn a_half_drawn_screen_is_not_shown() {
         let (mut core, mut heard) = core("before");
         let first_line = |heard: &mut UnboundedReceiver<Event>| {
             events(heard).into_iter().find_map(|event| match event {
-                Event::Frame(frame) => Some(frame.lines[0].runs[0].text.clone()),
+                Event::ScreenChanged(frame) => {
+                    Some(frame.lines[0].runs[0].text.clone())
+                }
                 _ => None,
             })
         };
@@ -1521,7 +1683,7 @@ mod tests {
         let (core, mut heard) = core("\x1b]52;c;YWhvag==\x07\x1b[>q");
         let copied = events(&mut heard);
         assert!(
-            matches!(&copied[..], [Event::Copy(text)] if text == "ahoj"),
+            matches!(&copied[..], [Event::TextCopied(text)] if text == "ahoj"),
             "{copied:?}"
         );
         let replies = core.replies.borrow();

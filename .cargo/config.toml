@@ -3,7 +3,7 @@
 [build]
 rustc-wrapper = "sccache"
 
-# The library of Ghostty for the crate `ghostty`, `task ghostty:library` downloads it.
+# The library of Ghostty for the terminal, `task ghostty:library` downloads it.
 [env]
 GHOSTTY_DIR = { value = "lib/ghostty-vt", relative = true }
 

@@ -365,6 +365,198 @@ key     = "cmd-v"
 action  = "terminal::Paste"
 context = "Terminal"
 
+[[keys]]
+key     = "ctrl-left"
+action  = "terminal::SplitTerminalLeft"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-right"
+action  = "terminal::SplitTerminalRight"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-up"
+action  = "terminal::SplitTerminalUp"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-down"
+action  = "terminal::SplitTerminalDown"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift-left"
+action  = "terminal::ResizeTerminalLeft"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift-right"
+action  = "terminal::ResizeTerminalRight"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift-up"
+action  = "terminal::ResizeTerminalUp"
+context = "Terminal"
+
+[[keys]]
+key     = "ctrl-shift-down"
+action  = "terminal::ResizeTerminalDown"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-shift-enter"
+action  = "terminal::ZoomTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-up"
+action  = "terminal::PreviousPrompt"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-down"
+action  = "terminal::NextPrompt"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-f"
+action  = "terminal::SearchTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-e"
+action  = "terminal::SearchSelection"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-g"
+action  = "terminal::FindNext"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-shift-g"
+action  = "terminal::FindPrevious"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-k"
+action  = "terminal::ClearTerminal"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-a"
+action  = "terminal::SelectAll"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-left"
+action  = "terminal::WordLeft"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-right"
+action  = "terminal::WordRight"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-left"
+action  = "terminal::LineStart"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-right"
+action  = "terminal::LineEnd"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-backspace"
+action  = "terminal::DeleteWordLeft"
+context = "Terminal"
+
+[[keys]]
+key     = "alt-delete"
+action  = "terminal::DeleteWordRight"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-backspace"
+action  = "terminal::DeleteToLineStart"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-delete"
+action  = "terminal::DeleteToLineEnd"
+context = "Terminal"
+
+# These only when there is a search, a history or a selection, else the program gets them.
+
+[[keys]]
+key     = "escape"
+action  = "terminal::EndSearch"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-pageup"
+action  = "terminal::ScrollPageUp"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-pageup"
+action  = "terminal::ScrollPageUp"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-pagedown"
+action  = "terminal::ScrollPageDown"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-pagedown"
+action  = "terminal::ScrollPageDown"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-home"
+action  = "terminal::ScrollToTop"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-home"
+action  = "terminal::ScrollToTop"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-end"
+action  = "terminal::ScrollToBottom"
+context = "Terminal"
+
+[[keys]]
+key     = "cmd-end"
+action  = "terminal::ScrollToBottom"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-left"
+action  = "terminal::ExtendSelectionLeft"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-right"
+action  = "terminal::ExtendSelectionRight"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-up"
+action  = "terminal::ExtendSelectionUp"
+context = "Terminal"
+
+[[keys]]
+key     = "shift-down"
+action  = "terminal::ExtendSelectionDown"
+context = "Terminal"
+
 # These do something elsewhere, in a terminal they belong to the program in it.
 
 [[keys]]

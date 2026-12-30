@@ -4,21 +4,24 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::{
-    BorderStyle, Bounds, ContentMask, Corners, Font, FontFallbacks, FontFeatures,
-    FontStyle, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString, Size,
-    TextRun, UnderlineStyle, Window, fill, font, outline, point, px, size,
+    BorderStyle, Bounds, ContentMask, Corners, Font, FontStyle, FontWeight, Hsla,
+    Pixels, Point, RenderImage, ShapedLine, SharedString, Size, TextRun,
+    UnderlineStyle, Window, fill, font, outline, point, px, size,
 };
 use libghostty_vt::render::ImageLayer;
 use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::CursorStyle;
 
-use crate::config::Config;
-use crate::frame::{Cursor, Frame, Kind, Line, Look, Picture, Run};
-use crate::shell;
+use terminal::{Cursor, Frame, Kind, Line, Look, Picture, Run, Size as Cells};
+
+use crate::gamut::hsla;
 use crate::sprites;
 
-/// What is used when the user has chosen no font. The application has its own inside.
-const FONTS: [&str; 3] = ["JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Menlo"];
+/// What is used when the chosen font is not installed. Each Mac has it, and its letters are of one width.
+const FALLBACK: &str = "Menlo";
+
+/// How much of a faint text is left.
+const FAINT: f32 = 0.5;
 
 /// The font of a terminal and how big its cells are.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,21 +36,20 @@ pub(crate) struct Metrics {
 }
 
 impl Metrics {
-    pub fn new(config: &Config, font_size: f32, window: &Window) -> Self {
+    /// `line_height` is in the heights of the font. The display has another pixel in each window.
+    pub fn new(
+        (family, font_size): (&str, f32),
+        line_height: f32,
+        window: &Window,
+    ) -> Self {
         let text_system = window.text_system();
-        let known = text_system.all_font_names();
-        let mut families: Vec<String> = config.font_families.clone();
-        if families.is_empty() {
-            let own = FONTS.into_iter().find(|it| known.iter().any(|k| k == it));
-            families.push(own.unwrap_or("Menlo").to_string());
+        let mut font = font(SharedString::from(family.to_string()));
+        // One that is not there is replaced by a font of the system, whose letters are not of one width.
+        let found = text_system.get_font_for_id(text_system.resolve_font(&font));
+        if !found.is_some_and(|it| it.family.eq_ignore_ascii_case(family)) {
+            tracing::warn!(family, "the font of terminals is not installed");
+            font.family = FALLBACK.into();
         }
-        let family = families.remove(0);
-        let font = Font {
-            features: FontFeatures(Arc::new(config.font_features.clone())),
-            fallbacks: (!families.is_empty())
-                .then(|| FontFallbacks::from_fonts(families)),
-            ..font(SharedString::from(family))
-        };
         let font_size = px(font_size);
         let id = text_system.resolve_font(&font);
         let advance = text_system.ch_advance(id, font_size);
@@ -65,8 +67,8 @@ impl Metrics {
             font,
             font_size,
             cell: size(
-                whole(config.cell_width.apply(f32::from(advance) * scale)),
-                whole(config.cell_height.apply(f32::from(height) * scale)),
+                whole(f32::from(advance) * scale),
+                whole(f32::from(height) * line_height * scale),
             ),
             advance,
             pixel,
@@ -74,16 +76,16 @@ impl Metrics {
     }
 
     /// How many cells there are in a place, at least one.
-    pub fn fit(&self, place: Size<Pixels>) -> shell::Size {
+    pub fn fit(&self, place: Size<Pixels>) -> Cells {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "only whole cells fit, and a display has no more than thousands of them"
         )]
         let whole = |count: f32| count.max(1.) as u16;
-        shell::Size {
+        Cells {
             columns: whole(place.width / self.cell.width).max(2),
-            rows: whole(place.height / self.cell.height),
+            lines: whole(place.height / self.cell.height),
             cell_width: whole((self.cell.width / self.pixel).round()),
             cell_height: whole((self.cell.height / self.pixel).round()),
         }
@@ -118,7 +120,7 @@ impl Metrics {
         let run = TextRun {
             len: text.len(),
             font: self.font(look),
-            color: look.color,
+            color: color_of(look),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -130,13 +132,29 @@ impl Metrics {
     }
 }
 
+fn color_of(look: &Look) -> Hsla {
+    let color = hsla(look.color);
+    if look.is_faint {
+        color.opacity(FAINT)
+    } else {
+        color
+    }
+}
+
+/// The character that no font draws: lines and blocks that have to join those in the next cells.
+fn sprite_of(run: &Run) -> Option<char> {
+    let mut letters = run.text.chars();
+    let letter = letters.next().filter(|_| letters.next().is_none())?;
+    (run.kind == Kind::Cluster && sprites::has(letter)).then_some(letter)
+}
+
 /// The texts of a frame, ready to be painted.
 pub(crate) struct Shaped(Vec<Vec<Option<ShapedLine>>>);
 
 pub(crate) fn shape(frame: &Frame, metrics: &Metrics, window: &Window) -> Shaped {
-    let run = |run: &Run| match run.kind {
-        Kind::Sprite(_) => None,
-        _ => Some(metrics.shape(&run.text, &run.look, window)),
+    let run = |run: &Run| {
+        let is_text = sprite_of(run).is_none();
+        is_text.then(|| metrics.shape(&run.text, &run.look, window))
     };
     let line = |line: &Arc<Line>| line.runs.iter().map(run).collect();
     Shaped(frame.lines.iter().map(line).collect())
@@ -152,29 +170,31 @@ pub(crate) enum CursorLook {
     Hollow,
 }
 
+/// The pixels of a picture by its number, as the display has them.
+pub(crate) type Images<'a> = &'a dyn Fn(u32) -> Option<Arc<RenderImage>>;
+
 /// Paints the whole frame with its first cell at `origin`.
 pub(crate) fn paint(
     frame: &Frame,
     shaped: &Shaped,
-    metrics: &Metrics,
-    origin: Point<Pixels>,
+    painter: &Painter<'_>,
     cursor_look: CursorLook,
     window: &mut Window,
 ) {
-    let painter = Painter { metrics, origin };
+    let (metrics, origin) = (painter.metrics, painter.origin);
     painter.pictures(frame, ImageLayer::BelowBackground, window);
     for (row, line) in (0..).zip(&frame.lines) {
         for it in &line.fills {
             let mut bounds = metrics.cells(origin, row, it.columns.clone());
             // Two in neighbouring lines are to join also where the display rounds.
             bounds.size.height += metrics.pixel / 4.;
-            window.paint_quad(fill(bounds, it.color));
+            window.paint_quad(fill(bounds, hsla(it.color)));
         }
     }
     painter.pictures(frame, ImageLayer::BelowText, window);
     for (row, (line, texts)) in (0..).zip(frame.lines.iter().zip(&shaped.0)) {
         for (run, text) in line.runs.iter().zip(texts) {
-            painter.run(row, run, text.as_ref(), run.look.color, window);
+            painter.run(row, run, text.as_ref(), color_of(&run.look), window);
         }
     }
     if let Some(cursor) = &frame.cursor {
@@ -184,9 +204,11 @@ pub(crate) fn paint(
     painter.pictures(frame, ImageLayer::AboveText, window);
 }
 
-struct Painter<'a> {
-    metrics: &'a Metrics,
-    origin: Point<Pixels>,
+/// Where a frame is painted and by what.
+pub(crate) struct Painter<'a> {
+    pub metrics: &'a Metrics,
+    pub origin: Point<Pixels>,
+    pub images: Images<'a>,
 }
 
 impl Painter<'_> {
@@ -200,13 +222,11 @@ impl Painter<'_> {
     ) {
         let metrics = self.metrics;
         let place = metrics.cells(self.origin, row, run.columns.clone());
-        match (run.kind, text) {
-            (Kind::Sprite(character), _) => {
-                let line = sprites::thickness(metrics.cell, metrics.pixel);
-                sprites::paint(character, place, line, metrics.pixel, color, window);
-            }
-            (kind, Some(text)) => self.text(kind, text, place, color, window),
-            (_, None) => {}
+        if let Some(text) = text {
+            self.text(run.kind, text, place, color, window);
+        } else if let Some(sprite) = sprite_of(run) {
+            let line = sprites::thickness(metrics.cell, metrics.pixel);
+            sprites::paint(sprite, place, line, metrics.pixel, color, window);
         }
         self.decorate(place, &run.look, window);
     }
@@ -265,14 +285,15 @@ impl Painter<'_> {
             window.paint_quad(fill(bounds, color));
         };
         if look.is_struck {
-            line(place.origin.y + place.size.height * 0.55, look.color);
+            line(place.origin.y + place.size.height * 0.55, color_of(look));
         }
         if look.is_overlined {
-            line(place.origin.y, look.color);
+            line(place.origin.y, color_of(look));
         }
         let Some((kind, color)) = look.underline else {
             return;
         };
+        let color = color.map_or_else(|| color_of(look), hsla);
         let bottom = place.bottom() - thick * 2.;
         match kind {
             Underline::Double => {
@@ -329,13 +350,13 @@ impl Painter<'_> {
                 bounds.size.height = thick;
             }
             CursorStyle::BlockHollow => {
-                let frame = outline(cell, cursor.color, BorderStyle::Solid);
+                let frame = outline(cell, hsla(cursor.color), BorderStyle::Solid);
                 window.paint_quad(frame);
                 return;
             }
             _ => {}
         }
-        window.paint_quad(fill(bounds, cursor.color));
+        window.paint_quad(fill(bounds, hsla(cursor.color)));
         if bounds != cell {
             return;
         }
@@ -353,7 +374,8 @@ impl Painter<'_> {
         if let Some((run, text)) = under {
             let mask = ContentMask { bounds: cell };
             window.with_content_mask(Some(mask), |window| {
-                self.run(cursor.row, run, text.as_ref(), cursor.text, window);
+                let color = hsla(cursor.text);
+                self.run(cursor.row, run, text.as_ref(), color, window);
             });
         }
     }
@@ -370,7 +392,7 @@ impl Painter<'_> {
                     let runs = &mut under.runs.iter();
                     runs.find(|it| it.columns.contains(&span.columns.start))
                 })
-                .map(|run| run.look.color);
+                .map(|run| color_of(&run.look));
             let place =
                 self.metrics
                     .cells(self.origin, span.row, span.columns.clone());
@@ -384,12 +406,16 @@ impl Painter<'_> {
 
     fn pictures(&self, frame: &Frame, layer: ImageLayer, window: &mut Window) {
         for picture in frame.pictures.iter().filter(|it| it.layer == layer) {
+            // The pixels of a new one are on their way.
+            let Some(pixels) = (self.images)(picture.image.id) else {
+                continue;
+            };
             let (place, image) = self.places(picture);
             let painted = window.paint_image(
                 place,
                 image,
                 Corners::default(),
-                picture.image.clone(),
+                pixels,
                 0,
                 false,
             );
@@ -425,8 +451,8 @@ impl Painter<'_> {
         let image = Bounds::new(
             origin - point(length(x) * scale_x, length(y) * scale_y),
             size(
-                length(picture.image_size.0) * scale_x,
-                length(picture.image_size.1) * scale_y,
+                length(picture.image.size.0) * scale_x,
+                length(picture.image.size.1) * scale_y,
             ),
         );
         (place, image)

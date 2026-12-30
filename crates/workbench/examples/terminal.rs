@@ -11,10 +11,9 @@ use std::time::{Duration, Instant};
 
 use fake_world::FakeWorld;
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Bounds, HeadlessAppContext, Point, TaskExt,
+    AnyWindowHandle, AppContext, Bounds, Entity, HeadlessAppContext, Point, TaskExt,
     WindowBounds, WindowOptions, init, open_window, platform, px, size,
 };
-use terminal::{RawTerminal, Size};
 use window::{Layout, WindowState};
 use workbench::Workbench;
 
@@ -40,16 +39,22 @@ fn samples() -> [(&'static str, String); 4] {
 }
 
 fn main() {
-    println!("the emulator alone");
+    let (mut cx, window, state, world) = open();
+    let draw = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+            .expect("the window is open");
+        settle(cx, &state);
+    };
+    draw(&mut cx);
+    draw(&mut cx);
+    let shell = world.terminals()[0].clone();
+    println!("the emulator on its thread, without drawing");
     for (name, sample) in samples() {
-        let mut raw = RawTerminal::new(Size {
-            columns: 200,
-            lines: 50,
-        });
         let started = Instant::now();
         let mut bytes = 0;
         while started.elapsed() < Duration::from_millis(500) {
-            raw.advance(sample.as_bytes());
+            shell.print(&sample);
+            wait_for_emulator(&mut cx, &state);
             bytes += sample.len();
         }
         let speed = f64::from(u32::try_from(bytes).expect("some megabytes"))
@@ -58,15 +63,7 @@ fn main() {
         println!("  {name:<20} {speed:6.0} MB/s");
     }
 
-    let (mut cx, window, world) = open();
-    let draw = |cx: &mut HeadlessAppContext| {
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-            .expect("the window is open");
-        cx.run_until_parked();
-    };
-    draw(&mut cx);
-    draw(&mut cx);
-    let shell = world.terminals()[0].clone();
+    settle(&mut cx, &state);
     println!(
         "a frame of the whole window, with a terminal of {:?}",
         shell.size()
@@ -78,7 +75,7 @@ fn main() {
                 shell.print(&format!("{index} "));
                 shell.print(&sample);
                 let started = Instant::now();
-                cx.run_until_parked();
+                settle(&mut cx, &state);
                 started.elapsed()
             })
             .collect();
@@ -95,7 +92,7 @@ fn main() {
         .map(|_| {
             let started = Instant::now();
             shell.print("x");
-            cx.run_until_parked();
+            settle(&mut cx, &state);
             started.elapsed()
         })
         .collect();
@@ -103,7 +100,34 @@ fn main() {
     println!("  one letter           median {:?}", times[100]);
 }
 
-fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<FakeWorld>) {
+/// Until the emulators have read what there is.
+fn wait_for_emulator(cx: &mut HeadlessAppContext, state: &Entity<WindowState>) {
+    cx.update(|cx| {
+        let terminals = state.read(cx).terminals().expect("it has shells");
+        let open = terminals.read(cx).all().iter();
+        let open: Vec<_> = open.map(|it| it.terminal.clone()).collect();
+        for terminal in open {
+            terminal.update(cx, terminal::Terminal::settle);
+        }
+    });
+}
+
+/// Until all that has come is drawn: a frame, and the one that waited for its drawing.
+fn settle(cx: &mut HeadlessAppContext, state: &Entity<WindowState>) {
+    for _ in 0..2 {
+        wait_for_emulator(cx, state);
+        cx.run_until_parked();
+    }
+}
+
+type Opened = (
+    HeadlessAppContext,
+    AnyWindowHandle,
+    Entity<WindowState>,
+    Arc<FakeWorld>,
+);
+
+fn open() -> Opened {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         Arc::new(ui::Assets),
@@ -154,5 +178,5 @@ fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<FakeWorld>) {
         });
     });
     cx.run_until_parked();
-    (cx, window, world)
+    (cx, window, state, world)
 }

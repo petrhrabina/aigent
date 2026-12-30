@@ -10,7 +10,6 @@ use process::Environment;
 use rpc::{
     core::{CoreNotification, CoreRpc, CoreRpcHandler},
     plugin::VoltMetadata,
-    proxy::ProxyRpcHandler,
 };
 use serde_json::{Value, json};
 
@@ -287,11 +286,8 @@ impl Started {
             config: None,
         };
         let core_rpc = CoreRpcHandler::new();
-        let catalog = PluginCatalogRpcHandler::new(
-            core_rpc.clone(),
-            ProxyRpcHandler::new(),
-            Environment::inherited(),
-        );
+        let catalog =
+            PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
         start_volt(None, None, &catalog, &meta).unwrap();
         let to_catalog = catalog.plugin_rx.lock().take().unwrap();
         let Ok(PluginCatalogRpc::Handler(
@@ -662,11 +658,8 @@ fn a_plugin_without_its_wasm_file_is_told() {
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let volt = load_volt(folder.path()).unwrap();
     let core_rpc = CoreRpcHandler::new();
-    let catalog = PluginCatalogRpcHandler::new(
-        core_rpc.clone(),
-        ProxyRpcHandler::new(),
-        Environment::inherited(),
-    );
+    let catalog =
+        PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &volt);
     let Ok(CoreRpc::Notification(rpc)) = core_rpc.rx().try_recv() else {
         panic!("nothing is told");
@@ -685,11 +678,8 @@ fn a_theme_is_not_told_as_one_that_did_not_start() {
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let theme = load_volt(folder.path()).unwrap();
     let core_rpc = CoreRpcHandler::new();
-    let catalog = PluginCatalogRpcHandler::new(
-        core_rpc.clone(),
-        ProxyRpcHandler::new(),
-        Environment::inherited(),
-    );
+    let catalog =
+        PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &theme);
     assert!(core_rpc.rx().try_recv().is_err());
 }

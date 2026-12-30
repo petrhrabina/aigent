@@ -71,10 +71,8 @@ workspace       = { path = "crates/workspace" }
 worktree        = { path = "crates/worktree" }
 
 # external crates
-alacritty_terminal = { version = "0.26" }
 anyhow             = { version = "1.0" }
 crossbeam-channel  = { version = "0.5.12" }
-directories        = { version = "4.0.1" }
 flate2             = { version = "1.0" }
 futures            = { version = "0.3" }
 git2               = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
@@ -209,6 +207,13 @@ debug = false
 inherits = "dev"
 
 [profile.fastdev.package."*"]
+opt-level = 3
+
+# These two go through each cell of the screen between a key and its letter.
+[profile.fastdev.package.terminal]
+opt-level = 3
+
+[profile.fastdev.package.terminal_view]
 opt-level = 3
 
 # `task run:debug`: the same with all that a debugger needs of our crates.

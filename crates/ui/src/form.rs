@@ -11,7 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
-    Styled, Task, Window, div, px,
+    Styled, Task, WeakFocusHandle, Window, div, px,
 };
 
 /// One text field of a form.
@@ -173,7 +173,7 @@ impl<E: Failure> Render for Form<E> {
     }
 }
 
-/// Asks before an action that is hard to take back.
+/// Asks before an action that is hard to take back. The focus goes back to where it was.
 pub fn confirm(
     title: &'static str,
     description: String,
@@ -182,15 +182,30 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let focused = window.focused(cx).map(|it| it.downgrade());
+    // The kit would do it only once the dialog has faded, and a window without a focus takes it meanwhile.
+    let go_back = move |window: &mut Window, cx: &mut App| {
+        let focused = focused.as_ref().and_then(WeakFocusHandle::upgrade);
+        if let Some(focused) = focused.filter(|it| it.is_rendered(window)) {
+            focused.focus(window, cx);
+        }
+    };
     window.open_alert_dialog(cx, move |alert, _, _| {
         let action = action.clone();
+        let (confirmed, cancelled) = (go_back.clone(), go_back.clone());
         alert
             .confirm()
             .title(title)
             .description(description.clone())
             .ok_text(ok)
-            .on_ok(move |_, _, cx| {
+            .on_ok(move |_, window, cx| {
+                // Before the action, which can open something else.
+                confirmed(window, cx);
                 action(cx);
+                true
+            })
+            .on_cancel(move |_, window, cx| {
+                cancelled(window, cx);
                 true
             })
     });

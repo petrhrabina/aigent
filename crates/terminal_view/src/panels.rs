@@ -13,26 +13,33 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement,
-    DockSkin, InsertTarget, NodeId, PanelId, PanelInfo, PanelState, PanelStyle,
+    InsertTarget, NodeId, PaneNode, PaneRef, PanelId, PanelInfo, PanelState,
     panel_handle,
 };
 use gpui_kit::component::{Placement, Sizable, v_flex};
 use gpui_kit::{
-    App, AppContext, Axis, Context, Entity, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window, px,
+    App, AppContext, Axis, Context, Entity, Focusable, Hsla, IntoElement,
+    ParentElement, Pixels, Render, Styled, Subscription, Window, px,
 };
 use terminal::{Id, Layout, Place, Terminals};
 use ui::message;
 use window::WindowState;
 use workspace::WorkspaceId;
 
-use crate::{NewTerminal, TerminalView};
+use crate::skin::Skin;
+use crate::{Act, NewTerminal, TerminalView, look};
+
+/// How far one press of a key moves the line between two terminals.
+const STEP: Pixels = px(10.);
+
+/// A terminal is not smaller than this part of what it shares with its neighbour.
+const SMALLEST: f32 = 0.05;
 
 struct Dock {
     area: Entity<DockArea>,
     /// The terminal the user was in last, a new one goes next to it.
     last: Option<Id>,
-    _skin: Rc<DockSkin>,
+    skin: Rc<Skin>,
     _changes: Subscription,
 }
 
@@ -57,7 +64,7 @@ impl Dock {
         let views = self.views(cx);
         views
             .iter()
-            .any(|view| view.read(cx).focus.contains_focused(window, cx))
+            .any(|view| view.read(cx).focus_handle(cx).contains_focused(window, cx))
     }
 
     /// The group of tabs in which the terminal is.
@@ -104,7 +111,62 @@ impl TerminalPanels {
         }
     }
 
+    /// The one the user is in, with its dock.
+    fn selected(&self, cx: &App) -> Option<(&Dock, Entity<TerminalView>)> {
+        let dock = self.shown(cx)?;
+        let id = self.state.read(cx).selected_terminal(cx)?;
+        Some((dock, dock.view(id, cx)?))
+    }
+
     // What the user asks for
+
+    /// Does something in the terminal the user is in.
+    pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, view)) = self.selected(cx) {
+            view.update(cx, |view, cx| view.act(act, window, cx));
+        }
+    }
+
+    /// Moves the nearest line around the terminal that lies across the side, to that side.
+    pub fn resize(
+        &mut self,
+        side: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((dock, view)) = self.selected(cx) else {
+            return;
+        };
+        let by = match side {
+            Placement::Left | Placement::Top => -STEP,
+            Placement::Right | Placement::Bottom => STEP,
+        };
+        let area = dock.area.read(cx);
+        // The tree does not know how large they are drawn until the user pulls a line.
+        let drawn = area.dump(cx).center;
+        let resized = area.layout(DockPlacement::Center).and_then(|tree| {
+            resized(tree.root(), &drawn, panel_id(&view), side.axis(), by)
+        });
+        if let Some((node, sizes)) = resized {
+            dock.area.clone().update(cx, |area, cx| {
+                area.set_split_sizes(node, sizes, window, cx);
+            });
+        }
+    }
+
+    /// Shows only the group of the terminal the user is in, or all of them again.
+    pub fn zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((dock, view)) = self.selected(cx) else {
+            return;
+        };
+        let group = dock.group(&view, cx);
+        dock.area.clone().update(cx, |area, cx| match group {
+            Some(group) if !area.is_zoomed() => {
+                area.set_zoomed_in(group, window, cx);
+            }
+            _ => area.set_zoomed_out(window, cx),
+        });
+    }
 
     /// Opens a new shell, in a tab, or in a split at that side of the one the user is in.
     pub fn open(
@@ -133,6 +195,7 @@ impl TerminalPanels {
             && let Some(node) = dock.group(&other, cx)
         {
             dock.area.clone().update(cx, |area, cx| {
+                area.set_zoomed_out(window, cx);
                 area.split_at(node, panel_id(&view), side, window, cx);
             });
         }
@@ -183,7 +246,12 @@ impl TerminalPanels {
         cx: &mut Context<Self>,
     ) {
         if let Some(dock) = self.shown(cx) {
+            let group = dock.group(view, cx);
             dock.area.clone().update(cx, |area, cx| {
+                // Another one would not be seen.
+                if area.zoomed_group() != group {
+                    area.set_zoomed_out(window, cx);
+                }
                 area.select_panel(panel_id(view), window, cx);
             });
         }
@@ -218,6 +286,14 @@ impl TerminalPanels {
                 .retain(|id, _| workspaces.iter().any(|it| it.id == *id));
         }
 
+        let line = look::split(state.settings(cx));
+        for dock in self.docks.values() {
+            if dock.skin.set_line(line) {
+                dock.area.clone().update(cx, |_, cx| cx.notify());
+            }
+        }
+
+        let state = self.state.read(cx);
         let is_open = state.is_bottom_open && state.offers_terminals();
         let shown = state
             .workspace
@@ -227,7 +303,7 @@ impl TerminalPanels {
             return;
         };
         if !self.docks.contains_key(&workspace) {
-            let dock = Self::dock(&terminals, &workspace, window, cx);
+            let dock = Self::dock(&terminals, &workspace, line, window, cx);
             self.docks.insert(workspace.clone(), dock);
             self.restore(&terminals, &workspace, cwd, window, cx);
         }
@@ -241,12 +317,11 @@ impl TerminalPanels {
     fn dock(
         terminals: &Entity<Terminals>,
         workspace: &WorkspaceId,
+        line: Hsla,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Dock {
-        let (area, skin) = DockSkin::dock_area("terminals", None, window, cx);
-        skin.set_panel_style(PanelStyle::TabBar, cx);
-        skin.set_toggle_button_visible(false, cx);
+        let (area, skin) = Skin::dock_area(line, window, cx);
         let (terminals, workspace) = (terminals.clone(), workspace.clone());
         let changes = cx.subscribe(&area, move |_, area, event, cx| {
             if !matches!(event, DockEvent::LayoutChanged) {
@@ -264,7 +339,7 @@ impl TerminalPanels {
         Dock {
             area,
             last: None,
-            _skin: skin,
+            skin,
             _changes: changes,
         }
     }
@@ -353,6 +428,52 @@ impl TerminalPanels {
             if had_focus {
                 view.update(cx, |view, cx| view.come_to(window, cx));
             }
+        }
+    }
+}
+
+/// The split whose line moves, with the sizes that its parts then have. `drawn` is the same tree with the
+/// sizes of now.
+fn resized(
+    node: &PaneNode,
+    drawn: &PanelState,
+    panel: PanelId,
+    axis: Axis,
+    by: Pixels,
+) -> Option<(NodeId, Vec<Pixels>)> {
+    let PaneRef::Split {
+        axis: own,
+        children,
+        ..
+    } = node.kind()
+    else {
+        return None;
+    };
+    let index = children.iter().position(|it| has_panel(it, panel))?;
+    let inner = resized(
+        &children[index],
+        drawn.children.get(index)?,
+        panel,
+        axis,
+        by,
+    );
+    if inner.is_some() || own != axis || children.len() < 2 {
+        return inner;
+    }
+    let mut sizes = drawn.info.sizes()?.clone();
+    // The line after it, the last one has only the one before.
+    let first = index.min(children.len() - 2);
+    let whole = *sizes.get(first)? + *sizes.get(first + 1)?;
+    let size = (sizes[first] + by).clamp(whole * SMALLEST, whole * (1. - SMALLEST));
+    (sizes[first], sizes[first + 1]) = (size, whole - size);
+    Some((node.id(), sizes))
+}
+
+fn has_panel(node: &PaneNode, panel: PanelId) -> bool {
+    match node.kind() {
+        PaneRef::Tabs { panels, .. } => panels.contains(&panel),
+        PaneRef::Split { children, .. } => {
+            children.iter().any(|it| has_panel(it, panel))
         }
     }
 }

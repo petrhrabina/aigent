@@ -1,59 +1,45 @@
 //! The terminals in the bottom panel: [`TerminalPanels`] has their tabs and splits, [`TerminalView`] is
-//! one of them.
+//! one of them, and in it a surface draws the screen and takes the keys and the mouse.
 
-mod colors;
-mod grid;
+mod actions;
+mod drawing;
+mod gamut;
 mod keys;
+mod look;
 mod panels;
-mod screen;
+mod skin;
+mod sprites;
+mod surface;
 
-use std::sync::Arc;
-
-use alacritty_terminal::grid::Scroll;
-use alacritty_terminal::selection::SelectionType;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
-    BasePanel, Panel, PanelEvent, PanelInfo, PanelState,
+    BasePanel, Panel, PanelControl, PanelEvent, PanelInfo, PanelState,
 };
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, input, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::{
-    Action, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Render, Role,
-    ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window, actions, div, px,
+    Action, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, Role,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
+    Window, div, px,
 };
 use serde_json::json;
-use settings::Settings;
-use terminal::{Id, Phase, Program, Size, Terminal, TerminalEvent, Terminals};
+use terminal::{Id, Phase, Terminal, Terminals};
 use window::WindowState;
 
-use keys::{keys_for, scroll_for, wheel_keys};
-use screen::Place;
+use crate::surface::Surface;
 
+pub use actions::{
+    ClearTerminal, CloseTerminal, DeleteToLineEnd, DeleteToLineStart,
+    DeleteWordLeft, DeleteWordRight, FindNext, FindPrevious, LineEnd, LineStart,
+    NewTerminal, NextPrompt, NextTerminal, PreviousPrompt, PreviousTerminal,
+    ResizeTerminalDown, ResizeTerminalLeft, ResizeTerminalRight, ResizeTerminalUp,
+    SearchSelection, SearchTerminal, SelectAll, SplitTerminalDown,
+    SplitTerminalLeft, SplitTerminalRight, SplitTerminalUp, WordLeft, WordRight,
+    ZoomTerminal,
+};
 pub use panels::TerminalPanels;
-
-actions!(
-    terminal,
-    [
-        /// A new shell in a tab.
-        NewTerminal,
-        /// A new shell next to the one the user is in.
-        SplitTerminalRight,
-        /// A new shell below the one the user is in.
-        SplitTerminalDown,
-        CloseTerminal,
-        NextTerminal,
-        PreviousTerminal,
-        /// Copies the selected text.
-        Copy,
-        Paste,
-    ]
-);
-
-/// The context of the keys that hold only in a terminal.
-const CONTEXT: &str = "Terminal";
+pub use surface::Act;
 
 /// The name of the panel in a saved layout.
 const PANEL: &str = "terminal";
@@ -63,25 +49,13 @@ const TITLE_WIDTH: Pixels = px(200.);
 
 pub struct TerminalView {
     state: Entity<WindowState>,
-    terminals: Entity<Terminals>,
     id: Id,
     terminal: Entity<Terminal>,
-    focus: FocusHandle,
-    /// Whether it is the selected tab of its group.
-    is_active: bool,
-    /// Where the cells were drawn the last time.
-    place: Option<Place>,
-    is_selecting: bool,
-    /// The part of a line that the wheel has moved by.
-    scrolled: f32,
-    _watches: [Subscription; 4],
+    surface: Entity<Surface>,
+    _watches: [Subscription; 2],
 }
 
 impl TerminalView {
-    pub(crate) fn settings(&self, cx: &App) -> Arc<Settings> {
-        self.state.read(cx).settings(cx).clone()
-    }
-
     fn new(
         state: Entity<WindowState>,
         terminals: Entity<Terminals>,
@@ -90,33 +64,20 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
+        let surface = {
+            let (state, terminal) = (state.clone(), terminal.clone());
+            cx.new(|cx| Surface::new(state, terminals, id, terminal, window, cx))
+        };
         let watches = [
             // Its name or its end.
             cx.observe(&terminal, |_, _, cx| cx.notify()),
-            cx.subscribe(&terminal, |this, _, event: &TerminalEvent, cx| {
-                // The tab of a hidden one is drawn too, but no new output is seen by it.
-                if *event == TerminalEvent::Screen && this.is_active {
-                    cx.notify();
-                }
-            }),
-            cx.on_focus_in(&focus, window, |this, _, cx| {
-                this.focus_changed(true, cx);
-            }),
-            cx.on_focus_out(&focus, window, |this, _, _, cx| {
-                this.focus_changed(false, cx);
-            }),
+            cx.subscribe(&surface, |_, _, _, cx| cx.notify()),
         ];
         Self {
             state,
-            terminals,
             id,
             terminal,
-            focus,
-            is_active: false,
-            place: None,
-            is_selecting: false,
-            scrolled: 0.,
+            surface,
             _watches: watches,
         }
     }
@@ -125,158 +86,26 @@ impl TerminalView {
         self.id
     }
 
-    fn terminal(&self) -> &Entity<Terminal> {
-        &self.terminal
+    fn come_to(&self, window: &mut Window, cx: &mut App) {
+        self.surface.update(cx, |it, cx| it.come_to(window, cx));
     }
 
-    fn focus_changed(&mut self, is_focused: bool, cx: &mut Context<Self>) {
-        self.terminal
-            .update(cx, |terminal, _| terminal.focus_changed(is_focused));
-        if is_focused {
-            self.terminals
-                .update(cx, |terminals, cx| terminals.select(self.id, cx));
-        }
-        cx.notify();
-    }
-
-    /// Takes the focus. The state is told at once, the event of the focus comes only with the next frame.
-    fn come_to(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        self.terminals
-            .update(cx, |terminals, cx| terminals.select(self.id, cx));
-    }
-
-    /// Is called while it is drawn, so the state is told of another size right after.
-    fn placed(&mut self, place: Place, size: Size, cx: &mut Context<Self>) {
-        self.place = Some(place);
-        if self.terminal.read(cx).size() != Some(size) {
-            let (terminals, id) = (self.terminals.clone(), self.id);
-            let shell = chosen_shell(&self.settings(cx));
-            cx.defer(move |cx| {
-                terminals.update(cx, |it, cx| it.fit(id, size, shell, cx));
-            });
-            // The first size changes nothing that would draw it, and another one moves the text.
-            let this = cx.entity();
-            cx.defer(move |cx| this.update(cx, |_, cx| cx.notify()));
-        }
-    }
-
-    fn on_key(
-        &mut self,
-        event: &KeyDownEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mode = self.terminal.read(cx).screen().mode();
-        if let Some(scroll) = scroll_for(&event.keystroke, mode) {
-            self.terminal.update(cx, |it, cx| it.scroll(scroll, cx));
-        } else if let Some(keys) = keys_for(&event.keystroke, mode) {
-            self.terminal.update(cx, |it, cx| it.write(&keys, cx));
-        } else {
-            return;
-        }
-        cx.stop_propagation();
-    }
-
-    fn copy(&mut self, cx: &mut Context<Self>) {
-        let selected = self.terminal.read(cx).screen().selected();
-        if let Some(text) = selected {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-    }
-
-    fn paste(&mut self, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        if let Some(text) = text {
-            self.terminal.update(cx, |it, cx| it.paste(&text, cx));
-        }
-    }
-
-    // The mouse
-
-    fn is_selecting(&self) -> bool {
-        self.is_selecting
-    }
-
-    fn press(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.come_to(window, cx);
-        let Some(place) = self.place else {
-            return;
-        };
-        let spot = place.spot(event.position);
-        self.is_selecting = true;
-        self.terminal.update(cx, |terminal, cx| {
-            if event.modifiers.shift {
-                return terminal.extend_selection(spot, cx);
-            }
-            let kind = match event.click_count {
-                0 | 1 => SelectionType::Simple,
-                2 => SelectionType::Semantic,
-                _ => SelectionType::Lines,
-            };
-            terminal.select(spot, kind, cx);
-        });
-    }
-
-    fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        // The button was let go outside of the window.
-        if event.pressed_button != Some(MouseButton::Left) {
-            return self.release();
-        }
-        let Some(place) = self.place else {
-            return;
-        };
-        let spot = place.spot(event.position);
-        self.terminal.update(cx, |terminal, cx| {
-            // Beyond the edge it goes on in the history.
-            let lines = terminal.size().map_or(0, |size| size.lines);
-            let last = i32::try_from(lines).unwrap_or(i32::MAX);
-            if spot.line < 0 {
-                terminal.scroll(Scroll::Delta(1), cx);
-            } else if spot.line >= last {
-                terminal.scroll(Scroll::Delta(-1), cx);
-            }
-            terminal.extend_selection(spot, cx);
-        });
-    }
-
-    fn release(&mut self) {
-        self.is_selecting = false;
-    }
-
-    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let Some(place) = self.place else {
-            return;
-        };
-        let height = place.cell.height;
-        self.scrolled += event.delta.pixel_delta(height).y / height;
-        let lines = self.scrolled.trunc();
-        self.scrolled -= lines;
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "it is a whole number, and one move of the wheel is not of billions of lines"
-        )]
-        let lines = lines as i32;
-        if lines == 0 {
-            return;
-        }
-        self.terminal.update(cx, |terminal, cx| {
-            let mode = terminal.screen().mode();
-            match wheel_keys(lines, mode) {
-                Some(keys) => terminal.write(&keys, cx),
-                None => terminal.scroll(Scroll::Delta(lines), cx),
-            }
-        });
+    fn act(&self, act: Act, window: &mut Window, cx: &mut App) {
+        self.surface.update(cx, |it, cx| it.act(act, window, cx));
     }
 
     // How it looks
 
     fn name(&self, cx: &App) -> SharedString {
+        let name = self.plain_name(cx);
+        if self.surface.read(cx).has_bell() {
+            format!("🔔 {name}").into()
+        } else {
+            name
+        }
+    }
+
+    fn plain_name(&self, cx: &App) -> SharedString {
         let terminal = self.terminal.read(cx);
         if let Some(task) = terminal.task() {
             return format!("task {task}").into();
@@ -323,50 +152,23 @@ impl TerminalView {
     }
 }
 
-/// The shell from the settings, `None` is that of the login.
-fn chosen_shell(settings: &Settings) -> Option<Program> {
-    let terminal = &settings.terminal;
-    (!terminal.shell.trim().is_empty()).then(|| Program {
-        path: terminal.shell.clone(),
-        arguments: terminal.shell_arguments.clone(),
-    })
-}
-
 impl Render for TerminalView {
     fn render(
         &mut self,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let is_focused = self.focus.is_focused(window);
+        let surface = self.surface.clone();
         v_flex()
-            .id("terminal")
-            .test_support()
             .size_full()
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
-            // The menu of the application has one Copy and Paste for all, that of the text fields.
-            .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
-            .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
-            .on_key_down(cx.listener(Self::on_key))
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .px_2()
-                    .py_1()
-                    .child(screen::screen(cx.entity(), is_focused)),
-            )
+            .child(div().w_full().flex_1().min_h_0().child(surface))
             .children(self.end(cx))
     }
 }
 
 impl Focusable for TerminalView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.surface.focus_handle(cx)
     }
 }
 
@@ -382,12 +184,14 @@ impl BasePanel for TerminalView {
         false
     }
 
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
-        self.is_active = active;
+    fn set_active(
+        &mut self,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.surface
+            .update(cx, |it, cx| it.set_shown(active, window, cx));
         cx.notify();
     }
 
@@ -439,6 +243,11 @@ impl Panel for TerminalView {
                         });
                     }),
             )
+    }
+
+    /// Its command zooms it. While it is zoomed, the kit has a button for the way back.
+    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
+        None
     }
 
     fn toolbar_buttons(

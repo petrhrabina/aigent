@@ -71,8 +71,8 @@ jeho zjištění počká až volání `command`. Prostředí Aigentu se za běhu
 
 Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 
-`proxy`, `rpc` a `plugin_host` (20 tisíc řádků z Lapce) rozpustí další plán do `fs`, `git`, `search`,
-`lsp` a `pty`.
+`proxy`, `rpc` a `plugin_host` (20 tisíc řádků z Lapce) rozpustí další plán do `fs`, `git`, `search`
+a `lsp`. Terminály už přes ně nejdou.
 
 ## Co se ze Zedu nebere
 

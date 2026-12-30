@@ -1,6 +1,6 @@
 [package]
 name         = "terminal"
-description  = "Terminals: a shell or a task that runs in a folder, its screen, and all that are open"
+description  = "Terminals: a shell or a task that runs in a folder, its screen by the library of Ghostty, and all that are open"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,21 +13,19 @@ name = "terminal"
 path = "src/terminal.rs"
 
 [dependencies]
-alacritty_terminal = { workspace = true }
-futures            = { workspace = true }
-gpui-kit           = { workspace = true }
-parking_lot        = { workspace = true }
-serde              = { workspace = true, features = ["derive"] }
-serde_json         = { workspace = true }
-thiserror          = { workspace = true }
-tracing            = { workspace = true }
-url                = { workspace = true }
+crossbeam-channel = { workspace = true }
+futures           = { workspace = true }
+gpui-kit          = { workspace = true }
+libghostty-vt     = { workspace = true }
+regex             = { workspace = true }
+serde             = { workspace = true, features = ["derive"] }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+tracing           = { workspace = true }
 
 diagnostics = { workspace = true }
 process     = { workspace = true }
 pty         = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
 workspace   = { workspace = true }
 
 [dev-dependencies]

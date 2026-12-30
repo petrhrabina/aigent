@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use db::Database;
 use document::Saved;
-use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
 use terminal::{Output, Program, Programs, Size, Start};
 use window::{LocalParts, Parts};
@@ -34,10 +33,10 @@ fn ms(time: Duration) -> String {
 }
 
 /// The next message, looked for often enough for times under a millisecond.
-fn next<T>(messages: &mut UnboundedReceiver<T>) -> Result<T> {
+fn next<T>(mut take: impl FnMut() -> Option<T>) -> Result<T> {
     let started = Instant::now();
     while started.elapsed() < LIMIT {
-        if let Ok(message) = messages.try_recv() {
+        if let Some(message) = take() {
             return Ok(message);
         }
         thread::sleep(Duration::from_micros(20));
@@ -59,22 +58,24 @@ fn say(what: &str, mut times: Vec<Duration>) {
 /// From a key to its echo, which the system writes by itself.
 fn keys(parts: &Parts, cwd: &Path) -> Result<Vec<Duration>> {
     let shells = parts.shells.as_ref().ok_or("no terminals")?;
-    let mut opened = shells.open(&Start {
+    let opened = shells.open(&Start {
         cwd: cwd.to_path_buf(),
         folder: cwd.to_path_buf(),
         task: None,
         shell: None,
+        does_cursor_blink: false,
         size: Size {
             columns: 80,
             lines: 24,
+            ..Size::default()
         },
     })?;
     let mut times = Vec::with_capacity(KEYS);
     for _ in 0..KEYS {
         let started = Instant::now();
-        opened.process.write("a".to_string());
+        opened.process.write(b"a".to_vec());
         loop {
-            match next(&mut opened.output)? {
+            match next(|| opened.output.try_recv().ok())? {
                 Output::Bytes(bytes) => {
                     opened.process.took(bytes.len());
                     if bytes.contains(&b'a') {
@@ -171,7 +172,7 @@ fn search(parts: &Parts, cwd: &Path) -> Result<()> {
         searcher.start(cwd, &query, &[], id)?;
         let mut first = None;
         loop {
-            let told = next(&mut found)?;
+            let told = next(|| found.try_recv().ok())?;
             if told.search != id {
                 continue;
             }
@@ -240,6 +241,7 @@ fn main() -> Result<()> {
             arguments: Vec::new(),
         },
         task: "task".to_string(),
+        ghostty: None,
     };
     let database = Database::open(&folder.path().join("aigent.db"))?;
     let local = LocalParts::new(database).with_programs(programs);

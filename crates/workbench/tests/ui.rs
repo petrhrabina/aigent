@@ -139,9 +139,30 @@ impl<B> Test<B> {
         self.draw(cx);
     }
 
+    /// Lets the emulators of the terminals, which are on threads of their own, do all that they were told,
+    /// and the window draw what came of it.
+    fn settle_terminals(&self, cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        // A frame is given only once the last one was drawn, and a key makes an output of the shell.
+        for _ in 0..3 {
+            let open: Vec<_> = self.look(cx, |state, cx| {
+                let terminals = state.terminals().map(|it| it.read(cx).all());
+                let open = terminals.unwrap_or_default().iter();
+                open.map(|it| it.terminal.clone()).collect()
+            });
+            if open.is_empty() {
+                break;
+            }
+            for terminal in open {
+                terminal.update(cx, terminal::Terminal::settle);
+            }
+            cx.run_until_parked();
+        }
+    }
+
     fn draw(&self, cx: &mut TestAppContext) {
         for _ in 0..2 {
-            cx.run_until_parked();
+            self.settle_terminals(cx);
             cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
                 .unwrap();
         }
@@ -298,6 +319,7 @@ impl<B> Test<B> {
     /// Draws the frames that the window itself asks for, such as those of an animation, until it asks
     /// for none. Then the time moves and the window must not be drawn again.
     fn expect_rest(&self, cx: &mut TestAppContext) {
+        self.settle_terminals(cx);
         let frame = |cx: &mut TestAppContext| {
             cx.run_until_parked();
             let asked = cx.update_window(self.window, |_, window, cx| {

@@ -194,6 +194,7 @@ impl Terminals {
             folder: open.place.folder.clone(),
             task: terminal.read(cx).task().map(str::to_string),
             shell,
+            does_cursor_blink: terminal.read(cx).options().does_cursor_blink,
             size,
         };
         let shells = self.shells.clone();
@@ -284,7 +285,7 @@ impl Terminals {
     /// Ends all of them, at the end of the application. Each task is done when nothing of it runs.
     pub fn end(&mut self, cx: &mut Context<Self>) -> Vec<Task<()>> {
         let open = self.open.iter();
-        open.map(|it| it.terminal.update(cx, |terminal, _| terminal.close()))
+        open.map(|it| it.terminal.update(cx, Terminal::close))
             .collect()
     }
 

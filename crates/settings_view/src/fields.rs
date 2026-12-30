@@ -1,5 +1,5 @@
-//! What a setting is changed by, by its kind. Those of the kit are made anew with each draw. A list and a
-//! font have a field of our own, which keeps what is being written.
+//! What a setting is changed by, by its kind. Those of the kit are made anew with each draw. A list, a
+//! colour and a font have a field of our own, which keeps what is being written.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -28,7 +28,8 @@ const DEFAULT: SharedString = SharedString::new_static("Default");
 
 pub(crate) struct Fields {
     set: Set,
-    lists: HashMap<&'static str, Entity<InputState>>,
+    /// Those of lists and of colours, which are taken once they are whole.
+    texts: HashMap<&'static str, Entity<InputState>>,
     fonts: HashMap<&'static str, Entity<Fonts>>,
     /// Those of the system, empty until they are read.
     names: Vec<SharedString>,
@@ -40,11 +41,11 @@ impl Fields {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
-        let (mut lists, mut fonts) = (HashMap::new(), HashMap::new());
+        let (mut texts, mut fonts) = (HashMap::new(), HashMap::new());
         for setting in &SETTINGS {
             let key = setting.key;
             match setting.kind {
-                Kind::List => {
+                Kind::List | Kind::Color | Kind::Colors { .. } => {
                     let input = cx.new(|cx| InputState::new(window, cx));
                     let set = set.clone();
                     cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
@@ -53,13 +54,17 @@ impl Fields {
                             event
                         {
                             let text = input.read(cx).value();
-                            let words: Vec<_> = text.split_whitespace().collect();
-                            let (set, value) = (set.clone(), json!(words));
+                            let value = if setting.kind == Kind::Color {
+                                json!(text.trim())
+                            } else {
+                                json!(text.split_whitespace().collect::<Vec<_>>())
+                            };
+                            let set = set.clone();
                             cx.defer(move |cx| set(key, Some(value), cx));
                         }
                     })
                     .detach();
-                    lists.insert(key, input);
+                    texts.insert(key, input);
                 }
                 Kind::Font => {
                     let items = SearchableVec::new(vec![DEFAULT]);
@@ -83,7 +88,7 @@ impl Fields {
         }
         Self {
             set,
-            lists,
+            texts,
             fonts,
             names: Vec::new(),
         }
@@ -123,7 +128,7 @@ impl Fields {
             let Some(value) = setting.value(&values) else {
                 continue;
             };
-            if let Some(input) = self.lists.get(setting.key) {
+            if let Some(input) = self.texts.get(setting.key) {
                 let text = words(value);
                 let state = input.read(cx);
                 let is_written_in = state.focus_handle(cx).is_focused(window);
@@ -220,9 +225,9 @@ impl Fields {
                 let names = names.map(|name| (name.clone(), name));
                 SettingItem::new(setting.title, choices(names.collect()))
             }
-            Kind::List | Kind::Font => {
+            Kind::List | Kind::Color | Kind::Colors { .. } | Kind::Font => {
                 let is_default = setting.is_default(value);
-                let (list, font) = (self.lists.get(key), self.fonts.get(key));
+                let (list, font) = (self.texts.get(key), self.fonts.get(key));
                 let (list, font) = (list.cloned(), font.cloned());
                 let title = setting.title;
                 let field =
@@ -249,6 +254,9 @@ impl Fields {
 }
 
 fn words(value: &Value) -> SharedString {
+    if let Some(text) = value.as_str() {
+        return text.to_string().into();
+    }
     let items = value.as_array().into_iter().flatten();
     let items: Vec<_> = items.filter_map(Value::as_str).collect();
     items.join(" ").into()

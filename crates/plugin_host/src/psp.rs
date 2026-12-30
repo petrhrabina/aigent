@@ -1643,10 +1643,7 @@ mod tests {
     use jsonrpc_lite::{Id, JsonRpc, Params};
     use lsp_types::{SemanticTokens, TextDocumentIdentifier};
     use process::Environment;
-    use rpc::{
-        core::CoreRpcHandler, plugin::VoltID, proxy::ProxyRpcHandler,
-        style::LineStyle,
-    };
+    use rpc::{core::CoreRpcHandler, plugin::VoltID, style::LineStyle};
     use serde_json::{Value, json};
 
     use super::{
@@ -1807,7 +1804,7 @@ mod tests {
             author: "test".to_string(),
             name: "volt".to_string(),
         };
-        let (core_rpc, proxy_rpc) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
+        let core_rpc = CoreRpcHandler::new();
         let (io_tx, _) = crossbeam_channel::unbounded();
         let mut host = PluginHostHandler::new(
             None,
@@ -1821,11 +1818,7 @@ mod tests {
             }],
             core_rpc.clone(),
             PluginServerRpcHandler::new(volt(), None, None, io_tx),
-            PluginCatalogRpcHandler::new(
-                core_rpc,
-                proxy_rpc,
-                Environment::inherited(),
-            ),
+            PluginCatalogRpcHandler::new(core_rpc, Environment::inherited()),
         );
         let register = |host: &mut PluginHostHandler, selector: Value| {
             let options =

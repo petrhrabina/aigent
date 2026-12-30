@@ -1,6 +1,6 @@
 [package]
 name         = "pty"
-description  = "The processes of the terminals: their pseudoterminals and the loop that reads and writes them"
+description  = "The programs of the terminals: their pseudoterminals, the threads that read and write them, and their end"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,19 +13,17 @@ name = "pty"
 path = "src/pty.rs"
 
 [dependencies]
-alacritty_terminal = { workspace = true }
-anyhow             = { workspace = true }
-crossbeam-channel  = { workspace = true }
-directories        = { workspace = true }
-tracing            = { workspace = true }
+anyhow            = { workspace = true }
+crossbeam-channel = { workspace = true }
+parking_lot       = { workspace = true }
+tracing           = { workspace = true }
 
-rpc = { workspace = true }
-
-libc          = "0.2"
-libproc       = "0.15"
-locale_config = { git = "https://github.com/lapce/locale_config.git", branch = "lapce" }
-polling       = "3.8.0"
-rustix        = { version = "1.1", features = ["process", "termios"] }
+filedescriptor = "0.8.3"
+libc           = "0.2"
+libproc        = "0.15"
+locale_config  = { git = "https://github.com/lapce/locale_config.git", branch = "lapce" }
+portable-pty   = "0.9"
+rustix         = { version = "1.1", features = ["process", "termios"] }
 
 [lints]
 workspace = true

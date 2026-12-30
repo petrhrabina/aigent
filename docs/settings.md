@@ -29,6 +29,8 @@ format-on-save = true
 autosave-delay = 1000         # ms po posledním písmenu, 0 je nikdy
 
 [terminal]
+background      = "#1D1F21"
+scrollback      = 50000
 shell           = "/opt/homebrew/bin/fish"
 shell-arguments = ["-l"]
 
@@ -40,12 +42,18 @@ program = "/opt/homebrew/bin/claude"
 ```
 
 - Všechna nastavení s popisem jsou v okně a v [schématu](../extra/schemas/settings.json).
-- `font-family = ""` a `font-size = 0` v terminálu znamená písmo editoru. Vlastnosti motivu, které mění písmo,
+- `font-family = ""` a `font-size = 0` v terminálu znamená písmo editoru. Když zvolené písmo terminálu není
+  nainstalované, má Menlo. Vlastnosti motivu, které mění písmo,
   neplatí, písmo je vždy z nastavení.
 - `tab-width` je šířka znaku tabulátoru. Odsazení mezerami se pozná ze souboru.
 - `left-out` má vzory jako `.gitignore`. Co jim odpovídá, není ve stromu, v seznamu souborů ani v hledání. Seznam
   nahrazuje výchozí, nepřidává se k němu.
 - Automatické uložení soubor neformátuje a neuloží ho, když ho mezitím změnil jiný program.
+- Barvy terminálu (`background`, `palette`, …) se píšou jako `"#292C33"` a nezávisí na motivu okna. `palette` jich
+  má vždy 16: černá, červená, zelená, žlutá, modrá, purpurová, azurová a bílá, pak jejich světlé podoby. Soubory
+  s nastavením aplikace Ghostty Aigent nečte.
+- Změna nastavení terminálu platí hned i v otevřených terminálech. `click-moves-cursor` a skok na příkaz
+  (`cmd-up`, `cmd-down`) potřebují zsh a nainstalovanou aplikaci Ghostty, z které se bere integrace.
 - `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
 
 ## Klávesy
@@ -72,7 +80,7 @@ context = "Input && mode == editor"
 
 # V terminálu patří klávesa programu, který v něm běží.
 [[keys]]
-key     = "cmd-k"
+key     = "ctrl-left"
 action  = "none"
 context = "Terminal"
 ```

@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
-# Terminál Ghostty: samostatné okno z crate ghostty a knihovna libghostty-vt, na které stojí.
+# Knihovna libghostty-vt od autorů Ghostty, na které stojí terminál.
 
 version: '3'
 
@@ -10,14 +10,6 @@ vars:
   FOLDER: lib/ghostty-vt
 
 tasks:
-  default:
-    desc: Přeloží a otevře samotný terminál Ghostty, bez Aigentu
-    summary: |
-      Čte nastavení Ghostty: ~/.config/ghostty/config a ~/Library/Application Support/com.mitchellh.ghostty.
-      Kde má začít, řekne složka: task ghostty -- ~/code
-    deps: [library]
-    cmd: cargo run --profile fastdev --package ghostty -- {{.CLI_ARGS}}
-
   library:
     desc: Stáhne hotovou knihovnu libghostty-vt a ověří její otisk
     summary: |

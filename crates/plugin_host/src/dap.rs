@@ -28,7 +28,6 @@ use rpc::{
         StepOutArguments, Terminate, ThreadId, Threads, ThreadsResponse, Variable,
         Variables, VariablesArguments, VariablesResponse,
     },
-    terminal::TermId,
 };
 use serde_json::Value;
 
@@ -43,7 +42,6 @@ pub struct DapClient {
     dap_server: DapServer,
     config: RunDebugConfig,
     breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
-    term_id: Option<TermId>,
     capabilities: Option<DebuggerCapabilities>,
     terminated: bool,
     disconnected: bool,
@@ -65,7 +63,6 @@ impl DapClient {
             config,
             dap_rpc,
             breakpoints,
-            term_id: None,
             capabilities: None,
             terminated: false,
             disconnected: false,
@@ -212,9 +209,7 @@ impl DapClient {
                 let mut config = self.config.clone();
                 config.debug_command = Some(args.args);
                 self.plugin_rpc.core_rpc.run_in_terminal(config);
-                let (term_id, process_id) =
-                    self.dap_rpc.termain_process_rx.recv()?;
-                self.term_id = Some(term_id);
+                let process_id = self.dap_rpc.terminal_process_rx.recv()?;
                 let resp = RunInTerminalResponse {
                     process_id,
                     shell_process_id: None,
@@ -349,9 +344,6 @@ impl DapClient {
             DapEvent::Terminated(_) => {
                 self.terminated = true;
                 // self.plugin_rpc.core_rpc.dap_terminated(self.dap_rpc.dap_id);
-                if let Some(term_id) = self.term_id {
-                    self.plugin_rpc.proxy_rpc.terminal_close(term_id);
-                }
                 if let Err(err) = self.check_restart() {
                     tracing::error!("{:?}", err);
                 }
@@ -489,8 +481,8 @@ pub struct DapRpcHandler {
     rpc_rx: Receiver<DapRpc>,
     io_tx: Sender<DapPayload>,
     io_rx: Receiver<DapPayload>,
-    pub(crate) termain_process_tx: Sender<(TermId, Option<u32>)>,
-    termain_process_rx: Receiver<(TermId, Option<u32>)>,
+    pub(crate) terminal_process_tx: Sender<Option<u32>>,
+    terminal_process_rx: Receiver<Option<u32>>,
     seq_counter: Arc<AtomicU64>,
     server_pending: Arc<Mutex<HashMap<u64, ResponseHandler<DapResponse, RpcError>>>>,
 }
@@ -499,7 +491,7 @@ impl DapRpcHandler {
     fn new(dap_id: DapId) -> Self {
         let (rpc_tx, rpc_rx) = crossbeam_channel::unbounded();
         let (io_tx, io_rx) = crossbeam_channel::unbounded();
-        let (termain_process_tx, termain_process_rx) =
+        let (terminal_process_tx, terminal_process_rx) =
             crossbeam_channel::unbounded();
         Self {
             dap_id,
@@ -507,8 +499,8 @@ impl DapRpcHandler {
             io_rx,
             rpc_rx,
             rpc_tx,
-            termain_process_tx,
-            termain_process_rx,
+            terminal_process_tx,
+            terminal_process_rx,
             seq_counter: Arc::new(AtomicU64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -546,9 +538,6 @@ impl DapRpcHandler {
                 }
                 DapRpc::Disconnected => {
                     dap_client.disconnected = true;
-                    if let Some(term_id) = dap_client.term_id {
-                        dap_client.plugin_rpc.proxy_rpc.terminal_close(term_id);
-                    }
                     if let Err(err) = dap_client.check_restart() {
                         tracing::error!("{:?}", err);
                     }
