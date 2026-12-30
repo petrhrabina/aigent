@@ -141,12 +141,14 @@ fn git(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
 }
 
 fn search(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
+    // As in the default settings: the folder of git is the first by name and has most of the files.
+    let left_out = [".git".to_string()];
     let searcher = parts.searcher.as_ref().ok_or("no search")?;
     let mut lists = Vec::new();
     let mut count = 0;
     for _ in 0..20 {
         let started = Instant::now();
-        count = searcher.paths(cwd, &[])?.items.len();
+        count = searcher.paths(cwd, &left_out)?.items.len();
         lists.push(started.elapsed());
     }
     limits.say("files", &format!("the list of {count} files"), lists);
@@ -160,7 +162,7 @@ fn search(parts: &Parts, cwd: &Path, limits: &mut Limits) -> Result<()> {
         };
         let id = search::Id::next();
         let started = Instant::now();
-        searcher.start(cwd, &query, &[], id)?;
+        searcher.start(cwd, &query, &left_out, id)?;
         let mut first = None;
         loop {
             let told = next(|| found.try_recv().ok())?;

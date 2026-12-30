@@ -129,7 +129,8 @@ impl Workbench {
             View::Project => kept(&self.project, window),
             View::Page { .. } => self.page.draw(&self.state, cx),
             View::Workflow(_) => kept(&self.workflow, window),
-            View::Problems => kept(&self.problems, window),
+            // The problems of the run come from any thread and tell nobody.
+            View::Problems => self.problems.clone().into_any_element(),
             View::Settings => kept(&self.settings, window),
         };
         div()
