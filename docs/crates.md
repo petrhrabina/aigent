@@ -123,10 +123,19 @@ What a machine can decide fails the commit hook:
 | `other-system` | `lint:structure` | No `cfg` asks for the system (`target_os`, `target_family`, `unix`, `windows`). Aigent is for macOS; what cannot be built or tested there without a branch is in the baseline. |
 | unused dependency | `lint:deps` | `cargo shear`: a dependency no code uses still makes the crate build again. |
 | `crate-direction`, `crate-name` | `lint:structure` | See the rules above. |
+| `rebuild-count` | `lint:structure` | A change of a crate builds again no more crates of the workspace than `xtask/rebuilds.txt` says. A higher number fails and names the crates that are new, each with the dependency that has brought it. |
 
 - What was there before the rules is in `xtask/baseline.txt`. New findings fail, resolved lines
   are removed by the task, so the list only gets shorter. `task checks:lint:structure:fix -- --all` makes
   every unused export private.
+- `xtask/rebuilds.txt` has a line for each crate: the name, how many other crates build again after
+  its change, and which. They are those that depend on it, directly or not, by a normal or a build
+  dependency, which is what `cargo build` of the application follows. A dev-dependency does not
+  count: a change builds again the tests of the crate that has it, not its library. The number only
+  gets lower, and the task writes that itself. A new crate fails until
+  `task checks:lint:structure:fix` adds its line, and with it the crate joins the lines of what it
+  stands on. An old crate that a new one brings along still fails. `cargo xtask lint --bless` writes
+  the file anew, for a dependency that is meant.
 - A folder `data` in a crate is no code of its own: `fake_world` has sources of other projects there.
 - The rules compare names and not what they resolve to. That takes seconds, and misses an unused
   export whose name is used elsewhere; it does not report one that is used.
@@ -150,8 +159,9 @@ What takes judgement is a report:
    `{ workspace = true }`. `cargo shear` fails on a line that no crate uses.
 3. Add the crate to `OWN_CRATES` in `crates/diagnostics/src/diagnostics.rs`, or its log is written
    only from WARN on. A test there fails without it.
-4. If the crate uses `toml` (the workspace asks for `*`), check that `Cargo.lock` gives it the
+4. Run `task checks:lint:structure:fix`: it adds the line of the crate to `xtask/rebuilds.txt`.
+5. If the crate uses `toml` (the workspace asks for `*`), check that `Cargo.lock` gives it the
    version the other workspace crates have, not the older one a third-party crate needs.
-5. Paths to `defaults/`, `icons/` and `extra/` in `include_str!`, `include_dir!` and
+6. Paths to `defaults/`, `icons/` and `extra/` in `include_str!`, `include_dir!` and
    `CARGO_MANIFEST_DIR` count from the file: from `crates/<name>/src/x.rs` the repository root
    is `../../..`.

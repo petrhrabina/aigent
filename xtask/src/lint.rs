@@ -8,9 +8,14 @@
 //!   tested without, see [`systems`].
 //! - `crate-direction`: a part of the application knows nothing of the window, see [`direction`].
 //! - `crate-name`: a crate is called by why it exists.
+//! - `rebuild-count`: a change of a crate builds again no more crates than before, see [`rebuilds`].
 //!
 //! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a line
 //! that no longer holds is removed, so the list only gets shorter. `--bless` writes the baseline anew.
+//!
+//! How many crates build again after a change of each is in `xtask/rebuilds.txt`, kept the same way: a
+//! higher number fails, a lower one is written, `--fix` gives a new crate its line and `--bless` writes
+//! all of them anew.
 
 use std::{
     collections::BTreeSet,
@@ -25,6 +30,7 @@ use crate::{
     exports::{self, Export},
     graph,
     modules::Modules,
+    rebuilds,
     source::Source,
     systems,
     workspace::Workspace,
@@ -49,6 +55,7 @@ struct Finding {
 
 /// Whether there is nothing new. `fix` mends what it can of the new, with `all` of the known too.
 pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
+    let rebuilds_hold = rebuild_counts(workspace, mode)?;
     let baseline = List::read(&workspace.root, BASELINE)?;
     let known: BTreeSet<&str> = baseline.keys().collect();
     let mut findings = Vec::new();
@@ -102,7 +109,42 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
     if !new.is_empty() {
         println!("{} nových nálezů", new.len());
     }
-    Ok(new.is_empty())
+    Ok(new.is_empty() && rebuilds_hold)
+}
+
+/// Whether a change of no crate builds again more than `xtask/rebuilds.txt` says. The file follows
+/// what got better, and with a fix what is new.
+fn rebuild_counts(workspace: &Workspace, mode: Mode) -> Result<bool> {
+    let list = List::read(&workspace.root, rebuilds::FILE)?;
+    let crates = workspace.crates.values();
+    let dependencies = crates
+        .map(|of| (of.name.as_str(), of.deps.as_slice()))
+        .collect();
+    let now = rebuilds::rebuilt(&dependencies);
+    let verdict = if mode == Mode::Bless {
+        rebuilds::anew(&now)
+    } else {
+        let known = rebuilds::parse(list.keys()).context(rebuilds::FILE)?;
+        rebuilds::judge(&known, &now, &dependencies, mode != Mode::Check)
+    };
+    for message in &verdict.added {
+        println!("{message}\n");
+    }
+    // A fix says nothing of what it cannot mend, as with the other rules: the check does.
+    let worse = if mode == Mode::Check {
+        verdict.worse.as_slice()
+    } else {
+        &[]
+    };
+    for message in worse {
+        println!("{message}\n");
+    }
+    let lines: BTreeSet<&str> = verdict.lines.iter().map(String::as_str).collect();
+    if !list.keys().eq(lines.iter().copied()) {
+        list.write(&lines)?;
+        println!("{}: přepsáno, {} řádků", rebuilds::FILE, lines.len());
+    }
+    Ok(worse.is_empty())
 }
 
 /// A file of known findings, one in a line, below a comment that says what it is.

@@ -111,10 +111,13 @@ tasks:
         timeout: 8m
 
   lint:structure:
-    desc: Najde exporty, které nikdo nečte, tlačítka bez tooltipu, nové kruhy mezi moduly, závislosti proti směru a crates se jménem, které nic neříká
+    desc: Najde exporty, které nikdo nečte, tlačítka bez tooltipu, nové kruhy mezi moduly, závislosti proti směru, crates se jménem, které nic neříká, a změnu, po které se překládá víc crates
     summary: |
       Pravidla unused-export, module-cycle, button-tooltip, other-system, crate-direction a crate-name, viz docs/crates.md.
       Co platilo před zavedením pravidel, je v xtask/baseline.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
+      Pravidlo rebuild-count: kolik crates se znovu přeloží po změně každého crate, je v xtask/rebuilds.txt.
+      Vyšší číslo úlohu shodí a ta vypíše, které crates přibyly a přes kterou závislost. Nižší zapíše sama.
+      Závislosti jen pro testy (dev-dependencies) se nepočítají. Řádek nového crate přidá task checks:lint:structure:fix.
     sources: &structure-sources
       - crates/**/*
       - Cargo.toml
@@ -123,7 +126,7 @@ tasks:
     cmd: cargo xtask lint
 
   lint:structure:fix:
-    desc: 'Změní nové nečtené exporty na pub(crate), včetně starých: task checks:lint:structure:fix -- --all'
+    desc: 'Změní nové nečtené exporty na pub(crate) a přidá nový crate do xtask/rebuilds.txt, včetně starých exportů: task checks:lint:structure:fix -- --all'
     cmd: cargo xtask lint --fix {{.CLI_ARGS}}
 
   lint:coupling:

@@ -11,6 +11,7 @@ mod exports;
 mod graph;
 mod lint;
 mod modules;
+mod rebuilds;
 mod source;
 mod systems;
 mod workspace;
