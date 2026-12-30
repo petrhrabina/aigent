@@ -10,18 +10,19 @@ mod quit;
 
 use std::{env, error::Error, io, sync::Arc};
 
-use app_state::{AppState, Layout};
+use app_state::{AppState, Layout, Parts};
 use backend::{
-    ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders, ShellSettings,
+    ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders, TaskProgram,
 };
 use diagnostics::Diagnostics;
-use domain::{Backend, BackendError};
+use domain::BackendError;
 use environment::Known;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
 use serde_json::json;
 use store::Store;
+use terminal::{LocalShells, Programs};
 use workbench::Workbench;
 
 /// Runs the application until its window is closed.
@@ -71,11 +72,11 @@ fn start_log() -> io::Result<Diagnostics> {
 
 /// Opens the database in the background, and the window once it is open.
 fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
-    let opening = cx.background_spawn(async { open_backend(environment) });
+    let opening = cx.background_spawn(async { open_parts(environment) });
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| match opened {
-            Ok((backend, layout)) => open(backend, layout, diagnostics, cx),
+            Ok((parts, layout)) => open(parts, layout, diagnostics, cx),
             Err(error) => {
                 tracing::error!(error = &error as &dyn Error, "cannot start");
                 failure::show(&error, Some(diagnostics.run_file()), cx);
@@ -90,7 +91,7 @@ fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
     .detach();
 }
 
-fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)> {
+fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
     let no_home = |error| {
         BackendError::failed("The home folder of Aigent cannot be used", error)
     };
@@ -111,27 +112,33 @@ fn open_backend(environment: Known) -> domain::Result<(Arc<dyn Backend>, Layout)
     };
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
     let grammars = Grammars::new(grammars, Release::current(who));
+    let programs = Programs::of_user();
+    let tasks = TaskProgram {
+        path: programs.task.clone(),
+        environment: programs.environment.clone(),
+    };
     let backend = LocalBackend::new(Store::open(&path)?)
         .with_grammars(grammars)
-        .with_shell(ShellSettings::of_user())
+        .with_tasks(tasks)
         .with_environment(environment.clone())
         .with_pages(pages)?
         .with_configuration(files);
+    let shells =
+        LocalShells::new(backend.roots().clone(), programs, environment.clone());
     let claude = ClaudeSettings {
         environment,
         ..ClaudeSettings::default()
     };
     let backend = backend.with_claude(claude)?.with_workflows()?;
     let layout = Layout::load(&backend);
-    Ok((Arc::new(backend), layout))
+    let parts = Parts {
+        backend: Arc::new(backend),
+        shells: Some(Arc::new(shells)),
+    };
+    Ok((parts, layout))
 }
 
-fn open(
-    backend: Arc<dyn Backend>,
-    layout: Layout,
-    diagnostics: Diagnostics,
-    cx: &mut App,
-) {
+fn open(parts: Parts, layout: Layout, diagnostics: Diagnostics, cx: &mut App) {
     match Directory::themes_directory() {
         Ok(folder) => ui::watch_themes(folder, cx),
         Err(error) => tracing::error!(
@@ -142,7 +149,7 @@ fn open(
     let options = workbench::window_options(layout.place.as_ref(), cx);
     let state = cx.new({
         let diagnostics = diagnostics.clone();
-        |cx| AppState::new(backend, diagnostics, layout, cx)
+        |cx| AppState::new(parts, diagnostics, layout, cx)
     });
     cx.on_app_quit({
         let state = state.clone();

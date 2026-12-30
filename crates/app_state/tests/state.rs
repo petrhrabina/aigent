@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use app_state::{
     Answer, AppState, CloseWindow, Layout, Notice, NoticeLevel, Panel, PanelSizes,
-    SearchState, Slot, TabKind, View, WindowPlace,
+    Parts, SearchState, Slot, TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
 use document::Document;
@@ -43,7 +43,11 @@ fn start_with(
 ) -> Test {
     let state = cx.new(|cx| {
         let diagnostics = capture.diagnostics.clone();
-        AppState::new(backend.clone(), diagnostics, layout, cx)
+        let parts = Parts {
+            backend: backend.clone(),
+            shells: Some(backend.clone()),
+        };
+        AppState::new(parts, diagnostics, layout, cx)
     });
     cx.run_until_parked();
     Test {

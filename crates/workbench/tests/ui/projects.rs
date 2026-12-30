@@ -11,7 +11,7 @@ use domain::{Backend as _, Worktree, WorktreeId};
 use gpui_kit::SharedString;
 
 use super::claude::World;
-use super::real::{commit_all, open_again, open_store};
+use super::real::{commit_all, open_store, open_with_shells};
 use super::terminals::{shell, wait_for_text};
 use super::*;
 
@@ -68,13 +68,17 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     let shell = shell(&world.disk, "echo '{\"tasks\":[]}'");
     let backend = || {
         LocalBackend::new(open_store())
-            .with_shell(shell.clone())
             .with_claude(world.settings())
             .unwrap()
     };
     let first = backend();
     first.add_workspace(&world.cwd).unwrap();
-    let test = open_again(capture_all_threads("projects-real"), first, cx);
+    let test = open_with_shells(
+        capture_all_threads("projects-real"),
+        first,
+        shell.clone(),
+        cx,
+    );
 
     test.click("new-project", cx);
     test.write("Invoices", cx);
@@ -129,7 +133,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     cx.run_until_parked();
     drop(ended);
 
-    let test = open_again(capture, backend(), cx);
+    let test = open_with_shells(capture, backend(), shell, cx);
     test.read(cx, |state| {
         assert_eq!(state.root.as_ref(), Some(&worktree.id));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread.id));

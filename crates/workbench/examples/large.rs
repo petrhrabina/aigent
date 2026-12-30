@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use app_state::{AppState, Layout};
+use app_state::{AppState, Layout, Parts};
 use backend::LocalBackend;
 use domain::Backend;
 use gpui_kit::component::RopeExt as _;
@@ -180,8 +180,11 @@ fn open(folder: &Path) -> Bench {
         open_window(options, cx, move |window, cx| {
             let diagnostics = capture.diagnostics.clone();
             let layout = Layout::default();
-            let state = cx
-                .new(|cx| AppState::new(Arc::new(backend), diagnostics, layout, cx));
+            let parts = Parts {
+                backend: Arc::new(backend),
+                shells: None,
+            };
+            let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             cx.new(|cx| Workbench::new(state, window, cx))
         })

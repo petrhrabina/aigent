@@ -4,12 +4,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use backend::{LocalBackend, ShellSettings};
+use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
-use mock_backend::MockTerminal;
+use terminal::{FakeShell, Program, Programs};
 
-use super::real::{Disk, open_again, open_store};
+use super::real::{Disk, open_store, open_with_shells};
 use super::*;
 
 pub(super) const SCREEN: &str = "terminal";
@@ -19,27 +19,29 @@ impl<B> Test<B> {
     pub(super) fn screen(&self, cx: &TestAppContext) -> String {
         cx.read(|cx| {
             let state = self.state.read(cx);
-            let id = state.terminal.as_ref().expect("a terminal is open");
-            let terminal = &state.find_terminal(id).unwrap().terminal;
-            terminal.read(cx).screen().text()
+            let id = state.selected_terminal(cx).expect("a terminal is open");
+            let open = state.terminals().unwrap().read(cx).find(id).unwrap();
+            open.terminal.read(cx).screen().text()
         })
     }
 
     /// The ids of the terminals of the shown workspace.
     pub(super) fn terminals(&self, cx: &TestAppContext) -> Vec<String> {
-        self.read(cx, |state| {
+        cx.read(|cx| {
+            let state = self.state.read(cx);
             let workspace = &state.workspace.as_ref().unwrap().id;
-            let terminals = state.terminals_of(workspace);
-            terminals.map(|it| it.id.to_string()).collect()
+            let terminals = state.terminals().unwrap().read(cx);
+            terminals
+                .of(workspace)
+                .map(|it| it.id.to_string())
+                .collect()
         })
     }
 
     fn last_terminal(&self, cx: &TestAppContext) -> Option<String> {
-        self.read(cx, |state| {
-            state
-                .terminal
-                .as_ref()
-                .map(std::string::ToString::to_string)
+        cx.read(|cx| {
+            let last = self.state.read(cx).selected_terminal(cx);
+            last.map(|it| it.to_string())
         })
     }
 
@@ -68,7 +70,7 @@ impl<B> Test<B> {
 }
 
 impl Test {
-    fn shell(&self, index: usize) -> MockTerminal {
+    fn shell(&self, index: usize) -> FakeShell {
         self.backend.terminals()[index].clone()
     }
 }
@@ -332,7 +334,7 @@ fn the_terminals_stand_the_same_after_a_restart(cx: &mut TestAppContext) {
         .unwrap();
     drop(state);
     cx.run_until_parked();
-    let test = open_over(capture, backend, cx);
+    let test = open_over(capture, backend.clone(), Some(backend), cx);
     assert_eq!(test.terminals(cx).len(), 3);
     assert_eq!(test.places(cx), places);
     // A shell starts when it is seen, the first tab of the left group is not.
@@ -501,7 +503,7 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
 }
 
 /// A shell that reads no file of the user, and a program in place of `task`.
-pub(super) fn shell(disk: &Disk, script: &str) -> ShellSettings {
+pub(super) fn shell(disk: &Disk, script: &str) -> Programs {
     let folder = disk.folder("programs", &[]);
     let task = folder.join("task");
     fs::write(&task, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -513,9 +515,11 @@ pub(super) fn shell(disk: &Disk, script: &str) -> ShellSettings {
         ("HISTFILE", ""),
         ("HOME", &home),
     ];
-    ShellSettings {
-        program: "/bin/sh".into(),
-        arguments: Vec::new(),
+    Programs {
+        shell: Program {
+            path: "/bin/sh".into(),
+            arguments: Vec::new(),
+        },
         environment: environment
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .into(),
@@ -532,9 +536,14 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
         "case $1 in --list) echo '{list}';; *) echo \"$1 found one\"; exit 3;; esac"
     );
     let shell = shell(&disk, &script);
-    let backend = LocalBackend::new(open_store()).with_shell(shell.clone());
+    let backend = LocalBackend::new(open_store());
     backend.add_workspace(&cwd).unwrap();
-    let test = open_again(capture_all_threads("terminal-real"), backend, cx);
+    let test = open_with_shells(
+        capture_all_threads("terminal-real"),
+        backend,
+        shell.clone(),
+        cx,
+    );
     test.run(ToggleBottom, cx);
     wait_for_text(&test, "ready>", cx).await;
     test.type_line("cd src; echo in $PWD", cx);
@@ -564,8 +573,8 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     cx.run_until_parked();
     drop(backend);
 
-    let backend = LocalBackend::new(open_store()).with_shell(shell);
-    let test = open_again(capture, backend, cx);
+    let backend = LocalBackend::new(open_store());
+    let test = open_with_shells(capture, backend, shell, cx);
     assert_eq!(test.terminals(cx).len(), 1, "the task is not there");
     wait_for_text(&test, "ready>", cx).await;
     test.click(SCREEN, cx);

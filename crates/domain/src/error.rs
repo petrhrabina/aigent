@@ -79,6 +79,12 @@ impl Error for BackendError {
     }
 }
 
+impl diagnostics::Failure for BackendError {
+    fn is_refusal(&self) -> bool {
+        self.kind == ErrorKind::Refused
+    }
+}
+
 impl Eq for BackendError {}
 
 impl PartialEq for BackendError {

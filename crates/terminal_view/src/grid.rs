@@ -248,8 +248,8 @@ mod tests {
     use alacritty_terminal::grid::Scroll;
     use alacritty_terminal::index::Side;
     use alacritty_terminal::selection::SelectionType;
-    use domain::TerminalSize;
     use gpui_kit::{hsla, rgb};
+    use terminal::Size as TerminalSize;
     use terminal::Spot;
 
     use super::*;

@@ -11,13 +11,15 @@ mod languages;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use backend::{ConfigurationFiles, LocalBackend};
+use backend::{ConfigurationFiles, LocalBackend, TaskProgram};
 use diagnostics::capture_all_threads;
 use document::Trouble;
 use domain::{ConfigurationFile, ErrorKind};
 use gpui_kit::test::TestAppContextExt as _;
 use store::Store;
+use terminal::{LocalShells, Programs};
 
 use super::*;
 
@@ -107,7 +109,24 @@ pub fn open_again(
 ) -> Test<LocalBackend> {
     // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
-    open_over(capture, Arc::new(backend), cx)
+    open_over(capture, Arc::new(backend), None, cx)
+}
+
+/// As [`open_again`], with shells and the tasks of a Taskfile.
+pub fn open_with_shells(
+    capture: Capture,
+    backend: LocalBackend,
+    programs: Programs,
+    cx: &mut TestAppContext,
+) -> Test<LocalBackend> {
+    cx.executor().allow_parking();
+    let backend = backend.with_tasks(TaskProgram {
+        path: programs.task.clone(),
+        environment: programs.environment.clone(),
+    });
+    let environment = Arc::new(OnceLock::from(()));
+    let shells = LocalShells::new(backend.roots().clone(), programs, environment);
+    open_over(capture, Arc::new(backend), Some(Arc::new(shells)), cx)
 }
 
 pub fn open_store() -> Store {

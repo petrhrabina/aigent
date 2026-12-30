@@ -9,14 +9,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use app_state::{AppState, Layout};
-use domain::TerminalSize;
+use app_state::{AppState, Layout, Parts};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Bounds, HeadlessAppContext, Point, TaskExt,
     WindowBounds, WindowOptions, init, open_window, platform, px, size,
 };
 use mock_backend::MockBackend;
-use terminal::RawTerminal;
+use terminal::{RawTerminal, Size};
 use workbench::Workbench;
 
 /// What is printed again and again.
@@ -43,7 +42,7 @@ fn samples() -> [(&'static str, String); 4] {
 fn main() {
     println!("the emulator alone");
     for (name, sample) in samples() {
-        let mut raw = RawTerminal::new(TerminalSize {
+        let mut raw = RawTerminal::new(Size {
             columns: 200,
             lines: 50,
         });
@@ -134,7 +133,11 @@ fn open() -> (HeadlessAppContext, AnyWindowHandle, Arc<MockBackend>) {
         let diagnostics = capture.diagnostics.clone();
         open_window(options, cx, move |window, cx| {
             let layout = Layout::default();
-            let state = cx.new(|cx| AppState::new(backend, diagnostics, layout, cx));
+            let parts = Parts {
+                shells: Some(backend.clone()),
+                backend,
+            };
+            let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
             cx.new(|cx| Workbench::new(state, window, cx))
         })

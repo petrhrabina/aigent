@@ -615,7 +615,7 @@ impl AppState {
     fn go(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
         match leaving {
             Leaving::Tab(tab) => self.remove_tab(&tab, cx),
-            Leaving::Terminal(id) => self.remove_terminal(&id, cx),
+            Leaving::Terminal(id) => self.end_terminal(id, cx),
             Leaving::Workspace(workspace) => self.show_workspace(workspace, cx),
             Leaving::Window => {
                 // The end of the application asks once more, and finds nothing to lose.
@@ -647,7 +647,7 @@ impl AppState {
             self.remove_tab(&tab, cx);
         }
         for terminal in self.terminals_closed_by(leaving, cx) {
-            self.remove_terminal(&terminal, cx);
+            self.end_terminal(terminal, cx);
         }
     }
 }

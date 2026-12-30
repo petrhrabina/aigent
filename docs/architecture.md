@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -83,7 +83,7 @@ vlastní prostředí za běhu jiných vláken, což je poslední `unsafe`, kter�
 | `lsp` | co o kódu vědí jazykové servery | `domain/server`, `backend/language_server`, `servers`, `app_types`, `app_state/servers`, `symbols`, `places` | `fs`, `root` |
 | `git` | stav repozitáře, změny a commit | `domain/git`, `backend/git`, `app_state/changes` | `process`, `root` |
 | `search` | hledání v textu a ve jménech souborů | `domain/code`, `backend/search`, `app_state/search` | `fuzzy`, `root` |
-| `terminal` | shell a co vypsal | dnešní `terminal`, `domain/terminal`, `backend/terminals*`, `app_state/terminals` | `pty`, `root`, `taskfile` |
+| `terminal` | shell a co vypsal | dnešní `terminal`, `domain/terminal`, `backend/terminals*`, `app_state/terminals` | `pty`, `root`, `workspace` |
 | `taskfile` | úlohy, které jdou ve složce spustit | `TaskInfo` a `parse_taskfile` z `domain/code` | `process` |
 | `settings` | nastavení a klávesy uživatele | dnešní `settings`, `backend/configuration`, `app_state/configuration` | `fs` |
 

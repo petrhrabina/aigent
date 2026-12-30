@@ -2,9 +2,9 @@
 
 use std::error::Error;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use diagnostics::BACKEND;
+use diagnostics::{BACKEND, Call, SLOW};
 use domain::{
     Backend, BackendError, BackendEvent, ErrorKind, Feature, Listing, Result,
 };
@@ -12,9 +12,6 @@ use gpui_kit::{AppContext, Context, Task};
 
 use crate::data::{Data, Loadable, TabKind};
 use crate::{AppState, MessageReturned, NoticeLevel, update};
-
-/// A slower call is written down as a warning.
-const SLOW: Duration = Duration::from_millis(500);
 
 /// The data that are loaded on their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -99,43 +96,12 @@ pub(crate) fn observe_within<T>(
     is_quiet: bool,
     call: impl FnOnce(&dyn Backend) -> Result<T>,
 ) -> Result<T> {
-    let span = tracing::info_span!(
-        target: BACKEND, "backend", backend = backend.name(), operation, params
-    );
-    span.in_scope(|| {
-        let started = Instant::now();
-        let result = call(backend);
-        let elapsed = started.elapsed();
-        let elapsed_ms = elapsed.as_secs_f64() * 1000.0;
-
-        match &result {
-            Ok(_) if is_quiet => {}
-            Ok(_) => {
-                tracing::debug!(target: BACKEND, elapsed_ms, "{operation} is done");
-            }
-            Err(error) => log_error(operation, error),
-        }
-        if elapsed > limit {
-            // The time is in the field of the span, here it would make another problem of each
-            // repetition.
-            tracing::warn!(target: BACKEND, "{operation} is slow");
-        }
-        result
-    })
-}
-
-/// A refusal by the rules is a warning, everything else is an error.
-fn log_error(operation: &str, error: &BackendError) {
-    let cause = error as &(dyn Error + 'static);
-    match error.kind {
-        ErrorKind::Refused => {
-            tracing::warn!(target: BACKEND, error = cause, "{operation} was refused");
-        }
-        // The window is not to ask for what is not offered, so it is a fault of ours.
-        ErrorKind::NotFound | ErrorKind::NotOffered | ErrorKind::Failed => {
-            tracing::error!(target: BACKEND, error = cause, "{operation} failed");
-        }
-    }
+    let call_of = Call {
+        is_quiet,
+        limit,
+        ..Call::new(backend.name(), operation, params)
+    };
+    call_of.observe(|| call(backend))
 }
 
 impl AppState {

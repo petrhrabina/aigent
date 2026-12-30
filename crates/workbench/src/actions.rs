@@ -270,7 +270,7 @@ pub(crate) fn commands() -> Vec<Command> {
 
 /// Whether the action has something to do now. One that has not is not in the palette and its key
 /// does nothing.
-pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
+pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> bool {
     if let Some(is_offered) = editor::is_offered(action, state) {
         return is_offered;
     }
@@ -308,7 +308,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
         &PreviousTerminal,
     ];
     if of_terminal.iter().any(|it| is(*it)) {
-        return state.is_bottom_open && state.terminal.is_some();
+        return state.is_bottom_open && state.selected_terminal(cx).is_some();
     }
     if is(&Save) {
         return state.can_save();
@@ -333,13 +333,15 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> bool {
     if is(&StopThread) {
         return state.working_thread().is_some();
     }
-    let needed: [(Feature, &[&dyn Action]); 10] = [
+    if is(&NewTerminal) || is(&ToggleBottom) {
+        return state.offers_terminals();
+    }
+    let needed: [(Feature, &[&dyn Action]); 9] = [
         (
             Feature::Threads,
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
         ),
         (Feature::Projects, &[&NewProject]),
-        (Feature::Terminals, &[&NewTerminal, &ToggleBottom]),
         (Feature::Files, &[&ShowExplorer]),
         (Feature::TextSearch, &[&ShowSearch]),
         (Feature::Changes, &[&ShowChanges]),

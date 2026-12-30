@@ -22,6 +22,7 @@ domain   = { workspace = true }
 language = { workspace = true }
 pages    = { workspace = true }
 settings = { workspace = true }
+terminal = { workspace = true, features = ["test-support"] }
 workflow = { workspace = true }
 
 [lints]

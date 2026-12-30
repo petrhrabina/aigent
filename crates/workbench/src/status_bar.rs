@@ -63,7 +63,7 @@ impl Workbench {
         StatusBar::new()
             .h(HEIGHT)
             .py_0()
-            .when(data.offers(Feature::Terminals), |bar| bar.left(bottom))
+            .when(data.offers_terminals(), |bar| bar.left(bottom))
             .when(data.offers(Feature::Git), |bar| {
                 bar.left(root(&self.state, cx))
             })

@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{env, fs};
 
@@ -20,8 +20,8 @@ mod conversations;
 #[path = "../../backend/tests/support/stand_in.rs"]
 mod stand_in;
 
-use app_state::{AppState, Layout, Panel};
-use backend::{LocalBackend, PageFolders, ShellSettings};
+use app_state::{AppState, Layout, Panel, Parts};
+use backend::{LocalBackend, PageFolders, TaskProgram};
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
@@ -38,6 +38,7 @@ use mock_backend::MockBackend;
 use serde_json::json;
 use stand_in::StandIn;
 use store::{Owner, Record, Store};
+use terminal::{LocalShells, Program, Programs, Shells};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
 use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
@@ -677,7 +678,15 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
             with_claude(backend, &folder.join(name), kind)
         }
         Folder::Pages => with_pages(backend, &store, &folder.join(name)),
-        Folder::None | Folder::There => backend.with_shell(vim()),
+        Folder::None | Folder::There => {
+            let Programs {
+                task, environment, ..
+            } = vim();
+            backend.with_tasks(TaskProgram {
+                path: task,
+                environment,
+            })
+        }
     }
 }
 
@@ -791,7 +800,7 @@ fn with_pages(backend: LocalBackend, store: &Store, folder: &Path) -> LocalBacke
 }
 
 /// Without the files of the user.
-fn vim() -> ShellSettings {
+fn vim() -> Programs {
     let arguments = [
         "-u",
         "NONE",
@@ -808,10 +817,12 @@ fn vim() -> ShellSettings {
         "vsplit src/total.rs",
         "src/main.rs",
     ];
-    ShellSettings {
-        program: "/usr/bin/vim".into(),
-        arguments: arguments.map(String::from).to_vec(),
-        ..ShellSettings::of_user()
+    Programs {
+        shell: Program {
+            path: "/usr/bin/vim".into(),
+            arguments: arguments.map(String::from).to_vec(),
+        },
+        ..Programs::of_user()
     }
 }
 
@@ -933,7 +944,7 @@ fn query_of(name: &str) -> &'static str {
 fn open(
     cx: &mut HeadlessAppContext,
     capture: &Capture,
-    backend: Arc<dyn Backend>,
+    parts: Parts,
 ) -> (AnyWindowHandle, Entity<AppState>) {
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
@@ -953,7 +964,7 @@ fn open(
             move |window, cx| {
                 let layout = Layout::default();
                 let state =
-                    cx.new(|cx| AppState::new(backend, diagnostics, layout, cx));
+                    cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
                 *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
                 cx.new(|cx| Workbench::new(state, window, cx))
             }
@@ -1040,7 +1051,11 @@ fn main() {
         }
         let capture = diagnostics::capture(&format!("preview-{name}"));
         let backend = Arc::new(MockBackend::new(Duration::ZERO));
-        let (window, state) = open(&mut cx, &capture, backend.clone());
+        let parts = Parts {
+            backend: backend.clone(),
+            shells: Some(backend.clone()),
+        };
+        let (window, state) = open(&mut cx, &capture, parts);
         if workspace > 0 {
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
@@ -1071,8 +1086,9 @@ fn main() {
             cx.run_until_parked();
             cx.update(|cx| {
                 state.update(cx, |state, cx| {
-                    let id = state.terminal.clone().expect("the panel has one");
-                    let open = state.find_terminal(&id).expect("it is open");
+                    let id = state.selected_terminal(cx).expect("the panel has one");
+                    let terminals = state.terminals().expect("it has shells");
+                    let open = terminals.read(cx).find(id).expect("it is open");
                     let terminal = open.terminal.clone();
                     terminal.update(cx, |it, cx| it.write("sleep 60\r", cx));
                     state.close_terminal(id, cx);
@@ -1119,7 +1135,13 @@ fn main() {
         }
         let capture = diagnostics::capture(&format!("preview-{name}"));
         let backend = Arc::new(real_backend(name, disk.path(), &kind));
-        let (window, state) = open(&mut cx, &capture, backend);
+        let shells = matches!(kind, Folder::There).then(|| {
+            let environment = Arc::new(OnceLock::from(()));
+            let roots = backend.roots().clone();
+            Arc::new(LocalShells::new(roots, vim(), environment)) as Arc<dyn Shells>
+        });
+        let parts = Parts { backend, shells };
+        let (window, state) = open(&mut cx, &capture, parts);
         cx.update(|cx| state.update(cx, prepare));
         if name == "real-terminal-vim" {
             // It starts once it is drawn, and prints in real time.

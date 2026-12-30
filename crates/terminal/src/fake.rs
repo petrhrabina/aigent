@@ -4,23 +4,22 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use domain::{
-    Change, ChangeKind, NewTerminal, OpenedTerminal, TerminalOutput,
-    TerminalProcess, TerminalSize,
-};
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+
+use crate::{Opened, Output, Process, Size, Start};
 
 /// The other end of a terminal of the window, for tests. Copies are the same one.
 #[derive(Clone)]
-pub struct MockTerminal(Arc<Mutex<Shell>>);
+pub struct FakeShell(Arc<Mutex<Shell>>);
 
 struct Shell {
     /// `None` after the end.
-    output: Option<UnboundedSender<TerminalOutput>>,
+    output: Option<UnboundedSender<Output>>,
     folder: PathBuf,
     branch: String,
-    changes: Vec<Change>,
-    size: TerminalSize,
+    /// What `git status` prints.
+    status: String,
+    size: Size,
     /// The command being typed.
     line: String,
     running: Option<String>,
@@ -31,12 +30,10 @@ struct Shell {
     is_closed: bool,
 }
 
-impl MockTerminal {
-    pub(crate) fn open(
-        new: &NewTerminal,
-        branch: String,
-        changes: Vec<Change>,
-    ) -> (Self, UnboundedReceiver<TerminalOutput>) {
+impl FakeShell {
+    /// Opens one in a folder where git has the branch, and says `status` for `git status`.
+    #[must_use]
+    pub fn open(new: &Start, branch: String, status: String) -> (Self, Opened) {
         let (sender, output) = unbounded();
         let folder = match new.task {
             Some(_) => &new.cwd,
@@ -46,7 +43,7 @@ impl MockTerminal {
             output: Some(sender),
             folder: folder.clone(),
             branch,
-            changes,
+            status,
             size: new.size,
             line: String::new(),
             running: None,
@@ -61,17 +58,12 @@ impl MockTerminal {
             }
             None => shell.prompt(),
         }
-        (Self(Arc::new(Mutex::new(shell))), output)
-    }
-
-    pub(crate) fn opened(
-        self,
-        output: UnboundedReceiver<TerminalOutput>,
-    ) -> OpenedTerminal {
-        OpenedTerminal {
-            process: Arc::new(Process(self)),
+        let shell = Self(Arc::new(Mutex::new(shell)));
+        let opened = Opened {
+            process: Arc::new(FakeProcess(shell.clone())),
             output,
-        }
+        };
+        (shell, opened)
     }
 
     fn shell(&self) -> MutexGuard<'_, Shell> {
@@ -94,8 +86,9 @@ impl MockTerminal {
         std::mem::take(&mut self.shell().written)
     }
 
+    /// The size the window has given to it.
     #[must_use]
-    pub fn size(&self) -> TerminalSize {
+    pub fn size(&self) -> Size {
         self.shell().size
     }
 
@@ -118,14 +111,14 @@ impl MockTerminal {
     }
 }
 
-struct Process(MockTerminal);
+struct FakeProcess(FakeShell);
 
-impl TerminalProcess for Process {
+impl Process for FakeProcess {
     fn write(&self, text: String) {
         self.0.shell().take(&text);
     }
 
-    fn resize(&self, size: TerminalSize) {
+    fn resize(&self, size: Size) {
         self.0.shell().size = size;
     }
 
@@ -144,7 +137,7 @@ impl TerminalProcess for Process {
     }
 }
 
-impl Drop for Process {
+impl Drop for FakeProcess {
     fn drop(&mut self) {
         let mut shell = self.0.shell();
         shell.is_closed = true;
@@ -153,7 +146,7 @@ impl Drop for Process {
 }
 
 impl Shell {
-    fn say(&self, output: TerminalOutput) {
+    fn say(&self, output: Output) {
         // A window that does not listen has closed the terminal.
         let output = self.output.as_ref().map(|it| it.unbounded_send(output));
         drop(output);
@@ -162,12 +155,12 @@ impl Shell {
     fn print(&mut self, text: &str) {
         if self.output.is_some() {
             self.waiting += text.len();
-            self.say(TerminalOutput::Bytes(text.as_bytes().to_vec()));
+            self.say(Output::Bytes(text.as_bytes().to_vec()));
         }
     }
 
     fn end(&mut self, code: Option<i32>) {
-        self.say(TerminalOutput::Ended(code));
+        self.say(Output::Ended(code));
         self.output = None;
         self.running = None;
     }
@@ -225,7 +218,7 @@ impl Shell {
                 return;
             }
             (Some("git"), Some("status")) => {
-                let status = git_status(&self.branch, &self.changes);
+                let status = self.status.clone();
                 self.print(&status);
             }
             (Some("task"), Some(task)) => {
@@ -260,27 +253,6 @@ fn task_output(task: &str) -> String {
     )
 }
 
-fn git_status(branch: &str, changes: &[Change]) -> String {
-    let mut text = format!("On branch {branch}\r\n");
-    if changes.is_empty() {
-        text += "nothing to commit, working tree clean\r\n";
-    }
-    for change in changes {
-        let color = if change.is_staged() { 32 } else { 31 };
-        let word = match change.kind {
-            ChangeKind::Modified => "modified:   ",
-            ChangeKind::Added if change.is_staged() => "new file:   ",
-            ChangeKind::Added => "untracked:  ",
-            ChangeKind::Deleted => "deleted:    ",
-            ChangeKind::Renamed => "renamed:    ",
-            ChangeKind::Conflicted => "both modified:   ",
-        };
-        let path = &change.path;
-        text = format!("{text}        \x1b[{color}m{word}{path}\x1b[0m\r\n");
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,29 +260,33 @@ mod tests {
     #[test]
     fn a_command_is_echoed_and_ends_with_a_new_prompt() {
         let cwd = PathBuf::from("/Users/me/code/ade/aigent");
-        let new = NewTerminal {
+        let new = Start {
             cwd: cwd.clone(),
             folder: cwd,
             task: None,
-            size: TerminalSize {
+            shell: None,
+            size: Size {
                 columns: 80,
                 lines: 24,
             },
         };
-        let (shell, mut output) =
-            MockTerminal::open(&new, "main".into(), Vec::new());
+        let (shell, opened) =
+            FakeShell::open(&new, "main".into(), "nothing to commit\r\n".into());
+        let Opened {
+            process,
+            mut output,
+        } = opened;
         let mut printed = || {
             let mut text = String::new();
-            while let Ok(TerminalOutput::Bytes(bytes)) = output.try_recv() {
+            while let Ok(Output::Bytes(bytes)) = output.try_recv() {
                 text += &String::from_utf8(bytes).unwrap();
             }
             text
         };
         let prompt = printed();
         assert!(prompt.ends_with("\x1b[35m main\x1b[0m\r\n$ "), "{prompt:?}");
-        let process = Process(shell.clone());
         process.write("git statuz\x7fs\r".into());
-        let status = "On branch main\r\nnothing to commit, working tree clean\r\n";
+        let status = "nothing to commit\r\n";
         let echo = "git statuz\x08 \x08s\r\n";
         assert_eq!(printed(), format!("{echo}{status}{prompt}"));
 
@@ -322,6 +298,6 @@ mod tests {
         drop(process);
         assert!(shell.is_closed());
         let rest: Vec<_> = std::iter::from_fn(|| output.try_recv().ok()).collect();
-        assert_eq!(rest.last(), Some(&TerminalOutput::Ended(Some(3))));
+        assert_eq!(rest.last(), Some(&Output::Ended(Some(3))));
     }
 }

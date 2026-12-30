@@ -9,28 +9,28 @@
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use backend::{LocalBackend, ShellSettings};
-use domain::{
-    Backend, ErrorKind, Feature, NewTerminal, OpenedTerminal, TerminalOutput,
-    TerminalSize,
-};
 use futures::StreamExt;
-use store::Store;
+use root::Roots;
+use terminal::{
+    Error, LocalShells, Opened, Output, Program, Programs, Shells, Size, Start,
+};
 
 /// Far more than it takes on a busy computer. It is reached only when the thing never comes.
 const LIMIT: Duration = Duration::from_secs(20);
 
-const SIZE: TerminalSize = TerminalSize {
+const SIZE: Size = Size {
     columns: 71,
     lines: 13,
 };
 
 struct Test {
-    backend: LocalBackend,
+    roots: Roots,
+    shells: LocalShells,
     cwd: PathBuf,
     folder: tempfile::TempDir,
 }
@@ -41,21 +41,25 @@ fn start() -> Test {
     paths::Directory::set_home(&home).unwrap();
     let cwd = folder.path().canonicalize().unwrap().join("app");
     fs::create_dir(&cwd).unwrap();
-    let store = Store::open(&folder.path().join("aigent.db")).unwrap();
     let environment = HashMap::from(
         [("PS1", "ready> "), ("ENV", ""), ("HISTFILE", "")]
             .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    let mut shell = ShellSettings {
-        program: "/bin/sh".into(),
-        arguments: Vec::new(),
+    let mut programs = Programs {
+        shell: Program {
+            path: "/bin/sh".into(),
+            arguments: Vec::new(),
+        },
         environment,
         task: folder.path().join("task").display().to_string(),
     };
     let home = home.display().to_string();
-    shell.environment.insert("HOME".into(), home);
+    programs.environment.insert("HOME".into(), home);
+    let roots = Roots::new(root::IDLE);
+    let environment = Arc::new(OnceLock::from(()));
     Test {
-        backend: LocalBackend::new(store).with_shell(shell),
+        shells: LocalShells::new(roots.clone(), programs, environment),
+        roots,
         cwd,
         folder,
     }
@@ -63,13 +67,14 @@ fn start() -> Test {
 
 impl Test {
     fn open(&self, task: Option<&str>) -> Reading {
-        let new = NewTerminal {
+        let new = Start {
             cwd: self.cwd.clone(),
             folder: self.cwd.clone(),
             task: task.map(str::to_string),
+            shell: None,
             size: SIZE,
         };
-        Reading::of(self.backend.open_terminal(&new).unwrap())
+        Reading::of(self.shells.open(&new).unwrap())
     }
 
     /// Puts a script in place of the program `task`.
@@ -81,12 +86,12 @@ impl Test {
 }
 
 struct Reading {
-    terminal: OpenedTerminal,
+    terminal: Opened,
     text: String,
 }
 
 impl Reading {
-    fn of(terminal: OpenedTerminal) -> Self {
+    fn of(terminal: Opened) -> Self {
         Self {
             terminal,
             text: String::new(),
@@ -94,7 +99,7 @@ impl Reading {
     }
 
     /// The next thing it says, `None` when that is all.
-    fn next(&mut self) -> Option<TerminalOutput> {
+    fn next(&mut self) -> Option<Output> {
         let output = &mut self.terminal.output;
         let started = Instant::now();
         loop {
@@ -112,7 +117,7 @@ impl Reading {
     fn until(&mut self, text: &str) {
         while !self.text.contains(text) {
             match self.next() {
-                Some(TerminalOutput::Bytes(bytes)) => {
+                Some(Output::Bytes(bytes)) => {
                     self.terminal.process.took(bytes.len());
                     self.text += &String::from_utf8_lossy(&bytes);
                 }
@@ -122,10 +127,10 @@ impl Reading {
     }
 
     /// Reads the rest and returns the end.
-    fn end(&mut self) -> TerminalOutput {
+    fn end(&mut self) -> Output {
         loop {
             match self.next().expect("the end is told") {
-                TerminalOutput::Bytes(bytes) => {
+                Output::Bytes(bytes) => {
                     self.terminal.process.took(bytes.len());
                     self.text += &String::from_utf8_lossy(&bytes);
                 }
@@ -168,7 +173,7 @@ fn a_shell_runs_in_its_folder_with_its_size_and_ends_with_its_code() {
     assert!(shell.text.contains(&cwd), "{}", shell.text);
     assert!(shell.text.contains("13 71"), "{}", shell.text);
 
-    let size = TerminalSize {
+    let size = Size {
         columns: 100,
         lines: 40,
     };
@@ -182,7 +187,7 @@ fn a_shell_runs_in_its_folder_with_its_size_and_ends_with_its_code() {
     assert_eq!(folder, Some(test.cwd.join("inner")));
 
     shell.write("exit 7\r");
-    assert_eq!(shell.end(), TerminalOutput::Ended(Some(7)));
+    assert_eq!(shell.end(), Output::Ended(Some(7)));
     assert_eq!(shell.next(), None, "the end is the last");
     // What is told to it now goes nowhere.
     shell.write("echo late\r");
@@ -195,13 +200,14 @@ fn a_shell_begins_in_its_folder_or_in_the_root_when_that_is_gone() {
     let test = start();
     fs::create_dir(test.cwd.join("src")).unwrap();
     for (folder, expected) in [("src", "src"), ("gone", "")] {
-        let new = NewTerminal {
+        let new = Start {
             cwd: test.cwd.clone(),
             folder: test.cwd.join(folder),
             task: None,
+            shell: None,
             size: SIZE,
         };
-        let mut shell = Reading::of(test.backend.open_terminal(&new).unwrap());
+        let mut shell = Reading::of(test.shells.open(&new).unwrap());
         shell.until("ready> ");
         let expected = match expected {
             "" => test.cwd.clone(),
@@ -236,7 +242,7 @@ fn a_fast_output_waits_for_its_reader_and_can_be_stopped() {
     let mut waiting = 0;
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(1) {
-        if let Ok(TerminalOutput::Bytes(bytes)) = shell.terminal.output.try_recv() {
+        if let Ok(Output::Bytes(bytes)) = shell.terminal.output.try_recv() {
             waiting += bytes.len();
         }
     }
@@ -249,7 +255,7 @@ fn a_fast_output_waits_for_its_reader_and_can_be_stopped() {
     shell.terminal.process.took(waiting);
     let mut read = 0;
     while read < 5_000_000 {
-        let Some(TerminalOutput::Bytes(bytes)) = shell.next() else {
+        let Some(Output::Bytes(bytes)) = shell.next() else {
             panic!("the output has ended");
         };
         shell.terminal.process.took(bytes.len());
@@ -277,27 +283,26 @@ fn nothing_stays_after_a_closed_terminal() {
     wait_until("three programs", || count(&mark) >= 3);
 
     let Reading { terminal, text } = shell;
-    let OpenedTerminal { process, output } = terminal;
+    let Opened { process, output } = terminal;
     drop(process);
     // The end is told even so, for the application to wait for it.
     let started = Instant::now();
     let rest = futures::executor::block_on(output.collect::<Vec<_>>());
     assert!(started.elapsed() < Duration::from_secs(5), "{text}");
-    assert_eq!(rest.last(), Some(&TerminalOutput::Ended(None)));
+    assert_eq!(rest.last(), Some(&Output::Ended(None)));
     wait_until("the end of all", || count(&mark) == 0);
 }
 
 #[test]
-fn nothing_stays_after_the_end_of_the_backend_or_a_removed_workspace() {
+fn nothing_stays_after_a_closed_folder_or_the_end_of_all() {
     let test = start();
-    let workspace = test.backend.add_workspace(&test.cwd).unwrap();
     let mark = format!("32{}", std::process::id());
     let command = format!("sleep {mark}");
     let mut first = test.open(None);
     first.until("ready> ");
     first.write(&format!("{command}\r"));
     wait_until("the program", || count(&command) >= 1);
-    test.backend.remove_workspace(&workspace.id).unwrap();
+    test.roots.close(&test.cwd);
     // Who told of its end is gone too, so the output only stops.
     while first.next().is_some() {}
     wait_until("the end", || count(&command) == 0);
@@ -306,7 +311,7 @@ fn nothing_stays_after_the_end_of_the_backend_or_a_removed_workspace() {
     second.until("ready> ");
     second.write(&format!("{command}\r"));
     wait_until("the program", || count(&command) >= 1);
-    drop(test.backend);
+    test.roots.end(LIMIT);
     while second.next().is_some() {}
     wait_until("the end", || count(&command) == 0);
 }
@@ -321,53 +326,37 @@ fn a_task_runs_with_its_name_and_tells_its_code() {
     let running = task.terminal.process.running();
     assert_eq!(running.as_deref(), Some("task lint:all"));
     task.write("go\r");
-    assert_eq!(task.end(), TerminalOutput::Ended(Some(3)));
+    assert_eq!(task.end(), Output::Ended(Some(3)));
 }
 
 #[test]
 fn a_program_that_is_not_there_says_so() {
     let test = start();
     let mut task = test.open(Some("build"));
-    let TerminalOutput::Failed(reason) = task.end() else {
+    let Output::Failed(reason) = task.end() else {
         panic!("it has started");
     };
     assert!(reason.contains("No such file"), "{reason}");
 }
 
 #[test]
-fn tasks_are_those_the_program_lists() {
+fn a_folder_that_is_gone_is_told_and_a_chosen_shell_runs() {
     let test = start();
-    let tasks = || test.backend.tasks(&test.cwd);
-    // Without a Taskfile the program is not needed.
-    assert_eq!(tasks().unwrap(), domain::Listing::default());
+    let mut start = Start {
+        cwd: test.cwd.join("gone"),
+        folder: test.cwd.clone(),
+        task: None,
+        shell: Some(Program {
+            path: "/bin/echo".into(),
+            arguments: vec!["it is mine".into()],
+        }),
+        size: SIZE,
+    };
+    let error = test.shells.open(&start).err().unwrap();
+    assert!(matches!(&error, Error::NoFolder(cwd) if *cwd == start.cwd));
 
-    fs::write(test.cwd.join("Taskfile.yml"), "version: '3'\n").unwrap();
-    let without = tasks().unwrap();
-    assert_eq!(without.items, [] as [domain::TaskInfo; 0]);
-    assert_eq!(without.problems.len(), 1, "it says what is missing");
-
-    test.task_program(
-        r#"[ "$*" = "--list --json --no-status" ] || exit 9
-echo '{"tasks":[{"name":"docs:build","desc":"Build the docs","up_to_date":false}],"location":"x"}'"#,
-    );
-    let listed = tasks().unwrap();
-    assert_eq!(listed.problems, []);
-    assert_eq!(listed.items[0].name, "docs:build");
-    assert_eq!(listed.items[0].description, "Build the docs");
-
-    test.task_program("echo 'yaml: line 3' >&2; exit 104");
-    let broken = tasks().unwrap_err();
-    assert_eq!(broken.kind, ErrorKind::Failed);
-    assert_eq!(broken.causes(), ["yaml: line 3"]);
-}
-
-#[test]
-fn without_a_shell_nothing_of_it_is_offered() {
-    let folder = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let store = Store::open(&folder.path().join("aigent.db")).unwrap();
-    let backend = LocalBackend::new(store);
-    assert!(!backend.offers(Feature::Terminals) && !backend.offers(Feature::Tasks));
-    let error = backend.tasks(Path::new("/")).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::NotOffered);
+    start.cwd.clone_from(&test.cwd);
+    let mut chosen = Reading::of(test.shells.open(&start).unwrap());
+    assert_eq!(chosen.end(), Output::Ended(Some(0)));
+    assert_eq!(chosen.text.trim(), "it is mine");
 }

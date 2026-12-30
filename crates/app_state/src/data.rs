@@ -9,16 +9,15 @@ use domain::{
     BackendError, BrickInfo, BusyRun, Change, ContextPage, Feature, FileEdit,
     FileMatches, GitStatus, PageContent, PageScope, Patch, Place, Profile, Project,
     ProjectId, Run, RunId, SchemaInfo, SearchId, SearchQuery, ServerWork, State,
-    Symbol, TaskInfo, TerminalId, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
-    WorktreeId, WorktreeLoss, main_thread, place,
+    Symbol, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Utf16Position,
+    Workflow, WorkflowId, Workspace, WorkspaceId, Worktree, WorktreeId,
+    WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
 use gpui_kit::{Entity, Subscription, Task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use settings::{Configuration, Settings};
-use terminal::Terminal;
 
 use crate::code_data::{CodeProblems, Places, SymbolsOf};
 use crate::definition::WorkflowDraft;
@@ -140,31 +139,10 @@ pub struct OpenFile {
 /// The open files by their tabs.
 pub(crate) type Files = HashMap<EditorTab, OpenFile>;
 
-/// A terminal of any workspace. Its program goes on while another workspace is shown.
-pub struct OpenTerminal {
-    pub id: TerminalId,
-    pub workspace: WorkspaceId,
-    pub terminal: Entity<Terminal>,
-    /// The main folder or the worktree it was opened over.
-    pub(crate) cwd: PathBuf,
-    /// Where its shell begins.
-    pub(crate) folder: PathBuf,
-    pub(crate) _watch: Subscription,
-}
-
-/// How the terminals of a workspace stood, for the next start.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct TerminalLayout {
-    /// In the shape of the view. It names the terminals by their ids of that time.
-    pub panels: Value,
-    /// The folders of the shells by those ids. A task is not here, it does not run again by itself.
-    pub folders: BTreeMap<String, PathBuf>,
-}
-
 /// A program that ends with its terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunningProgram {
-    pub(crate) terminal: TerminalId,
+    pub(crate) terminal: terminal::Id,
     pub name: String,
 }
 
@@ -172,7 +150,7 @@ pub struct RunningProgram {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leaving {
     Tab(EditorTab),
-    Terminal(TerminalId),
+    Terminal(terminal::Id),
     /// A switch to another workspace.
     Workspace(Workspace),
     RemovedWorkspace(WorkspaceId),
@@ -421,12 +399,6 @@ pub struct Data {
     pub symbols: SymbolSearch,
     pub search_query: SearchQuery,
     pub search: TextSearch,
-    /// The terminals of all workspaces, in the order they were opened.
-    pub terminals: Vec<OpenTerminal>,
-    /// The one of the shown workspace the user was in last.
-    pub terminal: Option<TerminalId>,
-    /// How they stand in the panel, by the id of the workspace.
-    pub(crate) terminal_layouts: BTreeMap<String, TerminalLayout>,
 
     /// The tabs of files and diffs, and the index of the selected one. `None` is the tab of the
     /// page.
@@ -647,20 +619,6 @@ impl Data {
     }
 
     #[must_use]
-    pub fn find_terminal(&self, id: &TerminalId) -> Option<&OpenTerminal> {
-        self.terminals.iter().find(|it| it.id == *id)
-    }
-
-    /// The terminals of a workspace, in the order they were opened.
-    pub fn terminals_of(
-        &self,
-        workspace: &WorkspaceId,
-    ) -> impl DoubleEndedIterator<Item = &OpenTerminal> {
-        let terminals = self.terminals.iter();
-        terminals.filter(move |it| it.workspace == *workspace)
-    }
-
-    #[must_use]
     pub fn current_project(&self) -> Option<&Project> {
         self.find_project(self.project.as_ref()?)
     }
@@ -877,8 +835,6 @@ impl Data {
             "files": self.file_states(),
             "files_version": self.files_version,
             "pages_version": self.pages_version,
-            "terminals": self.terminals.iter().map(|it| it.id.as_str()).collect::<Vec<_>>(),
-            "terminal": self.terminal.as_ref().map(TerminalId::as_str),
             "committing": self.committing,
             "search": self.search.summary(),
             "code_problems": [self.code_problems.errors, self.code_problems.warnings],

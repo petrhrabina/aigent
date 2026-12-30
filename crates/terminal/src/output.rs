@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use domain::TerminalOutput;
 use futures::channel::mpsc::UnboundedSender;
 use parking_lot::Mutex;
 use root::{Line, Listener};
 use rpc::core::CoreNotification;
 use rpc::terminal::TermId;
+
+use crate::Output;
 
 /// The terminals of all folders whose output has somebody to read it.
 pub(crate) type Terminals = Arc<Mutex<HashMap<TermId, Running>>>;
@@ -22,7 +23,7 @@ pub(crate) struct Hears {
 
 impl Hears {
     /// The last that a terminal says.
-    fn ended(&self, id: TermId, end: TerminalOutput) {
+    fn ended(&self, id: TermId, end: Output) {
         if let Some(terminal) = self.terminals.lock().remove(&id) {
             terminal.tell(end);
         }
@@ -34,7 +35,7 @@ impl Listener for Hears {
         match message {
             CoreNotification::UpdateTerminal { term_id, content } => {
                 if let Some(terminal) = self.terminals.lock().get(term_id) {
-                    terminal.tell(TerminalOutput::Bytes(content.clone()));
+                    terminal.tell(Output::Bytes(content.clone()));
                 }
             }
             CoreNotification::TerminalProcessId {
@@ -49,10 +50,10 @@ impl Listener for Hears {
                 }
             }
             CoreNotification::TerminalProcessStopped { term_id, exit_code } => {
-                self.ended(*term_id, TerminalOutput::Ended(*exit_code));
+                self.ended(*term_id, Output::Ended(*exit_code));
             }
             CoreNotification::TerminalLaunchFailed { term_id, error } => {
-                self.ended(*term_id, TerminalOutput::Failed(error.clone()));
+                self.ended(*term_id, Output::Failed(error.clone()));
             }
             _ => {}
         }
@@ -69,7 +70,7 @@ impl Drop for Hears {
 
 /// What the reader of the proxy knows of a terminal.
 pub(crate) struct Running {
-    output: UnboundedSender<TerminalOutput>,
+    output: UnboundedSender<Output>,
     shell: Arc<Shell>,
     line: Line,
 }
@@ -94,7 +95,7 @@ impl Shell {
 
 impl Running {
     pub fn new(
-        output: UnboundedSender<TerminalOutput>,
+        output: UnboundedSender<Output>,
         shell: Arc<Shell>,
         line: Line,
     ) -> Self {
@@ -109,8 +110,8 @@ impl Running {
         self.shell.pid.get_or_init(|| pid);
     }
 
-    pub fn tell(&self, output: TerminalOutput) {
-        if !matches!(output, TerminalOutput::Bytes(_)) {
+    pub fn tell(&self, output: Output) {
+        if !matches!(output, Output::Bytes(_)) {
             self.shell.has_ended.store(true, Ordering::Release);
         }
         if self.output.unbounded_send(output).is_err() {

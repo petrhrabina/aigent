@@ -31,20 +31,21 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use diagnostics::{ACTION, Diagnostics, SHOWN};
+use diagnostics::{Diagnostics, Failure, SHOWN};
 use document::KnownDiagnostics;
-use domain::{
-    Backend, BackendError, ErrorKind, Feature, RunId, TerminalId, ThreadId,
-};
+use domain::{Backend, Feature, RunId, ThreadId};
 use futures::StreamExt;
-use gpui_kit::{AsyncApp, Context, EventEmitter, Task, WeakEntity};
+use gpui_kit::{
+    AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
+};
+use terminal::{Shells, Terminals};
 
 pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use conversation::TranscriptChanged;
 pub use data::{
-    Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, OpenTerminal,
-    Panel, PanelSizes, Question, Reveal, RunningProgram, SearchState, SymbolSearch,
-    TabKind, TerminalLayout, TextSearch, ThrowAway, View, WindowPlace,
+    Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
+    PanelSizes, Question, Reveal, RunningProgram, SearchState, SymbolSearch,
+    TabKind, TextSearch, ThrowAway, View, WindowPlace,
 };
 pub use definition::{StepKey, WorkflowChange, WorkflowDraft};
 pub use files::CloseWindow;
@@ -68,9 +69,16 @@ pub enum NoticeLevel {
     Error,
 }
 
+/// What the window works over. A part that is `None` is not offered.
+pub struct Parts {
+    pub backend: Arc<dyn Backend>,
+    pub shells: Option<Arc<dyn Shells>>,
+}
+
 pub struct AppState {
     data: Data,
     backend: Arc<dyn Backend>,
+    terminals: Option<Entity<Terminals>>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
     /// it.
@@ -101,9 +109,7 @@ pub struct AppState {
     given_up: HashSet<ThreadId>,
     given_up_runs: HashSet<RunId>,
     /// The terminals whose program the user has agreed to end.
-    given_up_terminals: HashSet<TerminalId>,
-    /// The number of the last terminal.
-    next_terminal: usize,
+    given_up_terminals: HashSet<terminal::Id>,
     /// The command of a language server that runs.
     command: Option<edits::Command>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
@@ -137,11 +143,12 @@ impl Deref for AppState {
 impl AppState {
     /// Begins with the `layout` of the last run.
     pub fn new(
-        backend: Arc<dyn Backend>,
+        parts: Parts,
         diagnostics: Diagnostics,
         layout: Layout,
         cx: &mut Context<Self>,
     ) -> Self {
+        let Parts { backend, shells } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
             while problems.next().await.is_some() {
@@ -164,9 +171,18 @@ impl AppState {
         })
         .detach();
 
+        let terminals = shells.map(|shells| {
+            let layouts = layout.terminals.clone();
+            cx.new(|_| Terminals::new(shells, layouts))
+        });
+        if let Some(terminals) = &terminals {
+            Self::follow_terminals(terminals, cx);
+        }
+
         let mut state = Self {
             data: Data::restored(&layout),
             backend,
+            terminals,
             diagnostics,
             loads: HashMap::new(),
             diff_load: None,
@@ -186,7 +202,6 @@ impl AppState {
             given_up: HashSet::new(),
             given_up_runs: HashSet::new(),
             given_up_terminals: HashSet::new(),
-            next_terminal: 0,
             command: None,
             is_travelling: false,
             kept_layout: layout,
@@ -196,7 +211,7 @@ impl AppState {
             told_folders: Vec::new(),
             is_search_seen: false,
         };
-        if !state.backend.offers(Feature::Terminals) {
+        if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
         state.data.configuration = state.backend.configuration();
@@ -223,8 +238,7 @@ impl AppState {
                 Feature::Projects
                 | Feature::Threads
                 | Feature::Pages
-                | Feature::Workflows
-                | Feature::Terminals => self.data.workspace.is_some(),
+                | Feature::Workflows => self.data.workspace.is_some(),
                 // These need the folder of the workspace too.
                 Feature::Files
                 | Feature::FileSearch
@@ -263,23 +277,22 @@ impl AppState {
     /// Writes down an action of the user. Views tell this way about what they change only in
     /// themselves too, such as an expanded row.
     pub fn note(&self, action: &str, detail: impl std::fmt::Display) {
-        tracing::info!(target: ACTION, detail = %detail, "{action}");
+        diagnostics::note(action, detail);
     }
 
     /// Shows an error to the user. The call that failed has already written it to the journal.
     pub fn report(
         &mut self,
         title: &str,
-        error: &BackendError,
+        error: &dyn Failure,
         cx: &mut Context<Self>,
     ) {
-        let level = match error.kind {
-            ErrorKind::Refused => NoticeLevel::Warning,
-            ErrorKind::NotFound | ErrorKind::NotOffered | ErrorKind::Failed => {
-                NoticeLevel::Error
-            }
+        let level = if error.is_refusal() {
+            NoticeLevel::Warning
+        } else {
+            NoticeLevel::Error
         };
-        Self::show(level, title, error.message.clone(), cx);
+        Self::show(level, title, error.to_string(), cx);
     }
 
     pub(crate) fn show(
@@ -301,7 +314,9 @@ impl AppState {
         self.remember_location();
         self.follow_search_panel(cx);
         self.tell_folders();
-        self.diagnostics.set_state(self.data.snapshot());
+        let mut snapshot = self.data.snapshot();
+        snapshot["terminals"] = self.terminals_snapshot(cx);
+        self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);
         cx.notify();
     }

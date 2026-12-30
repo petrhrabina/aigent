@@ -78,9 +78,9 @@ impl Mode {
     }
 
     /// The mode of the query. In place of one that is not offered there are the modes that are.
-    pub fn of<'a>(query: &'a str, state: &AppState) -> (Mode, &'a str) {
+    pub fn of<'a>(query: &'a str, state: &AppState, cx: &App) -> (Mode, &'a str) {
         let (mode, rest) = Self::parse(query);
-        if mode.is_offered(state) {
+        if mode.is_offered(state, cx) {
             (mode, rest)
         } else {
             (Mode::Help, "")
@@ -88,24 +88,24 @@ impl Mode {
     }
 
     /// The mode the palette opens in when the user has not chosen one.
-    pub fn first(state: &AppState) -> Mode {
-        if Mode::Files.is_offered(state) {
+    pub fn first(state: &AppState, cx: &App) -> Mode {
+        if Mode::Files.is_offered(state, cx) {
             Mode::Files
         } else {
             Mode::Commands
         }
     }
 
-    fn is_offered(self, state: &AppState) -> bool {
+    fn is_offered(self, state: &AppState, cx: &App) -> bool {
         let feature = match self {
             Mode::Files => Feature::FileSearch,
             Mode::Threads => Feature::Threads,
             Mode::Tasks => Feature::Tasks,
             Mode::Text => Feature::TextSearch,
             Mode::Themes => Feature::Settings,
-            Mode::Line => return is_offered(&GoToLine, state),
-            Mode::Symbols => return is_offered(&GoToSymbol, state),
-            Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state),
+            Mode::Line => return is_offered(&GoToLine, state, cx),
+            Mode::Symbols => return is_offered(&GoToSymbol, state, cx),
+            Mode::AllSymbols => return is_offered(&GoToProjectSymbol, state, cx),
             Mode::Commands | Mode::Places | Mode::Help => return true,
         };
         state.offers(feature)
@@ -134,15 +134,18 @@ impl Mode {
     }
 
     /// The offered modes, the one without a prefix is the first.
-    fn offered(state: &AppState) -> impl Iterator<Item = (Mode, &'static str)> {
+    fn offered(
+        state: &AppState,
+        cx: &App,
+    ) -> impl Iterator<Item = (Mode, &'static str)> {
         std::iter::once((Mode::Files, ""))
             .chain(Self::PREFIXED)
-            .filter(|(mode, _)| mode.is_offered(state))
+            .filter(|(mode, _)| mode.is_offered(state, cx))
     }
 
     /// The text of the empty field.
-    fn placeholder(state: &AppState) -> String {
-        let modes = Self::offered(state).map(|(mode, prefix)| {
+    fn placeholder(state: &AppState, cx: &App) -> String {
+        let modes = Self::offered(state, cx).map(|(mode, prefix)| {
             let (name, _) = mode.describe(state);
             format!("{prefix} {name}").trim_start().to_string()
         });
@@ -210,14 +213,14 @@ impl Palette {
             groups: Vec::new(),
             runs: Vec::new(),
             empty: "Nothing matches",
-            placeholder: Mode::placeholder(state),
+            placeholder: Mode::placeholder(state, cx),
             focus,
         };
-        let (mode, rest) = Mode::of(query, state);
+        let (mode, rest) = Mode::of(query, state, cx);
         let words = Words::new(rest);
         match mode {
             Mode::Files => palette.files(state, rest, cx),
-            Mode::Commands => palette.commands(state, &words),
+            Mode::Commands => palette.commands(state, &words, cx),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
             Mode::Tasks => palette.tasks(state, &words),
@@ -225,7 +228,7 @@ impl Palette {
             Mode::Line => palette.line(state, rest.trim(), cx),
             Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
             Mode::Themes => palette.themes(state, &words, cx),
-            Mode::Help => palette.help(state),
+            Mode::Help => palette.help(state, cx),
         }
         palette
     }
@@ -331,7 +334,7 @@ impl Palette {
         }
     }
 
-    fn commands(&mut self, state: &AppState, words: &Words) {
+    fn commands(&mut self, state: &AppState, words: &Words, cx: &App) {
         let focus = self.focus.clone();
         let commands = actions::commands()
             .into_iter()
@@ -339,9 +342,9 @@ impl Palette {
             .filter(|(.., action)| {
                 if action.partial_eq(&OpenPalette) {
                     // Its key opens the palette all the same, only in another mode.
-                    Mode::Files.is_offered(state)
+                    Mode::Files.is_offered(state, cx)
                 } else {
-                    is_offered(action.as_ref(), state)
+                    is_offered(action.as_ref(), state, cx)
                 }
             })
             .map(|(label, icon, action)| {
@@ -582,8 +585,8 @@ impl Palette {
         }
     }
 
-    fn help(&mut self, state: &AppState) {
-        let modes = Mode::offered(state).filter(|(mode, _)| *mode != Mode::Help);
+    fn help(&mut self, state: &AppState, cx: &App) {
+        let modes = Mode::offered(state, cx).filter(|(mode, _)| *mode != Mode::Help);
         let modes = modes.map(|(mode, prefix)| {
             let (_, hint) = mode.describe(state);
             let label = match prefix {
@@ -687,7 +690,7 @@ impl Palette {
                 .capture_action(move |_: &Cancel, window, cx| {
                     cx.stop_propagation();
                     let query = escaped.read(cx).query(cx);
-                    let (mode, rest) = Mode::of(&query, escaped_state.read(cx));
+                    let (mode, rest) = Mode::of(&query, escaped_state.read(cx), cx);
                     if rest.is_empty() {
                         cancelled(window, cx);
                     } else {

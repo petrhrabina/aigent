@@ -38,7 +38,6 @@ impl AppState {
         }
         self.data.last_workspace = Some(workspace.id.to_string());
         self.data.workspace = Some(workspace);
-        self.select_last_terminal();
         for slot in [
             Slot::Projects,
             Slot::Worktrees,
@@ -210,7 +209,9 @@ impl AppState {
                 move |backend| backend.remove_workspace(&workspace)
             },
             move |this, (), cx| {
-                this.data.terminal_layouts.remove(workspace.as_str());
+                if let Some(terminals) = &this.terminals {
+                    terminals.update(cx, |it, _| it.forget(&workspace));
+                }
                 Self::show(
                     NoticeLevel::Success,
                     "The workspace was removed",

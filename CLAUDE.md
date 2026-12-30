@@ -30,7 +30,8 @@
 | `View` | co ukazuje záložka stránky: přehled, projekt, stránka dokumentace (`Page`), workflow, problémy, nastavení |
 
 - **Tok dat:** views (`sidebar`, `thread_view`, …) stav jen čtou a volají akce `AppState`, ten volá `domain::Backend`. O sobě navzájem nevědí, skládá je `workbench`.
-- **Nová data:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`. Co backend neumí, se v okně neukazuje: views se ptají `AppState::offers`. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
+- **Část aplikace** (zatím `terminal`) má v jednom crate typy, trait pro přístup ven, skutečnou i falešnou implementaci, entitu se stavem a vlastní `Error`. Okno ji dostane v `app_state::Parts`, views čtou její entitu a na `Notice` ji převádí `AppState`. Volání zapisuje `diagnostics::Call`, akci uživatele `diagnostics::note`.
+- **Nová data části, která ještě není vyčleněná:** metoda v `Backend`, `Slot` a pole v `Data` (`app_state/src/data.rs`), načtení v `loading.rs`, odpověď v `mock_backend` a v `backend`. Data nové části okna patří pod `Feature`. Co backend neumí, se v okně neukazuje: views se ptají `AppState::offers`. Co se mění samo, je `BackendEvent` a obsluha v `AppState::on_event`.
 - **Nová akce:** metoda v `app_state/src/actions.rs` nebo `code.rs`, začíná `note`, aby byla v deníku.
 - **Nový příkaz:** akce a řádek v `commands()` ve `workbench/src/actions.rs`, obsluha ve `Workbench::with_actions`, klávesa v `defaults/keymap.toml` (v kódu se neváže žádná). Kdy nemá co dělat, říká `actions::is_offered`: pak není v paletě a klávesa nic neudělá.
 - **Střed** má jeden pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka: je v panelu vpravo a jeho záložka ve status baru.

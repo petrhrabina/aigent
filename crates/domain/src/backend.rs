@@ -11,11 +11,11 @@ use settings::Configuration;
 use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
-    FileEntry, GitStatus, Joint, NewTerminal, OpenedDocument, OpenedTerminal, Page,
-    PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result,
-    Run, RunId, SchemaInfo, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail,
-    ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId,
-    Worktree, WorktreeId, WorktreeLoss,
+    FileEntry, GitStatus, Joint, OpenedDocument, Page, PageContent, PageScope,
+    Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo,
+    SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId, Trial,
+    Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss,
 };
 
 pub type Listing<T> = loadable::Listing<T, BackendError>;
@@ -81,7 +81,6 @@ pub enum Feature {
     Tasks,
     /// Language servers: what is wrong in the code, and what they know of it.
     LanguageServers,
-    Terminals,
     /// The settings and the keys of the user.
     Settings,
 }
@@ -703,14 +702,6 @@ pub trait Backend: Send + Sync {
     ///
     /// Fails when the Taskfile cannot be read. A folder without one has no tasks.
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;
-    /// Starts a shell, or a task when one is given. The terminal is the caller's, the backend keeps no
-    /// list of them.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the shell does not start.
-    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal>;
-
     /// The lines with these numbers, from one, of a file that need not be open. One that is not there
     /// is empty.
     ///

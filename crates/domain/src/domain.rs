@@ -13,7 +13,6 @@ mod event;
 mod git;
 mod page;
 mod server;
-mod terminal;
 mod thread;
 mod transcript;
 mod workflow;
@@ -49,9 +48,6 @@ pub use server::{
     Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, Indent,
     LanguageServers, Parameter, ParameterLabel, Relation, RenameTarget, ServerItem,
     Signature, Signatures, Symbol, TextChange,
-};
-pub use terminal::{
-    NewTerminal, OpenedTerminal, TerminalOutput, TerminalProcess, TerminalSize,
 };
 pub use thread::{Place, Thread, ThreadDetail, ThreadStatus, main_thread, place};
 pub use transcript::{
@@ -100,6 +96,5 @@ ids!(
     ThreadId,
     ItemId,
     WorkflowId,
-    RunId,
-    TerminalId
+    RunId
 );

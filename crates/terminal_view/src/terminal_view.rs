@@ -12,7 +12,6 @@ use std::sync::Arc;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::selection::SelectionType;
 use app_state::AppState;
-use domain::{TerminalId, TerminalSize};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{
@@ -28,7 +27,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 use settings::Settings;
-use terminal::{Phase, Terminal, TerminalEvent};
+use terminal::{Id, Phase, Program, Size, Terminal, TerminalEvent, Terminals};
 
 use keys::{keys_for, scroll_for, wheel_keys};
 use screen::Place;
@@ -64,7 +63,8 @@ const TITLE_WIDTH: Pixels = px(200.);
 
 pub struct TerminalView {
     state: Entity<AppState>,
-    id: TerminalId,
+    terminals: Entity<Terminals>,
+    id: Id,
     terminal: Entity<Terminal>,
     focus: FocusHandle,
     /// Whether it is the selected tab of its group.
@@ -84,7 +84,8 @@ impl TerminalView {
 
     fn new(
         state: Entity<AppState>,
-        id: TerminalId,
+        terminals: Entity<Terminals>,
+        id: Id,
         terminal: Entity<Terminal>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -108,6 +109,7 @@ impl TerminalView {
         ];
         Self {
             state,
+            terminals,
             id,
             terminal,
             focus,
@@ -119,8 +121,8 @@ impl TerminalView {
         }
     }
 
-    fn id(&self) -> &TerminalId {
-        &self.id
+    fn id(&self) -> Id {
+        self.id
     }
 
     fn terminal(&self) -> &Entity<Terminal> {
@@ -131,9 +133,8 @@ impl TerminalView {
         self.terminal
             .update(cx, |terminal, _| terminal.focus_changed(is_focused));
         if is_focused {
-            let id = self.id.clone();
-            self.state
-                .update(cx, |state, cx| state.select_terminal(&id, cx));
+            self.terminals
+                .update(cx, |terminals, cx| terminals.select(self.id, cx));
         }
         cx.notify();
     }
@@ -141,17 +142,18 @@ impl TerminalView {
     /// Takes the focus. The state is told at once, the event of the focus comes only with the next frame.
     fn come_to(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
-        self.state
-            .update(cx, |state, cx| state.select_terminal(&self.id, cx));
+        self.terminals
+            .update(cx, |terminals, cx| terminals.select(self.id, cx));
     }
 
     /// Is called while it is drawn, so the state is told of another size right after.
-    fn placed(&mut self, place: Place, size: TerminalSize, cx: &mut Context<Self>) {
+    fn placed(&mut self, place: Place, size: Size, cx: &mut Context<Self>) {
         self.place = Some(place);
         if self.terminal.read(cx).size() != Some(size) {
-            let (state, id) = (self.state.clone(), self.id.clone());
+            let (terminals, id) = (self.terminals.clone(), self.id);
+            let shell = chosen_shell(&self.settings(cx));
             cx.defer(move |cx| {
-                state.update(cx, |state, cx| state.fit_terminal(&id, size, cx));
+                terminals.update(cx, |it, cx| it.fit(id, size, shell, cx));
             });
             // The first size changes nothing that would draw it, and another one moves the text.
             let this = cx.entity();
@@ -321,6 +323,15 @@ impl TerminalView {
     }
 }
 
+/// The shell from the settings, `None` is that of the login.
+fn chosen_shell(settings: &Settings) -> Option<Program> {
+    let terminal = &settings.terminal;
+    (!terminal.shell.trim().is_empty()).then(|| Program {
+        path: terminal.shell.clone(),
+        arguments: terminal.shell_arguments.clone(),
+    })
+}
+
 impl Render for TerminalView {
     fn render(
         &mut self,
@@ -382,7 +393,7 @@ impl BasePanel for TerminalView {
 
     fn dump(&self, _: &App) -> PanelState {
         PanelState {
-            info: PanelInfo::panel(json!(self.id.as_str())),
+            info: PanelInfo::panel(json!(self.id.to_string())),
             ..PanelState::new(PANEL)
         }
     }
@@ -400,7 +411,7 @@ impl Panel for TerminalView {
                 Icon::new(IconName::CircleX).text_color(theme.danger)
             }
         };
-        let (state, id) = (self.state.clone(), self.id.clone());
+        let (state, id) = (self.state.clone(), self.id);
         let name = self.name(cx);
         h_flex()
             .gap_1p5()
@@ -424,7 +435,7 @@ impl Panel for TerminalView {
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         state.update(cx, |state, cx| {
-                            state.close_terminal(id.clone(), cx);
+                            state.close_terminal(id, cx);
                         });
                     }),
             )

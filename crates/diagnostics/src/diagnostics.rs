@@ -5,6 +5,7 @@
 //!
 //! It is written at once and synchronously, so that the last lines survive a crash.
 
+mod calls;
 mod fields;
 mod journal;
 
@@ -19,6 +20,7 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
+pub use calls::{Call, Failure, SLOW, note};
 use journal::Journal;
 pub use journal::Problem;
 

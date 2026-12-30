@@ -406,6 +406,7 @@ dependencies = [
  "serde_json",
  "store",
  "tempfile",
+ "terminal",
  "tracing",
  "ui",
  "workbench",
@@ -815,7 +816,6 @@ dependencies = [
  "parking_lot",
  "paths",
  "proxy",
- "pty",
  "root",
  "rpc",
  "schemars",
@@ -826,7 +826,6 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
- "url",
  "uuid",
  "workflow",
 ]
@@ -2216,6 +2215,7 @@ dependencies = [
 name = "domain"
 version = "0.4.6"
 dependencies = [
+ "diagnostics",
  "futures",
  "language",
  "loadable",
@@ -6336,6 +6336,7 @@ dependencies = [
  "serde_json",
  "settings",
  "similar",
+ "terminal",
  "workflow",
 ]
 
@@ -9990,11 +9991,22 @@ name = "terminal"
 version = "0.4.6"
 dependencies = [
  "alacritty_terminal",
+ "diagnostics",
  "domain",
  "futures",
  "gpui-kit",
  "parking_lot",
+ "paths",
+ "pty",
+ "root",
+ "rpc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "terminal",
+ "thiserror 1.0.69",
  "tracing",
+ "url",
 ]
 
 [[package]]

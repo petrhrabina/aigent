@@ -19,8 +19,7 @@ mod pages;
 mod projects;
 mod search;
 mod servers;
-mod terminal_output;
-mod terminals;
+mod tasks;
 mod threads;
 mod transcript;
 mod workflows;
@@ -34,12 +33,11 @@ use domain::{
     Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption,
     ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
     EventSender, Feature, FileEdit, FileEntry, GitStatus, Joint, Listing,
-    NewProject, NewRun, NewTerminal, NewThread, NewWorktree, OpenedDocument,
-    OpenedTerminal, Page, PageContent, PageScope, Patch, Profile, ProfileId,
-    Project, ProjectId, Result, Run, RunId, SchemaInfo, SearchId, SearchQuery,
-    TaskInfo, Thread, ThreadDetail, ThreadId, Trial, Workflow, WorkflowId,
-    WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
-    checked_name, folder_name,
+    NewProject, NewRun, NewThread, NewWorktree, OpenedDocument, Page, PageContent,
+    PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result, Run, RunId,
+    SchemaInfo, SearchId, SearchQuery, TaskInfo, Thread, ThreadDetail, ThreadId,
+    Trial, Workflow, WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use grammars::Grammars;
@@ -56,7 +54,6 @@ use store::{Store, WorkspaceRow};
 
 use configuration::Configured;
 use root::{Error as NoAnswer, Root, Roots};
-use terminal_output::Terminals;
 
 use crate::notifications::Reader;
 use crate::pages::Pages;
@@ -66,7 +63,7 @@ use workflows::Workflows;
 pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
 pub use configuration::ConfigurationFiles;
-pub use terminals::ShellSettings;
+pub use tasks::TaskProgram;
 pub use transcript::TranscriptReader;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
@@ -78,7 +75,6 @@ pub struct LocalBackend {
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
     git: git::Known,
-    terminals: Terminals,
     /// Held while the main thread of a worktree is looked for and made.
     making_thread: Mutex<()>,
     events: EventSender,
@@ -88,8 +84,8 @@ pub struct LocalBackend {
     grammars: Option<Grammars>,
     /// `None` offers no workflows.
     workflows: Option<Workflows>,
-    /// `None` offers no terminals and no tasks.
-    shell: Option<ShellSettings>,
+    /// `None` offers no tasks.
+    tasks: Option<TaskProgram>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<Pages>>>,
     /// `None` offers no settings, the default ones hold.
@@ -107,13 +103,12 @@ impl LocalBackend {
             store,
             roots: Roots::new(root::IDLE),
             git: git::Known::default(),
-            terminals: Terminals::default(),
             making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
             grammars: None,
             workflows: None,
-            shell: None,
+            tasks: None,
             pages: Arc::default(),
             configured: None,
             environment: Arc::new(OnceLock::from(())),
@@ -126,11 +121,6 @@ impl LocalBackend {
     fn listen(&self) {
         let git = self.git.clone();
         self.roots.listen(move |cwd, line| git.hears(cwd, line));
-        let terminals = self.terminals.clone();
-        self.roots.listen(move |_, line| terminal_output::Hears {
-            terminals: terminals.clone(),
-            line: line.clone(),
-        });
         let events = self.events.clone();
         self.roots.listen(move |cwd, line| {
             Reader::new(cwd.to_path_buf(), events.clone(), line.clone())
@@ -177,14 +167,19 @@ impl LocalBackend {
         }
     }
 
-    /// Offers terminals and the tasks of the Taskfile too. A shell reads and writes the files of its user,
-    /// such as the history, so only this adds them.
+    /// Offers the tasks of the Taskfile too.
     #[must_use]
-    pub fn with_shell(self, shell: ShellSettings) -> Self {
+    pub fn with_tasks(self, program: TaskProgram) -> Self {
         Self {
-            shell: Some(shell),
+            tasks: Some(program),
             ..self
         }
+    }
+
+    /// The proxies of the folders, for who works over them too.
+    #[must_use]
+    pub fn roots(&self) -> &Roots {
+        &self.roots
     }
 
     /// Offers the pages too. When there are none, those that Aigent brings are written to the folder, once.
@@ -240,11 +235,6 @@ impl LocalBackend {
     fn pages(&self, call: &str) -> Result<&Arc<Pages>> {
         let pages = self.pages.get();
         pages.ok_or_else(|| BackendError::not_offered(call))
-    }
-
-    fn shell(&self, call: &str) -> Result<&ShellSettings> {
-        let shell = self.shell.as_ref();
-        shell.ok_or_else(|| BackendError::not_offered(call))
     }
 
     /// What the user wants to see in no list of files.
@@ -387,7 +377,7 @@ impl Backend for LocalBackend {
             | Feature::TextSearch
             | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
-            Feature::Terminals | Feature::Tasks => self.shell.is_some(),
+            Feature::Tasks => self.tasks.is_some(),
             Feature::Workflows => self.workflows.is_some(),
             Feature::Pages => self.pages.get().is_some(),
             Feature::Settings => self.configured.is_some(),
@@ -909,10 +899,11 @@ impl Backend for LocalBackend {
     }
 
     fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {
-        let shell = self.shell("tasks")?;
+        let program = self.tasks.as_ref();
+        let program = program.ok_or_else(|| BackendError::not_offered("tasks"))?;
         // Its `PATH` is that by which the program is found.
         self.environment.wait();
-        shell.tasks(cwd)
+        program.tasks(cwd)
     }
 
     fn lines(
@@ -938,34 +929,6 @@ impl Backend for LocalBackend {
             workflows.end();
         }
         self.roots.end(TO_END);
-    }
-
-    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
-        let shell = self.shell("open terminal")?;
-        let chosen = self.configuration();
-        let task = terminal.task.as_deref();
-        // A login shell makes its own.
-        if task.is_some() {
-            self.environment.wait();
-        }
-        let opened = self.ask(&terminal.cwd, |proxy| {
-            let line = proxy.line();
-            if line.has_ended() {
-                Err(NoAnswer::Ended)
-            } else {
-                Ok(terminals::open(
-                    proxy.a_use(),
-                    line,
-                    &self.terminals,
-                    shell.profile(terminal, &chosen.settings.terminal),
-                    task,
-                    terminal.size,
-                ))
-            }
-        })?;
-        opened.map_err(|error| {
-            BackendError::failed("The terminal cannot be opened", error)
-        })
     }
 
     fn answer_edit(

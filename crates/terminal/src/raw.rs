@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::Size;
 use alacritty_terminal::Term;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -10,7 +11,6 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::{Config, TermMode};
 use alacritty_terminal::vte::ansi::{NamedColor, Processor, Rgb};
-use domain::TerminalSize;
 
 /// Where a word ends for a selection by two clicks. A path is one word.
 const WORD_ENDS: &str = ",│`|\"' ()[]{}<>\t";
@@ -18,8 +18,11 @@ const WORD_ENDS: &str = ",│`|\"' ()[]{}<>\t";
 /// The colours a program can ask for, such as an editor that chooses between a dark and a light theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AskedColors {
+    /// Of the text.
     pub foreground: Rgb,
+    /// Behind the text.
     pub background: Rgb,
+    /// Of the cursor.
     pub cursor: Rgb,
 }
 
@@ -44,6 +47,7 @@ pub(crate) enum Wish {
     Title(Option<String>),
 }
 
+/// The screen with its history, as the emulator has them.
 pub struct RawTerminal {
     parser: Processor,
     term: Term<Listener>,
@@ -52,9 +56,9 @@ pub struct RawTerminal {
     pub colors: AskedColors,
 }
 
-struct Size(TerminalSize);
+struct Fits(Size);
 
-impl Dimensions for Size {
+impl Dimensions for Fits {
     fn total_lines(&self) -> usize {
         self.0.lines
     }
@@ -69,8 +73,9 @@ impl Dimensions for Size {
 }
 
 impl RawTerminal {
+    /// An empty screen.
     #[must_use]
-    pub fn new(size: TerminalSize) -> Self {
+    pub fn new(size: Size) -> Self {
         let config = Config {
             semantic_escape_chars: WORD_ENDS.to_string(),
             ..Config::default()
@@ -78,7 +83,7 @@ impl RawTerminal {
         let (sender, events) = channel();
         Self {
             parser: Processor::new(),
-            term: Term::new(config, &Size(size), Listener(sender)),
+            term: Term::new(config, &Fits(size), Listener(sender)),
             events,
             colors: AskedColors::default(),
         }
@@ -129,13 +134,14 @@ impl RawTerminal {
         &self.term
     }
 
+    /// What the program has asked for, such as other keys for the arrows.
     #[must_use]
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }
 
-    pub(crate) fn resize(&mut self, size: TerminalSize) {
-        self.term.resize(Size(size));
+    pub(crate) fn resize(&mut self, size: Size) {
+        self.term.resize(Fits(size));
     }
 
     /// Moves in the history, up when `lines` is above zero.
@@ -152,11 +158,13 @@ impl RawTerminal {
         Point::new(Line(line), Column(column.min(self.term.last_column().0)))
     }
 
+    /// Begins a selection.
     pub fn select(&mut self, from: Spot, kind: SelectionType) {
         let point = self.point(from.line, from.column);
         self.term.selection = Some(Selection::new(kind, point, from.side));
     }
 
+    /// Takes the end of the selection elsewhere.
     pub fn extend_selection(&mut self, to: Spot) {
         let point = self.point(to.line, to.column);
         if let Some(selection) = &mut self.term.selection {
@@ -169,6 +177,7 @@ impl RawTerminal {
         self.term.selection.take().is_some()
     }
 
+    /// The selected text.
     #[must_use]
     pub fn selected(&self) -> Option<String> {
         self.term.selection_to_string().filter(|it| !it.is_empty())
@@ -189,8 +198,11 @@ impl RawTerminal {
 /// A place of the mouse: the line from the top of the screen, the column, and which half of the cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
+    /// From the top of the screen, those of the history are below zero.
     pub line: i32,
+    /// From the left.
     pub column: usize,
+    /// The half of the cell.
     pub side: Side,
 }
 

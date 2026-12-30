@@ -37,7 +37,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_state::{AppState, Layout, Panel, SearchState, TabKind, View, WindowPlace};
+use app_state::{
+    AppState, Layout, Panel, Parts, SearchState, TabKind, View, WindowPlace,
+};
 use diagnostics::{Capture, capture};
 use domain::{
     Backend, Mode, Page, PageScope, Place, SearchQuery, ThreadId, ThreadStatus,
@@ -50,6 +52,7 @@ use gpui_kit::{
     Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
 };
 use mock_backend::MockBackend;
+use terminal::Shells;
 use workbench::Workbench;
 use workbench::actions::{
     AddWorkspace, CloseTab, OpenCommands, OpenPalette, ShowSearch, ToggleBottom,
@@ -83,7 +86,7 @@ impl Render for Counted {
 
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
     let backend = Arc::new(MockBackend::new(Duration::ZERO));
-    let test = open_over(capture(name), backend, cx);
+    let test = open_over(capture(name), backend.clone(), Some(backend), cx);
     if workspace > 0 {
         test.act(cx, |state, cx| {
             let workspace = state.workspaces.items()[workspace].clone();
@@ -97,6 +100,7 @@ fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
 fn open_over<B: Backend + 'static>(
     capture: Capture,
     backend: Arc<B>,
+    shells: Option<Arc<dyn Shells>>,
     cx: &mut TestAppContext,
 ) -> Test<B> {
     let diagnostics = capture.diagnostics.clone();
@@ -104,7 +108,11 @@ fn open_over<B: Backend + 'static>(
     cx.update(ui::init);
     cx.update(workbench::init);
     let layout = Layout::load(backend.as_ref());
-    let state = cx.new(|cx| AppState::new(backend.clone(), diagnostics, layout, cx));
+    let parts = Parts {
+        backend: backend.clone(),
+        shells,
+    };
+    let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
     let draws = Rc::new(Cell::new(0));
     let opening = cx.update(|cx| {
         let (state, draws) = (state.clone(), draws.clone());

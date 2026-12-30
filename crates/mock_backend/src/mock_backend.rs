@@ -13,7 +13,6 @@ mod pages;
 mod samples;
 mod servers;
 mod simulation;
-mod terminal;
 mod world;
 
 use std::collections::{HashMap, HashSet};
@@ -23,21 +22,22 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use domain::{
-    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, CopyError,
-    Decision, DocumentCopy, DocumentOrigin, DocumentText, EventSender, Feature,
-    FileEdit, FileEntry, GitStatus, Item, Joint, Listing, LostFile, NewProject,
-    NewRun, NewTerminal, NewThread, NewWorktree, OpenedDocument, OpenedTerminal,
-    Page, PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId,
-    Result, Rows, Run, RunId, Saved, SchemaInfo, SearchId, SearchQuery, State,
-    TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
-    WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name, main_thread, parse_taskfile,
+    Backend, BackendError, BackendEvent, BrickInfo, BusyRun, Change, ChangeKind,
+    ChatOption, CopyError, Decision, DocumentCopy, DocumentOrigin, DocumentText,
+    EventSender, Feature, FileEdit, FileEntry, GitStatus, Item, Joint, Listing,
+    LostFile, NewProject, NewRun, NewThread, NewWorktree, OpenedDocument, Page,
+    PageContent, PageScope, Patch, Profile, ProfileId, Project, ProjectId, Result,
+    Rows, Run, RunId, Saved, SchemaInfo, SearchId, SearchQuery, State, TaskInfo,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow, WorkflowId,
+    WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
+    checked_name, folder_name, main_thread, parse_taskfile,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use language::{Grammar, Language};
 use serde_json::Value;
 use settings::Configuration;
 use simulation::{Simulation, written};
+use terminal::{FakeShell, Opened, Shells, Start};
 use workflow::Checker;
 
 use crate::pages::{MockPage, Pages};
@@ -46,7 +46,6 @@ use documents::Documents;
 use files::Files;
 
 pub use samples::{edited_turn, every_item, long_answer, long_conversation};
-pub use terminal::MockTerminal;
 
 /// How long the world existed before the start. Even the oldest run has to fit into it.
 const HISTORY: Duration = Duration::from_hours(168);
@@ -89,7 +88,7 @@ struct Data {
     files: Vec<(PathBuf, &'static Files)>,
     /// The branch by the folder, of the main one and of each worktree.
     branches: HashMap<PathBuf, String>,
-    terminals: Vec<MockTerminal>,
+    terminals: Vec<FakeShell>,
     /// Diagnostics by the main folder of a workspace.
     diagnostics: Vec<(PathBuf, Vec<code::Mark>)>,
     /// The folders whose language servers were started again, in that order.
@@ -443,7 +442,7 @@ impl MockBackend {
     }
 
     /// The terminals in the order they were opened, the closed ones too.
-    pub fn terminals(&self) -> Vec<MockTerminal> {
+    pub fn terminals(&self) -> Vec<FakeShell> {
         self.data().terminals.clone()
     }
 
@@ -768,6 +767,43 @@ impl Data {
         }
         Ok(())
     }
+}
+
+/// Its shells run nothing, see [`FakeShell`].
+impl Shells for MockBackend {
+    fn open(&self, start: &Start) -> std::result::Result<Opened, terminal::Error> {
+        let mut data = self.answer();
+        if data.check_folder(&start.cwd).is_err() {
+            return Err(terminal::Error::NoFolder(start.cwd.clone()));
+        }
+        let branch = data.branch(&start.cwd);
+        let status = git_status(&branch, &self.documents.changes(&start.cwd));
+        let (shell, opened) = FakeShell::open(start, branch, status);
+        data.terminals.push(shell);
+        Ok(opened)
+    }
+}
+
+/// What `git status` prints in a terminal.
+fn git_status(branch: &str, changes: &[Change]) -> String {
+    let mut text = format!("On branch {branch}\r\n");
+    if changes.is_empty() {
+        text += "nothing to commit, working tree clean\r\n";
+    }
+    for change in changes {
+        let color = if change.is_staged() { 32 } else { 31 };
+        let word = match change.kind {
+            ChangeKind::Modified => "modified:   ",
+            ChangeKind::Added if change.is_staged() => "new file:   ",
+            ChangeKind::Added => "untracked:  ",
+            ChangeKind::Deleted => "deleted:    ",
+            ChangeKind::Renamed => "renamed:    ",
+            ChangeKind::Conflicted => "both modified:   ",
+        };
+        let path = &change.path;
+        text = format!("{text}        \x1b[{color}m{word}{path}\x1b[0m\r\n");
+    }
+    text
 }
 
 impl Backend for MockBackend {
@@ -1709,16 +1745,6 @@ impl Backend for MockBackend {
     fn restart_servers(&self, cwd: &Path) -> Result<()> {
         self.answer().restarts.push(cwd.to_path_buf());
         Ok(())
-    }
-
-    fn open_terminal(&self, terminal: &NewTerminal) -> Result<OpenedTerminal> {
-        let mut data = self.answer();
-        data.check_folder(&terminal.cwd)?;
-        let changes = self.documents.changes(&terminal.cwd);
-        let branch = data.branch(&terminal.cwd);
-        let (opened, output) = MockTerminal::open(terminal, branch, changes);
-        data.terminals.push(opened.clone());
-        Ok(opened.opened(output))
     }
 }
 

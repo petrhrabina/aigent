@@ -24,7 +24,7 @@ use app_state::{
     StartAsked, SymbolsOf, ThrowAway, update,
 };
 use diff_view::DiffView;
-use domain::{Feature, ThreadId, WorkspaceId};
+use domain::{ThreadId, WorkspaceId};
 use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
@@ -258,7 +258,7 @@ impl Workbench {
     /// The query of the palette has changed. The files are matched at once, a search for a text
     /// waits for the next letter.
     fn palette_changed(&mut self, query: &str, cx: &mut Context<Self>) {
-        let (mode, _) = Mode::of(query, self.state.read(cx));
+        let (mode, _) = Mode::of(query, self.state.read(cx), cx);
         self.palette_threads(query, cx);
         self.palette_files(query, cx);
         self.palette_symbols(query, cx);
@@ -277,7 +277,7 @@ impl Workbench {
     }
 
     fn palette_files(&mut self, query: &str, cx: &mut Context<Self>) {
-        let (mode, rest) = Mode::of(query, self.state.read(cx));
+        let (mode, rest) = Mode::of(query, self.state.read(cx), cx);
         let path = palette::place_in(rest).0.to_string();
         self.state.update(cx, |state, cx| match mode {
             Mode::Files if state.file_query.as_ref() != Some(&path) => {
@@ -289,7 +289,7 @@ impl Workbench {
     }
 
     fn palette_symbols(&mut self, query: &str, cx: &mut Context<Self>) {
-        let (mode, rest) = Mode::of(query, self.state.read(cx));
+        let (mode, rest) = Mode::of(query, self.state.read(cx), cx);
         let query = rest.trim().to_string();
         self.state.update(cx, |state, cx| match mode {
             Mode::Symbols => state.find_symbols(SymbolsOf::File, query, cx),
@@ -300,7 +300,7 @@ impl Workbench {
 
     /// The threads of the other workspaces are read when the mode with them begins.
     fn palette_threads(&mut self, query: &str, cx: &mut Context<Self>) {
-        let (mode, _) = Mode::of(query, self.state.read(cx));
+        let (mode, _) = Mode::of(query, self.state.read(cx), cx);
         let had_threads =
             std::mem::replace(&mut self.has_threads, mode == Mode::Threads);
         if self.has_threads && !had_threads {
@@ -315,7 +315,7 @@ impl Workbench {
             return;
         };
         let query = palette.read(cx).query(cx);
-        let (mode, rest) = Mode::of(&query, self.state.read(cx));
+        let (mode, rest) = Mode::of(&query, self.state.read(cx), cx);
         let text = rest.trim().to_string();
         // An empty query would erase the results in the panel Search, so it is left alone.
         if mode == Mode::Text && !text.is_empty() {
@@ -354,7 +354,7 @@ impl Workbench {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Div {
-        if is_offered(&A::default(), self.state.read(cx)) {
+        if is_offered(&A::default(), self.state.read(cx), cx) {
             root.on_action(
                 cx.listener(move |this, _: &A, window, cx| run(this, window, cx)),
             )
@@ -433,7 +433,7 @@ impl Workbench {
         let root = self.on::<OpenPalette>(
             root,
             |this, window, cx| {
-                let mode = Mode::first(this.state.read(cx));
+                let mode = Mode::first(this.state.read(cx), cx);
                 this.open_palette(mode.prefix(), window, cx);
             },
             cx,
@@ -565,7 +565,7 @@ impl Workbench {
             root,
             |this, _, cx| {
                 this.state.update(cx, |state, cx| {
-                    if let Some(terminal) = state.terminal.clone() {
+                    if let Some(terminal) = state.selected_terminal(cx) {
                         state.close_terminal(terminal, cx);
                     }
                 });
@@ -628,7 +628,7 @@ impl Workbench {
 
 /// Whether the panel with the terminals is drawn.
 fn is_bottom_seen(state: &AppState) -> bool {
-    state.is_bottom_open && state.offers(Feature::Terminals)
+    state.is_bottom_open && state.offers_terminals()
 }
 
 fn notification(notice: &Notice) -> Notification {

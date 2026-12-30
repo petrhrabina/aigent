@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use alacritty_terminal::index::Side;
 use alacritty_terminal::vte::ansi::CursorShape;
-use domain::TerminalSize;
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, CursorStyle, DispatchPhase, Entity, Font,
     FontFeatures, FontStyle, FontWeight, Hitbox, HitboxBehavior, IntoElement,
@@ -15,6 +14,7 @@ use gpui_kit::{
     TextAlign, TextRun, UnderlineStyle, Window, canvas, fill, font, outline, point,
     px,
 };
+use terminal::Size as TerminalSize;
 use terminal::Spot;
 
 use crate::TerminalView;

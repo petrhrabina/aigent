@@ -1,6 +1,6 @@
 [package]
 name         = "terminal"
-description  = "An open terminal: its screen, the program in it and the output that comes from it"
+description  = "Terminals: a shell or a task that runs in a folder, its screen, and all that are open"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -17,12 +17,28 @@ alacritty_terminal = { workspace = true }
 futures            = { workspace = true }
 gpui-kit           = { workspace = true }
 parking_lot        = { workspace = true }
+serde              = { workspace = true, features = ["derive"] }
+serde_json         = { workspace = true }
+thiserror          = { workspace = true }
 tracing            = { workspace = true }
+url                = { workspace = true }
 
-domain = { workspace = true }
+diagnostics = { workspace = true }
+domain      = { workspace = true }
+pty         = { workspace = true }
+root        = { workspace = true }
+rpc         = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+
+paths    = { workspace = true, features = ["test-support"] }
+terminal = { workspace = true, features = ["test-support"] }
+
+[features]
+# `FakeShell`, a shell that runs nothing.
+test-support = []
 
 [lints]
 workspace = true
