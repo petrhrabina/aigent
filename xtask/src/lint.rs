@@ -6,7 +6,8 @@
 //! - `button-tooltip`: a button says what it does when the pointer rests on it, see [`buttons`].
 //! - `other-system`: Aigent is for macOS, a branch for one system is what it cannot be built or
 //!   tested without, see [`systems`].
-//! - `layers`: a crate depends on none of a higher layer, see [`layers`].
+//! - `crate-direction`: a part of the application knows nothing of the window, see [`direction`].
+//! - `crate-name`: a crate is called by why it exists.
 //!
 //! What was there before a rule is in `xtask/baseline.txt`. A rule fails on anything new, and a line
 //! that no longer holds is removed, so the list only gets shorter. `--bless` writes the baseline anew.
@@ -20,9 +21,9 @@ use std::{
 use anyhow::{Context, Result};
 
 use crate::{
-    buttons,
+    buttons, direction,
     exports::{self, Export},
-    graph, layers,
+    graph,
     modules::Modules,
     source::Source,
     systems,
@@ -67,9 +68,10 @@ pub(crate) fn run(workspace: &Workspace, mode: Mode) -> Result<bool> {
         findings.extend(of.library.iter().flat_map(bare_buttons));
         findings.extend(of.library.iter().flat_map(system_branches));
     }
-    findings.extend(layers::faults(workspace).into_iter().map(|fault| Finding {
-        key: format!("layers {fault}"),
-        message: format!("layers: {fault}"),
+    findings.extend(direction::faults(workspace).into_iter().map(|fault| {
+        let key = format!("{} {}", fault.rule, fault.what);
+        let message = format!("{key}: {}.", fault.how);
+        Finding { key, message }
     }));
     if mode == Mode::Fix || mode == Mode::FixAll {
         return Ok(true);

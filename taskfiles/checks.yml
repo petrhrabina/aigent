@@ -110,10 +110,10 @@ tasks:
         timeout: 8m
 
   lint:structure:
-    desc: Najde exporty, které nikdo nečte, tlačítka bez tooltipu, nové kruhy mezi moduly a závislosti na vyšší vrstvě
+    desc: Najde exporty, které nikdo nečte, tlačítka bez tooltipu, nové kruhy mezi moduly, závislosti proti směru a crates se jménem, které nic neříká
     summary: |
-      Pravidla unused-export, module-cycle, button-tooltip, other-system a layers, viz docs/crates.md. Co platilo
-      před zavedením pravidel, je v xtask/baseline.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
+      Pravidla unused-export, module-cycle, button-tooltip, other-system, crate-direction a crate-name, viz docs/crates.md.
+      Co platilo před zavedením pravidel, je v xtask/baseline.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
     sources: &structure-sources
       - crates/**/*
       - Cargo.toml

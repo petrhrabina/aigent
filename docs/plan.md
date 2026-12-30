@@ -197,57 +197,12 @@ Rozhodnutí A může uživatel kdykoli změnit, ostatní bez něj neměň.
 
 ### 4.1 Architektura
 
-```mermaid
-flowchart TB
-    subgraph UI[UI nad gpui-kit, z PoC]
-        W[workbench: okno, akce, klávesy, paleta]
-        V[views: sidebar, thread, pages, workflow, file, diff, terminal, problems]
-        A[app_state: stav, akce, sloty]
-    end
-    subgraph Nove[Nová vrstva v Rustu]
-        B[backend: trait Backend nad vším níže]
-        D[document: model dokumentu, adaptéry LSP]
-        ST[store: SQLite]
-        PG[pages: šablony MDX, komponenty, dotazy]
-        WF[workflow: engine a bricks]
-        AC[sidecar: crate claude-agent]
-    end
-    subgraph Zustava[Převzaté z Aigentu]
-        P[proxy: soubory, git, hledání, PTY]
-        L[plugin_host: LSP, DAP, volty]
-        S[settings, paths, language, buffer, terminal]
-    end
-    W --> V --> A --> B
-    V --> D --> B
-    B --> P --> L
-    B --> ST
-    B --> PG --> ST
-    B --> WF --> AC
-    WF --> PG
-    WF --> ST
-    B --> AC --> X[Claude Agent SDK a Claude Code]
-```
-
-- Views stav jen čtou a volají akce `AppState`. `AppState` volá `Backend`. To je vzor z PoC a zůstává.
-- `Backend` má dotazy a **proud událostí** (stav gitu, diagnostika, výstup terminálu, zprávy
-  agenta, změna záznamů). PoC má jen dotazy, proud přibude ve fázi 1.
-- `mock_backend` z PoC zůstává pro testy okna.
+Pravidla jsou v [architecture.md](architecture.md): kód se dělí podle částí aplikace, ne podle vrstev.
+Dělení z PoC (`domain`, `app_state`, `backend`) platilo pro fáze 0 až 11 a postupně zaniká.
 
 ### 4.2 Crates
 
-| Crate | Původ | Co dělá |
-|---|---|---|
-| `proxy`, `rpc`, `plugin_host`, `buffer`, `encoding`, `pty`, `terminal`, `language`, `text_util`, `settings`, `paths`, `http_client`, `meta`, `release_channel`, `mermaid`, `math`, `app_types` | Aigent | backend, příloha A |
-| `domain`, `app_state`, `diagnostics`, `ui`, `sidebar`, `overview`, `project_view`, `thread_view`, `workflow_view`, `file_view`, `diff_view`, `terminal_view`, `problems_view`, `workbench`, `app`, `mock_backend` | PoC | okno a jeho části |
-| `store` | nový | SQLite: tabulky aplikace, záznamy, pohledy, stav okna |
-| `backend` | nový | `domain::Backend` nad proxy, `store`, `pages`, `workflow`, `claude-agent` |
-| `document` | nový | model dokumentu, synchronizace s proxy, adaptéry LSP |
-| `claude-agent` (složka `sidecar/`) | projekt `~/code/ade/claude-agent` | rozhovor s Claudem (`open`), krok s typovaným výstupem (`run`), uložené rozhovory (`conversations`), nástroje aplikace (`Tool`). Uvnitř má přeložený program v TypeScriptu se SDK |
-| `pages` | nový | šablony MDX, komponenty, dotazy, podoba pro agenta |
-| `workflow` | nový | engine, bricks, schémata |
-
-Jména `ui` a `terminal_view` nesou v Aigentu i v PoC jiný kód. Platí verze z PoC, verze Aigentu
-se odstraní ve fázi 0.
+Cílová mapa je v [architecture.md](architecture.md#mapa-crates), dnešní stav v [crates.md](crates.md).
 
 ### 4.3 Domovská složka
 

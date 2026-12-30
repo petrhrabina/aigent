@@ -2,7 +2,7 @@
 
 - Editor kódu s terminálem v Rustu, fork [lapce/lapce](https://github.com/lapce/lapce) (Apache 2.0).
 - Okno se přepisuje z Floemu na gpui-kit podle [docs/plan.md](docs/plan.md). Okno běží nad skutečnými workspaces, umí upravit a uložit jejich soubory, hledat v nich, stav gitu, terminály, stránky, workflows a rozhovor s Claudem. Starý kód i jeho dokumentace jsou v tagu `floem-final`: `git show floem-final:crates/…`.
-- Kód je v `crates/`. Mapa crates a pravidla závislostí: [docs/crates.md](docs/crates.md).
+- Kód je v `crates/`, dělí se podle částí aplikace: pravidla a cíl [docs/architecture.md](docs/architecture.md), dnešní mapa [docs/crates.md](docs/crates.md). Nový kód nepatří do `domain`, `app_state`, `backend` ani `store`, ty zanikají.
 - `claude_agent/` je malý program v TypeScriptu nad Claude Agent SDK, uvnitř ho nese crate `crates/claude_agent`: [claude_agent/README.md](claude_agent/README.md). Kdo ho změní, zvýší verzi v `claude_agent/package.json`, hlídá to hook. Bez sestaveného programu nebo se starším se workspace nepřeloží: úlohy Tasku si ho vyrobí samy, před samotným `cargo` pusť `task claude_agent:build`. Placené `claude_agent:e2e`, `claude_agent:chat` a `claude_agent:workflow` pouští jen uživatel.
 - Výchozí nastavení a klávesy jsou v `defaults/`, uživatelovy v `~/.aigent/settings.toml` a `keymap.toml`, motivy v `~/.aigent/themes`: [docs/settings.md](docs/settings.md).
 - Příkazy vypíše `task`, aplikaci spustí `task run`. `Taskfile.yml` má jen úlohy aplikace a sdílené proměnné, ostatní úlohy jsou podle tématu v `taskfiles/`.
