@@ -48,6 +48,7 @@ gpui-kit   = { workspace = true, features = ["test-support"] }
 jiff       = { workspace = true }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
+toml       = { workspace = true }
 
 db          = { workspace = true }
 diagnostics = { workspace = true }

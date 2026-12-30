@@ -40,10 +40,29 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `checks:doc` | odkazy v komentářích, které nikam nevedou. Web z komentářů vyrobí a otevře `task doc` |
 | `test:property` | co má platit vždy, na 100 tisících náhodných vstupů, drahé testy na 5 tisících |
 | `claude_agent:checks:merge` | testy protokolu proti sestavenému sidecaru, pokrytí crate `claude_agent` aspoň 97 % řádků |
+| `test:speed` | časy terminálu a částí nad složkou proti mezím, viz [Meze rychlosti](#meze-rychlosti). Poslední, aby vedle měření nic nepřekládalo |
 
 `task checks:orphans` je mimo obě skupiny a pouští se ručně jednou za čas: najde soubory `.rs`, které žádný `mod` nepřipojuje, takže se nepřekládají a jejich testy neběží. Každý crate mu trvá asi minutu.
 
 Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `floem-final` jako seznam scénářů (`git show floem-final:crates/lapce/tests/app/tests.rs`).
+
+### Meze rychlosti
+
+`task test:speed` pustí dva příklady v profilu `fastdev` a selže, když je některý čas nad mezí z `.config/speed.toml`. Bez překladu trvá pod minutu. Hlídá hlavně prodlevu mezi klávesou a písmenem v terminálu.
+
+| Příklad | Co měří |
+| --- | --- |
+| `workbench --example terminal` | celé okno kreslené skutečným písmem do paměti: snímek poté, co terminál vypsal desítky kB, jedno písmeno, a klávesu přes skutečný `/bin/sh` až po nakreslený snímek s jejím písmenem (300 kláves, medián a 95 %). Klávesu měří třikrát: samotnou, když se zároveň ukládá soubor 15 MB, a když sousední terminál vypisuje `yes` |
+| `window --example folder_speed` | části nad skutečnou složkou bez okna: klávesa a její echo, uložení 15 MB, seznam souborů, hledání a git |
+
+- **Co hlídá:** čas, který mezi klávesou a písmenem stráví náš kód: cesta klávesy do shellu, emulátor, stavba a kreslení okna.
+- **Co nehlídá:** čekání na obnovení displeje a práci grafické karty. Okno se kreslí do paměti a hned, jak je co kreslit. Na obrazovce je prodleva delší o čekání na další snímek displeje.
+- **Čísla závisí na tom, co počítač zrovna dělá.** Proto je úloha poslední v `checks:full` a ručně se pouští, když nic jiného neběží. Meze mají rezervu, zhruba dvojnásobek naměřeného.
+- **Změna meze:** číslo v `.config/speed.toml` je v milisekundách a nad ním je poznámka, co bylo naměřeno. Kdo ho mění, přepíše i poznámku a v commitu napíše proč. Mez klávesy nesmí být nad 8 ms. Měření bez meze se jen vypíše, mez pro měření, které neexistuje, úlohu shodí.
+- **Jen čísla** bez mezí vypíše příklad sám: `cargo run --profile fastdev -p workbench --example terminal`. S mezemi má za `--` argument `--limits .config/speed.toml`.
+- **Nové měření** je volání `Limits::say(jméno, popis, časy)` v příkladu a tabulka `[příklad.jméno]` v souboru mezí. Společný kód je v `crates/window/examples/support/limits.rs`.
+
+Kolik snímků okno nakreslí mezi klávesou a písmenem, hlídá u každého commitu test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
 
 Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
 
@@ -58,6 +77,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 - **Skonči `test.capture.expect_errors(&[…])`.** Test selže na každé zapsané chybě, kterou nejmenuješ, i na jmenované, která nepřišla.
 - **Svět začíná vždy stejně** a má schválně rozbité položky (`crates/fake_world/src/world.rs`), na nich se zkouší, že se chyba ukáže.
 - `gpui-kit` s funkcí `test-support` patří jen do `[dev-dependencies]`.
+- **Pohled, který okno drží, se nestaví znovu,** dokud sám neřekne `notify`: sidebar, obsah středu a thread (`kept` ve `workbench`). Test to nepozná, `click`, `press` i `draw` kreslí celé okno znovu. Které pohledy se postavily, říká `ui::take_built()` po kroku, který okno sám nekreslí (`key`, `cx.run_until_parked`): pohled se hlásí přes `ui::built` na začátku svého `render`.
 - **Klid zkouší `expect_rest`:** nechá doběhnout animace a pauzy, posune čas o deset minut a selže, když se okno mezitím kreslilo nebo si řeklo o snímek. Kreslení počítá `test.draws`.
 - **Rozhovor s libovolnými položkami** dá threadu `FakeWorld::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
@@ -80,7 +100,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 **Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `fake_world` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalParts`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
 
-**Terminály** jsou v `ui/terminals.rs`, co dělá emulátor s klávesami, myší, odkazy a obrázky, zkouší testy uvnitř `crates/terminal/src/emulator.rs` a `frame.rs`. Nad `fake_world` hraje shell `FakeShell`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Emulátor má vlastní vlákno a skutečné hodiny: `draw` a ostatní pomocníci na něj počkají (`Terminal::settle`), po vlastním `cx.run_until_parked` zavolej `test.settle_terminals`. Co je na obrazovce, řekne `Terminal::frame`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/terminal/tests/local.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalParts::new` bez `with_programs` terminály ani úlohy nenabízí. Rychlost kreslení změří `cargo run --profile fastdev -p workbench --example terminal`.
+**Terminály** jsou v `ui/terminals.rs`, co dělá emulátor s klávesami, myší, odkazy a obrázky, zkouší testy uvnitř `crates/terminal/src/emulator.rs` a `frame.rs`. Nad `fake_world` hraje shell `FakeShell`: odpovídá na klávesy, `print` do něj vypíše cokoli, `take_written` vrátí, co okno poslalo, a `sleep` v něm běží, dokud nepřijde `ctrl-c`. Emulátor má vlastní vlákno a skutečné hodiny: `draw` a ostatní pomocníci na něj počkají (`Terminal::settle`), po vlastním `cx.run_until_parked` zavolej `test.settle_terminals`. Co je na obrazovce, řekne `Terminal::frame`. Skutečný je `/bin/sh` a zkouší ho hlavně `crates/terminal/tests/local.rs`. Domovskou složku má dočasnou a historii vypnutou, shell uživatele test nikdy nespustí: `LocalParts::new` bez `with_programs` terminály ani úlohy nenabízí. Odpověď shellu pozdrží `hold` a pustí `release`: bez toho odpoví dřív, než to kterýkoli skutečný program stihne, a snímek nakreslený před odpovědí by test neviděl. Klávesu bez snímků okolo pošle `key`, `press` kreslí celé okno před ní i po ní. Rychlost kreslení a kláves změří `cargo run --profile fastdev -p workbench --example terminal`, její meze hlídá `task test:speed`.
 
 **Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
 
@@ -96,7 +116,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/thread/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p thread --example thread_speed`.
 - **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example search_speed [-- složka]`.
-- **Rychlost** částí nad složkou (klávesa v terminálu, i když se ukládá velký soubor, git, seznam souborů, hledání, paměť a vlákna v klidu) změří `cargo run --profile fastdev -p window --example folder_speed [-- repozitář]`. Pracuje v kopii.
+- **Rychlost** částí nad složkou (klávesa v terminálu, i když se ukládá velký soubor, git, seznam souborů, hledání, paměť a vlákna v klidu) změří `cargo run --profile fastdev -p window --example folder_speed [-- repozitář]`. Pracuje v kopii. Její meze hlídá `task test:speed`.
 
 ### Stránky
 
@@ -178,5 +198,6 @@ Chyba se nejdřív potvrdí testem, který kvůli ní padá, a teprve pak se opr
 | `.config/deny.toml` | cargo-deny, známé díry a povolené licence |
 | `.config/bacon.toml` | bacon, úlohy pro `task checks:watch` |
 | `.config/typos.toml` | typos, česky psané soubory a výjimky |
+| `.config/speed.toml` | meze rychlosti pro `task test:speed` |
 | `.rustfmt.toml` | rustfmt |
 | `claude_agent/bunfig.toml` | Bun: formát a pokrytí TypeScriptu |

@@ -45,6 +45,8 @@ tasks:
       - task: :test:property
         vars: { CASES: 100000 }
       - task: :claude_agent:checks:merge
+      # Poslední, aby vedle měření nic nepřekládalo.
+      - task: :test:speed
 
   build:
     desc: 'Před vydáním: vše z checks:full a k tomu nejdražší kontroly'
