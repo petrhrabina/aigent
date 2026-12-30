@@ -501,3 +501,4 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
   | Git ví o novém souboru | 571 ms | 575 ms |
 
   V klidu má proces nad jednou složkou 23 MB a 10 vláken, nad pěti 25 MB a 34 vláken, tedy 6 vláken na složku.
+- **První výsledek hledání není pomalý, 111 ms je vlastnost měření.** `folder_speed` hledá bez výchozího `left-out`, takže napřed projde složku `.git`: je podle jména první a z 4 951 souborů jich má 4 131. S výchozím nastavením má `search_speed` nad stejným klonem první výsledek za 2 až 9 ms a konec za 48 až 177 ms, s `.git` první za 324 až 1 087 ms (zátěž 39 až 49, pokaždé tři běhy). Zamítnuto: hledat souběžně a výsledky řadit, za složitost by to uživateli nic nepřineslo. `folder_speed` po přesunu (4 951 souborů, zátěž asi 24): seznam 19 ms, první výsledek 148 ms, konec 174 ms.

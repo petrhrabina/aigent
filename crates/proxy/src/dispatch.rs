@@ -1421,7 +1421,7 @@ impl FileWatchNotifier {
         for (token, event) in events {
             match token {
                 OPEN_FILE_EVENT_TOKEN => self.handle_open_file_fs_event(event),
-                WORKSPACE_EVENT_TOKEN => self.handle_workspace_fs_event(event),
+                WORKSPACE_EVENT_TOKEN => self.handle_workspace_fs_event(&event),
                 GIT_EVENT_TOKEN if self.is_news_of_git(&event) => {
                     self.tell_soon(vec![Change::Git]);
                 }
@@ -1452,7 +1452,7 @@ impl FileWatchNotifier {
         self.changed_files.report(path);
     }
 
-    fn handle_workspace_fs_event(&self, event: notify::Event) {
+    fn handle_workspace_fs_event(&self, event: &notify::Event) {
         let is_of_files = match &event.kind {
             notify::EventKind::Create(_)
             | notify::EventKind::Remove(_)
@@ -1468,7 +1468,7 @@ impl FileWatchNotifier {
         }
 
         let mut changes = Vec::new();
-        if self.is_news_of_git(&event) {
+        if self.is_news_of_git(event) {
             changes.push(Change::Git);
         }
         if is_of_files {
@@ -1981,10 +1981,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         fs::write(&path, "alpha").unwrap();
-        let (open, proxy) = (OpenFiles::default(), ProxyRpcHandler::new());
+        let open = OpenFiles::default();
         let mut dispatcher = Dispatcher::new(
             CoreRpcHandler::new(),
-            proxy.clone(),
+            ProxyRpcHandler::new(),
             Environment::inherited(),
         )
         .with_open_files(open.clone());
