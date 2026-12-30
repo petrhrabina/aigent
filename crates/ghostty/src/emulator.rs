@@ -3,6 +3,7 @@
 //! [`Frame`] each time the window is ready for another one.
 
 use std::cell::{Cell, RefCell};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, never, select, unbounded};
 use futures::channel::mpsc::UnboundedSender;
+use libghostty_vt::color::PaletteIndex;
 use libghostty_vt::effect::{
     ClipboardMime, ClipboardWrite, ConformanceLevel, DeviceAttributeFeature,
     DeviceAttributes, DeviceType, OnBell, OnClipboardWrite, OnColorScheme,
@@ -22,13 +24,14 @@ use libghostty_vt::mode::Mode;
 use libghostty_vt::paste;
 use libghostty_vt::point::{Coordinate, Point, Space};
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
-use libghostty_vt::screen::{CellWide, Screen as Which};
+use libghostty_vt::screen::{CellSemanticContent, CellWide, Screen as Which};
 use libghostty_vt::search::{MatchBuffer, Search, Status};
 use libghostty_vt::selection::Adjustment;
 use libghostty_vt::selection::gesture::{
     Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, Gesture, PressEvent,
     ReleaseEvent,
 };
+use libghostty_vt::style::StyleColor;
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{Terminal, fmt, focus, key, mouse};
 use rpc::core::CoreRpc;
@@ -87,6 +90,8 @@ pub(crate) struct MouseInput {
     pub x: f32,
     pub y: f32,
     pub modifiers: key::Mods,
+    /// The press has only brought the user to this terminal.
+    pub is_coming: bool,
 }
 
 /// What the window tells the terminal.
@@ -968,6 +973,8 @@ impl Core {
             return Ok(());
         }
         self.selecting.next_tick = None;
+        let query = self.selecting.gesture.query(&self.terminal);
+        let is_click = query.click_count()? == 1 && !query.dragged()?;
         let at = Point::Viewport(self.cell_at(input.x, input.y));
         // The mouse can be let go out of the screen.
         let cell = self.terminal.grid_ref(at).ok();
@@ -981,7 +988,126 @@ impl Core {
         {
             self.tell(Event::Copy(text));
         }
+        let is_plain = input.modifiers.is_empty() && !input.is_coming;
+        if is_click && is_plain && self.config.does_click_move {
+            let arrows = self.arrows_to(self.cell_at(input.x, input.y))?;
+            self.write(arrows);
+        }
         Ok(())
+    }
+
+    // The cursor in a command
+
+    /// The arrows that move the cursor in the command that the user writes to a cell. The shell has to mark its prompt, as the integration does. A place in its lines but
+    /// out of it is taken for its nearer end.
+    fn arrows_to(&mut self, to: Coordinate) -> Result<Vec<u8>, Error> {
+        let is_possible = self.terminal.is_cursor_at_prompt()?
+            && self.terminal.viewport_active()?
+            && self.terminal.active_screen()? == Which::Primary;
+        if !is_possible {
+            return Ok(Vec::new());
+        }
+        let from = Coordinate {
+            x: self.terminal.cursor_x()?,
+            y: self.terminal.cursor_y()?.into(),
+        };
+        let rows = self.rows_of_command(from.y)?;
+        // A click elsewhere, such as into an output, says nothing of the command.
+        if !rows.contains(&to.y) {
+            return Ok(Vec::new());
+        }
+        let is_back = (to.y, to.x) < (from.y, from.x);
+        let (start, end) = if is_back { (to, from) } else { (from, to) };
+        let count = self.letters_between(start, end)?;
+        let arrow = KeyInput {
+            action: key::Action::Press,
+            key: if is_back {
+                key::Key::ArrowLeft
+            } else {
+                key::Key::ArrowRight
+            },
+            modifiers: key::Mods::empty(),
+            consumed: key::Mods::empty(),
+            text: None,
+            unshifted: '\0',
+        };
+        Ok(self.encoded(&arrow)?.repeat(count))
+    }
+
+    fn cell(&self, x: u16, y: u32) -> Result<libghostty_vt::screen::Cell, Error> {
+        let at = Point::Viewport(Coordinate { x, y });
+        Ok(self.terminal.grid_ref(at)?.cell()?)
+    }
+
+    /// Whether the line has a part of the command in it, and whether it has a prompt.
+    fn holds(&self, y: u32) -> Result<(bool, bool), Error> {
+        let (mut has_input, mut has_prompt) = (false, false);
+        for x in 0..self.size.get().columns {
+            match self.cell(x, y)?.semantic_content()? {
+                CellSemanticContent::Input => has_input = true,
+                CellSemanticContent::Prompt => has_prompt = true,
+                CellSemanticContent::Output => {}
+            }
+        }
+        Ok((has_input, has_prompt))
+    }
+
+    /// The lines of the command around that of the cursor. It begins at a prompt.
+    fn rows_of_command(&self, cursor: u32) -> Result<RangeInclusive<u32>, Error> {
+        let (mut first, mut last) = (cursor, cursor);
+        while first > 0 && !self.holds(first)?.1 {
+            first -= 1;
+        }
+        while last + 1 < self.size.get().rows.into()
+            && self.holds(last + 1)? == (true, false)
+        {
+            last += 1;
+        }
+        Ok(first..=last)
+    }
+
+    /// Whether it is only offered by the shell: `zsh-autosuggestions` writes the rest of an older command
+    /// in the grey of the palette, and an arrow to the right would take it all.
+    fn is_suggested(&self, x: u16, y: u32) -> Result<bool, Error> {
+        let at = Point::Viewport(Coordinate { x, y });
+        let style = self.terminal.grid_ref(at)?.style()?;
+        Ok(style.fg_color == StyleColor::Palette(PaletteIndex(8)))
+    }
+
+    /// How many letters of the command are from one cell before the other one, with the ends of lines
+    /// that the user has made.
+    fn letters_between(
+        &self,
+        start: Coordinate,
+        end: Coordinate,
+    ) -> Result<usize, Error> {
+        let columns = self.size.get().columns;
+        let mut count = 0;
+        for y in start.y..=end.y {
+            let from = if y == start.y { start.x } else { 0 };
+            let to = if y == end.y {
+                end.x.min(columns)
+            } else {
+                columns
+            };
+            for x in from..to {
+                let cell = self.cell(x, y)?;
+                if cell.has_text()? && self.is_suggested(x, y)? {
+                    return Ok(count);
+                }
+                let is_letter = cell.semantic_content()?
+                    == CellSemanticContent::Input
+                    && cell.has_text()?
+                    && matches!(cell.wide()?, CellWide::Narrow | CellWide::Wide);
+                count += usize::from(is_letter);
+            }
+            if y < end.y {
+                let at = Point::Viewport(Coordinate { x: 0, y });
+                let row = self.terminal.grid_ref(at)?.row()?;
+                count += usize::from(!row.is_wrapped()?);
+            }
+        }
+        Ok(count)
     }
 
     // Links
@@ -1270,6 +1396,7 @@ mod tests {
             x: column * 10.,
             y: row * 20.,
             modifiers,
+            is_coming: false,
         }));
     }
 
@@ -1399,5 +1526,60 @@ mod tests {
         );
         let replies = core.replies.borrow();
         assert!(text(&replies).contains("ghostty "));
+    }
+
+    /// As the integration of a shell marks the prompt and what is written after it.
+    const PROMPT: &str = "\x1b]133;A;cl=line\x07$ \x1b]133;B\x07";
+
+    /// How many arrows go from the cursor to the cell, those to the left are negative.
+    fn moves(core: &mut Core, x: u16, y: u32) -> isize {
+        let arrows = core.arrows_to(Coordinate { x, y }).unwrap();
+        let arrows = String::from_utf8(arrows).unwrap();
+        let count = |arrow| arrows.matches(arrow).count().cast_signed();
+        count("\x1b[C") - count("\x1b[D")
+    }
+
+    #[test]
+    fn a_click_into_the_command_moves_the_cursor_there() {
+        let (mut core, _heard) = core(&format!("out\r\n{PROMPT}echo 漢 abc"));
+        assert_eq!(moves(&mut core, 2, 1), -10);
+        // The wide letter is one, whichever half of it is clicked.
+        assert_eq!(moves(&mut core, 10, 1), -3);
+        assert_eq!(moves(&mut core, 7, 1), -5);
+        // The prompt and the empty place after it are its ends, the other lines are not of it.
+        assert_eq!(moves(&mut core, 0, 1), -10);
+        assert_eq!(moves(&mut core, 18, 1), 0);
+        assert_eq!(moves(&mut core, 1, 0), 0);
+        assert_eq!(moves(&mut core, 3, 3), 0);
+        core.terminal.vt_write(b"\x1b[2;3H");
+        assert_eq!(moves(&mut core, 11, 1), 8);
+        assert_eq!(moves(&mut core, 19, 1), 10);
+    }
+
+    #[test]
+    fn a_click_does_not_take_what_the_shell_only_offers() {
+        let offered = format!("{PROMPT}git\x1b[90m status\x1b[0m\x1b[7D");
+        let (mut core, _heard) = core(&offered);
+        assert_eq!(moves(&mut core, 8, 0), 0);
+        assert_eq!(moves(&mut core, 3, 0), -2);
+    }
+
+    #[test]
+    fn a_click_crosses_the_lines_of_a_command() {
+        // The first line is wrapped by the terminal, the second one is ended by the user.
+        let written = format!("{PROMPT}{}\r\nend", "a".repeat(22));
+        let (mut core, _heard) = core(&written);
+        assert_eq!(moves(&mut core, 0, 2), -3);
+        assert_eq!(moves(&mut core, 1, 1), -(3 + 1 + 3));
+        assert_eq!(moves(&mut core, 2, 0), -(3 + 1 + 22));
+    }
+
+    #[test]
+    fn a_click_moves_nothing_while_a_program_runs() {
+        let running = format!("{PROMPT}cat\r\n\x1b]133;C\x07text");
+        let (mut core, _heard) = core(&running);
+        assert_eq!(moves(&mut core, 1, 1), 0);
+        let (mut plain, _heard) = super::tests::core("$ echo");
+        assert_eq!(moves(&mut plain, 3, 0), 0);
     }
 }

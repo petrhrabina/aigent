@@ -115,17 +115,21 @@ impl Drop for Shell {
 struct Program {
     path: String,
     arguments: Vec<String>,
+    /// The first word of the command, which can be a shell run by another one.
+    name: String,
 }
 
 impl Program {
     fn of(config: &Config) -> Self {
         let own = |path: String| Self {
+            name: path.clone(),
             path,
             // As the terminals of macOS do, the shell reads the files for a login.
             arguments: vec!["-l".to_string()],
         };
         match &config.command {
             Some(command) if command.contains(' ') => Self {
+                name: command.split(' ').next().unwrap_or_default().to_string(),
                 path: "/bin/sh".to_string(),
                 arguments: vec!["-c".to_string(), format!("exec {command}")],
             },
@@ -171,7 +175,7 @@ fn environment(
             );
             // Zsh reads its first file from there. That one starts the integration and then reads the
             // files of the user.
-            if Path::new(&program.path).file_name() == Some("zsh".as_ref()) {
+            if Path::new(&program.name).file_name() == Some("zsh".as_ref()) {
                 if let Ok(folder) = env::var("ZDOTDIR") {
                     add("GHOSTTY_ZSH_ZDOTDIR", folder);
                 }
@@ -240,6 +244,7 @@ mod tests {
             "/Applications/Ghostty.app/Contents/MacOS"
         );
         assert_eq!(zsh["A"], "1");
+        assert!(environment("/bin/zsh -l", Some(resources)).contains_key("ZDOTDIR"));
         assert!(!environment("/bin/bash", Some(resources)).contains_key("ZDOTDIR"));
         assert!(!environment("/bin/zsh", None).contains_key("TERM"));
     }

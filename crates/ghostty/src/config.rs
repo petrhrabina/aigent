@@ -82,6 +82,8 @@ pub(crate) struct Config {
     pub scrollback_bytes: usize,
     pub scrollback_lines: Option<usize>,
 
+    /// A click into the command that is being written moves the cursor there.
+    pub does_click_move: bool,
     pub does_copy_on_select: bool,
     pub is_mouse_hidden_by_typing: bool,
     pub wheel_precise: f32,
@@ -236,6 +238,7 @@ impl Default for Config {
             },
             scrollback_bytes: 50_000_000,
             scrollback_lines: None,
+            does_click_move: true,
             does_copy_on_select: false,
             is_mouse_hidden_by_typing: false,
             wheel_precise: 1.,
@@ -271,7 +274,7 @@ impl Config {
 
     /// Reads the text of a file. A theme goes first, wherever it is written, so that the file can change
     /// its colours.
-    fn read(&mut self, text: &str, folder: Option<&Path>, depth: usize) {
+    pub(crate) fn read(&mut self, text: &str, folder: Option<&Path>, depth: usize) {
         let lines = || text.lines().filter_map(entry);
         for (_, theme) in lines().filter(|(key, _)| *key == "theme") {
             self.read_theme(theme, depth);
@@ -493,6 +496,7 @@ impl Config {
                 self.does_copy_on_select = value == "clipboard";
                 true
             }
+            "cursor-click-to-move" => put(&mut self.does_click_move, value),
             "mouse-hide-while-typing" => {
                 put(&mut self.is_mouse_hidden_by_typing, value)
             }

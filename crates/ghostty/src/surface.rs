@@ -27,6 +27,7 @@ use crate::config::Config;
 use crate::drawing::{self, CursorLook, Metrics};
 use crate::emulator::{Command, Emulator, Event, KeyInput, MouseAction, MouseInput};
 use crate::frame::Frame;
+use crate::gamut::hsla;
 use crate::keybinds::{Action, FontSize, SurfaceAction};
 use crate::keys;
 use crate::shell::{self, Size};
@@ -81,8 +82,8 @@ pub(crate) struct Surface {
     /// The part of a line that the wheel has moved by.
     scrolled: f32,
     mouse: Option<(Point<Pixels>, Modifiers)>,
-    /// A button was pressed over it and is held.
-    is_pressed: bool,
+    /// The button that was pressed over it and is held.
+    held: Option<Held>,
 
     search: Option<SearchBar>,
     is_blinked_off: bool,
@@ -92,6 +93,12 @@ pub(crate) struct Surface {
     bar_shown: Option<Task<()>>,
     listening: Option<Task<()>>,
     _watches: [Subscription; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    /// The press has brought the user here from elsewhere.
+    is_coming: bool,
 }
 
 struct SearchBar {
@@ -134,7 +141,7 @@ impl Surface {
             composed: None,
             scrolled: 0.,
             mouse: None,
-            is_pressed: false,
+            held: None,
             search: None,
             is_blinked_off: false,
             blinking: None,
@@ -596,6 +603,7 @@ impl Surface {
             x: at.x / pixel,
             y: at.y / pixel,
             modifiers: keys::mods(modifiers),
+            is_coming: self.held.is_some_and(|it| it.is_coming),
         })
     }
 
@@ -617,8 +625,10 @@ impl Surface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.held = Some(Held {
+            is_coming: !self.focus.is_focused(window),
+        });
         self.focus.focus(window, cx);
-        self.is_pressed = true;
         if let Some(button) = button(event.button) {
             let action = MouseAction::Press(button);
             self.use_mouse(action, event.position, event.modifiers);
@@ -627,13 +637,14 @@ impl Surface {
 
     fn on_release(&mut self, event: &MouseUpEvent) {
         // It was pressed in another one.
-        if !std::mem::take(&mut self.is_pressed) {
+        if self.held.is_none() {
             return;
         }
         if let Some(button) = button(event.button) {
             let action = MouseAction::Release(button);
             self.use_mouse(action, event.position, event.modifiers);
         }
+        self.held = None;
     }
 
     /// The terminal is told of each move only when it can do something with it.
@@ -775,7 +786,7 @@ impl Surface {
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             // What was pressed here goes on also out of the terminal.
             let is_ours = match event.pressed_button {
-                Some(_) => surface.read(cx).is_pressed,
+                Some(_) => surface.read(cx).held.is_some(),
                 None => over.is_hovered(window),
             };
             if phase == DispatchPhase::Bubble && is_ours {
@@ -792,11 +803,11 @@ impl Surface {
     }
 
     fn foreground(&self) -> Hsla {
-        crate::frame::hsla(self.config.foreground)
+        hsla(self.config.foreground)
     }
 
     fn background(&self) -> Hsla {
-        crate::frame::hsla(self.config.background)
+        hsla(self.config.background)
     }
 
     /// A small text over the terminal.

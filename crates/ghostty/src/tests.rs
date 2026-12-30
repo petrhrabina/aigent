@@ -242,3 +242,27 @@ fn keys_are_as_the_program_wants_them(cx: &mut TestAppContext) {
         it.frames()[0].cursor.as_ref().is_some_and(|it| it.row > 0)
     });
 }
+
+#[gpui_kit::test]
+fn control_and_an_arrow_split_to_that_side(cx: &mut TestAppContext) {
+    let text =
+        "keybind = ctrl+right=new_split:right\nkeybind = ctrl+up=new_split:up";
+    let mut config = Config {
+        command: Some("/bin/sh -c 'echo ready; exec cat'".to_string()),
+        ..Config::default()
+    };
+    config.read(text, None, 0);
+    let mut stage = Stage::new(config, cx);
+    stage.wait_for("ready");
+    stage.write("first");
+    stage.press("ctrl-right");
+    stage.wait("the right one", |it| it.frames().len() == 2);
+    stage.write("right");
+    stage.press("ctrl-up");
+    stage.wait("the upper one", |it| it.frames().len() == 3);
+    stage.write("upper");
+    let places = ["ready\nfirst", "ready\nupper", "ready\nright"];
+    stage.wait("each on its place", |it| {
+        it.frames().iter().map(text_of).eq(places)
+    });
+}

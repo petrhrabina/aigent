@@ -15,6 +15,7 @@ mod drawing;
 mod emulator;
 mod error;
 mod frame;
+mod gamut;
 mod keybinds;
 mod keys;
 mod links;

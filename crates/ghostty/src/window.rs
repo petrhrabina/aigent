@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::config::{self, Config};
-use crate::frame::hsla;
+use crate::gamut::hsla;
 use crate::keybinds::{Action, Direction};
 use crate::splits::{Axis, Branch, Divider, Splits};
 use crate::surface::{Surface, SurfaceEvent};
@@ -66,6 +66,7 @@ fn options(config: &Config, cx: &App) -> WindowOptions {
             appears_transparent: true,
             traffic_light_position: Some(point(px(8.), px(7.))),
         }),
+        use_display_p3: true,
         window_background: appearance(config),
         window_min_size: Some(size(px(160.), px(90.))),
         ..WindowOptions::default()

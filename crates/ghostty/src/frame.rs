@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::{Hsla, RenderImage, rgb};
+use gpui_kit::{Hsla, RenderImage};
 use image::RgbaImage;
 use libghostty_vt::color::Rgb;
 use libghostty_vt::kitty::graphics::ImageFormat;
@@ -19,6 +19,7 @@ use libghostty_vt::terminal::{CursorStyle, Scrollbar};
 use libghostty_vt::{Error, Terminal, mouse};
 
 use crate::config::{BoldColor, Config, Highlight};
+use crate::gamut::{self, hsla};
 use crate::sprites;
 
 /// How a text looks.
@@ -134,12 +135,6 @@ pub(crate) struct Frame {
     pub is_mouse_tracked: bool,
     pub mouse_shape: mouse::Shape,
     pub marks: Marks,
-}
-
-pub(crate) fn hsla(color: Rgb) -> Hsla {
-    let number =
-        u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b);
-    rgb(number).into()
 }
 
 /// The colours that the configuration gives over those of the terminal.
@@ -562,8 +557,14 @@ fn render_image(
     let bgra = |pixel: &[u8]| match *pixel {
         [grey] => [grey, grey, grey, u8::MAX],
         [grey, alpha] => [grey, grey, grey, alpha],
-        [red, green, blue] => [blue, green, red, u8::MAX],
-        [red, green, blue, alpha] => [blue, green, red, alpha],
+        [red, green, blue] => {
+            let [red, green, blue] = gamut::pixel([red, green, blue]);
+            [blue, green, red, u8::MAX]
+        }
+        [red, green, blue, alpha] => {
+            let [red, green, blue] = gamut::pixel([red, green, blue]);
+            [blue, green, red, alpha]
+        }
         _ => [0; 4],
     };
     let bytes = match format {
@@ -732,6 +733,6 @@ mod tests {
         };
         assert_eq!((picture.column, picture.row), (2, 0));
         assert_eq!((picture.size, picture.image_size), ((20, 20), (1, 1)));
-        assert_eq!(picture.image.as_bytes(0), Some(&[0, 0, 255, 255][..]));
+        assert_eq!(picture.image.as_bytes(0), Some(&[35, 51, 234, 255][..]));
     }
 }
