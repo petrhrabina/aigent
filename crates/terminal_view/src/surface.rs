@@ -1081,7 +1081,10 @@ impl EntityInputHandler for Surface {
             None => Command::Write(text.as_bytes().to_vec()),
         };
         self.tell(command, cx);
-        cx.notify();
+        // The letter itself is drawn once the program has written it.
+        if was_composed {
+            cx.notify();
+        }
     }
 
     fn replace_and_mark_text_in_range(

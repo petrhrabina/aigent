@@ -672,7 +672,16 @@ impl Core {
             Command::Settle(waiting) => return self.settling.push(waiting),
             _ => {}
         }
-        self.is_changed = true;
+        // What only goes to the program is seen by its answer. A frame without it would make the answer
+        // wait until the window has drawn that frame.
+        self.is_changed |= !matches!(
+            command,
+            Command::Key(_)
+                | Command::Write(_)
+                | Command::Paste { .. }
+                | Command::Focus(_)
+                | Command::Copy
+        );
         if let Err(error) = self.try_to_obey(command) {
             tracing::error!("a terminal cannot do what it is told: {error}");
         }
@@ -746,6 +755,8 @@ impl Core {
 
     /// The history comes back to its end and the selection goes away when the user types.
     fn typed(&mut self) -> Result<(), Error> {
+        self.is_changed |= self.terminal.selection()?.is_some()
+            || !self.terminal.viewport_active()?;
         self.terminal.scroll_viewport(ScrollViewport::Bottom)?;
         self.terminal.set_selection(None)?;
         self.marks.is_selection_found = false;
@@ -1596,6 +1607,41 @@ mod tests {
         assert_eq!(keys(&mut core, key::Key::Escape), "\x1b");
         core.terminal.vt_write(b"\x1b[>1u");
         assert_eq!(keys(&mut core, key::Key::Escape), "\x1b[27u");
+    }
+
+    #[test]
+    fn a_key_is_shown_by_its_echo_and_not_before() {
+        let (mut core, mut heard) = core("text");
+        let mut shown = |core: &mut Core| {
+            core.go_on().unwrap();
+            let is_frame = |it: &Event| matches!(it, Event::ScreenChanged(_));
+            events(&mut heard).iter().filter(|it| is_frame(it)).count()
+        };
+        let letter = || {
+            Command::Key(KeyInput {
+                action: key::Action::Press,
+                key: key::Key::A,
+                modifiers: key::Mods::empty(),
+                consumed: key::Mods::empty(),
+                text: Some("a".into()),
+                unshifted: 'a',
+            })
+        };
+        assert_eq!(shown(&mut core), 1);
+        core.obey(Command::Drawn);
+        // A frame without the echo would make the echo wait until the window has drawn it.
+        core.obey(letter());
+        assert_eq!(shown(&mut core), 0);
+        core.hear(Output::Bytes(b"a".to_vec()));
+        assert_eq!(shown(&mut core), 1);
+
+        // The selection goes away by the key itself.
+        core.obey(Command::SelectAll);
+        core.obey(Command::Drawn);
+        assert_eq!(shown(&mut core), 1);
+        core.obey(Command::Drawn);
+        core.obey(letter());
+        assert_eq!(shown(&mut core), 1);
     }
 
     #[test]

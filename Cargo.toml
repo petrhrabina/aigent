@@ -209,6 +209,13 @@ inherits = "dev"
 [profile.fastdev.package."*"]
 opt-level = 3
 
+# These two go through each cell of the screen between a key and its letter.
+[profile.fastdev.package.terminal]
+opt-level = 3
+
+[profile.fastdev.package.terminal_view]
+opt-level = 3
+
 # `task run:debug`: the same with all that a debugger needs of our crates.
 [profile.debugging]
 inherits = "fastdev"
