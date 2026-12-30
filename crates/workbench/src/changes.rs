@@ -58,7 +58,7 @@ pub(crate) fn is_offered(
     cx: &App,
 ) -> Option<bool> {
     let is = |other: &dyn Action| action.partial_eq(other);
-    let has_changes = state.active_file().is_some_and(|it| it.state.has_changes);
+    let has_changes = state.active_file(cx).is_some_and(|it| it.state.has_changes);
     if is(&NextChange) || is(&PreviousChange) {
         let tab = state.active_tab();
         let is_diff = tab.is_some_and(|tab| tab.kind.is_diff());

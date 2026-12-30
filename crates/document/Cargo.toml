@@ -25,12 +25,21 @@ percent-encoding = { version = "2.3.1" }
 # As the kit has it. The backend has an older one, whose types are others.
 lsp-types = { version = "0.97.0" }
 
-domain   = { workspace = true }
-encoding = { workspace = true }
-fuzzy    = { workspace = true }
-git      = { workspace = true }
-language = { workspace = true }
-lsp      = { workspace = true }
+diagnostics = { workspace = true }
+encoding    = { workspace = true }
+events      = { workspace = true }
+floem_rope  = { workspace = true }
+fs          = { workspace = true }
+fuzzy       = { workspace = true }
+git         = { workspace = true }
+grammars    = { workspace = true }
+language    = { workspace = true }
+loadable    = { workspace = true }
+lsp         = { workspace = true }
+root        = { workspace = true }
+rpc         = { workspace = true }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit   = { workspace = true, features = ["test-support"] }
@@ -38,8 +47,6 @@ proptest   = { workspace = true }
 serde_json = { workspace = true }
 tempfile   = { workspace = true }
 
-backend     = { workspace = true }
-db          = { workspace = true }
 diagnostics = { workspace = true }
 fs          = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }

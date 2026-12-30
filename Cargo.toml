@@ -20,11 +20,11 @@ db              = { path = "crates/db" }
 diagnostics     = { path = "crates/diagnostics" }
 diff_view       = { path = "crates/diff_view" }
 document        = { path = "crates/document" }
+document_view   = { path = "crates/document_view" }
 domain          = { path = "crates/domain" }
 encoding        = { path = "crates/encoding" }
 events          = { path = "crates/events" }
 explorer        = { path = "crates/explorer" }
-file_view       = { path = "crates/file_view" }
 fs              = { path = "crates/fs" }
 fuzzy           = { path = "crates/fuzzy" }
 git             = { path = "crates/git" }

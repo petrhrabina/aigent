@@ -87,7 +87,7 @@ fn places(edit: &FilesEdit) -> Vec<(&str, usize)> {
 struct Project {
     _folder: tempfile::TempDir,
     capture: Capture,
-    backend: LocalBackend,
+    copies: LocalCopies,
     cwd: PathBuf,
 }
 
@@ -105,18 +105,19 @@ impl Project {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
-        let store =
-            Database::open(&paths::Directory::database_path().unwrap()).unwrap();
         Self {
             capture: capture_all_threads(name),
-            backend: LocalBackend::new(store),
+            copies: LocalCopies::new(Roots::new(
+                root::IDLE,
+                Environment::inherited(),
+            )),
             cwd: cwd.canonicalize().unwrap(),
             _folder: folder,
         }
     }
 
     fn ask_all(&self, path: &str, place: &Places) {
-        let opened = self.backend.open_document(&self.cwd, path).unwrap();
+        let opened = self.copies.open(&self.cwd, path).unwrap();
         let copy = opened.copy.servers();
         let can: Abilities = ask(
             "abilities",

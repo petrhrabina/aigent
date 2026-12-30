@@ -1,5 +1,5 @@
-//! What the window decides about the language servers: over which folder they are seen, who of the documents
-//! hears of what, and where a problem leads.
+//! What the window decides about the language servers: over which folder they are seen, and where a problem
+//! leads.
 
 use gpui_kit::{App, Context, Entity};
 use lsp::{CodeProblem, CodeProblems, Event, ServerWork, Servers};
@@ -9,35 +9,17 @@ use crate::data::{EditorTab, Reveal, TabKind};
 use crate::{AppState, NoticeLevel};
 
 impl AppState {
-    /// Draws what they say, and gives the documents what is theirs.
+    /// Draws what they say. The documents hear them by themselves.
     pub(crate) fn follow_servers(servers: &Entity<Servers>, cx: &mut Context<Self>) {
         cx.observe(servers, |this, _, cx| this.changed(cx)).detach();
-        cx.subscribe(servers, |this, _, event, cx| match event {
-            Event::Diagnostics(told) => {
-                let document = this.document(told.cwd.clone(), told.path.clone());
-                if let Some(document) = document {
-                    document.update(cx, |it, cx| it.take_diagnostics(told, cx));
-                }
-            }
-            Event::Changed(cwd) => {
-                for document in this.documents_in(cwd) {
-                    document.update(cx, document::Document::look_for_servers);
-                }
-            }
-            Event::KnowMore(cwd) => {
-                for document in this.documents_in(cwd) {
-                    document.update(cx, document::Document::servers_know_more);
-                }
-            }
-            Event::Failed { name, why } => {
+        cx.subscribe(servers, |_, _, event, cx| {
+            // The rest is for the open files.
+            if let Event::Failed { name, why } = event {
                 let title = format!("{name}: a language server does not run");
                 let message = format!(
                     "{why}. The command Restart Language Servers starts it again."
                 );
                 Self::show(NoticeLevel::Warning, &title, message, cx);
-            }
-            Event::EditAsked { cwd, id, edit } => {
-                this.on_edit_asked(cwd.clone(), *id, edit.clone(), cx);
             }
         })
         .detach();
@@ -94,14 +76,14 @@ impl AppState {
         let Some(cwd) = self.data.cwd() else { return };
         let line = problem.range.start.line + 1;
         self.note("open problem", format!("{path}:{line}"));
-        // The text can have moved since the server has said it.
-        let document = self.document(cwd.clone(), path.to_string());
-        let now = document.and_then(|it| it.read(cx).place_of(problem));
         let tab = EditorTab {
             cwd,
             path: path.to_string(),
             kind: TabKind::File,
         };
+        // The text can have moved since the server has said it.
+        let document = self.document_of(&tab, cx);
+        let now = document.and_then(|it| it.read(cx).place_of(problem));
         let at = now.unwrap_or(problem.range.start);
         self.jump(tab, Reveal::Server(at), cx);
     }

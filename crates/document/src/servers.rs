@@ -62,17 +62,30 @@ const BEFORE_RETRY: Duration = Duration::from_millis(100);
 #[derive(Clone)]
 pub enum Wish {
     /// Show a place of a file, whose path is as in [`lsp::Definition::path`].
-    Show { path: String, at: Utf16Position },
+    Show {
+        /// The path.
+        path: String,
+        /// The place there.
+        at: Utf16Position,
+    },
     /// Let the user choose one of the places where the name is defined.
     Choose(Vec<Definition>),
     /// Rename the name at the place in all files, this one too.
     Rename {
+        /// The place of the name.
         at: Utf16Position,
+        /// What it is to be.
         new_name: String,
+        /// Waits for how it ended.
         end: RenameEnd,
     },
     /// Do the action. It was offered for the text of this revision.
-    Act { action: ServerItem, revision: u64 },
+    Act {
+        /// What the server has offered.
+        action: ServerItem,
+        /// The number of the text.
+        revision: u64,
+    },
     /// The user has asked for what can be done, and there is nothing.
     NoActions,
 }
@@ -84,6 +97,7 @@ pub struct RenameEnd(Rc<Cell<Option<Answer>>>);
 type Answer = oneshot::Sender<Result<(), String>>;
 
 impl RenameEnd {
+    /// `Err` has the reason in words for the user.
     pub fn tell(&self, end: Result<(), String>) {
         if self.0.take().is_some_and(|it| it.send(end).is_err()) {
             // The field with the name closes with the change of the text.
@@ -977,8 +991,8 @@ impl RenameProvider for Provider {
     }
 }
 
-/// A rename for all files, asked about the text of now. The answer is for that text.
 impl Document {
+    /// Asks for the edits of all files that a rename makes. The answer is for the text of now.
     pub fn ask_rename(
         &self,
         at: Utf16Position,

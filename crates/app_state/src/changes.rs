@@ -263,7 +263,7 @@ impl AppState {
 
     /// The editor in sight compares its text with the last commit.
     pub(crate) fn look_at_changes(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, document)) = self.active_document() {
+        if let Some((_, document)) = self.active_document(cx) {
             document.update(cx, document::Document::look_at_changes);
         }
     }
@@ -279,7 +279,7 @@ impl AppState {
                 kind: TabKind::File,
                 ..tab.clone()
             };
-            let file = self.data.files.get(&of_file);
+            let file = self.file_of(&of_file, cx);
             tab.kind == TabKind::Diff
                 && tab.cwd == cwd
                 && match tab.path.as_str() {
@@ -339,7 +339,7 @@ impl AppState {
                 path: change.path.clone(),
                 kind: TabKind::File,
             };
-            let file = self.data.files.get(&tab);
+            let file = self.file_of(&tab, cx);
             file.is_some_and(|it| it.state.is_unsaved)
         });
         self.data.throw_away = Some(ThrowAway {

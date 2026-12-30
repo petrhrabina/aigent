@@ -1,6 +1,7 @@
 //! Actions over code: tabs of files, search and the history. Those over git are in `changes`, over
 //! terminals and tasks in `terminals`.
 
+use document::Documents;
 use std::path::Path;
 
 use domain::WorktreeId;
@@ -95,7 +96,9 @@ impl AppState {
     /// The files of another workspace. Nobody is asked here any more, see [`Leaving`].
     pub(crate) fn forget_tabs(&mut self, cx: &mut Context<Self>) {
         self.data.tabs.clear();
-        self.data.files.clear();
+        if let Some(documents) = &self.documents {
+            documents.update(cx, Documents::close_all);
+        }
         self.diffs.clear();
         self.data.edits.clear();
         self.close_draft(None, cx);
@@ -243,7 +246,9 @@ impl AppState {
             return;
         };
         self.data.tabs.remove(index);
-        self.data.files.remove(tab);
+        if let (Some(documents), Some(file)) = (&self.documents, tab.file()) {
+            documents.update(cx, |it, cx| it.close(&file, cx));
+        }
         self.diffs.remove(tab);
         if let TabKind::Edit(number) = tab.kind {
             self.data.edits.remove(&number);

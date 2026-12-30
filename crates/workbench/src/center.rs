@@ -43,7 +43,7 @@ impl Workbench {
                 TabKind::Workflow(_) => Icon::new(IconName::Workflow),
             };
             let icon = icon.xsmall();
-            let file = state.file_of(tab).map(|it| it.state.clone());
+            let file = state.file_of(tab, cx).map(|it| it.state.clone());
             let file = file.unwrap_or_default();
             let draft = match tab.kind {
                 TabKind::Workflow(number) => state.draft(number, cx),
@@ -212,7 +212,7 @@ impl Workbench {
                 "Go to the next change",
                 true,
             ));
-        let file = self.state.read(cx).file_of(tab);
+        let file = self.state.read(cx).file_of(tab, cx);
         let has_changes = file.is_some_and(|it| it.state.has_changes);
 
         h_flex()

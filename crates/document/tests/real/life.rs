@@ -133,7 +133,7 @@ fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     let server = install(&json!({}));
     let open = test.open("fn one() {}\n", cx);
     test.wait_for_hovers(&open, cx);
-    test.backend.end();
+    test.roots.end(Duration::from_secs(4));
     let ended = ["shutdown", "exit"].map(|it| server.asked(it).len());
     assert_eq!(
         ended,
@@ -146,7 +146,7 @@ fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     server.script(&json!({ "hoverProvider": true }), &deaf);
     let open = test.open("fn one() {}\n", cx);
     test.wait_for_hovers(&open, cx);
-    test.backend.end();
+    test.roots.end(Duration::from_secs(4));
     let ended = ["shutdown", "exit"].map(|it| server.asked(it).len());
     assert_eq!(ended, [2, 1]);
     let left = proxy_servers_left();

@@ -508,7 +508,7 @@ fn change_file(
     cx.run_until_parked();
     let cwd = cx.update_window(window, |_, window, cx| {
         let state = state.read(cx);
-        let file = state.active_file().expect("its tab is selected");
+        let file = state.active_file(cx).expect("its tab is selected");
         let document = file.document.ready().expect("it is loaded").clone();
         let cwd = state.cwd().expect("a workspace is selected");
         let editor =
@@ -540,7 +540,7 @@ fn find_references(
     backend.write_file(&cwd, "crates/mermaid/src/render.rs", Some(text));
     draw(cx);
     let column = cx.update(|cx| {
-        let file = state.read(cx).active_file().expect("its tab is selected");
+        let file = state.read(cx).active_file(cx).expect("its tab is selected");
         let document = file.document.ready().expect("it is loaded");
         let text = document.read(cx).text();
         let line = text.lines().nth(14).expect("it has more lines");
@@ -1182,6 +1182,7 @@ fn main() {
         let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
         let files = LocalFiles::new(backend.roots().clone());
         let servers = lsp::LocalHost::new(backend.roots().clone());
+        let documents = document::LocalCopies::new(backend.roots().clone());
         let parts = Parts {
             workspaces: Arc::new(backend.workspaces().clone()),
             projects: Arc::new(backend.projects().clone()),
@@ -1195,6 +1196,7 @@ fn main() {
             workflows,
             threads,
             servers: Some(Arc::new(servers)),
+            documents: Some(Arc::new(documents)),
             settings: None,
             tasks,
         };

@@ -53,7 +53,7 @@ pub fn has_grammar(language: &Language) -> bool {
 
 /// Gives the grammars to the kit, the ones used inside of another first. An open document takes its
 /// one over by [`crate::Document::grammar_is_here`].
-pub fn add_grammars(grammars: Vec<Grammar>) {
+pub(crate) fn add_grammars(grammars: Vec<Grammar>) {
     for grammar in grammars {
         if has_grammar(grammar.of) {
             continue;

@@ -13,6 +13,7 @@ mod project_rules;
 #[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 
+use document::{Copies, LocalCopies};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -467,7 +468,8 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     assert!(look(&other), "another proxy has started");
 
     // An open document needs it.
-    let document = test.backend.open_document(&other, "a.txt").unwrap();
+    let copies = LocalCopies::new(test.backend.roots().clone());
+    let document = copies.open(&other, "a.txt").unwrap();
     thread::sleep(idle * 5);
     assert!(!look(&other));
     drop(document);

@@ -17,6 +17,7 @@ const WITH_EDITS: usize = 50 * MB;
 /// A file that is too large for something that the editor does with the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooLarge {
+    /// Its size, rounded up.
     pub megabytes: usize,
     /// For edits too, not only for colours.
     pub is_read_only: bool,

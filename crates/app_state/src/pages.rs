@@ -4,7 +4,6 @@ use std::error::Error;
 use std::sync::Arc;
 
 use diagnostics::BACKEND;
-use domain::Feature;
 use gpui_kit::{App, Context, Entity};
 use loadable::Loadable;
 use page::{Content, ContextPage, Page, Pages, Scope};
@@ -159,7 +158,7 @@ impl AppState {
             Scope::Project(_) => format!("{PROJECTS}/{id}"),
         };
         let target = target_of(link, &from).filter(|target| {
-            !matches!(target, Target::File(..)) || self.offers(Feature::Files)
+            !matches!(target, Target::File(..)) || self.offers_documents()
         });
         match target {
             Some(Target::Web) => cx.open_url(link),

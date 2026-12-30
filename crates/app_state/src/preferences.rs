@@ -63,18 +63,16 @@ impl AppState {
 
     fn use_settings(&mut self, cx: &mut Context<Self>) {
         self.leave_out(cx);
-        let delay = self.autosave(cx);
-        for file in self.data.files.values() {
-            if let Some(document) = file.document.ready() {
-                document.update(cx, |document, cx| document.set_autosave(delay, cx));
-            }
-        }
+        self.use_autosave(cx);
     }
 
-    /// How long after the last letter a document wants to be saved.
-    pub(crate) fn autosave(&self, cx: &App) -> Option<Duration> {
+    /// Has each file be saved so long after the last letter.
+    pub(crate) fn use_autosave(&self, cx: &mut Context<Self>) {
         let delay = self.settings(cx).editor.autosave_delay;
-        (delay > 0).then(|| Duration::from_millis(delay))
+        let delay = (delay > 0).then(|| Duration::from_millis(delay));
+        if let Some(documents) = &self.documents {
+            documents.update(cx, |it, cx| it.set_autosave(delay, cx));
+        }
     }
 
     /// Whether each save formats the file first.

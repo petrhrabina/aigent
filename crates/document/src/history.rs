@@ -1,9 +1,9 @@
 //! The text of a document as the backend has been told of it, and its last changes. No window.
 
+use crate::DocumentEdit;
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use domain::DocumentEdit;
 use gpui_kit::component::Rope;
 use lsp::Utf16Position;
 

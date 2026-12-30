@@ -418,7 +418,7 @@ impl Render for ChangesPanel {
             Loadable::Ready(git) => git,
         };
         let staged = git.changes.iter().filter(|it| it.is_staged());
-        let unsaved = staged.clone().filter(|it| state.is_unsaved(&it.path));
+        let unsaved = staged.clone().filter(|it| state.is_unsaved(&it.path, cx));
         let (staged, unsaved) = (staged.count(), unsaved.count());
         let has_message = !self.message.read(cx).value().trim().is_empty();
         let is_busy = changes.is_committing();
@@ -454,7 +454,7 @@ impl Render for ChangesPanel {
                     let changes = changes.skip(rows.start).take(rows.len());
                     changes
                         .map(|(ix, change)| {
-                            let is_unsaved = state.is_unsaved(&change.path);
+                            let is_unsaved = state.is_unsaved(&change.path, cx);
                             this.change(ix, change, is_unsaved, cx)
                         })
                         .collect::<Vec<_>>()

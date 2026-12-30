@@ -5,13 +5,12 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use domain::CopyError;
 use git::LineChange;
 use gpui_kit::component::input::{GutterDecoration, GutterDecorationCollection};
 use gpui_kit::component::{ActiveTheme, Rope, RopeExt};
 use gpui_kit::{App, AppContext, Context, Entity, Task, component};
 
-use crate::{Document, Link};
+use crate::{CopyError, Document, Link};
 
 /// How long the text has to stay the same before it is compared.
 const PAUSE: Duration = Duration::from_millis(200);

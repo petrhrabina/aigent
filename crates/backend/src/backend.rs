@@ -5,36 +5,23 @@
 //! The calls wait for the answer of the proxy, of Claude and for the disk, so they belong to a background thread, as those of
 //! every [`Backend`] do.
 
-mod colours;
-mod documents;
-mod notifications;
-
 use paths::Directory;
 use serde_json::Value;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use thread::{ClaudeSettings, LocalConversations};
 use workflow::LocalEngine;
 
 use db::Database;
-use domain::{
-    Backend, BackendError, BackendEvent, DocumentCopy, DocumentOrigin, DocumentText,
-    EventSender, Feature, OpenedDocument, Result, Workspace,
-};
-use futures::channel::mpsc::UnboundedReceiver;
-use grammars::Grammars;
-use language::{Grammar, Language};
+use domain::{Backend, BackendError, Result, Workspace};
 use page::LocalPages;
 use process::Environment;
 use record::Records;
-use rpc::RpcError;
 use workspace::LocalStore;
 
-use root::{Error as NoAnswer, Root, Roots};
-
-use crate::notifications::Reader;
+use root::Roots;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
 /// killed a bit sooner.
@@ -48,11 +35,8 @@ pub struct LocalBackend {
     worktrees: worktree::LocalStore,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
-    events: EventSender,
     /// `None` offers no threads.
     conversations: Option<Arc<LocalConversations>>,
-    /// Without it only the languages that are compiled in the kit have colours.
-    grammars: Option<Grammars>,
     /// `None` offers no workflows.
     workflows: Option<Arc<LocalEngine>>,
     /// `None` offers no pages.
@@ -95,30 +79,19 @@ impl LocalBackend {
             roots.clone(),
             environment.clone(),
         );
-        let backend = Self {
+        Self {
             database,
             records,
             workspaces,
             projects,
             worktrees,
             roots,
-            events: EventSender::default(),
             conversations: None,
-            grammars: None,
             workflows: None,
             pages: None,
             settings: None,
             environment,
-        };
-        backend.listen();
-        backend
-    }
-
-    /// Hears what each proxy says by itself.
-    fn listen(&self) {
-        let events = self.events.clone();
-        self.roots
-            .listen(move |cwd, _| Reader::new(cwd.to_path_buf(), events.clone()));
+        }
     }
 
     /// Looks into the settings of the user for the program of Claude. It comes before [`Self::with_claude`].
@@ -126,15 +99,6 @@ impl LocalBackend {
     pub fn with_settings(self, settings: Arc<dyn settings::Files>) -> Self {
         Self {
             settings: Some(settings),
-            ..self
-        }
-    }
-
-    /// With the grammars that are not compiled in the kit, which come from the network.
-    #[must_use]
-    pub fn with_grammars(self, grammars: Grammars) -> Self {
-        Self {
-            grammars: Some(grammars),
             ..self
         }
     }
@@ -270,52 +234,6 @@ impl LocalBackend {
     pub fn workflows(&self) -> Option<Arc<LocalEngine>> {
         self.workflows.clone()
     }
-
-    /// Ends the proxy of a folder that is no longer used, such as that of a removed workspace.
-    /// Another call for the folder would start a new one.
-    pub fn close_root(&self, cwd: &Path) {
-        self.roots.close(cwd);
-    }
-
-    /// Calls the proxy of the folder. That there is none is an error of its own.
-    fn ask<T>(
-        &self,
-        cwd: &Path,
-        call: impl FnOnce(&Root) -> std::result::Result<T, NoAnswer>,
-    ) -> Result<std::result::Result<T, NoAnswer>> {
-        match self.roots.ask(cwd, call) {
-            Err(error @ (NoAnswer::Folder { .. } | NoAnswer::NotStarted { .. })) => {
-                Err(not_opened(error))
-            }
-            answer => Ok(answer),
-        }
-    }
-}
-
-/// Why a folder has no proxy.
-fn not_opened(error: NoAnswer) -> BackendError {
-    match error {
-        NoAnswer::Folder { cwd, source } => {
-            let what = format!("The folder {}", cwd.display());
-            match source.kind() {
-                io::ErrorKind::NotFound => BackendError::not_found(what),
-                _ => BackendError::failed(format!("{what} cannot be read"), source),
-            }
-        }
-        NoAnswer::NotStarted { cwd, source } => {
-            let what = format!("The folder {} cannot be opened", cwd.display());
-            BackendError::failed(what, source)
-        }
-        error => BackendError::failed("The folder cannot be opened", error),
-    }
-}
-
-/// A read of the disk that failed.
-fn cannot_read(what: &str, error: io::Error) -> BackendError {
-    match error.kind() {
-        io::ErrorKind::NotFound => BackendError::not_found(what),
-        _ => BackendError::failed(format!("{what} cannot be read"), error),
-    }
 }
 
 impl Backend for LocalBackend {
@@ -323,18 +241,8 @@ impl Backend for LocalBackend {
         "local"
     }
 
-    fn offers(&self, feature: Feature) -> bool {
-        match feature {
-            Feature::Files => true,
-        }
-    }
-
-    fn events(&self) -> UnboundedReceiver<BackendEvent> {
-        self.events.subscribe()
-    }
-
     fn forget_workspace(&self, workspace: &Workspace) {
-        self.close_root(&workspace.cwd);
+        self.roots.close(&workspace.cwd);
     }
 
     fn ui_state(&self, key: &str) -> Result<Option<Value>> {
@@ -352,56 +260,6 @@ impl Backend for LocalBackend {
         })
     }
 
-    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
-        let file = cwd.join(path);
-        let metadata = fs::metadata(&file)
-            .map_err(|error| cannot_read(&format!("The file {path}"), error))?;
-        // A device or a pipe has no end.
-        if !metadata.is_file() {
-            return Err(BackendError::refused(format!("{path} is not a file")));
-        }
-        if let Some(reason) = documents::too_big(metadata.len()) {
-            return Err(BackendError::refused(format!(
-                "{path} is too big to open, {reason}"
-            )));
-        }
-
-        match self.ask(cwd, |proxy| documents::open(proxy, file))? {
-            Ok(opened) => Ok(opened),
-            Err(NoAnswer::Refused(error)) if error.code == RpcError::NOT_TEXT => {
-                Err(BackendError::refused(format!("{path} is not a text file")))
-            }
-            Err(error) => Err(no_answer(&format!("The file {path}"), error)),
-        }
-    }
-
-    fn reopen_document(
-        &self,
-        cwd: &Path,
-        path: &str,
-        text: DocumentText,
-        origin: &DocumentOrigin,
-    ) -> Result<Box<dyn DocumentCopy>> {
-        let file = cwd.join(path);
-        let copy =
-            self.ask(cwd, |proxy| documents::reopen(proxy, file, text, origin))?;
-        copy.map_err(|error| no_answer(&format!("The file {path}"), error))
-    }
-
-    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
-        let what = format!("The document {path}");
-        let file = cwd.join(path);
-        match self.ask(cwd, |proxy| documents::text(proxy, &file))? {
-            Ok(Some(text)) => Ok(text),
-            Ok(None) => Err(BackendError::not_found(what)),
-            Err(error) => Err(no_answer(&what, error)),
-        }
-    }
-
-    fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>> {
-        colours::load(self.grammars.as_ref(), language)
-    }
-
     fn watch_folders(&self, folders: &[PathBuf]) {
         self.roots.show(folders);
     }
@@ -409,9 +267,4 @@ impl Backend for LocalBackend {
     fn end(&self) {
         self.roots.end(TO_END);
     }
-}
-
-/// The error for the user, with that of the proxy as its cause.
-fn no_answer(what: &str, error: NoAnswer) -> BackendError {
-    BackendError::failed(format!("{what} cannot be read"), error)
 }

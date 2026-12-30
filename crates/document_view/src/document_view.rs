@@ -1,7 +1,7 @@
 //! The editor of the file of the selected tab, and above it what is wrong between the text and the
 //! disk, with what the user can do about it.
 
-use app_state::{AppState, EditorTab, Loadable, Reveal, TabKind};
+use app_state::{AppState, EditorTab, Reveal, TabKind};
 use document::{Document, DocumentState, LineEnding, Trouble};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, RopeExt, Sizable,
@@ -18,10 +18,11 @@ use gpui_kit::{
     Window, div, relative,
 };
 use language::Language;
+use loadable::Loadable;
 use settings::EditorSettings;
 use ui::{failed, loading};
 
-pub struct FileView {
+pub struct DocumentView {
     state: Entity<AppState>,
     /// The tab the user has selected, and what had the focus then. The editor takes it over, unless
     /// the user has gone elsewhere before the file was loaded: what they write there is not for it.
@@ -54,7 +55,7 @@ pub struct FileStatus {
     pub is_read_only: bool,
 }
 
-impl FileView {
+impl DocumentView {
     pub fn new(
         state: Entity<AppState>,
         window: &mut Window,
@@ -79,7 +80,7 @@ impl FileView {
         let state = self.state.read(cx);
         let tab = state.active_tab().filter(|it| it.kind == TabKind::File);
         let tab = tab.cloned();
-        let document = state.active_file().and_then(|it| it.document.ready());
+        let document = state.active_file(cx).and_then(|it| it.document.ready());
         let document = document.cloned();
         if tab != self.tab {
             self.tab = tab;
@@ -313,7 +314,7 @@ impl FileView {
     }
 }
 
-impl FileView {
+impl DocumentView {
     /// What is drawn in place of the editor, with the focus that waits for it.
     fn waiting(&self, content: AnyElement) -> AnyElement {
         let content = div().size_full().track_focus(&self.waiting).child(content);
@@ -492,13 +493,13 @@ fn to_u32(number: usize) -> u32 {
     u32::try_from(number).unwrap_or(u32::MAX)
 }
 
-impl Render for FileView {
+impl Render for DocumentView {
     fn render(
         &mut self,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let file = self.state.read(cx).active_file();
+        let file = self.state.read(cx).active_file(cx);
         if let Some(Loadable::Failed(error)) = file.map(|it| &it.document) {
             let state = self.state.clone();
             let failed = failed("retry-file", error, move |_, _, cx| {

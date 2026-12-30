@@ -19,6 +19,7 @@ serde_json = { workspace = true }
 similar    = { workspace = true }
 
 app_state  = { workspace = true }
+document   = { workspace = true }
 domain     = { workspace = true }
 events     = { workspace = true }
 explorer   = { workspace = true }

@@ -14,10 +14,9 @@ use app_state::{
     TabKind, View, WindowPlace,
 };
 use diagnostics::{Capture, capture};
-use document::Document;
-use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentOrigin, ProjectId, Saved,
-};
+use document::{Copies, Document, FileId, News};
+use document::{CopyError, DocumentOrigin, Saved};
+use domain::{Backend, ProjectId};
 use git::Changed;
 use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
 use mock_backend::{MockBackend, long_conversation};
@@ -623,7 +622,7 @@ fn page_tab_is_always_there_and_files_come_after_it(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(tabs(cx), (1, None));
     test.act(cx, |state, cx| state.select_tab(0, cx));
-    assert!(test.read(cx, |state| state.active_file().is_some()));
+    assert!(test.read_with(cx, |state, cx| state.active_file(cx).is_some()));
     // After the last file the page is left.
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(tabs(cx), (0, None));
@@ -636,17 +635,17 @@ fn a_file_is_open_in_the_backend_as_long_as_its_tab(cx: &mut TestAppContext) {
     let test = start("state-document", cx);
     let cwd = test.read(cx, |state| state.cwd().unwrap());
     let revision = |path: &str| {
-        let content = test.backend.document_text(&cwd, path);
+        let content = test.backend.text(&cwd, path);
         content.ok().map(|content| content.revision)
     };
     let (readme, tasks) = ("README.md", "Taskfile.yml");
     test.act(cx, |state, cx| state.open_file(readme.into(), cx));
     assert_eq!(revision(readme), Some(1));
     // The backend asks for the whole text, which has another number then.
-    test.backend.send(&BackendEvent::DocumentOutOfStep {
+    test.backend.send_documents(&News::OutOfStep(FileId {
         cwd: cwd.clone(),
         path: readme.into(),
-    });
+    }));
     cx.run_until_parked();
     assert_eq!(revision(readme), Some(2));
 
@@ -675,9 +674,9 @@ impl Test {
     }
 
     fn document(&self, path: &str, cx: &TestAppContext) -> Entity<Document> {
-        self.read(cx, |state| {
+        self.read_with(cx, |state, cx| {
             let tab = state.tabs.iter().find(|it| it.path == path).unwrap();
-            let file = state.file_of(tab).unwrap();
+            let file = state.file_of(tab, cx).unwrap();
             file.document.ready().unwrap().clone()
         })
     }
@@ -707,9 +706,9 @@ impl Test {
 
     /// The paths of the tabs, those with something unsaved have a star.
     fn tabs(&self, cx: &TestAppContext) -> Vec<String> {
-        self.read(cx, |state| {
+        self.read_with(cx, |state, cx| {
             let tabs = state.tabs.iter().map(|tab| {
-                let file = state.file_of(tab);
+                let file = state.file_of(tab, cx);
                 let is_unsaved = file.is_some_and(|it| it.state.is_unsaved);
                 format!("{}{}", tab.path, if is_unsaved { "*" } else { "" })
             });
@@ -788,7 +787,7 @@ fn a_save_that_fails_keeps_what_was_to_be_closed(cx: &mut TestAppContext) {
     test.open_unsaved(TASKS, cx);
     test.act(cx, app_state::AppState::select_page_tab);
     let ends = [
-        Err(CopyError::Failed(BackendError::refused("The disk is full"))),
+        Err(CopyError::Failed(document::Error::NotNow(README.into()))),
         Ok(Saved::Broken {
             message: "The disk is full".into(),
             left: DocumentOrigin::new("a half".into()),
@@ -1420,7 +1419,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     }
     test.read(cx, |state| {
         assert!(state.workspace.is_none() && state.tabs.is_empty());
-        assert!(!state.offers(domain::Feature::Files));
+        assert!(!state.offers_documents());
     });
     // The mock world has a workspace whose threads fail on the first load.
     test.capture

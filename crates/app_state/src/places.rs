@@ -3,6 +3,7 @@
 
 use gpui_kit::{App, Context, Entity};
 use lsp::{Definition, Places, Relation};
+use std::path::Path;
 
 use crate::data::{EditorTab, Panel, Reveal, TabKind};
 use crate::{AppState, NoticeLevel, update};
@@ -17,7 +18,7 @@ impl AppState {
     /// Finds what has to do with the name at the caret. References are always a list. A single place
     /// of another kind is where the user wants to go.
     pub fn find_related(&mut self, relation: Relation, cx: &mut Context<Self>) {
-        let Some((tab, document)) = self.active_document() else {
+        let Some((tab, document)) = self.active_document(cx) else {
             return;
         };
         self.note("find related places", format!("{relation:?} {}", tab.path));
@@ -31,7 +32,7 @@ impl AppState {
         };
         let title = format!("{what} {name}");
         if relation == Relation::References {
-            self.begin_places(&tab, title.clone(), cx);
+            self.begin_places(&tab.cwd, title.clone(), cx);
         }
         let asked = document.update(cx, |document, cx| {
             document.ask("related places", |it| it.related(relation, at), cx)
@@ -40,7 +41,7 @@ impl AppState {
             let found = asked.await;
             update(&this, cx, |this, cx| match (relation, found) {
                 (Relation::References, Ok(found)) => {
-                    this.show_places(&tab, title, found, cx);
+                    this.show_places(&tab.cwd, title, found, cx);
                 }
                 (Relation::References, Err(error)) => {
                     let why = error.to_string();
@@ -52,7 +53,7 @@ impl AppState {
                         Self::show(NoticeLevel::Warning, &title, message.into(), cx);
                     }
                     [one] => this.jump_from(&tab, one, cx),
-                    _ => this.show_places(&tab, title, found, cx),
+                    _ => this.show_places(&tab.cwd, title, found, cx),
                 },
                 (_, Err(error)) => {
                     let message = error.to_string();
@@ -75,31 +76,32 @@ impl AppState {
         self.jump(tab, Reveal::Server(to.range.start), cx);
     }
 
-    /// Opens the panel with an empty list for the document of the tab.
-    fn begin_places(
-        &mut self,
-        from: &EditorTab,
-        title: String,
-        cx: &mut Context<Self>,
-    ) {
-        let cwd = from.cwd.clone();
+    /// Opens the panel with an empty list for a document of this folder.
+    fn begin_places(&mut self, cwd: &Path, title: String, cx: &mut Context<Self>) {
+        let cwd = cwd.to_path_buf();
         self.places.update(cx, |it, cx| it.begin(cwd, title, cx));
         self.open_panel(Panel::Places, cx);
     }
 
-    /// Shows the places as a list with their lines. `from` is the tab whose document has named them.
+    /// Shows the places as a list with their lines. `cwd` is the folder of the document that has
+    /// named them.
     pub(crate) fn show_places(
         &mut self,
-        from: &EditorTab,
+        cwd: &Path,
         title: String,
         found: Vec<Definition>,
         cx: &mut Context<Self>,
     ) {
-        self.begin_places(from, title, cx);
+        self.begin_places(cwd, title, cx);
         let files = self.explorer.as_ref().map(|it| it.read(cx).files());
         self.places.clone().update(cx, |places, cx| {
             let line = |path: &str, range: &_, cx: &App| {
-                let document = self.document(from.cwd.clone(), path.to_string())?;
+                let tab = EditorTab {
+                    cwd: cwd.to_path_buf(),
+                    path: path.to_string(),
+                    kind: TabKind::File,
+                };
+                let document = self.document_of(&tab, cx)?;
                 Some(document.read(cx).line_with(range))
             };
             places.show(found, line, files, cx);

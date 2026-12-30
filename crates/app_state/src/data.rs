@@ -1,15 +1,11 @@
 //! The data of the application and questions about them.
 
+use document::FileId;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use document::{Document, DocumentState};
-use domain::{
-    BackendError, ProjectId, Workspace, WorkspaceId, Worktree, WorktreeId,
-};
-use futures::channel::oneshot;
+use domain::{ProjectId, Workspace, WorkspaceId, Worktree, WorktreeId};
 use git::Change;
-use gpui_kit::{Entity, Subscription, Task};
 use lsp::Utf16Position;
 use page::Scope;
 use serde::{Deserialize, Serialize};
@@ -18,9 +14,6 @@ use thread::{Thread, ThreadId};
 use transcript::FileEdit;
 use workflow::{BusyRun, WorkflowId};
 use worktree::Loss;
-
-/// What the backend has loaded, with its error.
-pub type Loadable<T> = loadable::Loadable<T, BackendError>;
 
 /// What the tab of the page in the center shows. Files and diffs have tabs next to it, a thread is
 /// in the panel on the right.
@@ -92,6 +85,23 @@ impl EditorTab {
     /// The path of the diff of all changes.
     pub const ALL: &'static str = "";
 
+    /// The tab of a file.
+    #[must_use]
+    pub fn of(file: FileId) -> Self {
+        let FileId { cwd, path } = file;
+        let kind = TabKind::File;
+        Self { cwd, path, kind }
+    }
+
+    /// The file whose text it has. `None` for a tab of another kind.
+    #[must_use]
+    pub fn file(&self) -> Option<FileId> {
+        (self.kind == TabKind::File).then(|| FileId {
+            cwd: self.cwd.clone(),
+            path: self.path.clone(),
+        })
+    }
+
     /// The name of the file. A workflow has its own, see [`Data::tab_name`].
     #[must_use]
     pub fn name(&self) -> &str {
@@ -101,21 +111,6 @@ impl EditorTab {
         }
     }
 }
-
-/// The document of a tab. It is open as long as the tab is, whichever one is selected.
-pub struct OpenFile {
-    pub document: Loadable<Entity<Document>>,
-    /// That of the document, so that the views need not ask it.
-    pub state: DocumentState,
-    /// The load, and then the watch of the document. Both end with the tab.
-    pub(crate) opening: Option<Task<()>>,
-    pub(crate) watch: Option<[Subscription; 3]>,
-    /// Those who wait for the end of the load.
-    pub(crate) waiting: Vec<oneshot::Sender<()>>,
-}
-
-/// The open files by their tabs.
-pub(crate) type Files = HashMap<EditorTab, OpenFile>;
 
 /// A program that ends with its terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,8 +258,6 @@ pub struct Data {
     /// page.
     pub tabs: Vec<EditorTab>,
     pub tab: Option<usize>,
-    /// The documents of the tabs of files that were shown already.
-    pub(crate) files: Files,
     /// The patches of the tabs of diffs that were shown already.
     /// The edits of Claude that have a tab, by the number in its kind.
     pub(crate) edits: HashMap<u32, FileEdit>,
@@ -297,25 +290,6 @@ impl Data {
         self.tabs.get(self.tab?)
     }
 
-    /// The document of the selected tab. `None` for a tab of another kind.
-    #[must_use]
-    pub fn active_file(&self) -> Option<&OpenFile> {
-        self.file_of(self.active_tab()?)
-    }
-
-    #[must_use]
-    pub fn file_of(&self, tab: &EditorTab) -> Option<&OpenFile> {
-        self.files.get(tab)
-    }
-
-    /// Whether the file of the folder the tools work over is open with a text that is not saved.
-    #[must_use]
-    pub fn is_unsaved(&self, path: &str) -> bool {
-        let files = self.files.iter().filter(|(_, it)| it.state.is_unsaved);
-        let mut files = files.filter(|(tab, _)| tab.path == path);
-        files.any(|(tab, _)| Some(&tab.cwd) == self.cwd().as_ref())
-    }
-
     /// The whole path of the file in the selected tab. A diff of all changes has none.
     #[must_use]
     pub fn active_path(&self) -> Option<PathBuf> {
@@ -336,20 +310,6 @@ impl Data {
             .filter(|_| self.is_thread_open)
     }
 
-    /// The files whose text is not simply that of the disk.
-    fn file_states(&self) -> Value {
-        let files = self.files.iter().filter(|(_, it)| {
-            let is_plain = DocumentState {
-                has_changes: it.state.has_changes,
-                ..DocumentState::default()
-            };
-            it.state != is_plain
-        });
-        let files =
-            files.map(|(tab, it)| (tab.path.clone(), format!("{:?}", it.state)));
-        Value::Object(files.map(|(path, state)| (path, state.into())).collect())
-    }
-
     /// What is added to a problem. Without the texts of documents and messages, those would flood
     /// the journal.
     pub fn snapshot(&self) -> Value {
@@ -365,11 +325,9 @@ impl Data {
             "root": self.root.as_ref().map(WorktreeId::as_str),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
-            "files": self.file_states(),
             "history": [self.back.len(), self.forward.len()],
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
-            "file": self.active_file().map(|it| it.document.status()),
         })
     }
 }

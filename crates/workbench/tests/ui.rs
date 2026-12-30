@@ -332,7 +332,7 @@ impl<B> Test<B> {
     /// The editor of the file in sight.
     fn shown_editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
         let editor = cx.update_window(self.window, |_, window, cx| {
-            let file = self.state.read(cx).active_file().unwrap();
+            let file = self.state.read(cx).active_file(cx).unwrap();
             let document = file.document.ready().unwrap().clone();
             document.update(cx, |document, cx| {
                 document.editor(window, cx, |editor| editor)
@@ -983,7 +983,7 @@ fn search_result_opens_the_file_on_its_line(cx: &mut TestAppContext) {
     );
     // The backend told of the error as the file was opened, and the editor underlines it.
     let underlined = cx.update_window(test.window, |_, window, cx| {
-        let file = test.state.read(cx).active_file().unwrap();
+        let file = test.state.read(cx).active_file(cx).unwrap();
         let document = file.document.ready().unwrap().clone();
         let editor = document.update(cx, |document, cx| {
             document.editor(window, cx, |editor| editor)

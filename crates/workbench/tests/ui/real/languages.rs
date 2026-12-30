@@ -5,7 +5,6 @@ use document::LineEnding;
 use gpui_kit::component::Rope;
 use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::input::{EditorState, ReplaceAll};
-use grammars::Grammars;
 use grammars::test_support::{Answer, Server};
 use language::{Comment, LANGUAGES, Language};
 use workspace::Store as _;
@@ -16,7 +15,7 @@ impl Test<LocalBackend> {
     fn editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
         let state = self.state.clone();
         cx.update_window(self.window, |_, window, cx| {
-            let file = state.read(cx).active_file().unwrap();
+            let file = state.read(cx).active_file(cx).unwrap();
             let document = file.document.ready().unwrap().clone();
             document.update(cx, |it, cx| it.editor(window, cx, |editor| editor))
         })
@@ -162,9 +161,14 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
         paths::Directory::grammars_directory().unwrap(),
         server.release(),
     );
-    let backend = LocalBackend::new(open_store()).with_grammars(grammars);
+    let backend = LocalBackend::new(open_store());
     backend.workspaces().add(&cwd).unwrap();
-    let test = open_again(capture_all_threads("languages-colours"), backend, cx);
+    let test = open_with_grammars(
+        capture_all_threads("languages-colours"),
+        backend,
+        grammars,
+        cx,
+    );
     test.act(cx, |state, cx| state.open_file("main.rs".into(), cx));
     assert_eq!(server.asked(), 0, "the kit has the grammar of Rust");
     assert!(!document::has_grammar(language("ron")));
@@ -218,9 +222,14 @@ async fn without_a_network_files_open_without_colours_and_it_is_told_once(
         paths::Directory::grammars_directory().unwrap(),
         server.release(),
     );
-    let backend = LocalBackend::new(open_store()).with_grammars(grammars);
+    let backend = LocalBackend::new(open_store());
     backend.workspaces().add(&cwd).unwrap();
-    let test = open_again(capture_all_threads("languages-offline"), backend, cx);
+    let test = open_with_grammars(
+        capture_all_threads("languages-offline"),
+        backend,
+        grammars,
+        cx,
+    );
     for name in ["a.vue", "b.scss", "d.hx"] {
         test.act(cx, |state, cx| state.open_file(name.into(), cx));
         test.put_caret(0, cx);
@@ -373,8 +382,8 @@ fn a_large_file_has_no_colours_and_says_so(cx: &mut TestAppContext) {
     write(&cwd, "a.rs", &content);
     let test = open_real("languages-large", &[&cwd], cx);
     test.act(cx, |state, cx| state.open_file("a.rs".into(), cx));
-    let limit = test.read(cx, |state| {
-        state.active_file().unwrap().state.too_large.unwrap()
+    let limit = test.read_with(cx, |state, cx| {
+        state.active_file(cx).unwrap().state.too_large.unwrap()
     });
     assert_eq!((limit.megabytes, limit.is_read_only), (6, false));
     assert_eq!(test.count("file-trouble", cx), 1);

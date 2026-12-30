@@ -398,6 +398,7 @@ dependencies = [
  "backend",
  "db",
  "diagnostics",
+ "document",
  "domain",
  "explorer",
  "git",
@@ -813,28 +814,21 @@ version = "0.4.6"
 dependencies = [
  "db",
  "diagnostics",
+ "document",
  "domain",
- "floem_rope",
  "fs",
- "futures",
- "git",
- "grammars",
  "jiff 1.1.1",
- "language",
  "loadable",
- "lsp",
  "page",
  "paths",
  "process",
  "project",
  "record",
  "root",
- "rpc",
  "serde_json",
  "settings",
  "tempfile",
  "thread",
- "tracing",
  "workflow",
  "workspace",
  "worktree",
@@ -2213,17 +2207,18 @@ name = "document"
 version = "0.4.6"
 dependencies = [
  "anyhow",
- "backend",
- "db",
  "diagnostics",
- "domain",
  "encoding",
+ "events",
+ "floem_rope",
  "fs",
  "futures",
  "fuzzy",
  "git",
  "gpui-kit",
+ "grammars",
  "language",
+ "loadable",
  "lsp",
  "lsp-types 0.97.0",
  "paths",
@@ -2232,9 +2227,12 @@ dependencies = [
  "process",
  "proptest",
  "regex",
+ "root",
+ "rpc",
  "serde_json",
  "similar",
  "tempfile",
+ "thiserror 1.0.69",
  "tracing",
 ]
 
@@ -2248,16 +2246,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "document_view"
+version = "0.4.6"
+dependencies = [
+ "app_state",
+ "document",
+ "gpui-kit",
+ "language",
+ "loadable",
+ "settings",
+ "ui",
+]
+
+[[package]]
 name = "domain"
 version = "0.4.6"
 dependencies = [
  "diagnostics",
- "events",
- "futures",
  "git",
- "language",
  "loadable",
- "lsp",
  "project",
  "record",
  "serde_json",
@@ -2669,18 +2676,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "file_view"
-version = "0.4.6"
-dependencies = [
- "app_state",
- "document",
- "gpui-kit",
- "language",
- "settings",
- "ui",
 ]
 
 [[package]]
@@ -6488,6 +6483,7 @@ version = "0.4.6"
 dependencies = [
  "app_state",
  "diagnostics",
+ "document",
  "domain",
  "events",
  "explorer",
@@ -13078,9 +13074,9 @@ dependencies = [
  "diagnostics",
  "diff_view",
  "document",
+ "document_view",
  "domain",
  "explorer",
- "file_view",
  "fs",
  "git",
  "git2",

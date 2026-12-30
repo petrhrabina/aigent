@@ -1,170 +1,22 @@
-//! The open files: a document for each tab, its save, and the question before a text would be lost.
+//! The save of what the tabs have, and the question before a text or a work would be lost.
 
-use std::path::{Path, PathBuf};
 use workflow::Draft;
 
-use document::{Document, DocumentState, NotSaved, SaveDue, Wish};
-use domain::{BackendError, Result, Worktree};
+use document::DocumentState;
+use domain::Worktree;
 use futures::future::join_all;
-use gpui_kit::{App, AppContext, Context, Entity, Task};
+use gpui_kit::{App, Context, Task};
 use thread::Thread;
 use worktree::Loss;
 
-use crate::data::{
-    Answer, EditorTab, Leaving, Loadable, OpenFile, Question, RemovedWorktree,
-    TabKind,
-};
-use crate::loading::observe;
-use crate::{AppState, NoticeLevel, update};
+use crate::data::{Answer, EditorTab, Leaving, Question, RemovedWorktree, TabKind};
+use crate::{AppState, update};
 
 /// Nothing of the window would be lost any more, so it can be closed.
 #[derive(Clone, Copy, Debug)]
 pub struct CloseWindow;
 
 impl AppState {
-    // Opening
-
-    /// Opens the document of the tab, unless it is open. An open one is never read anew, or what
-    /// the user has written would be gone.
-    pub(crate) fn open_document(&mut self, tab: EditorTab, cx: &mut Context<Self>) {
-        let file = self.data.files.get(&tab);
-        if file.is_some_and(|it| it.document.ready().is_some()) {
-            return self.changed(cx);
-        }
-        let mut file = OpenFile {
-            document: Loadable::Loading,
-            state: DocumentState::default(),
-            opening: None,
-            watch: None,
-            waiting: Vec::new(),
-        };
-        if self.offers(domain::Feature::Files) {
-            let backend = self.backend();
-            let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
-            let params = format!("{} {path}", cwd.display());
-            let tab = tab.clone();
-            file.opening = Some(cx.spawn(async move |this, cx| {
-                let opened = cx.background_spawn(async move {
-                    observe(
-                        backend.as_ref(),
-                        "open_document",
-                        &params,
-                        false,
-                        |it| it.open_document(&cwd, &path),
-                    )
-                });
-                let opened = opened.await;
-                update(&this, cx, |this, cx| {
-                    let document = opened.map(|opened| {
-                        let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
-                        let backend = this.backend();
-                        let servers = this.servers.as_ref();
-                        let known = servers
-                            .map_or_default(|it| it.read(cx).of_file(&cwd, &path));
-                        cx.new(|cx| {
-                            let mut document =
-                                Document::new(backend, cwd, path, opened);
-                            for told in &known {
-                                document.take_diagnostics(told, cx);
-                            }
-                            document.set_autosave(this.autosave(cx), cx);
-                            document
-                        })
-                    });
-                    this.document_opened(&tab, document, cx);
-                    this.changed(cx);
-                });
-            }));
-        } else {
-            file.document =
-                Loadable::Failed(BackendError::not_offered("open_document"));
-        }
-        self.data.files.insert(tab, file);
-        self.changed(cx);
-    }
-
-    fn document_opened(
-        &mut self,
-        tab: &EditorTab,
-        document: Result<Entity<Document>>,
-        cx: &mut Context<Self>,
-    ) {
-        let document = self.loadable("open_document", document, cx);
-        let watch = document.ready().map(|document| {
-            let (of_state, of_wish) = (tab.clone(), tab.clone());
-            let of_save = tab.clone();
-            [
-                cx.subscribe(document, move |this, _, state: &DocumentState, cx| {
-                    if let Some(file) = this.data.files.get_mut(&of_state) {
-                        file.state = state.clone();
-                        this.changed(cx);
-                    }
-                }),
-                cx.subscribe(document, move |this, document, wish: &Wish, cx| {
-                    this.on_wish(&of_wish, &document, wish, cx);
-                }),
-                // Nobody has asked for it, so it does not change the text under the user's hand.
-                cx.subscribe(document, move |this, _, _: &SaveDue, cx| {
-                    tracing::debug!(
-                        path = of_save.path,
-                        "a file is saved by itself"
-                    );
-                    let tabs = vec![of_save.clone()];
-                    this.save_documents(tabs, false, cx).detach();
-                }),
-            ]
-        });
-        if let Some(document) = document.ready() {
-            let document = document.read(cx);
-            if document.state().too_large.is_none() {
-                self.need_grammar(document.language(), cx);
-            }
-        }
-        // Its tab can only be there: closing it ends the load.
-        if let Some(file) = self.data.files.get_mut(tab) {
-            if let Some(document) = document.ready() {
-                file.state = document.read(cx).state().clone();
-            }
-            file.document = document;
-            file.watch = watch;
-            for waiting in file.waiting.drain(..) {
-                if waiting.send(()).is_err() {
-                    tracing::trace!("nobody waits for the file any more");
-                }
-            }
-        }
-    }
-
-    /// The open document of the file, if there is one.
-    pub(crate) fn document(
-        &self,
-        cwd: PathBuf,
-        path: String,
-    ) -> Option<Entity<Document>> {
-        let kind = TabKind::File;
-        self.document_of(&EditorTab { cwd, path, kind })
-    }
-
-    fn document_of(&self, tab: &EditorTab) -> Option<Entity<Document>> {
-        self.data.files.get(tab)?.document.ready().cloned()
-    }
-
-    pub(crate) fn documents_in(&self, cwd: &Path) -> Vec<Entity<Document>> {
-        let files = self.data.files.iter().filter(|(tab, _)| tab.cwd == cwd);
-        files
-            .filter_map(|(_, file)| file.document.ready().cloned())
-            .collect()
-    }
-
-    /// Nobody has watched the files for a while, as when their folder was gone.
-    pub(crate) fn look_at_files(&mut self, cx: &mut Context<Self>) {
-        for file in self.data.files.values() {
-            if let Some(document) = file.document.ready() {
-                document.update(cx, document::Document::read_disk);
-            }
-        }
-    }
-
     // Saving
 
     /// Saves the file or the workflow of the selected tab.
@@ -183,7 +35,7 @@ impl AppState {
                 let draft = self.draft(number, cx);
                 return draft.is_some_and(Draft::is_unsaved);
             }
-            let file = self.data.files.get(tab);
+            let file = self.file_of(tab, cx);
             file.is_some_and(|it| it.state.is_unsaved)
         };
         let tabs = self.data.tabs.iter().filter(unsaved);
@@ -192,61 +44,31 @@ impl AppState {
         self.save_tabs(tabs, cx).detach();
     }
 
-    /// Saves the documents and the workflows of the tabs and tells of those that were not saved. The
-    /// answer is the first of them.
-    fn save_tabs(
+    /// Saves the files and the workflows of the tabs and tells of those that were not saved. The answer is
+    /// the first of them.
+    pub(crate) fn save_tabs(
         &mut self,
         tabs: Vec<EditorTab>,
         cx: &mut Context<Self>,
     ) -> Task<Option<EditorTab>> {
-        self.save_documents(tabs, self.settings(cx).editor.format_on_save, cx)
-    }
-
-    /// As [`Self::save_tabs`], `formats` says whether the texts are formatted first.
-    fn save_documents(
-        &mut self,
-        tabs: Vec<EditorTab>,
-        formats: bool,
-        cx: &mut Context<Self>,
-    ) -> Task<Option<EditorTab>> {
-        let drafts = tabs.iter().filter_map(|tab| match tab.kind {
-            TabKind::Workflow(number) => Some((tab.clone(), number)),
+        let formats = self.settings(cx).editor.format_on_save;
+        let files = tabs.iter().filter_map(EditorTab::file).collect();
+        let documents = self.documents.as_ref();
+        let files =
+            documents.map(|it| it.update(cx, |it, cx| it.save(files, formats, cx)));
+        let drafts = tabs.into_iter().filter_map(|tab| match tab.kind {
+            TabKind::Workflow(number) => {
+                let end = self.save_workflow(number, cx)?;
+                Some((tab, end))
+            }
             _ => None,
         });
         let drafts: Vec<_> = drafts.collect();
-        let drafts = drafts.into_iter().filter_map(|(tab, number)| {
-            let end = self.save_workflow(number, cx)?;
-            Some((tab, end))
-        });
-        let drafts: Vec<_> = drafts.collect();
-        let saves: Vec<_> = tabs
-            .into_iter()
-            .filter_map(|tab| {
-                let document = self.document_of(&tab)?;
-                let end = document.update(cx, |document, cx| {
-                    document.set_formats_on_save(formats);
-                    document.save(cx)
-                });
-                Some(async move { (tab, end.await) })
-            })
-            .collect();
-        cx.spawn(async move |this, cx| {
-            let mut first = None;
-            for (tab, end) in join_all(saves).await {
-                let error = match end {
-                    Ok(Ok(())) => continue,
-                    Ok(Err(error)) => error,
-                    Err(_) => {
-                        tracing::debug!(
-                            path = tab.path,
-                            "closed while it was saved"
-                        );
-                        continue;
-                    }
-                };
-                update(&this, cx, |_, cx| Self::tell_not_saved(&tab, error, cx));
-                first.get_or_insert(tab);
-            }
+        cx.spawn(async move |_, _| {
+            let mut first = match files {
+                Some(files) => files.await.map(EditorTab::of),
+                None => None,
+            };
             for (tab, end) in drafts {
                 // It has told why.
                 if !end.await {
@@ -255,86 +77,6 @@ impl AppState {
             }
             first
         })
-    }
-
-    /// The document has written it to the log. What the user can do is above its text.
-    fn tell_not_saved(tab: &EditorTab, error: NotSaved, cx: &mut Context<Self>) {
-        let (level, message) = match error {
-            NotSaved::Refused => (
-                NoticeLevel::Warning,
-                "Another program has changed it on the disk. Choose which text to keep."
-                    .to_string(),
-            ),
-            NotSaved::Broken(message) => (
-                NoticeLevel::Error,
-                format!("The disk has only a part of it: {message}"),
-            ),
-            NotSaved::Failed(error) => (NoticeLevel::Error, error.message),
-        };
-        Self::show(level, &format!("{} was not saved", tab.name()), message, cx);
-    }
-
-    // The formatting
-
-    /// Formats the file of the selected tab, or only what is selected in it.
-    pub fn format_file(&mut self, only_selected: bool, cx: &mut Context<Self>) {
-        let Some((tab, document)) = self.active_document() else {
-            return;
-        };
-        let detail = format!("{}, only selected: {only_selected}", tab.path);
-        self.note("format file", detail);
-        let formatted =
-            document.update(cx, |document, cx| document.format(only_selected, cx));
-        cx.spawn(async move |this, cx| {
-            if let Err(why) = formatted.await {
-                update(&this, cx, |_, cx| {
-                    let title = format!("{} was not formatted", tab.name());
-                    Self::show(NoticeLevel::Warning, &title, why, cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    // The answers to a trouble with the disk, for the file of the selected tab
-
-    /// Writes the text over what is on the disk.
-    pub fn overwrite_file(&mut self, cx: &mut Context<Self>) {
-        let Some((tab, document)) = self.active_document() else {
-            return;
-        };
-        self.note("overwrite file", &tab.path);
-        document.update(cx, document::Document::keep_mine);
-        self.save_tabs(vec![tab], cx).detach();
-    }
-
-    /// Goes on with the text of the editor, a later save writes it.
-    pub fn keep_file(&mut self, cx: &mut Context<Self>) {
-        if let Some((tab, document)) = self.active_document() {
-            self.note("keep the text of the editor", &tab.path);
-            document.update(cx, document::Document::keep_mine);
-        }
-    }
-
-    /// Puts the text of the disk in place of that of the editor. An undo takes it back.
-    pub fn load_file_from_disk(&mut self, cx: &mut Context<Self>) {
-        if let Some((tab, document)) = self.active_document() {
-            self.note("load file from disk", &tab.path);
-            document.update(cx, document::Document::take_disk);
-        }
-    }
-
-    /// Looks at the file again, as whether it can be written now.
-    pub fn check_file(&mut self, cx: &mut Context<Self>) {
-        if let Some((tab, document)) = self.active_document() {
-            self.note("check file", &tab.path);
-            document.update(cx, document::Document::read_disk);
-        }
-    }
-
-    pub(crate) fn active_document(&self) -> Option<(EditorTab, Entity<Document>)> {
-        let tab = self.data.active_tab()?;
-        Some((tab.clone(), self.document_of(tab)?))
     }
 
     // Closing
@@ -559,7 +301,7 @@ impl AppState {
                 let is_at_risk = draft.is_unsaved();
                 return is_at_risk.then(|| (tab.clone(), draft.revision()));
             }
-            let document = self.document_of(tab)?;
+            let document = self.document_of(tab, cx)?;
             let document = document.read(cx);
             let is_at_risk = document.state().is_only_here;
             is_at_risk.then(|| (tab.clone(), document.revision()))
@@ -595,32 +337,36 @@ impl AppState {
     ) -> Vec<impl Future + use<>> {
         let closed = self.closed_by(leaving).into_iter();
         let documents: Vec<_> =
-            closed.filter_map(|tab| self.document_of(tab)).collect();
+            closed.filter_map(|tab| self.document_of(tab, cx)).collect();
         let saves = documents
             .into_iter()
             .filter_map(|it| it.update(cx, |document, _| document.wait_for_save()));
         saves.collect()
     }
 
+    fn any_file(&self, is_it: impl Fn(&DocumentState) -> bool, cx: &App) -> bool {
+        let documents = self.documents.as_ref();
+        documents
+            .is_some_and(|it| it.read(cx).files().any(|(_, it)| is_it(&it.state)))
+    }
+
     /// Whether the workspace has a text that is nowhere else, so nothing may close it by itself.
     pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
-        self.data.files.values().any(|it| it.state.is_only_here)
-            || self.has_unsaved_draft(cx)
+        self.any_file(|it| it.is_only_here, cx) || self.has_unsaved_draft(cx)
     }
 
     /// Whether the selected tab has something to save.
     #[must_use]
     pub fn can_save(&self, cx: &App) -> bool {
         let draft = self.active_draft(cx);
-        self.active_file().is_some_and(|it| it.state.can_save())
+        self.active_file(cx).is_some_and(|it| it.state.can_save())
             || draft.is_some_and(|(_, it)| it.is_unsaved() && !it.is_saving)
     }
 
     /// Whether some tab has something to save.
     #[must_use]
     pub fn has_unsaved_files(&self, cx: &App) -> bool {
-        self.data.files.values().any(|it| it.state.is_unsaved)
-            || self.has_unsaved_draft(cx)
+        self.any_file(|it| it.is_unsaved, cx) || self.has_unsaved_draft(cx)
     }
 
     /// The name on the tab.

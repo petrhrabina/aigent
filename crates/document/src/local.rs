@@ -1,32 +1,182 @@
-//! The open documents of one proxy: the way to the copy of each.
+//! The copies of the open documents that the proxy of each folder has, and the grammars.
 
-use lsp::{CopyEnded, LanguageServers, LocalQuestions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use domain::{
-    Answer, BackendError, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin,
-    DocumentText, OnDisk, OpenedDocument, Saved,
-};
+use events::Sender;
 use floem_rope::{Rope, RopeDelta};
 use fs::OpenOptions;
+use futures::channel::mpsc::UnboundedReceiver;
 use git::LineChange;
+use grammars::{Grammars, NoGrammar};
+use language::{Grammar, Language};
+use lsp::{CopyEnded, LanguageServers, LocalQuestions};
+use root::{Line, Listener, Root, Roots, Use};
 use rpc::{
     RpcError,
     buffer::BufferId,
+    core::CoreNotification,
     disk::{DiskStamp, Overwrite},
     proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
     source_control as told,
 };
 
-use root::{Error as NoAnswer, Line, Root, Use};
+use crate::{
+    Answer, Copies, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin,
+    DocumentText, Error, FileId, News, OnDisk, OpenedDocument, Saved,
+};
+
+/// The copies in the proxy of each folder.
+pub struct LocalCopies {
+    roots: Roots,
+    news: Sender<News>,
+    /// Without it only the languages that are compiled in the kit have colours.
+    grammars: Option<Grammars>,
+}
+
+impl LocalCopies {
+    /// Hears what each proxy says of its open files. It has no grammars.
+    #[must_use]
+    pub fn new(roots: Roots) -> Self {
+        let news = Sender::default();
+        let telling = news.clone();
+        roots.listen(move |cwd, _| Hears {
+            cwd: cwd.to_path_buf(),
+            news: telling.clone(),
+        });
+        Self {
+            roots,
+            news,
+            grammars: None,
+        }
+    }
+
+    /// With the grammars that are not compiled in the kit, which come from the network.
+    #[must_use]
+    pub fn with_grammars(self, grammars: Grammars) -> Self {
+        Self {
+            grammars: Some(grammars),
+            ..self
+        }
+    }
+}
+
+struct Hears {
+    cwd: PathBuf,
+    news: Sender<News>,
+}
+
+impl Hears {
+    fn file(&self, path: &Path) -> FileId {
+        let inside = path.strip_prefix(&self.cwd).unwrap_or(path);
+        FileId {
+            cwd: self.cwd.clone(),
+            path: inside.to_string_lossy().into_owned(),
+        }
+    }
+}
+
+impl Listener for Hears {
+    fn hear(&mut self, message: &CoreNotification) {
+        match message {
+            CoreNotification::TextNeeded { path } => {
+                self.news.send(&News::OutOfStep(self.file(path)));
+            }
+            CoreNotification::OpenFileChanged { path, .. } => {
+                self.news.send(&News::FileChanged(self.file(path)));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Copies for LocalCopies {
+    fn news(&self) -> UnboundedReceiver<News> {
+        self.news.subscribe()
+    }
+
+    fn open(&self, cwd: &Path, path: &str) -> Result<OpenedDocument, Error> {
+        let file = cwd.join(path);
+        let metadata =
+            fs::metadata(&file).map_err(|error| Error::of_disk(path, error))?;
+        // A device or a pipe has no end.
+        if !metadata.is_file() {
+            return Err(Error::NotFile(path.to_string()));
+        }
+        if let Some(why) = too_big(metadata.len()) {
+            let path = path.to_string();
+            return Err(Error::TooBig { path, why });
+        }
+        let opened = self.roots.ask(cwd, |root| opened(root, file));
+        opened.map_err(|error| match error {
+            root::Error::Refused(error) if error.code == RpcError::NOT_TEXT => {
+                Error::NotText(path.to_string())
+            }
+            error => not_read(path, error),
+        })
+    }
+
+    fn reopen(
+        &self,
+        cwd: &Path,
+        path: &str,
+        text: DocumentText,
+        origin: &DocumentOrigin,
+    ) -> Result<Box<dyn DocumentCopy>, Error> {
+        let file = cwd.join(path);
+        let copy = self
+            .roots
+            .ask(cwd, |root| opened_again(root, file, text, origin));
+        copy.map_err(|error| not_read(path, error))
+    }
+
+    fn text(&self, cwd: &Path, path: &str) -> Result<DocumentText, Error> {
+        let file = cwd.join(path);
+        let text = self.roots.ask(cwd, |root| text_of(root, &file));
+        text.map_err(|error| not_read(path, error))?
+            .ok_or_else(|| Error::NotOpen(path.to_string()))
+    }
+
+    fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>, Error> {
+        let Some(grammars) = &self.grammars else {
+            return Ok(Vec::new());
+        };
+        match grammars.load(language) {
+            Ok(loaded) => Ok(loaded),
+            Err(NoGrammar::Unknown) => Ok(Vec::new()),
+            Err(NoGrammar::NotDownloaded { reason, is_new }) if !is_new => {
+                tracing::debug!(
+                    language = language.name,
+                    reason,
+                    "no colours for now"
+                );
+                Ok(Vec::new())
+            }
+            // The language is not in it: the same download is for all of them.
+            Err(NoGrammar::NotDownloaded { reason, .. }) => {
+                Err(Error::NoColours(format!(
+                    "The colours of some languages have to be downloaded, and it has failed. \
+                     The next file tries it again in a few minutes. {reason}"
+                )))
+            }
+            Err(NoGrammar::Broken { reason }) => Err(Error::NoColours(format!(
+                "{} has no colours. {reason}",
+                language.name
+            ))),
+        }
+    }
+}
+
+fn not_read(path: &str, error: root::Error) -> Error {
+    Error::of_answer(format!("The file {path} cannot be read"), error)
+}
 
 /// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
-/// in it would hold the window up. The limits below, for colours and for edits, are in `document`.
+/// in it would hold the window up. Those for colours and for edits are in `limits`.
 const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 
 /// Why a file of this length is not opened.
-pub(crate) fn too_big(length: u64) -> Option<String> {
+fn too_big(length: u64) -> Option<String> {
     const MB: u64 = 1024 * 1024;
     (length > LARGEST_FILE).then(|| {
         let (has, limit) = (length.div_ceil(MB), LARGEST_FILE / MB);
@@ -34,7 +184,7 @@ pub(crate) fn too_big(length: u64) -> Option<String> {
     })
 }
 
-pub(crate) struct OpenCopy {
+struct OpenCopy {
     _use: Use,
     line: Line,
     servers: LocalQuestions,
@@ -143,7 +293,7 @@ impl DocumentCopy for OpenCopy {
                 let left = origin_of(on_disk);
                 Ok(Saved::Broken { message, left })
             }
-            Ok(_) => Err(failed(&name, "saved", NoAnswer::Unexpected)),
+            Ok(_) => Err(failed(&name, "saved", root::Error::Unexpected)),
             Err(error) => Err(failed(&name, "saved", error)),
         }))
     }
@@ -169,10 +319,10 @@ impl DocumentCopy for OpenCopy {
                 reason: "it is not a text file".to_string(),
                 origin: origin_of(Some(on_disk)),
             }),
-            Err(NoAnswer::Refused(error)) if error.code == RpcError::NO_FILE => {
+            Err(root::Error::Refused(error)) if error.code == RpcError::NO_FILE => {
                 Ok(OnDisk::NoFile)
             }
-            Ok(_) => Err(failed(&name, "read", NoAnswer::Unexpected)),
+            Ok(_) => Err(failed(&name, "read", root::Error::Unexpected)),
             Err(error) => Err(failed(&name, "read", error)),
         }))
     }
@@ -186,7 +336,7 @@ impl DocumentCopy for OpenCopy {
             Ok(ProxyResponse::GitLineChangesResponse { changes }) => {
                 Ok(changes.map(|all| all.into_iter().map(line_change).collect()))
             }
-            Ok(_) => Err(failed(&name, "compared", NoAnswer::Unexpected)),
+            Ok(_) => Err(failed(&name, "compared", root::Error::Unexpected)),
             Err(error) => Err(failed(&name, "compared", error)),
         }))
     }
@@ -196,7 +346,7 @@ impl DocumentCopy for OpenCopy {
     }
 }
 
-/// What it is of a text for the domain.
+/// The same in our types.
 fn line_change(change: told::LineChange) -> LineChange {
     LineChange {
         start: change.start,
@@ -205,15 +355,18 @@ fn line_change(change: told::LineChange) -> LineChange {
     }
 }
 
-fn failed(name: &str, what: &str, error: NoAnswer) -> CopyError {
+fn failed(name: &str, what: &str, error: root::Error) -> CopyError {
     match error {
-        NoAnswer::Ended => CopyError::Ended,
-        NoAnswer::Refused(error) if error.code == RpcError::OUT_OF_STEP => {
+        root::Error::Ended => CopyError::Ended,
+        root::Error::Refused(error) if error.code == RpcError::OUT_OF_STEP => {
             CopyError::OutOfStep
         }
         error => {
-            let message = format!("{name} cannot be {what}: {error}");
-            CopyError::Failed(BackendError::failed(message, error))
+            let what = format!("{name} cannot be {what}: {error}");
+            CopyError::Failed(Error::Failed {
+                what,
+                source: error,
+            })
         }
     }
 }
@@ -255,7 +408,7 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
         .ok()
 }
 
-pub(crate) fn open(root: &Root, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
+fn opened(root: &Root, path: PathBuf) -> Result<OpenedDocument, root::Error> {
     // Before the request: an opening whose answer nobody took is closed all the same.
     let copy = OpenCopy::new(root, path.clone());
     let request = ProxyRequest::NewBuffer {
@@ -275,16 +428,16 @@ pub(crate) fn open(root: &Root, path: PathBuf) -> Result<OpenedDocument, NoAnswe
             is_read_only: is_read_only(&copy.path),
             copy: Box::new(copy),
         }),
-        _ => Err(NoAnswer::Unexpected),
+        _ => Err(root::Error::Unexpected),
     }
 }
 
-pub(crate) fn reopen(
+fn opened_again(
     root: &Root,
     path: PathBuf,
     text: DocumentText,
     origin: &DocumentOrigin,
-) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
+) -> Result<Box<dyn DocumentCopy>, root::Error> {
     let copy = OpenCopy::new(root, path.clone());
     root.request(ProxyRequest::ReopenBuffer {
         buffer_id: copy.id,
@@ -297,13 +450,10 @@ pub(crate) fn reopen(
 }
 
 /// `None` when the file is not open.
-pub(crate) fn text(
-    root: &Root,
-    path: &Path,
-) -> Result<Option<DocumentText>, NoAnswer> {
+fn text_of(root: &Root, path: &Path) -> Result<Option<DocumentText>, root::Error> {
     let answer = root.request(ProxyRequest::GetOpenFilesContent {})?;
     let ProxyResponse::GetOpenFilesContentResponse { items } = answer else {
-        return Err(NoAnswer::Unexpected);
+        return Err(root::Error::Unexpected);
     };
     let mut items = items.into_iter();
     let found = items.find(|item| item.uri.to_file_path().as_deref() == Ok(path));

@@ -13,28 +13,17 @@ name = "backend"
 path = "src/backend.rs"
 
 [dependencies]
-futures    = { workspace = true }
 serde_json = { workspace = true }
-tracing    = { workspace = true }
-
-
-floem_rope = { workspace = true }
 
 db        = { workspace = true }
 domain    = { workspace = true }
-fs        = { workspace = true }
-git       = { workspace = true }
-grammars  = { workspace = true }
-language  = { workspace = true }
 loadable  = { workspace = true }
-lsp       = { workspace = true }
 page      = { workspace = true }
 paths     = { workspace = true }
 process   = { workspace = true }
 project   = { workspace = true }
 record    = { workspace = true }
 root      = { workspace = true }
-rpc       = { workspace = true }
 settings  = { workspace = true }
 thread    = { workspace = true }
 workflow  = { workspace = true }
@@ -46,6 +35,8 @@ tempfile = { workspace = true }
 
 db          = { workspace = true }
 diagnostics = { workspace = true }
+document    = { workspace = true }
+fs          = { workspace = true }
 jiff        = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 process     = { workspace = true, features = ["test-support"] }

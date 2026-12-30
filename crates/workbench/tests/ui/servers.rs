@@ -1,9 +1,10 @@
 //! What language servers offer in the editor, over the made-up one of the mock.
 
+use loadable::Loadable;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use app_state::{Loadable, Notice};
+use app_state::Notice;
 use gpui_kit::component::input::EditorState;
 use lsp::{
     CodeDiagnostic, FileDiagnostics, News, ServerWork, Severity, Utf16Position,
@@ -40,8 +41,8 @@ impl Test {
     }
 
     pub(super) fn editor(&self, cx: &mut TestAppContext) -> Entity<EditorState> {
-        let document = self.read(cx, |state| {
-            let file = state.active_file().unwrap();
+        let document = self.read_with(cx, |state, cx| {
+            let file = state.active_file(cx).unwrap();
             file.document.ready().unwrap().clone()
         });
         cx.update_window(self.window, |_, window, cx| {
@@ -52,13 +53,13 @@ impl Test {
 
     /// The texts of the open files as the window has them, by the order of the tabs.
     fn texts(&self, cx: &TestAppContext) -> Vec<(String, String, bool)> {
-        self.read(cx, |state| {
+        self.read_with(cx, |state, cx| {
             let texts = state.tabs.iter().map(|tab| {
-                let file = state.file_of(tab).unwrap();
+                let file = state.file_of(tab, cx).unwrap();
                 let Loadable::Ready(document) = &file.document else {
                     panic!("{} is not open", tab.path);
                 };
-                let text = cx.read(|cx| document.read(cx).text());
+                let text = document.read(cx).text();
                 (tab.path.clone(), text, file.state.is_unsaved)
             });
             texts.collect()

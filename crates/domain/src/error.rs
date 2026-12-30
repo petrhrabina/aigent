@@ -12,8 +12,6 @@ pub enum ErrorKind {
     NotFound,
     /// The rules do not allow it, such as a second run at once. It is no fault.
     Refused,
-    /// This backend does not have it, see [`crate::Backend::offers`].
-    NotOffered,
     /// A read or a write failed.
     Failed,
 }
@@ -42,11 +40,6 @@ impl BackendError {
 
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Refused, message)
-    }
-
-    /// `what` is the name of the call.
-    pub fn not_offered(what: impl fmt::Display) -> Self {
-        Self::new(ErrorKind::NotOffered, format!("Not available yet: {what}"))
     }
 
     pub fn failed(

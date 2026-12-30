@@ -7,7 +7,6 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Mutex;
 
 use document::{DocumentState, LineEnding, NotSaved, Trouble};
-use domain::ErrorKind;
 use gpui_kit::component::input::{Enter, MoveLineDown, Paste};
 use gpui_kit::{ClipboardItem, point, px};
 
@@ -328,8 +327,8 @@ fn a_file_without_the_right_to_write_says_so(cx: &mut TestAppContext) {
     let Err(NotSaved::Failed(error)) = Test::save(&open, cx) else {
         panic!("it cannot be saved");
     };
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(error.message.contains("Permission denied"), "{error}");
+    assert!(matches!(error, Error::Failed { .. }));
+    assert!(error.to_string().contains("Permission denied"), "{error}");
     assert_eq!(test.on_disk().unwrap(), "one\n");
     let state = Test::state(&open, cx);
     // The user can go on, and save once the right is back.
@@ -338,7 +337,7 @@ fn a_file_without_the_right_to_write_says_so(cx: &mut TestAppContext) {
     assert_eq!(Test::save(&open, cx), Ok(()));
 
     allow(0o444);
-    let opened = test.backend.open_document(&test.cwd, FILE).unwrap();
+    let opened = test.copies.open(&test.cwd, FILE).unwrap();
     assert!(opened.is_read_only);
     drop(opened);
     allow(0o644);
@@ -350,12 +349,12 @@ fn a_save_goes_on_after_the_proxy_has_ended(cx: &mut TestAppContext) {
     let test = Test::plain("disk-ended", cx);
     let open = test.open("one\n", cx);
     test.write(&open, "a", cx);
-    test.backend.close_root(&test.cwd);
+    test.roots.close(&test.cwd);
     assert_eq!(Test::save(&open, cx), Ok(()));
     assert_eq!(test.on_disk().unwrap(), "aone\n");
     // The new one knows what the text comes from, though it has not read it.
     fs::write(test.file(), "theirs\n").unwrap();
-    test.backend.close_root(&test.cwd);
+    test.roots.close(&test.cwd);
     test.write(&open, "b", cx);
     assert_eq!(Test::save(&open, cx), Err(NotSaved::Refused));
     assert_eq!(test.on_disk().unwrap(), "theirs\n");
@@ -363,11 +362,11 @@ fn a_save_goes_on_after_the_proxy_has_ended(cx: &mut TestAppContext) {
 
     // Without the folder there is nobody to save it. The text stays.
     fs::remove_dir_all(&test.cwd).unwrap();
-    test.backend.close_root(&test.cwd);
+    test.roots.close(&test.cwd);
     test.write(&open, "c", cx);
     assert!(matches!(
         Test::save(&open, cx),
-        Err(NotSaved::Failed(error)) if error.kind == ErrorKind::NotFound
+        Err(NotSaved::Failed(Error::NoFolder(_)))
     ));
     assert_eq!(Test::text(&open, cx), "abcone\n");
     assert!(Test::state(&open, cx).is_only_here);

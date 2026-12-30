@@ -4,7 +4,7 @@
 
 use app_state::{AppState, TabKind};
 use document::LineEnding;
-use file_view::FileStatus;
+use document_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable,

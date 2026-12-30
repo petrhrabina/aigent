@@ -21,20 +21,19 @@ mod questions;
 mod server;
 
 use lsp::{Host, LocalHost, News};
+use process::Environment;
+use root::Roots;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use backend::LocalBackend;
 use diagnostics::{Capture, capture_all_threads};
-use document::Document;
-use domain::{Backend, BackendEvent, DocumentCopy, DocumentText};
+use document::{Copies, Document, DocumentCopy, DocumentText, Error, LocalCopies};
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{self, Backspace, Editor, EditorState, Redo, Undo};
 // Not `gpui_kit::*`: the star would bring the macro `test` of GPUI in place of the usual one.
-use db::Database;
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext as _, Context, Entity,
     EntityInputHandler as _, IntoElement, ParentElement as _, Render, Styled as _,
@@ -69,8 +68,9 @@ struct Test {
     _folder: tempfile::TempDir,
     cwd: PathBuf,
     capture: Capture,
-    backend: Arc<LocalBackend>,
-    events: RefCell<UnboundedReceiver<BackendEvent>>,
+    roots: Roots,
+    copies: Arc<LocalCopies>,
+    events: RefCell<UnboundedReceiver<document::News>>,
     servers: LocalHost,
     news: RefCell<UnboundedReceiver<News>>,
     /// What of the news is not for a document.
@@ -92,15 +92,14 @@ impl Test {
     fn new(name: &str, cx: &mut TestAppContext) -> Self {
         let folder = tempfile::tempdir().unwrap();
         paths::Directory::set_home(&folder.path().join("home")).unwrap();
-        let store =
-            Database::open(&paths::Directory::database_path().unwrap()).unwrap();
         let cwd = folder.path().join("app");
         fs::create_dir(&cwd).unwrap();
         // As the workspaces have it, and the servers say it.
         let cwd = cwd.canonicalize().unwrap();
-        let backend = Arc::new(LocalBackend::new(store));
-        let events = RefCell::new(backend.events());
-        let servers = LocalHost::new(backend.roots().clone());
+        let roots = Roots::new(root::IDLE, Environment::inherited());
+        let copies = Arc::new(LocalCopies::new(roots.clone()));
+        let events = RefCell::new(copies.news());
+        let servers = LocalHost::new(roots.clone());
         let news = RefCell::new(servers.news());
 
         cx.executor().allow_parking();
@@ -111,7 +110,8 @@ impl Test {
             window: Cell::new(open_window(&shown, cx)),
             _folder: folder,
             cwd,
-            backend,
+            roots,
+            copies,
             events,
             servers,
             news,
@@ -134,7 +134,7 @@ impl Test {
         cx: &mut TestAppContext,
     ) -> Open {
         fs::write(self.cwd.join(FILE), text).unwrap();
-        let mut opened = self.backend.open_document(&self.cwd, FILE).unwrap();
+        let mut opened = self.copies.open(&self.cwd, FILE).unwrap();
         assert_eq!(opened.text, text);
         opened.copy = way(opened.copy);
         // A panic in a window takes the window along. The property that has found it goes on, to
@@ -144,11 +144,11 @@ impl Test {
             self.shown.update(cx, |shown, _| shown.0 = None);
             self.window.set(open_window(&self.shown, cx));
         }
-        let backend = self.backend.clone();
+        let copies = self.copies.clone();
         let (cwd, path) = (self.cwd.clone(), FILE.to_string());
         let open = cx
             .update_window(self.window.get(), |_, window, cx| {
-                let document = cx.new(|_| Document::new(backend, cwd, path, opened));
+                let document = cx.new(|_| Document::new(copies, cwd, path, opened));
                 let editor = document.update(cx, |document, cx| {
                     document
                         .editor(window, cx, |editor| editor.language(self.language))
@@ -175,7 +175,7 @@ impl Test {
 
     /// What the backend has as the text now, once it has taken all that was sent.
     fn copy(&self) -> DocumentText {
-        self.backend.document_text(&self.cwd, FILE).unwrap()
+        self.copies.text(&self.cwd, FILE).unwrap()
     }
 
     /// Gives the document what the backend has said since the last time, and returns how many times
@@ -184,11 +184,11 @@ impl Test {
         let mut out_of_step = 0;
         while let Ok(event) = self.events.borrow_mut().try_recv() {
             open.document.update(cx, |document, cx| match event {
-                BackendEvent::DocumentOutOfStep { .. } => {
+                document::News::OutOfStep(_) => {
                     out_of_step += 1;
                     document.resend(cx);
                 }
-                BackendEvent::DocumentFileChanged { .. } => document.read_disk(cx),
+                document::News::FileChanged(_) => document.read_disk(cx),
             });
         }
         while let Ok(news) = self.news.borrow_mut().try_recv() {
@@ -345,7 +345,7 @@ fn after_the_proxy_has_ended_the_copy_is_made_again(cx: &mut TestAppContext) {
     test.assert_same(&open, cx);
     // Another program has written since, and the proxy ends.
     fs::write(test.cwd.join(FILE), "theirs").unwrap();
-    test.backend.close_root(&test.cwd);
+    test.roots.close(&test.cwd);
     // Its thread needs a while to end, until then what is sent is lost without a word.
     test.write(&open, "2 ", cx);
     std::thread::sleep(Duration::from_millis(300));
@@ -368,7 +368,7 @@ fn a_dropped_document_is_closed(cx: &mut TestAppContext) {
     drop(open);
     test.shown.update(cx, |shown, _| shown.0 = None);
     test.draw(cx);
-    let gone = test.backend.document_text(&test.cwd, FILE).unwrap_err();
-    assert_eq!(gone.kind, domain::ErrorKind::NotFound);
+    let gone = test.copies.text(&test.cwd, FILE).unwrap_err();
+    assert_eq!(gone, Error::NotOpen(FILE.to_string()));
     test.capture.expect_errors(&[]);
 }

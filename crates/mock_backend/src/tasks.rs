@@ -14,9 +14,7 @@ impl Tasks for MockBackend {
         match files.text("Taskfile.yml") {
             Ok(text) => Ok(parse(&text).into()),
             // Without a Taskfile there are no tasks, it is no error.
-            Err(error) if error.kind == domain::ErrorKind::NotFound => {
-                Ok(Listing::default())
-            }
+            Err(document::Error::NotFound(_)) => Ok(Listing::default()),
             Err(error) => Err(std::io::Error::other(error).into()),
         }
     }

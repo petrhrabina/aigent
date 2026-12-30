@@ -1,36 +1,44 @@
-//! An open file: the editor of the kit with its text, and the copy of the text in the backend, which
-//! the language servers see.
+//! The open files. [`Documents`] has all of them, and each is a [`Document`]: the editor of the kit with its
+//! text, and the copy of the text that the language servers see and that is saved.
 //!
 //! ```text
-//! EditorState ── InputEditsEvent ──▶ Document ── edits and a number ──▶ the copy in the backend
+//! EditorState ── InputEditsEvent ──▶ Document ── edits and a number ──▶ DocumentCopy
 //!      ▲                              │    ▲                               │
 //!      └── diagnostics in their place ┘    └── diagnostics, "out of step" ─┘
 //! ```
 //!
-//! The text of the editor is the only true one. The copy is told of each change in order, by calls
-//! that do not wait. When it cannot follow, or is gone, it gets the whole text again.
+//! The text of the editor is the only true one. The copy is told of each change in order, by calls that do
+//! not wait. When it cannot follow, or is gone, it gets the whole text again. What holds the copies are
+//! [`Copies`], which are [`LocalCopies`] in the application.
 //!
-//! How the text and the file on the disk stay together is in `disk`, what the kit has to know about
-//! the language in `languages`. What the language servers answer the editor is in `servers`. The marks of what the last commit does not have are in `changes`.
+//! How the text and the file on the disk stay together is in `disk`, what the kit has to know about the
+//! language in `languages`. What the language servers answer the editor is in `servers`, and the edits of
+//! more files that they want in `across`. The marks of what the last commit does not have are in `changes`.
 
+#![deny(missing_docs)]
+
+mod across;
 mod autosave;
 mod changes;
 mod comments;
 mod completions;
 mod convert;
+mod copies;
 mod disk;
+mod documents;
 mod edits;
+mod error;
 mod format;
 mod history;
 mod languages;
 mod limits;
+mod local;
 mod marks;
 mod servers;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use domain::{Backend, BackendError, DocumentCopy, DocumentText, OpenedDocument};
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
 use gpui_kit::component::{Rope, RopeExt, Theme};
 use gpui_kit::{
@@ -49,10 +57,17 @@ use marks::Marks;
 use servers::Servers;
 
 pub use autosave::SaveDue;
+pub use copies::{
+    Answer, Copies, DocumentCopy, DocumentEdit, DocumentOrigin, DocumentText,
+    FileId, News, OnDisk, OpenedDocument, Saved,
+};
 pub use disk::{NotSaved, Trouble};
+pub use documents::{Documents, Event, OpenFile};
 pub use edits::LineEnding;
-pub use languages::{add_grammars, has_grammar};
+pub use error::{CopyError, Error};
+pub use languages::has_grammar;
 pub use limits::TooLarge;
+pub use local::LocalCopies;
 pub use servers::{RenameEnd, Wish};
 
 /// The way to the copy in the backend.
@@ -66,8 +81,9 @@ enum Link {
     Gone,
 }
 
+/// An open file, see the top of this crate.
 pub struct Document {
-    backend: Arc<dyn Backend>,
+    copies: Arc<dyn Copies>,
     /// The folder the file is of, and its path from there.
     cwd: PathBuf,
     path: String,
@@ -100,11 +116,13 @@ pub struct Document {
 pub struct DocumentState {
     /// The disk has another text than the editor.
     pub is_unsaved: bool,
+    /// A save is under way.
     pub is_saving: bool,
     /// The file cannot be written or is too large, so the editor takes no edits.
     pub is_read_only: bool,
     /// By the text that was read from the disk, not by what was written since.
     pub too_large: Option<TooLarge>,
+    /// What the user has to know of, or to decide.
     pub trouble: Option<Trouble>,
     /// The last commit has another text, as far as the marks in the margin know.
     pub has_changes: bool,
@@ -127,7 +145,7 @@ impl EventEmitter<DocumentState> for Document {}
 impl Document {
     /// The file as the backend has opened it. Dropping the document closes it there.
     pub fn new(
-        backend: Arc<dyn Backend>,
+        copies: Arc<dyn Copies>,
         cwd: PathBuf,
         path: String,
         opened: OpenedDocument,
@@ -135,7 +153,7 @@ impl Document {
         let history = History::new(&opened.text, opened.revision);
         let disk = Disk::new(history.text(), opened.origin, opened.is_read_only);
         let mut document = Self {
-            backend,
+            copies,
             cwd,
             language: Language::of_path(&path),
             path,
@@ -159,6 +177,7 @@ impl Document {
         document
     }
 
+    /// What is seen of it besides the text.
     #[must_use]
     pub fn state(&self) -> &DocumentState {
         &self.state
@@ -177,6 +196,7 @@ impl Document {
         self.history.text().to_string()
     }
 
+    /// How many lines the text has.
     #[must_use]
     pub fn lines(&self) -> usize {
         self.history.text().lines_len()
@@ -188,6 +208,7 @@ impl Document {
         self.history.revision()
     }
 
+    /// The one that it is drawn and edited in.
     #[must_use]
     pub fn language(&self) -> &'static Language {
         self.language
@@ -204,7 +225,7 @@ impl Document {
     }
 
     /// The kit has got the grammar of the language since the editor was made.
-    pub fn grammar_is_here(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn grammar_is_here(&mut self, cx: &mut Context<Self>) {
         languages::introduce(self.language, cx);
         if let Some((editor, _)) = &self.editor {
             let name = self.language.kit_name();
@@ -358,7 +379,7 @@ impl Document {
 
     fn open_again(&mut self, cx: &mut Context<Self>) {
         let was_gone = matches!(self.copy, Link::Gone);
-        let backend = self.backend.clone();
+        let copies = self.copies.clone();
         let (cwd, path) = (self.cwd.clone(), self.path.clone());
         let (text, revision) =
             (self.history.text().clone(), self.history.revision());
@@ -370,7 +391,7 @@ impl Document {
                     text: text.to_string(),
                     revision,
                 };
-                backend.reopen_document(&cwd, &path, text, &origin)
+                copies.reopen(&cwd, &path, text, &origin)
             });
             let opened = opening.await;
             let taken = this.update(cx, |this, cx| {
@@ -386,7 +407,7 @@ impl Document {
     /// The copy has the text with the number `revision`, which can be an older one by now.
     fn opened_again(
         &mut self,
-        opened: std::result::Result<Box<dyn DocumentCopy>, BackendError>,
+        opened: std::result::Result<Box<dyn DocumentCopy>, Error>,
         revision: u64,
         was_gone: bool,
         cx: &mut Context<Self>,

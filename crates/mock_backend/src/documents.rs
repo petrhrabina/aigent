@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use domain::{
-    Answer, BackendError, BackendEvent, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, EventSender, OnDisk, OpenedDocument,
-    Result as BackendResult, Saved,
+use document::{
+    Answer, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin, DocumentText,
+    Error, FileId, News, OnDisk, OpenedDocument, Saved,
 };
+use domain::{BackendError, Result as BackendResult};
 use git::{Change, Changed, LineChange, Patch, PatchFile};
 use lsp::{CopyEnded, LanguageServers};
 use transcript::FileEdit;
@@ -78,14 +78,14 @@ impl Documents {
         cwd: &Path,
         path: &str,
         text: String,
-        events: EventSender,
-    ) -> BackendResult<OpenedDocument> {
+        say: events::Sender<News>,
+    ) -> Result<OpenedDocument, Error> {
         let key = (cwd.to_path_buf(), path.to_string());
         let mut state = self.state();
         let text = match state.written.get(&key) {
             Some((_, Some(written))) => written.clone(),
             Some((_, None)) => {
-                return Err(BackendError::not_found(format!("The file {path}")));
+                return Err(Error::NotFound(path.to_string()));
             }
             None => {
                 // Read again later, it has to be known.
@@ -105,7 +105,7 @@ impl Documents {
             revision: 1,
             origin: origin.clone(),
             is_read_only: false,
-            copy: self.reopen(cwd, path, opened, &origin, events),
+            copy: self.reopen(cwd, path, opened, &origin, say),
         })
     }
 
@@ -115,7 +115,7 @@ impl Documents {
         path: &str,
         text: DocumentText,
         origin: &DocumentOrigin,
-        events: EventSender,
+        say: events::Sender<News>,
     ) -> Box<dyn DocumentCopy> {
         let key = (cwd.to_path_buf(), path.to_string());
         let mut state = self.state();
@@ -131,7 +131,7 @@ impl Documents {
             documents: self.clone(),
             key,
             id,
-            events,
+            say,
         })
     }
 
@@ -342,7 +342,7 @@ pub(crate) struct MockCopy {
     pub(crate) documents: Documents,
     pub(crate) key: Key,
     id: u64,
-    events: EventSender,
+    say: events::Sender<News>,
 }
 
 impl MockCopy {
@@ -393,8 +393,7 @@ impl DocumentCopy for MockCopy {
         })?;
         if !follows {
             let (cwd, path) = self.key.clone();
-            self.events
-                .send(&BackendEvent::DocumentOutOfStep { cwd, path });
+            self.say.send(&News::OutOfStep(FileId { cwd, path }));
         }
         Ok(())
     }

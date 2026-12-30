@@ -1,6 +1,7 @@
 //! The commands of the editor: what the palette calls them, and when they have something to do. The editor of the kit handles most of them itself.
 
-use app_state::{AppState, OpenFile};
+use app_state::AppState;
+use document::OpenFile;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_kit::component::input::{
@@ -9,7 +10,7 @@ use gpui_kit::component::input::{
     SelectNextOccurrence, ShowCompletions, ShowHover, ShowSignatureHelp,
     ToggleCodeActions, ToggleComments, Undo,
 };
-use gpui_kit::{Action, Context, Div, Window, actions};
+use gpui_kit::{Action, App, Context, Div, Window, actions};
 use lsp::Relation;
 
 use crate::Workbench;
@@ -233,11 +234,15 @@ pub(crate) fn commands()
 }
 
 /// Whether the action has something to do now, `None` when it is not of the editor.
-pub(crate) fn is_offered(action: &dyn Action, state: &AppState) -> Option<bool> {
+pub(crate) fn is_offered(
+    action: &dyn Action,
+    state: &AppState,
+    cx: &App,
+) -> Option<bool> {
     let mut all = all().into_iter();
     let (.., needs) = all.find(|(.., known, _)| known.partial_eq(action))?;
     let is_open = |it: &&OpenFile| it.document.ready().is_some();
-    let file = state.active_file().filter(is_open);
+    let file = state.active_file(cx).filter(is_open);
     Some(file.is_some_and(|OpenFile { state, .. }| {
         let can = &state.servers;
         let can_edit = !state.is_read_only;

@@ -1,9 +1,9 @@
 //! The files of real projects as they were on 29 December 2026. Nothing is read from the disk at
 //! run time: `data/*/files.txt` is a list of paths and `data/*/files` the contents of some of them.
 
+use document::Error;
 use std::io;
 
-use domain::{BackendError, ErrorKind, Result};
 use explorer::Entry;
 use regex::{Regex, RegexBuilder};
 use search::{End, FileMatches, LineMatch, Query};
@@ -121,29 +121,27 @@ impl Files {
         entries
     }
 
-    pub fn text(&self, path: &str) -> Result<String> {
+    pub fn text(&self, path: &str) -> Result<String, Error> {
         if path == LOCKED {
-            return Err(BackendError::failed(
-                format!("The file {path} cannot be read"),
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "permission denied (os error 13)",
-                ),
-            ));
+            let source = io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "permission denied (os error 13)",
+            );
+            return Err(Error::Unreadable {
+                what: format!("The file {path}"),
+                source: source.into(),
+            });
         }
         if let Some((_, text)) = self.texts.iter().find(|(known, _)| *known == path)
         {
             return Ok(text.to_string());
         }
         if !self.paths().any(|known| known == path) {
-            return Err(BackendError::not_found(format!("The file {path}")));
+            return Err(Error::NotFound(path.to_string()));
         }
         let extension = path.rsplit('.').next().unwrap_or_default();
         if BINARY.contains(&extension) {
-            return Err(BackendError::new(
-                ErrorKind::Refused,
-                "This is not a text file.",
-            ));
+            return Err(Error::NotText(path.to_string()));
         }
         Ok(format!(
             "The mock data has only the name of {path}, not its text."
@@ -290,6 +288,6 @@ mod tests {
         assert!(AIGENT.text("Cargo.toml").unwrap().contains("only the name"));
         assert!(AIGENT.text("extra/images/screenshot.png").is_err());
         assert!(AIGENT.text("missing.rs").is_err());
-        assert_eq!(AIGENT.text(LOCKED).unwrap_err().causes().len(), 1);
+        assert_eq!(loadable::causes(&AIGENT.text(LOCKED).unwrap_err()).len(), 1);
     }
 }

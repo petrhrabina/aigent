@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use app_state::{AppState, Panel};
-use domain::{Feature, Project, Workspace};
+use domain::{Project, Workspace};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
     alert::Alert,
@@ -361,9 +361,8 @@ impl Render for Overview {
                 Loadable::Ready(_) => self.no_workspace().into_any_element(),
             });
         };
-        let has = |feature| state.offers(feature);
         let has_activity = state.offers_threads() || state.offers_workflows();
-        let has_only_files = has(Feature::Files) && !has_activity;
+        let has_only_files = state.offers_documents() && !has_activity;
         let loose = state.loose_worktrees(cx);
         page.child(
             v_flex()

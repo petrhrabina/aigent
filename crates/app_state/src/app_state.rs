@@ -7,10 +7,10 @@ mod actions;
 mod changes;
 mod code;
 mod data;
-mod edits;
+mod documents;
 mod explorer;
 mod files;
-mod languages;
+mod jumps;
 mod layout;
 mod loading;
 mod pages;
@@ -35,7 +35,8 @@ use workflow::{RunId, Workflows};
 use ::explorer::{Explorer, Files};
 use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
-use domain::{Backend, Feature};
+use document::{Copies, Documents};
+use domain::Backend;
 use futures::StreamExt;
 use git::{Changes, Repositories};
 use gpui_kit::{
@@ -52,9 +53,8 @@ use workspace::Workspaces;
 use worktree::Worktrees;
 
 pub use data::{
-    Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
-    PanelSizes, Question, Reveal, RunningProgram, TabKind, ThrowAway, View,
-    WindowPlace,
+    Answer, Data, EditorTab, FilePlace, Location, Panel, PanelSizes, Question,
+    Reveal, RunningProgram, TabKind, ThrowAway, View, WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -91,6 +91,7 @@ pub struct Parts {
     pub workflows: Option<Arc<dyn workflow::Engine>>,
     pub threads: Option<Arc<dyn Conversations>>,
     pub servers: Option<Arc<dyn lsp::Host>>,
+    pub documents: Option<Arc<dyn Copies>>,
     /// Without it the default ones hold.
     pub settings: Option<Arc<dyn settings::Files>>,
 }
@@ -110,6 +111,7 @@ pub struct AppState {
     workflows: Option<Entity<Workflows>>,
     threads: Option<Entity<Threads>>,
     servers: Option<Entity<Servers>>,
+    documents: Option<Entity<Documents>>,
     symbols: Entity<Symbols>,
     places: Entity<Places>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
@@ -118,8 +120,6 @@ pub struct AppState {
     known_problems: HashSet<String>,
     /// The question whose answer is a list of places, a new one takes its place.
     placing: Option<Task<()>>,
-    /// The grammars on their way, by the name in the kit.
-    grammars: HashMap<&'static str, Task<()>>,
     /// Waiting for saves before files are closed.
     leaving: Option<Task<()>>,
     /// The threads that the user has agreed to end, so that they are not asked about again.
@@ -127,8 +127,6 @@ pub struct AppState {
     given_up_runs: HashSet<RunId>,
     /// The terminals whose program the user has agreed to end.
     given_up_terminals: HashSet<terminal::Id>,
-    /// The command of a language server that runs.
-    command: Option<edits::Command>,
     /// A move back or forward is under way, so the change of the place is not kept in the history.
     is_travelling: bool,
     /// The layout that was saved last or waits for it.
@@ -176,10 +174,11 @@ impl AppState {
             workflows,
             threads,
             servers,
+            documents,
             settings,
         } = parts;
         // Before the first load, so that no change is missed.
-        Self::listen(&diagnostics, backend.as_ref(), cx);
+        Self::listen(&diagnostics, cx);
         let workspaces = cx.new(|cx| Workspaces::new(workspaces, cx));
         Self::follow_workspaces(&workspaces, cx);
         let projects = cx.new(|cx| Projects::new(projects, cx));
@@ -211,6 +210,11 @@ impl AppState {
 
         let servers = servers.map(|it| cx.new(|cx| Servers::new(it, cx)));
         Self::join(servers.as_ref(), Self::follow_servers, cx);
+        let documents = documents.map(|it| {
+            let servers = servers.clone();
+            cx.new(|cx| Documents::new(it, servers, cx))
+        });
+        Self::join(documents.as_ref(), Self::follow_documents, cx);
         let symbols = cx.new(|_| Symbols::default());
         cx.observe(&symbols, |this, _, cx| this.changed(cx))
             .detach();
@@ -232,24 +236,24 @@ impl AppState {
             workflows,
             threads,
             servers,
+            documents,
             symbols,
             places,
             diffs: HashMap::new(),
             diagnostics,
             known_problems: HashSet::new(),
             placing: None,
-            grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
             given_up_runs: HashSet::new(),
             given_up_terminals: HashSet::new(),
-            command: None,
             is_travelling: false,
             kept_layout: layout,
             saving_layout: None,
             preferences,
             told_folders: Vec::new(),
         };
+        state.use_autosave(cx);
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
@@ -267,27 +271,13 @@ impl AppState {
         }
     }
 
-    /// Hears of new problems and of what the backend says by itself.
-    fn listen(
-        diagnostics: &Diagnostics,
-        backend: &dyn Backend,
-        cx: &mut Context<Self>,
-    ) {
+    /// Hears of new problems.
+    fn listen(diagnostics: &Diagnostics, cx: &mut Context<Self>) {
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
             while problems.next().await.is_some() {
                 // The number of problems is seen in the sidebar.
                 if !update(&this, cx, |_, cx| cx.notify()) {
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        let mut events = backend.events();
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = events.next().await {
-                if !update(&this, cx, |this, cx| this.on_event(event, cx)) {
                     break;
                 }
             }
@@ -306,18 +296,6 @@ impl AppState {
     #[must_use]
     pub fn backend(&self) -> Arc<dyn Backend> {
         self.backend.clone()
-    }
-
-    /// Whether the window can use `feature` now: the backend has it and there is a workspace to use
-    /// it over. What is not offered is not shown and its key does nothing.
-    #[must_use]
-    pub fn offers(&self, feature: Feature) -> bool {
-        self.backend.offers(feature)
-            && match feature {
-                Feature::Files => {
-                    self.data.workspace.as_ref().is_some_and(|it| !it.missing)
-                }
-            }
     }
 
     /// Whether there is something to show in the panel.
@@ -406,6 +384,7 @@ impl AppState {
         snapshot["workflows"] = self.workflows_snapshot(cx);
         snapshot["pages"] = self.pages_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);
+        snapshot["files"] = self.documents_snapshot(cx);
         snapshot["code_problems"] = self.servers_snapshot(cx);
         snapshot["places"] = self.places.read(cx).found().count.into();
         self.diagnostics.set_state(snapshot);

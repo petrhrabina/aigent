@@ -270,7 +270,7 @@ pub(crate) fn commands() -> Vec<Command> {
 /// Whether the action has something to do now. One that has not is not in the palette and its key
 /// does nothing.
 pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> bool {
-    if let Some(is_offered) = editor::is_offered(action, state) {
+    if let Some(is_offered) = editor::is_offered(action, state, cx) {
         return is_offered;
     }
     if let Some(is_offered) = changes::is_offered(action, state, cx) {
@@ -313,7 +313,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     }
     if is(&RestartServers) {
         // They run only for the open files.
-        return state.offers_servers() && state.active_file().is_some();
+        return state.offers_servers() && state.active_file(cx).is_some();
     }
     if is(&SaveAll) {
         return state.has_unsaved_files(cx);
@@ -322,7 +322,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         return !state.tabs.is_empty();
     }
     if is(&FocusEditor) {
-        return state.active_file().is_some();
+        return state.active_file(cx).is_some();
     }
     if is(&ShowInFinder) || is(&CopyPath) {
         return state.active_path().is_some();

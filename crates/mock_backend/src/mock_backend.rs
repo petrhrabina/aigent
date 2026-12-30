@@ -30,10 +30,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use app_state::Parts;
+use document::{
+    Copies, CopyError, DocumentCopy, DocumentOrigin, DocumentText, FileId,
+    OpenedDocument, Saved,
+};
 use domain::{
-    Backend, BackendError, BackendEvent, CopyError, DocumentCopy, DocumentOrigin,
-    DocumentText, EventSender, Feature, OpenedDocument, Project, ProjectId, Result,
-    Saved, Workspace, WorkspaceId, Worktree, WorktreeId,
+    Backend, BackendError, Project, ProjectId, Result, Workspace, WorkspaceId,
+    Worktree, WorktreeId,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -110,7 +113,7 @@ pub struct MockBackend {
     origin: SystemTime,
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
-    events: EventSender,
+    copies_say: events::Sender<document::News>,
     servers_say: events::Sender<lsp::News>,
     threads_changed: events::Sender<thread::News>,
     found: events::Sender<Found>,
@@ -144,6 +147,7 @@ impl MockBackend {
             workflows: Some(self.clone()),
             threads: Some(self.clone()),
             servers: Some(self.clone()),
+            documents: Some(self.clone()),
             settings: Some(self.clone()),
         }
     }
@@ -157,7 +161,7 @@ impl MockBackend {
             created: Instant::now(),
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
-            events: EventSender::default(),
+            copies_say: events::Sender::default(),
             servers_say: events::Sender::default(),
             threads_changed: events::Sender::default(),
             found: events::Sender::default(),
@@ -206,10 +210,9 @@ impl MockBackend {
         }
     }
 
-    /// Says that something has changed outside of the application, which the world does not do by
-    /// itself.
-    pub fn send(&self, event: &BackendEvent) {
-        self.events.send(event);
+    /// Says that something has happened to an open document.
+    pub fn send_documents(&self, news: &document::News) {
+        self.copies_say.send(news);
     }
 
     /// Has a language server say something by itself.
@@ -268,18 +271,17 @@ impl MockBackend {
     /// Writes a file as another program does, `None` removes it. An open document is told of it.
     pub fn write_file(&self, cwd: &Path, path: &str, text: Option<&str>) {
         // The world does not know all files, one it does not know is new.
-        let files = self.data().files_in(cwd);
-        let committed = files.and_then(|files| files.text(path)).ok();
+        let committed = self.data().text(cwd, path).ok();
         self.documents.write(cwd, path, text, committed);
         self.file_changed(cwd, path);
         self.git_changed(cwd);
     }
 
     fn file_changed(&self, cwd: &Path, path: &str) {
-        self.send(&BackendEvent::DocumentFileChanged {
+        self.send_documents(&document::News::FileChanged(FileId {
             cwd: cwd.to_path_buf(),
             path: path.to_string(),
-        });
+        }));
     }
 
     /// Makes the next commit fail, as a hook of the repository can.
@@ -650,6 +652,18 @@ impl Data {
             })
     }
 
+    /// The text of a file that nobody has changed.
+    fn text(
+        &self,
+        cwd: &Path,
+        path: &str,
+    ) -> std::result::Result<String, document::Error> {
+        let files = self.files_in(cwd);
+        let files =
+            files.map_err(|_| document::Error::NoFolder(cwd.to_path_buf()))?;
+        files.text(path)
+    }
+
     /// A folder the world knows nothing about is on `main`.
     fn branch(&self, cwd: &Path) -> String {
         let branch = self.branches.get(cwd);
@@ -826,14 +840,6 @@ impl Backend for MockBackend {
         "mock"
     }
 
-    fn offers(&self, _: Feature) -> bool {
-        true
-    }
-
-    fn events(&self) -> UnboundedReceiver<BackendEvent> {
-        self.events.subscribe()
-    }
-
     /// Its files and threads are left, as nobody asks for them.
     fn forget_workspace(&self, _: &Workspace) {}
 
@@ -848,13 +854,23 @@ impl Backend for MockBackend {
     }
 
     fn watch_folders(&self, _: &[PathBuf]) {}
+}
 
-    fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
+impl Copies for MockBackend {
+    fn news(&self) -> UnboundedReceiver<document::News> {
+        self.copies_say.subscribe()
+    }
+
+    fn open(
+        &self,
+        cwd: &Path,
+        path: &str,
+    ) -> std::result::Result<OpenedDocument, document::Error> {
         let data = self.answer();
         // A file that a test has written need not be one that the world knows.
         let text = match self.documents.on_disk(cwd, path) {
             Some(text) => text,
-            None => data.files_in(cwd)?.text(path)?,
+            None => data.text(cwd, path)?,
         };
         // The server starts with the first file and looks at the whole project. It says it all again
         // with each next one.
@@ -865,30 +881,38 @@ impl Backend for MockBackend {
                 self.send_servers(&lsp::News::Diagnostics(told));
             }
         }
-        let events = self.events.clone();
-        self.documents.open(cwd, path, text, events)
+        let say = self.copies_say.clone();
+        self.documents.open(cwd, path, text, say)
     }
 
-    fn reopen_document(
+    fn reopen(
         &self,
         cwd: &Path,
         path: &str,
         text: DocumentText,
         origin: &DocumentOrigin,
-    ) -> Result<Box<dyn DocumentCopy>> {
-        self.answer().check_folder(cwd)?;
-        let events = self.events.clone();
-        Ok(self.documents.reopen(cwd, path, text, origin, events))
+    ) -> std::result::Result<Box<dyn DocumentCopy>, document::Error> {
+        let known = self.answer().check_folder(cwd);
+        known.map_err(|_| document::Error::NoFolder(cwd.to_path_buf()))?;
+        let say = self.copies_say.clone();
+        Ok(self.documents.reopen(cwd, path, text, origin, say))
+    }
+
+    fn text(
+        &self,
+        cwd: &Path,
+        path: &str,
+    ) -> std::result::Result<DocumentText, document::Error> {
+        let text = self.documents.text(cwd, path);
+        text.ok_or_else(|| document::Error::NotOpen(path.to_string()))
     }
 
     /// The languages that are compiled in the kit have their colours without it.
-    fn grammars(&self, _: &'static Language) -> Result<Vec<Grammar>> {
+    fn grammars(
+        &self,
+        _: &'static Language,
+    ) -> std::result::Result<Vec<Grammar>, document::Error> {
         Ok(Vec::new())
-    }
-
-    fn document_text(&self, cwd: &Path, path: &str) -> Result<DocumentText> {
-        let text = self.documents.text(cwd, path);
-        text.ok_or_else(|| BackendError::not_found(format!("The document {path}")))
     }
 }
 

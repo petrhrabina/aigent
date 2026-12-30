@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
-use document::{Document, Trouble};
+use document::{Copies, Document, Trouble};
 use domain::BackendError;
 use git::{ChangeKind, Staged};
 use gpui_kit::component::RopeExt as _;
@@ -51,7 +51,7 @@ impl World for MockBackend {
         let test = open(name, 4, cx);
         test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
         let cwd = test.read(cx, |state| state.cwd().unwrap());
-        let content = test.backend.open_document(&cwd, CHANGED).unwrap().text;
+        let content = Copies::open(&*test.backend, &cwd, CHANGED).unwrap().text;
         test.backend
             .write_file(&cwd, CHANGED, Some(&format!("{content}changed\n")));
         test.draw(cx);
@@ -67,7 +67,9 @@ impl World for MockBackend {
     }
 
     fn on_disk(&self, cwd: &Path, path: &str) -> Option<String> {
-        self.file_on_disk(cwd, path)
+        // The world knows files that nobody has written too.
+        let opened = Copies::open(self, cwd, path);
+        opened.ok().map(|opened| opened.text)
     }
 
     fn refuse_commit(&self, _: &Path, lines: &str) {
@@ -213,8 +215,8 @@ impl<B: World> Start<B> {
     }
 
     fn document(&self, cx: &TestAppContext) -> Entity<Document> {
-        self.test.read(cx, |state| {
-            let file = state.active_file().expect("a file is in sight");
+        self.test.read_with(cx, |state, cx| {
+            let file = state.active_file(cx).expect("a file is in sight");
             file.document.ready().unwrap().clone()
         })
     }
@@ -357,9 +359,9 @@ fn what_is_thrown_away_is_asked_about<B: World>(
     let committed = start.on_disk(CHANGED).unwrap();
     assert_ne!(committed, changed);
     start.until("the editor has it", cx, |test, cx| {
-        test.read(cx, |state| {
-            let file = state.active_file().unwrap().document.ready().unwrap();
-            cx.read(|cx| file.read(cx).text() == committed)
+        test.read_with(cx, |state, cx| {
+            let file = state.active_file(cx).unwrap().document.ready().unwrap();
+            file.read(cx).text() == committed
         })
     });
 
@@ -386,8 +388,8 @@ fn what_is_thrown_away_is_asked_about<B: World>(
     assert_eq!(unsaved, [CHANGED]);
     test.click("throw-away-changes", cx);
     start.until("the conflict is told", cx, |test, cx| {
-        test.read(cx, |state| {
-            let state = &state.active_file().unwrap().state;
+        test.read_with(cx, |state, cx| {
+            let state = &state.active_file(cx).unwrap().state;
             state.is_unsaved && state.trouble == Some(Trouble::Changed)
         })
     });
@@ -525,8 +527,7 @@ fn a_diff_stays_in_its_place<B: World>(name: &str, cx: &mut TestAppContext) {
     let start = B::start(name, cx);
     let test = &start.test;
     // Not open any more, or the text of the open one would count.
-    let opened = test.backend.open_document(&start.cwd, CLEAN);
-    let committed = opened.unwrap().text;
+    let committed = test.backend.on_disk(&start.cwd, CLEAN).unwrap();
     let content = |above: &str| {
         let lines = (1..=400).map(|line| format!("row {line}\n"));
         above.to_string() + &lines.collect::<String>() + &committed

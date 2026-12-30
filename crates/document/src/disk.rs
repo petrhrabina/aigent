@@ -13,7 +13,6 @@
 //! backend compares it right before the write. Neither text gives way to the other without an answer
 //! of the user.
 
-use domain::{BackendError, CopyError, DocumentOrigin, OnDisk, Saved};
 use futures::channel::oneshot;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::{Rope, RopeExt};
@@ -24,7 +23,9 @@ use lsp::CopyEnded;
 
 use crate::edits::{self, LineEnding, Span};
 use crate::limits::{self, TooLarge};
-use crate::{Document, DocumentState, Link};
+use crate::{
+    CopyError, Document, DocumentOrigin, DocumentState, Error, Link, OnDisk, Saved,
+};
 
 /// What is wrong between the text and the disk. The user has to know of it, and mostly to decide.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +34,7 @@ pub enum Trouble {
     Changed,
     /// Another program has put there something that cannot be shown.
     Unreadable(String),
+    /// The file is not there any more.
     Gone,
     /// A save has failed after it had begun to write.
     Broken(String),
@@ -46,7 +48,7 @@ pub enum NotSaved {
     /// What the disk has now is only a part of the text.
     Broken(String),
     /// Nothing was written.
-    Failed(BackendError),
+    Failed(Error),
 }
 
 type End = oneshot::Sender<std::result::Result<(), NotSaved>>;
@@ -193,6 +195,7 @@ impl Document {
         }
     }
 
+    /// What each save makes of all line breaks.
     #[must_use]
     pub fn line_ending(&self) -> LineEnding {
         self.disk.ending
@@ -390,10 +393,7 @@ impl Document {
                 let error = match error {
                     CopyError::Failed(error) => error,
                     CopyError::Ended | CopyError::OutOfStep => {
-                        BackendError::refused(format!(
-                            "{} cannot be saved now",
-                            self.path
-                        ))
+                        Error::NotNow(self.path.clone())
                     }
                 };
                 self.save_failed(&error);
@@ -403,7 +403,7 @@ impl Document {
         self.end_save(&end, cx);
     }
 
-    fn save_failed(&mut self, error: &BackendError) {
+    fn save_failed(&mut self, error: &Error) {
         let cause = error as &(dyn std::error::Error + 'static);
         tracing::error!(path = %self.path, error = cause, "a document was not saved");
         // It can have been written all the same, when the answer did not come in time.
@@ -436,10 +436,7 @@ impl Document {
         self.disk.read_later = true;
         match (&self.copy, &self.disk.save) {
             (Link::Gone, _) => {
-                let error = BackendError::refused(format!(
-                    "{} cannot be saved now",
-                    self.path
-                ));
+                let error = Error::NotNow(self.path.clone());
                 self.copy_is_gone(error, cx);
             }
             (_, Some(_)) => self.send_save(cx),
@@ -450,11 +447,7 @@ impl Document {
         }
     }
 
-    pub(crate) fn copy_is_gone(
-        &mut self,
-        error: BackendError,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn copy_is_gone(&mut self, error: Error, cx: &mut Context<Self>) {
         if self.disk.save.is_some() {
             self.save_failed(&error);
             // Nobody is there to read the file either.

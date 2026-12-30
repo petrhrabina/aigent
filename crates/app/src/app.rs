@@ -8,6 +8,7 @@ mod error;
 mod failure;
 mod quit;
 
+use document::LocalCopies;
 use lsp::LocalHost;
 use std::sync::Arc;
 use std::{env, io};
@@ -118,7 +119,6 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let tasks = LocalTasks::new(&programs.task, environment.clone());
     let settings = Arc::new(settings::LocalFiles::new(settings));
     let backend = LocalBackend::in_environment(Database::open(&path)?, environment)
-        .with_grammars(grammars)
         .with_pages(pages)?
         .with_settings(settings.clone());
     let shells = LocalShells::new(backend.roots().clone(), programs);
@@ -130,6 +130,8 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
     let servers = LocalHost::new(backend.roots().clone());
+    let documents =
+        LocalCopies::new(backend.roots().clone()).with_grammars(grammars);
     let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
     let workflows = backend.workflows();
     let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
@@ -151,6 +153,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
         workflows,
         threads,
         servers: Some(Arc::new(servers)),
+        documents: Some(Arc::new(documents)),
         settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };

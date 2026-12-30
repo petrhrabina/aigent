@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diagnostics::{BACKEND, Call, Failure, SLOW};
-use domain::{Backend, BackendError, BackendEvent, ErrorKind, Result};
+use domain::{Backend, BackendError, Result};
 use gpui_kit::{AppContext, Context, Task};
 use loadable::causes;
 
-use crate::data::{Loadable, TabKind};
+use crate::data::TabKind;
 use crate::{AppState, NoticeLevel, update};
 
 /// Calls the backend and writes down what was called, how long it took and how it ended. `is_quiet`
@@ -46,23 +46,6 @@ pub(crate) fn observe_within<T>(
 }
 
 impl AppState {
-    /// Loads again what the event says is another now. Only what somebody has in sight, the rest is
-    /// loaded when it is shown.
-    pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
-        match event {
-            BackendEvent::DocumentOutOfStep { cwd, path } => {
-                if let Some(document) = self.document(cwd, path) {
-                    document.update(cx, document::Document::resend);
-                }
-            }
-            BackendEvent::DocumentFileChanged { cwd, path } => {
-                if let Some(document) = self.document(cwd, path) {
-                    document.update(cx, document::Document::read_disk);
-                }
-            }
-        }
-    }
-
     /// Loads the contents of the selected tab of a file or a diff.
     pub(crate) fn load_tab(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.data.active_tab().cloned() else {
@@ -70,32 +53,12 @@ impl AppState {
         };
         match tab.kind {
             TabKind::File => {
-                self.open_document(tab, cx);
+                self.open_document(&tab, cx);
                 self.look_at_changes(cx);
             }
             TabKind::Diff | TabKind::Edit(_) => self.load_diff(&tab, cx),
             TabKind::Workflow(number) => {
                 self.look_at_draft(number, cx);
-            }
-        }
-    }
-
-    /// Starts a call in the background and hands its result back to the main thread. What the
-    /// backend does not offer is not asked for, `done` gets that error at once.
-    pub(crate) fn loadable<T>(
-        &mut self,
-        operation: &str,
-        result: Result<T>,
-        cx: &mut Context<Self>,
-    ) -> Loadable<T> {
-        match result {
-            Ok(value) => Loadable::Ready(value),
-            Err(error) => {
-                // That something is not offered is no news for the user.
-                if error.kind != ErrorKind::NotOffered {
-                    self.report(&format!("Cannot load: {operation}"), &error, cx);
-                }
-                Loadable::Failed(error)
             }
         }
     }

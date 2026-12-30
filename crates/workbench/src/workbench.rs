@@ -25,8 +25,8 @@ use app_state::{
     StartAsked, ThrowAway, update,
 };
 use diff_view::DiffView;
+use document_view::DocumentView;
 use domain::WorkspaceId;
-use file_view::FileView;
 use gpui_kit::component::{
     ActiveTheme, Placement, Theme, WindowExt,
     command::CommandState,
@@ -105,7 +105,7 @@ pub struct Workbench {
     thread: Entity<ThreadView>,
     workflow: Entity<WorkflowView>,
     workflow_editor: Entity<WorkflowEditor>,
-    file: Entity<FileView>,
+    file: Entity<DocumentView>,
     diff: Entity<DiffView>,
     terminals: Entity<TerminalPanels>,
     problems: Entity<ProblemsView>,
@@ -177,7 +177,7 @@ impl Workbench {
         })
         .detach();
 
-        let file = cx.new(|cx| FileView::new(state.clone(), window, cx));
+        let file = cx.new(|cx| DocumentView::new(state.clone(), window, cx));
         // The status bar shows the cursor of the editor.
         cx.observe(&file, |_, _, cx| cx.notify()).detach();
         // The keys of the window and the palette need the focus inside of the window from the
@@ -588,7 +588,7 @@ impl Workbench {
         if !self.file.read(cx).has_focus(window, cx) {
             return None;
         }
-        let file = self.state.read(cx).active_file()?;
+        let file = self.state.read(cx).active_file(cx)?;
         let document = file.document.ready()?.clone();
         let editor = document.update(cx, |document, cx| {
             document.editor(window, cx, |editor| editor)

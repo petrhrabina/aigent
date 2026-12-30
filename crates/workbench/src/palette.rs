@@ -510,7 +510,7 @@ impl Palette {
 
     /// The line that the query names, `120` or `120:8`.
     fn line(&mut self, state: &AppState, query: &str, cx: &App) {
-        let file = state.active_file().and_then(|it| it.document.ready());
+        let file = state.active_file(cx).and_then(|it| it.document.ready());
         let lines = file.map_or(0, |it| it.read(cx).lines());
         let (line, column) = query.split_once(':').unwrap_or((query, "1"));
         // While the column is being written, it is the first one.

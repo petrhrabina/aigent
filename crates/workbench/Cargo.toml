@@ -19,8 +19,8 @@ tracing  = { workspace = true }
 app_state     = { workspace = true }
 diff_view     = { workspace = true }
 document      = { workspace = true }
+document_view = { workspace = true }
 domain        = { workspace = true }
-file_view     = { workspace = true }
 git           = { workspace = true }
 language      = { workspace = true }
 loadable      = { workspace = true }

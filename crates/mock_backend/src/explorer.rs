@@ -35,10 +35,7 @@ impl Files for MockBackend {
         let data = self.answer();
         let text = match self.documents.on_disk(cwd, path) {
             Some(text) => text,
-            None => data
-                .files_in(cwd)
-                .and_then(|files| files.text(path))
-                .map_err(failed)?,
+            None => data.text(cwd, path).map_err(failed)?,
         };
         let line = |number: &usize| text.lines().nth(number.checked_sub(1)?);
         let lines = numbers.iter().map(|it| line(it).unwrap_or_default());

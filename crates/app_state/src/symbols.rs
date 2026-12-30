@@ -25,7 +25,7 @@ impl AppState {
         if self.symbols.read(cx).of() != Some(of) {
             self.note("find symbols", format!("{of:?}"));
         }
-        let active = self.active_document();
+        let active = self.active_document(cx);
         let source = active.as_ref().map(|(tab, document)| Source {
             cwd: tab.cwd.clone(),
             path: tab.path.clone(),

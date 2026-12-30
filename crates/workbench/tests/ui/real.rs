@@ -8,6 +8,7 @@
 #[path = "real/languages.rs"]
 mod languages;
 
+use grammars::Grammars;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,6 @@ use backend::LocalBackend;
 use db::Database;
 use diagnostics::capture_all_threads;
 use document::Trouble;
-use domain::ErrorKind;
 use explorer::LocalFiles;
 use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
@@ -129,6 +129,7 @@ fn parts_of(
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
     let servers = lsp::LocalHost::new(backend.roots().clone());
+    let documents = document::LocalCopies::new(backend.roots().clone());
     Parts {
         workspaces: Arc::new(backend.workspaces().clone()),
         projects: Arc::new(backend.projects().clone()),
@@ -146,6 +147,7 @@ fn parts_of(
             .conversations()
             .map(|it| it as Arc<dyn Conversations>),
         servers: Some(Arc::new(servers)),
+        documents: Some(Arc::new(documents)),
         settings: None,
         tasks,
     }
@@ -163,6 +165,24 @@ pub fn open_with_shells(
     let shells = LocalShells::new(backend.roots().clone(), programs);
     let backend = Arc::new(backend);
     let parts = parts_of(&backend, Some(Arc::new(shells)), Some(Arc::new(tasks)));
+    open_over(capture, backend, parts, cx)
+}
+
+/// As [`open_again`], with the grammars that are downloaded.
+pub fn open_with_grammars(
+    capture: Capture,
+    backend: LocalBackend,
+    grammars: Grammars,
+    cx: &mut TestAppContext,
+) -> Test<LocalBackend> {
+    cx.executor().allow_parking();
+    let backend = Arc::new(backend);
+    let documents = document::LocalCopies::new(backend.roots().clone());
+    let documents = documents.with_grammars(grammars);
+    let parts = Parts {
+        documents: Some(Arc::new(documents)),
+        ..parts_of(&backend, None, None)
+    };
     open_over(capture, backend, parts, cx)
 }
 
@@ -253,7 +273,7 @@ async fn files_of_the_disk_are_shown_and_a_new_one_appears(cx: &mut TestAppConte
 
     test.click_label("main.rs", cx);
     test.look(cx, |state, cx| {
-        let document = state.active_file().unwrap().document.ready().unwrap();
+        let document = state.active_file(cx).unwrap().document.ready().unwrap();
         assert_eq!(document.read(cx).text(), "src/main.rs");
         let git = state.git_status(cx).unwrap();
         assert_eq!(git.branch.as_deref(), Some("main"));
@@ -343,12 +363,11 @@ fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     assert_eq!(of_backend.count(), 0);
 
     test.act(cx, |state, cx| state.open_file("b.png".into(), cx));
-    let error = test.read(cx, |state| {
-        state.active_file().unwrap().document.error().cloned()
+    let error = test.read_with(cx, |state, cx| {
+        state.active_file(cx).unwrap().document.error().cloned()
     });
     let error = error.unwrap();
-    assert_eq!(error.kind, ErrorKind::Refused);
-    assert_eq!(error.message, "b.png is not a text file");
+    assert_eq!(error.to_string(), "b.png is not a text file");
     test.capture.expect_errors(&[]);
 }
 
@@ -361,9 +380,9 @@ impl Test<LocalBackend> {
 
     /// The text of the editor in sight.
     fn text(&self, cx: &TestAppContext) -> String {
-        self.read(cx, |state| {
-            let document = state.active_file().unwrap().document.ready().unwrap();
-            cx.read(|cx| document.read(cx).text())
+        self.read_with(cx, |state, cx| {
+            let document = state.active_file(cx).unwrap().document.ready().unwrap();
+            document.read(cx).text()
         })
     }
 
@@ -448,9 +467,9 @@ async fn a_change_on_the_disk_waits_for_the_answer_when_a_text_is_unsaved(
     let shows = |text: &'static str, cx: &TestAppContext| test.text(cx) == text;
     // Nothing is unsaved, so the new text is simply there.
     while !shows("theirs", cx) {
-        test.wait_for(cx, |_, state| {
+        test.wait_until(cx, |state, cx| {
             state
-                .active_file()
+                .active_file(cx)
                 .is_some_and(|it| it.document.ready().is_some())
         })
         .await;
@@ -522,8 +541,8 @@ fn a_switch_of_the_branch_changes_all_open_files(cx: &mut TestAppContext) {
             _ => write(&cwd, name, "the other branch"),
         }
     }
-    let texts = test.read(cx, |state| {
-        let files = state.tabs.iter().map(|tab| state.file_of(tab).unwrap());
+    let texts = test.read_with(cx, |state, cx| {
+        let files = state.tabs.iter().map(|tab| state.file_of(tab, cx).unwrap());
         files
             .map(|file| file.document.ready().unwrap().clone())
             .collect::<Vec<_>>()
@@ -1019,8 +1038,8 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     test.act(cx, |it, cx| {
         it.open_file_of_settings(File::Settings, cx);
     });
-    test.wait_for(cx, |_, it| {
-        it.active_file()
+    test.wait_until(cx, |it, cx| {
+        it.active_file(cx)
             .is_some_and(|it| it.document.ready().is_some())
     })
     .await;

@@ -5,17 +5,10 @@
 //! worktree is a place where the project is worked on, it comes and goes.
 
 mod backend;
-mod document;
 mod error;
-mod event;
 
-pub use backend::{Backend, Feature};
-pub use document::{
-    Answer, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin, DocumentText,
-    OnDisk, OpenedDocument, Saved,
-};
+pub use backend::Backend;
 pub use error::{BackendError, ErrorKind, Result};
-pub use event::{BackendEvent, EventSender};
 
 pub use ::project::{Project, ProjectId};
 pub use ::workspace::{Workspace, WorkspaceId};

@@ -180,7 +180,7 @@ fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                 }
                 Step::Look | Step::End => {
                     if matches!(step, Step::End) {
-                        test.backend.close_root(&test.cwd);
+                        test.roots.close(&test.cwd);
                     }
                     Test::look(&open, cx);
                     known.seen = disk.clone();

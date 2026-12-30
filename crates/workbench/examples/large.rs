@@ -103,7 +103,7 @@ impl Bench {
     fn editor(&mut self) -> Option<Entity<EditorState>> {
         let state = self.state.clone();
         self.in_window(|window, cx| {
-            let document = state.read(cx).active_file()?.document.ready()?.clone();
+            let document = state.read(cx).active_file(cx)?.document.ready()?.clone();
             let made = |editor| editor;
             Some(document.update(cx, |it, cx| it.editor(window, cx, made)))
         })
@@ -190,6 +190,7 @@ fn open(folder: &Path) -> Bench {
             let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
             let files = LocalFiles::new(backend.roots().clone());
             let servers = lsp::LocalHost::new(backend.roots().clone());
+            let documents = document::LocalCopies::new(backend.roots().clone());
             let parts = Parts {
                 workspaces: Arc::new(backend.workspaces().clone()),
                 projects: Arc::new(backend.projects().clone()),
@@ -201,6 +202,7 @@ fn open(folder: &Path) -> Bench {
                 workflows,
                 threads: None,
                 servers: Some(Arc::new(servers)),
+                documents: Some(Arc::new(documents)),
                 settings: None,
                 backend: Arc::new(backend),
                 shells: None,
@@ -352,7 +354,7 @@ fn main() {
         );
         let Some(editor) = bench.editor() else {
             let why = bench.in_window(|_, cx| {
-                let file = state.read(cx).active_file();
+                let file = state.read(cx).active_file(cx);
                 file.and_then(|it| it.document.error().cloned())
             });
             println!("  not opened: {why:?}");
