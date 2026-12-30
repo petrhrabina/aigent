@@ -17,8 +17,8 @@ const PARTS: [&str; 2] = ["median", "p95"];
 pub struct Limits {
     /// The name of the example in the file.
     section: &'static str,
-    /// The limits of this example, `None` when nobody has asked for them.
-    limits: Option<Table>,
+    /// The part of the file that is of this example, `None` when nobody has asked for the limits.
+    table: Option<Table>,
     measured: Vec<String>,
     wrong: Vec<String>,
 }
@@ -33,7 +33,7 @@ impl Limits {
         section: &'static str,
     ) -> Result<(Self, Vec<String>), Box<dyn Error>> {
         let mut arguments: Vec<String> = std::env::args().skip(1).collect();
-        let mut limits = None;
+        let mut table = None;
         if let Some(at) = arguments.iter().position(|it| it == "--limits") {
             if at + 1 >= arguments.len() {
                 return Err("--limits needs the file with them".into());
@@ -41,14 +41,14 @@ impl Limits {
             let file = arguments.remove(at + 1);
             arguments.remove(at);
             let mut all: Table = fs::read_to_string(&file)?.parse()?;
-            limits = match all.remove(section) {
+            table = match all.remove(section) {
                 Some(Value::Table(own)) => Some(own),
                 _ => return Err(format!("{file} has no table {section}").into()),
             };
         }
         let limits = Self {
             section,
-            limits,
+            table,
             measured: Vec::new(),
             wrong: Vec::new(),
         };
@@ -73,7 +73,7 @@ impl Limits {
     }
 
     fn compare(&mut self, name: &str, part: &str, time: Duration) {
-        let limits = self.limits.as_ref().and_then(|it| it.get(name));
+        let limits = self.table.as_ref().and_then(|it| it.get(name));
         let Some(limit) = limits.and_then(|it| it.get(part)) else {
             return;
         };
@@ -92,7 +92,7 @@ impl Limits {
     /// Says what is over its limit, and which limits of the file are of nothing that was measured. The
     /// program ends with the code.
     pub fn end(mut self) -> ExitCode {
-        let Some(limits) = &self.limits else {
+        let Some(limits) = &self.table else {
             return ExitCode::SUCCESS;
         };
         for (name, parts) in limits {
