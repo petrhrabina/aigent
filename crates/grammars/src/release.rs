@@ -6,6 +6,8 @@ use std::time::Duration;
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail, ensure};
+use http_client::Proxy;
+use process::Environment;
 use sha2::{Digest, Sha256};
 
 /// How long the download of one archive may take. A slow line is better than no colours.
@@ -22,6 +24,8 @@ pub struct Release {
     pub archives: Vec<Archive>,
     /// What the requests say of who makes them.
     pub user_agent: String,
+    /// Has the proxy of the user, when there is one.
+    pub environment: Environment,
 }
 
 /// An archive `.tar.zst`.
@@ -34,7 +38,7 @@ pub struct Archive {
 impl Release {
     /// The release of Lapce that this version was tried with. A newer one is a change of this code: the
     /// queries of another one need not fit, and the hashes would not either.
-    pub fn current(user_agent: impl Into<String>) -> Self {
+    pub fn current(user_agent: impl Into<String>, environment: Environment) -> Self {
         const FROM: &str = "https://github.com/lapce/tree-sitter-grammars/releases/download/v0.4.5%2B1f9f9dd";
         let archive = |file: &str, sha256| Archive {
             url: format!("{FROM}/{file}"),
@@ -53,6 +57,7 @@ impl Release {
                 ),
             ],
             user_agent: user_agent.into(),
+            environment,
         }
     }
 
@@ -63,6 +68,7 @@ impl Release {
         fs::create_dir_all(parent)?;
         remove_abandoned(parent);
         let part = tempfile::Builder::new().prefix(PART).tempdir_in(parent)?;
+        let proxy = Proxy::of_user(|name| self.environment.text(name));
         for archive in &self.archives {
             let mut file = tempfile::tempfile_in(part.path())?;
             let mut hashed = Hashed {
@@ -72,6 +78,7 @@ impl Release {
             http_client::download(
                 &archive.url,
                 &self.user_agent,
+                proxy.as_ref(),
                 LIMIT,
                 &mut hashed,
             )

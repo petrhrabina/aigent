@@ -24,10 +24,10 @@ tracing           = { workspace = true }
 
 lsp-types = { workspace = true }
 
-floem_rope        = { workspace = true }
-floem-editor-core = { workspace = true }
 buffer            = { workspace = true }
 encoding          = { workspace = true }
+floem-editor-core = { workspace = true }
+floem_rope        = { workspace = true }
 paths             = { workspace = true }
 plugin_host       = { workspace = true }
 pty               = { workspace = true }
@@ -37,15 +37,16 @@ rpc               = { workspace = true }
 trash = "3.0.6"
 
 # search
-ignore        = "0.4"
-grep-searcher = "0.1"
 grep-matcher  = "0.1"
 grep-regex    = "0.1"
+grep-searcher = "0.1"
+ignore        = "0.4"
+process       = { workspace = true }
 
 [dev-dependencies]
 # The tests of the catalog run on the dispatcher, so they are here.
-plugin_host = { workspace = true, features = ["test-support"] }
 paths       = { workspace = true, features = ["test-support"] }
+plugin_host = { workspace = true, features = ["test-support"] }
 
 flate2       = { workspace = true }
 jsonrpc-lite = "0.6.0"

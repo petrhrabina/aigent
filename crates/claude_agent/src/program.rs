@@ -10,6 +10,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+use process::Environment;
 use tempfile::NamedTempFile;
 
 /// The compiled sidecar, packed by zstd.
@@ -89,10 +90,11 @@ fn remove_unused(versions: &Path) {
 
 /// Finds Claude Code in `PATH` and where its installers put it. An application started from the Dock
 /// has only the `PATH` of the system.
-pub(crate) fn claude_code() -> Option<PathBuf> {
+pub(crate) fn claude_code(environment: &Environment) -> Option<PathBuf> {
+    let home = environment.variable("HOME").map(PathBuf::from);
     find(
-        std::env::var_os("PATH").as_deref(),
-        std::env::home_dir().as_deref(),
+        environment.variable("PATH").as_deref(),
+        home.or_else(std::env::home_dir).as_deref(),
     )
 }
 
@@ -117,10 +119,7 @@ fn find(path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs::File, os::unix::fs::MetadataExt, process::Command, thread,
-        time::SystemTime,
-    };
+    use std::{fs::File, os::unix::fs::MetadataExt, thread, time::SystemTime};
 
     use tempfile::tempdir;
 
@@ -149,7 +148,14 @@ mod tests {
         assert_eq!(inode(), first);
         assert_eq!(fs::read_dir(versions.join(VERSION)).unwrap().count(), 1);
         // Without an input it ends at once.
-        assert!(Command::new(&program).output().unwrap().status.success());
+        assert!(
+            Environment::inherited()
+                .command(&program)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
     }
 
     #[test]
@@ -230,31 +236,13 @@ mod tests {
         assert_eq!(find(None, Some(&home)), Some(in_home));
     }
 
-    /// The test runs itself again in an environment where only the `PATH` leads to Claude Code.
     #[test]
     fn claude_code_is_looked_for_in_the_environment() {
-        const EXPECTED: &str = "EXPECTED_CLAUDE_CODE";
-
-        if let Some(expected) = std::env::var_os(EXPECTED) {
-            assert_eq!(claude_code(), Some(expected.into()));
-            return;
-        }
-
         let folder = tempdir().unwrap();
         let program = write_program(folder.path(), 0o755);
-        let name = "program::tests::claude_code_is_looked_for_in_the_environment";
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name])
-            .env("PATH", folder.path())
-            .env(EXPECTED, program)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&output.stdout);
+        let path = ("PATH".into(), folder.path().into());
 
-        assert!(
-            output.status.success() && said.contains("1 passed"),
-            "{said}"
-        );
+        assert_eq!(claude_code(&Environment::with([path])), Some(program));
     }
 
     #[test]

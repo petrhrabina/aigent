@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use backend::LocalBackend;
 use diagnostics::capture_all_threads;
 use gpui_kit::{ClipboardItem, Pixels, ScrollDelta, point};
+use process::Environment;
 use terminal::{FakeShell, Program, Programs};
 
 use super::real::{Disk, open_store, open_with_shells};
@@ -503,7 +504,7 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
 }
 
 /// A shell that reads no file of the user, and a program in place of `task`.
-pub(super) fn shell(disk: &Disk, script: &str) -> Programs {
+pub(super) fn shell(disk: &Disk, script: &str) -> (Programs, Environment) {
     let folder = disk.folder("programs", &[]);
     let task = folder.join("task");
     fs::write(&task, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -515,16 +516,15 @@ pub(super) fn shell(disk: &Disk, script: &str) -> Programs {
         ("HISTFILE", ""),
         ("HOME", &home),
     ];
-    Programs {
+    let programs = Programs {
         shell: Program {
             path: "/bin/sh".into(),
             arguments: Vec::new(),
         },
-        environment: environment
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .into(),
         task: task.display().to_string(),
-    }
+    };
+    let environment = environment.map(|(name, value)| (name.into(), value.into()));
+    (programs, Environment::with(environment))
 }
 
 #[gpui_kit::test]
@@ -550,7 +550,7 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     wait_for_text(&test, "/app/src", cx).await;
 
     // The tasks are those that the program lists.
-    let tasks = test.read(cx, |state| state.tasks.items().to_vec());
+    let tasks = test.look(cx, |state, cx| state.tasks(cx).to_vec());
     assert_eq!(tasks[0].name, "lint");
     test.act(cx, |state, cx| state.run_task("lint".into(), cx));
     test.wait_for(cx, |window, _| {

@@ -8,6 +8,7 @@ use std::{
 };
 
 use jsonrpc_lite::JsonRpc;
+use process::Environment;
 
 use lsp_types::request::{Request, Shutdown};
 use paths::Directory;
@@ -100,7 +101,8 @@ impl Proxy {
         let volt = load_volt(&plugin).unwrap();
 
         let (core, proxy) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
-        let mut dispatcher = Dispatcher::new(core.clone(), proxy.clone());
+        let mut dispatcher =
+            Dispatcher::new(core.clone(), proxy.clone(), Environment::inherited());
         let rpc = proxy.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));
         let workspace = file.parent().map(std::path::Path::to_path_buf);
@@ -215,7 +217,7 @@ impl Proxy {
 }
 
 fn runs(pid: &str) -> bool {
-    let mut kill = std::process::Command::new("kill");
+    let mut kill = Environment::inherited().command("kill");
     let output = kill.args(["-0", pid.trim()]).output().unwrap();
     output.status.success()
 }
@@ -326,6 +328,7 @@ fn serve(answer: Vec<u8>, go_on: impl Fn() + Send + 'static) {
     let address = format!("http://{}", server.local_addr().unwrap());
     #[expect(
         unsafe_code,
+        clippy::disallowed_methods,
         reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
     )]
     // SAFETY: the test is alone in its process, and nothing else reads the environment now.
@@ -1223,7 +1226,9 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
     let place = Directory::plugins_directory().unwrap().join("test.volt");
     link(&own, &place);
     serve(next_version(&proxy.volt), || {});
-    install_theme(proxy.volt.info())().unwrap().unwrap();
+    install_theme(proxy.volt.info(), Environment::inherited())()
+        .unwrap()
+        .unwrap();
     assert!(place.symlink_metadata().unwrap().is_dir());
     assert_eq!(load_volt(&place).unwrap().version, "0.2.0");
     assert_eq!(load_volt(&own).unwrap().version, "0.1.0");
@@ -1236,12 +1241,20 @@ fn link(folder: &Path, link: &Path) {
 /// A catalog that a test gives its notifications itself.
 fn catalog() -> (PluginCatalog, ProxyRpcHandler) {
     let (core_rpc, proxy_rpc) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
-    let mut dispatcher = Dispatcher::new(core_rpc.clone(), proxy_rpc.clone());
+    let mut dispatcher = Dispatcher::new(
+        core_rpc.clone(),
+        proxy_rpc.clone(),
+        Environment::inherited(),
+    );
     let rpc = proxy_rpc.clone();
     thread::spawn(move || rpc.mainloop(&mut dispatcher));
     let catalog = PluginCatalog {
         workspace: None,
-        plugin_rpc: PluginCatalogRpcHandler::new(core_rpc, proxy_rpc.clone()),
+        plugin_rpc: PluginCatalogRpcHandler::new(
+            core_rpc,
+            proxy_rpc.clone(),
+            Environment::inherited(),
+        ),
         plugins: HashMap::new(),
         daps: HashMap::new(),
         debuggers: HashMap::new(),
@@ -1446,7 +1459,7 @@ fn a_theme_uninstalled_during_its_update_stays_away() {
         half.send(()).unwrap();
         goes_on.recv().unwrap();
     });
-    let update = thread::spawn(install_theme(volt.info()));
+    let update = thread::spawn(install_theme(volt.info(), Environment::inherited()));
     is_half.recv_timeout(Duration::from_secs(60)).unwrap();
     uninstall_theme(volt)().unwrap();
     go_on.send(()).unwrap();

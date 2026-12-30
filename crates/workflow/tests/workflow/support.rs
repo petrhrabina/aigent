@@ -122,6 +122,7 @@ impl World {
             let settings = Settings {
                 claude_code: Some(stand_in.clone()),
                 env: vec![("CLAUDE_CONFIG_DIR".into(), config.clone().into())],
+                ..Settings::default()
             };
             let claude = block_on(Claude::start(settings)).map_err(|error| {
                 BackendError::failed("Claude did not start", error)

@@ -6,10 +6,10 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use process::Environment;
 use serde_json::json;
 
 /// Has the servers of the proxies that start from now on end so long after their last file was closed.
@@ -90,7 +90,8 @@ pub fn is_alone(test: &str) -> bool {
     if std::env::var_os(ALONE).is_some() {
         return true;
     }
-    let output = Command::new(std::env::current_exe().unwrap())
+    let output = Environment::inherited()
+        .command(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env(ALONE, "1")
         .output()

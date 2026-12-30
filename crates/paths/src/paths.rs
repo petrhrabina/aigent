@@ -261,6 +261,7 @@ fn made(dir: PathBuf) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use process::Environment;
 
     /// Set for the children of [`in_child`]. Without it, as when somebody runs all the ignored
     /// tests, they would make the folders of the person.
@@ -296,7 +297,8 @@ mod tests {
     /// Runs the ignored test `name` in a process of its own, as the home folder is one for the
     /// whole process. `var` is its `AIGENT_HOME`, and `user` the folder of its user.
     fn in_child(name: &str, var: Option<&Path>, user: &Path) {
-        let mut child = std::process::Command::new(env::current_exe().unwrap());
+        let mut child =
+            Environment::inherited().command(env::current_exe().unwrap());
         child
             .args(["--exact", &format!("tests::{name}"), "--ignored"])
             .env_remove(HOME_VAR)

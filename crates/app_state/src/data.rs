@@ -8,9 +8,9 @@ use document::{Document, DocumentState};
 use domain::{
     BackendError, BrickInfo, BusyRun, ContextPage, Feature, FileEdit, PageContent,
     PageScope, Place, Profile, Project, ProjectId, Run, RunId, SchemaInfo,
-    ServerWork, State, Symbol, TaskInfo, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId,
-    Worktree, WorktreeId, WorktreeLoss, main_thread, place,
+    ServerWork, State, Symbol, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Utf16Position, Workflow, WorkflowId, Workspace, WorkspaceId, Worktree,
+    WorktreeId, WorktreeLoss, main_thread, place,
 };
 use futures::channel::oneshot;
 use git::Change;
@@ -324,7 +324,6 @@ pub struct Data {
     /// Grows with each change of the files in that folder. A tree of files that was loaded at
     /// another number is old.
     pub files_version: usize,
-    pub tasks: Loadable<Vec<TaskInfo>>,
     /// The errors and warnings in the code. The problems of the application itself are in
     /// `diagnostics()`.
     pub code_problems: CodeProblems,
@@ -751,7 +750,6 @@ impl Data {
                 "threads": self.threads.summary(),
                 "workflows": self.workflows.summary(),
                 "runs": self.runs.summary(),
-                "tasks": self.tasks.summary(),
             },
             "opened": {
                 "thread": self.thread.status(),

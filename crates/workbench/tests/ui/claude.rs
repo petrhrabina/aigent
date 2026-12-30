@@ -14,6 +14,7 @@ use domain::{
     ThreadDetail,
 };
 use gpui_kit::Window;
+use process::Environment;
 use serde_json::json;
 
 use super::*;
@@ -56,7 +57,18 @@ impl World {
         settings: ClaudeSettings,
         cx: &mut TestAppContext,
     ) -> Test<LocalBackend> {
+        self.open_in(Environment::inherited(), capture, settings, cx)
+    }
+
+    fn open_in(
+        &self,
+        environment: Environment,
+        capture: Capture,
+        settings: ClaudeSettings,
+        cx: &mut TestAppContext,
+    ) -> Test<LocalBackend> {
         let backend = LocalBackend::new(open_store())
+            .with_environment(environment)
             .with_claude(settings)
             .unwrap();
         if backend.workspaces().unwrap().items.is_empty() {
@@ -488,21 +500,16 @@ fn claude_code_that_is_not_installed_is_said_by_the_tabs(cx: &mut TestAppContext
         return;
     }
     let world = World::new();
-    #[expect(
-        unsafe_code,
-        reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
-    )]
-    // SAFETY: the test has a process of its own and no other thread reads the environment yet.
-    unsafe {
-        std::env::set_var("PATH", "/usr/bin");
-        std::env::set_var("HOME", &world.cwd);
-    }
     let settings = ClaudeSettings {
         program: None,
         ..world.settings()
     };
+    let variables = [
+        ("PATH".into(), "/usr/bin".into()),
+        ("HOME".into(), world.cwd.clone().into()),
+    ];
     let capture = capture_all_threads("claude-missing");
-    let test = world.open_with(capture, settings, cx);
+    let test = world.open_in(Environment::with(variables), capture, settings, cx);
     assert_eq!(test.count("retry-threads", cx), 1);
     let told = test.read(cx, |state| state.threads.error().unwrap().to_string());
     assert!(told.contains("https://claude.com"), "{told}");

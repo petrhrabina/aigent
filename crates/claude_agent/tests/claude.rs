@@ -9,7 +9,6 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     thread,
     time::Duration,
 };
@@ -25,6 +24,7 @@ use futures::{
     future::{join_all, pending, ready},
     try_join,
 };
+use process::Environment;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -72,6 +72,7 @@ async fn start_with(env: Vec<(&str, &str)>) -> Claude {
     Claude::start(Settings {
         claude_code: Some(stand_in()),
         env: env.collect(),
+        ..Settings::default()
     })
     .await
     .unwrap()
@@ -109,7 +110,8 @@ async fn next_permission(events: &mut Events) -> claude_agent::Permission {
 }
 
 fn is_running(pid: &str) -> bool {
-    Command::new("kill")
+    Environment::inherited()
+        .command("kill")
         .args(["-0", pid])
         .output()
         .unwrap()
@@ -397,7 +399,8 @@ mod conversation {
             let (session, mut events, _) = claude.open(options()).await.unwrap();
             let pid = ask(&session, &mut events, "pid").await;
 
-            Command::new("kill")
+            Environment::inherited()
+                .command("kill")
                 .args(["-9", &parent_of(&pid)])
                 .status()
                 .unwrap();
@@ -411,7 +414,8 @@ mod conversation {
     }
 
     fn parent_of(pid: &str) -> String {
-        let output = Command::new("ps")
+        let output = Environment::inherited()
+            .command("ps")
             .args(["-o", "ppid=", "-p", pid])
             .output()
             .unwrap();

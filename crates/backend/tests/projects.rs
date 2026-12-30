@@ -15,7 +15,6 @@ mod stand_in;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -27,6 +26,7 @@ use domain::{
     ProfileId, ProjectId, Thread, ThreadId, ThreadStatus, WorkspaceId, Worktree,
     WorktreeLoss, place,
 };
+use process::Environment;
 use project_rules::{add, create};
 use stand_in::StandIn;
 use store::Store;
@@ -51,7 +51,8 @@ struct Test {
 
 /// What git says in a terminal, without the settings of the person and of the hook that runs the tests.
 fn git(folder: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = Environment::inherited()
+        .command("git")
         .arg("-C")
         .arg(folder)
         .args([
@@ -71,6 +72,7 @@ impl World {
     fn new() -> Self {
         #[expect(
             unsafe_code,
+            clippy::disallowed_methods,
             reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
         )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
@@ -359,7 +361,8 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     test.backend.send_message(&thread, "write Working").unwrap();
     until(|| test.status(&thread) == ThreadStatus::Working);
     let process = *world.claude.starts().last().unwrap();
-    let folder = Command::new("lsof")
+    let folder = Environment::inherited()
+        .command("lsof")
         .args(["-a", "-d", "cwd", "-Fn", "-p", &process.to_string()])
         .output()
         .unwrap();
@@ -380,7 +383,8 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     assert_eq!(test.status(&thread), ThreadStatus::Idle);
     assert_eq!(test.place(&thread), Place::Project(project));
     until(|| {
-        let asked = Command::new("kill")
+        let asked = Environment::inherited()
+            .command("kill")
             .args(["-0", &process.to_string()])
             .output();
         !asked.unwrap().status.success()

@@ -459,3 +459,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Každá veřejná funkce s `Result` říká v oddílu `# Errors`, kdy selže.** Druh chyby jmenuje odkazem (`ErrorKind::NotFound`), ostatní větou. Metody traitu `Backend` ho mají u traitu, ne u implementace.
 - **Nikde není `use …::*`** kromě `super::*` v testech a `prelude::*`. Soubor tak říká, co z kitu používá, a nové jméno v kitu ho nemůže změnit.
 - **`claude_agent` má společná pravidla.** Vlastní tabulka zmizela, protože přísnější je teď celý workspace. Navíc má v kořeni jen `forbid(unsafe_code)` a `deny(missing_docs)`.
+- **Prostředí login shellu dostane každý spouštěný program zvlášť** (`process::Environment`, 30. 12. 2026). Ruší to dočasnou výjimku výše: aplikace si vlastní prostředí za běhu nemění a `unsafe` pro něj zmizel. Prostředí jde v konstruktoru přes `Roots` do proxy, ke gitu, jazykovým serverům a terminálům, stejně tak ke Claudovi. Zamítnuto: jedno globální prostředí, testy by ho nemohly nahradit bez `set_var`.
+- **Čeká až ten, kdo program spouští.** Jazykový server tak nenaběhne dřív, než je známá uživatelova `PATH`. Nový shell nečeká, přihlašovací shell si prostředí udělá sám.
+- **Server pro síť (`https_proxy`) se bere z prostředí uživatele** a předává se `http_client`, který sám prostředí nečte. Platí i `no_proxy`.
+- **Skripty sestavení (`build.rs`) spouští programy přímo.** Nejsou součást aplikace a mají prostředí od Carga.

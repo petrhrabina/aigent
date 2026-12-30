@@ -1,6 +1,7 @@
-use std::{ffi::OsString, path::PathBuf, process::Command, sync::Arc, thread};
+use std::{ffi::OsString, path::PathBuf, sync::Arc, thread};
 
 use futures::channel::oneshot;
+use process::Environment;
 use serde_json::json;
 
 use crate::{
@@ -21,7 +22,9 @@ pub struct Claude {
 pub struct Settings {
     /// The program `claude`. Otherwise it is looked for in `PATH` and where installers put it.
     pub claude_code: Option<PathBuf>,
-    /// Added to the environment of this program. Another account is another [`Claude`] with its own
+    /// What Claude Code gets, and where it is looked for.
+    pub environment: Environment,
+    /// Added to the environment. Another account is another [`Claude`] with its own
     /// `CLAUDE_CONFIG_DIR`.
     pub env: Vec<(OsString, OsString)>,
 }
@@ -91,12 +94,12 @@ impl Claude {
     }
 }
 
-fn prepare(settings: Settings) -> Result<(Command, PathBuf)> {
+fn prepare(settings: Settings) -> Result<(std::process::Command, PathBuf)> {
     let claude_code = settings
         .claude_code
-        .or_else(program::claude_code)
+        .or_else(|| program::claude_code(&settings.environment))
         .ok_or(Error::NotInstalled)?;
-    let mut command = Command::new(program::sidecar()?);
+    let mut command = settings.environment.command(program::sidecar()?);
 
     command.envs(settings.env);
 

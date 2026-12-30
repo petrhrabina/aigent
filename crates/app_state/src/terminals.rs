@@ -85,13 +85,7 @@ impl AppState {
         self.start_terminal(folder, None, cx)
     }
 
-    /// Runs a task of the Taskfile in a new terminal.
-    pub fn run_task(&mut self, task: String, cx: &mut Context<Self>) {
-        self.note("run task", &task);
-        self.start_terminal(None, Some(task), cx);
-    }
-
-    fn start_terminal(
+    pub(crate) fn start_terminal(
         &mut self,
         folder: Option<PathBuf>,
         task: Option<String>,

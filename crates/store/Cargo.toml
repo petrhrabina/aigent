@@ -22,6 +22,7 @@ tracing    = { workspace = true }
 
 [dev-dependencies]
 paths    = { workspace = true, features = ["test-support"] }
+process  = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
 

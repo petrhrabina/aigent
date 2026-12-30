@@ -12,6 +12,7 @@ mod pages;
 mod samples;
 mod servers;
 mod simulation;
+mod tasks;
 mod tracked;
 mod world;
 
@@ -28,9 +29,9 @@ use domain::{
     FileEdit, FileEntry, Item, Joint, Listing, LostFile, NewProject, NewRun,
     NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
     ProfileId, Project, ProjectId, Result, Rows, Run, RunId, Saved, SchemaInfo,
-    State, TaskInfo, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
+    State, Thread, ThreadDetail, ThreadId, ThreadStatus, Trial, Workflow,
     WorkflowId, WorkflowProblem, Workspace, WorkspaceId, Worktree, WorktreeId,
-    WorktreeLoss, checked_name, folder_name, main_thread, parse_taskfile,
+    WorktreeLoss, checked_name, folder_name, main_thread,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
@@ -130,6 +131,7 @@ impl MockBackend {
             shells: Some(self.clone()),
             repositories: Some(self.clone()),
             searcher: Some(self.clone()),
+            tasks: Some(self.clone()),
         }
     }
 
@@ -1779,18 +1781,6 @@ impl Backend for MockBackend {
     ) -> Result<Patch> {
         let is_there = self.answer().files_in(cwd)?.text(path).is_ok();
         documents::patch_of_edit(path, edit, is_there)
-    }
-
-    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {
-        let files = self.answer().files_in(cwd)?;
-        match files.text("Taskfile.yml") {
-            Ok(text) => Ok(parse_taskfile(&text).into()),
-            // Without a Taskfile there are no tasks, it is no error.
-            Err(error) if error.kind == domain::ErrorKind::NotFound => {
-                Ok(Listing::default())
-            }
-            Err(error) => Err(error),
-        }
     }
 
     fn lines(

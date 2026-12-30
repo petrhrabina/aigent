@@ -3,8 +3,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use process::Environment;
 use rpc::RpcError;
 
 use crate::git_tests::{commit_all, in_trash, own_trash, repository};
@@ -37,7 +37,7 @@ impl World {
             from: None,
             path: &path,
         };
-        add(&self.main, new).unwrap();
+        add(&self.main, new, &Environment::inherited()).unwrap();
         path
     }
 
@@ -52,7 +52,7 @@ impl World {
 
 /// What git says in a terminal.
 fn git(folder: &Path, arguments: &[&str]) -> String {
-    let mut command = Command::new("git");
+    let mut command = Environment::inherited().command("git");
     for (name, _) in std::env::vars_os() {
         let is_of_hook = name.to_string_lossy().starts_with("GIT_")
             && !name.to_string_lossy().starts_with("GIT_CONFIG_");
@@ -142,7 +142,7 @@ fn a_branch_is_new_or_the_one_that_exists() {
             from,
             path: &path,
         };
-        add(&world.main, new)
+        add(&world.main, new, &Environment::inherited())
     };
 
     make("old", Some(first.trim()), "old").unwrap();
@@ -180,7 +180,10 @@ fn a_branch_is_new_or_the_one_that_exists() {
         from: None,
         path: &path("x"),
     };
-    assert!(refusal(add(elsewhere.path(), new)).contains("in no git repository"));
+    assert!(
+        refusal(add(elsewhere.path(), new, &Environment::inherited()))
+            .contains("in no git repository")
+    );
 }
 
 #[test]
@@ -223,7 +226,14 @@ fn a_clean_worktree_goes_and_its_branch_stays_until_it_is_asked_for() {
             ..Loss::default()
         };
         assert_eq!(world.loss(&path), clean);
-        remove(&world.main, &path, &clean, with_branch).unwrap();
+        remove(
+            &world.main,
+            &path,
+            &clean,
+            with_branch,
+            &Environment::inherited(),
+        )
+        .unwrap();
         assert!(!path.exists());
         assert_eq!(world.list(), []);
         assert_eq!(has(branch), !with_branch);
@@ -253,7 +263,13 @@ fn nothing_is_removed_that_the_user_has_not_agreed_to() {
     assert_eq!(changed.ignored, [".env", "target/"]);
 
     let refused = |agreed: &Loss| {
-        let said = refusal(remove(&world.main, &path, agreed, true));
+        let said = refusal(remove(
+            &world.main,
+            &path,
+            agreed,
+            true,
+            &Environment::inherited(),
+        ));
         assert!(said.contains("changed meanwhile"), "{said}");
         assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "changed");
         assert_eq!(world.list().len(), 1);
@@ -268,7 +284,7 @@ fn nothing_is_removed_that_the_user_has_not_agreed_to() {
     refused(&changed);
 
     let now = world.loss(&path);
-    remove(&world.main, &path, &now, false).unwrap();
+    remove(&world.main, &path, &now, false, &Environment::inherited()).unwrap();
     assert!(!path.exists());
     let texts: Vec<_> = in_trash(&trash).into_iter().map(|(_, it)| it).collect();
     for text in ["changed", "new", "KEY=1"] {
@@ -290,7 +306,13 @@ fn commits_that_nothing_else_leads_to_are_named() {
     }
     let loss = world.loss(&path);
     assert_eq!((loss.commits.len(), loss.files.len()), (2, 0));
-    let said = refusal(remove(&world.main, &path, &before, true));
+    let said = refusal(remove(
+        &world.main,
+        &path,
+        &before,
+        true,
+        &Environment::inherited(),
+    ));
     assert!(said.contains("changed meanwhile"), "{said}");
 
     // A tag, or another branch, leads to them too.
@@ -317,7 +339,7 @@ fn commits_that_nothing_else_leads_to_are_named() {
     let loss = world.loss(&path);
     assert_eq!((loss.branch.as_deref(), loss.commits.len()), (None, 1));
     assert!(loss.commits[0].ends_with(" alone"), "{loss:?}");
-    remove(&world.main, &path, &loss, true).unwrap();
+    remove(&world.main, &path, &loss, true, &Environment::inherited()).unwrap();
     assert!(
         world
             .repo
@@ -338,7 +360,13 @@ fn a_worktree_that_is_locked_or_holds_another_repository_stays() {
     );
     let locked = refusal(loss(&world.main, &path));
     assert!(locked.contains("locked (an agent)"), "{locked}");
-    refusal(remove(&world.main, &path, &Loss::default(), false));
+    refusal(remove(
+        &world.main,
+        &path,
+        &Loss::default(),
+        false,
+        &Environment::inherited(),
+    ));
     git(&world.main, &["worktree", "unlock", place]);
 
     git2::Repository::init(path.join("inner")).unwrap();
@@ -353,7 +381,7 @@ fn a_worktree_that_is_locked_or_holds_another_repository_stays() {
         from: None,
         path: &nested,
     };
-    add(&world.main, new).unwrap();
+    add(&world.main, new, &Environment::inherited()).unwrap();
     ignore(&world.main, &nested).unwrap();
     let outer = refusal(loss(&world.main, &path));
     assert!(
@@ -373,7 +401,7 @@ fn the_record_of_a_worktree_without_its_folder_can_go() {
     fs::remove_dir_all(&path).unwrap();
     let loss = world.loss(&path);
     assert_eq!((loss.files.len(), loss.commits.len()), (0, 1));
-    remove(&world.main, &path, &loss, false).unwrap();
+    remove(&world.main, &path, &loss, false, &Environment::inherited()).unwrap();
     assert_eq!(world.list(), []);
     assert!(
         world
@@ -405,7 +433,7 @@ fn the_place_of_worktrees_in_the_main_folder_is_ignored_once() {
         from: None,
         path: &path,
     };
-    add(&world.main, new).unwrap();
+    add(&world.main, new, &Environment::inherited()).unwrap();
     assert_eq!(git(&world.main, &["status", "--porcelain"]), "");
     // One that is elsewhere has nothing to do with it.
     ignore(&world.main, &world.beside).unwrap();

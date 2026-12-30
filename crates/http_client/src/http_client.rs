@@ -8,6 +8,29 @@ use reqwest::{
     redirect::Policy,
 };
 
+/// The server through which all requests of the user go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proxy {
+    address: String,
+    /// The servers that are asked without it, in the words of the variable `no_proxy`.
+    except: Option<String>,
+}
+
+impl Proxy {
+    /// The one in the environment of the user, whose variables `variable` gives. Most have none.
+    #[must_use]
+    pub fn of_user(variable: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let first = |names: [&str; 4]| {
+            let mut values = names.into_iter().filter_map(&variable);
+            values.find(|it| !it.is_empty())
+        };
+        let address =
+            first(["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"])?;
+        let except = ["no_proxy", "NO_PROXY"].into_iter().find_map(&variable);
+        Some(Self { address, except })
+    }
+}
+
 /// Asks for the address, more times when there is no answer.
 ///
 /// # Errors
@@ -16,8 +39,9 @@ use reqwest::{
 pub fn get_url(
     url: &str,
     user_agent: Option<&str>,
+    proxy: Option<&Proxy>,
 ) -> Result<reqwest::blocking::Response> {
-    let client = client(user_agent, LIMIT)?;
+    let client = client(user_agent, proxy, LIMIT)?;
     let mut try_time = 0;
     loop {
         let rs = client.get(url).send();
@@ -44,10 +68,11 @@ pub fn get_url(
 pub fn download(
     url: &str,
     user_agent: &str,
+    proxy: Option<&Proxy>,
     limit: Duration,
     to: &mut impl Write,
 ) -> Result<()> {
-    let client = client(Some(user_agent), limit)?;
+    let client = client(Some(user_agent), proxy, limit)?;
     let mut answer = client.get(url).send()?.error_for_status()?;
     answer.copy_to(to)?;
     Ok(())
@@ -58,6 +83,7 @@ pub struct Request<'a> {
     pub method: &'a str,
     pub url: &'a str,
     pub user_agent: &'a str,
+    pub proxy: Option<&'a Proxy>,
     /// Their values are in no error and in no log.
     pub headers: &'a [(String, String)],
     pub body: Option<String>,
@@ -105,7 +131,7 @@ pub fn send(request: &Request) -> Result<Answer> {
             attempt.follow()
         }
     });
-    let client = builder(Some(request.user_agent), request.limit)?
+    let client = builder(Some(request.user_agent), request.proxy, request.limit)?
         .redirect(policy)
         .build()?;
     let mut asked = client.request(method, request.url).headers(headers);
@@ -146,31 +172,25 @@ const LIMIT: Duration = Duration::from_secs(10);
 
 fn client(
     user_agent: Option<&str>,
+    proxy: Option<&Proxy>,
     limit: Duration,
 ) -> Result<reqwest::blocking::Client> {
-    Ok(builder(user_agent, limit)?.build()?)
+    Ok(builder(user_agent, proxy, limit)?.build()?)
 }
 
 fn builder(
     user_agent: Option<&str>,
+    proxy: Option<&Proxy>,
     limit: Duration,
 ) -> Result<reqwest::blocking::ClientBuilder> {
-    let proxy = match std::env::var("https_proxy") {
-        Ok(proxy) => Some(proxy),
-        // Most run without a proxy.
-        Err(std::env::VarError::NotPresent) => None,
-        Err(err) => {
-            tracing::warn!(
-                "the proxy in the variable https_proxy is not used: {err:#}"
-            );
-            None
-        }
-    };
     let mut builder = reqwest::blocking::Client::builder()
         .connect_timeout(LIMIT)
         .timeout(limit);
     if let Some(proxy) = proxy {
-        builder = builder.proxy(reqwest::Proxy::all(proxy)?);
+        let except = proxy.except.as_deref();
+        let except = except.and_then(reqwest::NoProxy::from_string);
+        let proxy = reqwest::Proxy::all(&proxy.address)?.no_proxy(except);
+        builder = builder.proxy(proxy);
     }
     if let Some(user_agent) = user_agent {
         builder = builder.user_agent(user_agent);
@@ -194,6 +214,27 @@ mod tests {
     }
 
     #[test]
+    fn the_proxy_is_the_first_that_the_user_has_set() {
+        let of = |variables: &[(&str, &str)]| {
+            super::Proxy::of_user(|name| {
+                let found = variables.iter().find(|(it, _)| *it == name)?;
+                Some(found.1.to_string())
+            })
+        };
+        assert_eq!(of(&[("https_proxy", ""), ("no_proxy", "here")]), None);
+        let proxy = of(&[
+            ("ALL_PROXY", "http://all"),
+            ("HTTPS_PROXY", "http://one"),
+            ("NO_PROXY", "here"),
+        ]);
+        let expected = super::Proxy {
+            address: "http://one".into(),
+            except: Some("here".into()),
+        };
+        assert_eq!(proxy, Some(expected));
+    }
+
+    #[test]
     fn online_a_request_reaches_the_listener() {
         let (listener, url) = listener();
         let server = std::thread::spawn(move || {
@@ -214,7 +255,7 @@ mod tests {
             let _ =
                 stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
         });
-        let result = super::get_url(&url, None);
+        let result = super::get_url(&url, None, None);
         server.join().unwrap();
         assert!(result.is_ok(), "online: {result:?}");
     }

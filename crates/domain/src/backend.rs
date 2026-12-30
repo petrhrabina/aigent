@@ -12,7 +12,7 @@ use crate::{
     BackendError, BackendEvent, BrickInfo, BusyRun, ChatOption, ContextPage,
     Decision, DocumentCopy, DocumentOrigin, DocumentText, ErrorKind, FileEdit,
     FileEntry, Joint, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, TaskInfo, Thread,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
     ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
     WorkspaceId, Worktree, WorktreeId, WorktreeLoss,
 };
@@ -70,9 +70,6 @@ pub enum Feature {
     Workflows,
     /// The tree of files and the text of a file.
     Files,
-    /// The branch, and which files are changed.
-    /// What is changed in a file, staging, a commit and throwing the changes away.
-    Tasks,
     /// Language servers: what is wrong in the code, and what they know of it.
     LanguageServers,
     /// The settings and the keys of the user.
@@ -626,12 +623,6 @@ pub trait Backend: Send + Sync {
     fn diff_of_edit(&self, cwd: &Path, path: &str, edit: &FileEdit)
     -> Result<Patch>;
 
-    /// The tasks of the Taskfile in the folder.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the Taskfile cannot be read. A folder without one has no tasks.
-    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>>;
     /// The lines with these numbers, from one, of a file that need not be open. One that is not there
     /// is empty.
     ///

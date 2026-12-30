@@ -1,7 +1,7 @@
 use std::{
     io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
-    process::{self, Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -19,6 +19,7 @@ use lsp_types::{
     request::{Initialize, Request},
 };
 use parking_lot::{Condvar, Mutex};
+use process::Environment;
 use rpc::{
     RpcError,
     core::CoreRpcHandler,
@@ -182,7 +183,8 @@ impl PluginServerHandler for LspClient {
 
 /// Makes the file of a server one that can be run.
 fn make_executable(path: &Path) {
-    match std::process::Command::new("chmod")
+    match Environment::inherited()
+        .command("chmod")
         .arg("+x")
         .arg(path)
         .output()
@@ -395,7 +397,12 @@ impl LspClient {
             _ => return Err(anyhow!("uri not supported")),
         };
 
-        let process = Self::process(workspace.as_ref(), &server, args)?;
+        let process = Self::process(
+            workspace.as_ref(),
+            &server,
+            args,
+            &plugin_rpc.environment,
+        )?;
         let mut process = Counted::new(process);
         let stdin = process.0.stdin.take().context("the server has no input")?;
         let stdout = process
@@ -522,7 +529,7 @@ impl LspClient {
             reason = "the struct of the protocol has the old fields and has to be filled whole"
         )]
         let params = InitializeParams {
-            process_id: Some(process::id()),
+            process_id: Some(std::process::id()),
             root_uri: root_uri.clone(),
             initialization_options: self.options.clone(),
             capabilities: client_capabilities(),
@@ -678,8 +685,9 @@ impl LspClient {
         workspace: Option<&PathBuf>,
         server: &str,
         args: &[String],
+        environment: &Environment,
     ) -> Result<Child> {
-        let mut process = Command::new(server);
+        let mut process = environment.command(server);
         if let Some(workspace) = workspace {
             process.current_dir(workspace);
         }

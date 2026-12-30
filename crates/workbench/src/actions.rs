@@ -336,13 +336,16 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     if is(&ShowChanges) {
         return state.offers_changes();
     }
+    if is(&OpenTasks) {
+        return state.offers_tasks();
+    }
     if is(&ShowSearch) {
         return state.offers_search();
     }
     if is(&NewTerminal) || is(&ToggleBottom) {
         return state.offers_terminals();
     }
-    let needed: [(Feature, &[&dyn Action]); 7] = [
+    let needed: [(Feature, &[&dyn Action]); 6] = [
         (
             Feature::Threads,
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
@@ -351,7 +354,6 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
         (Feature::Files, &[&ShowExplorer]),
         (Feature::Pages, &[&ShowPages]),
         (Feature::Workflows, &[&ShowWorkflows]),
-        (Feature::Tasks, &[&OpenTasks]),
         (
             Feature::Settings,
             &[

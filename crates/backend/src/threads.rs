@@ -28,6 +28,7 @@ use domain::{
 use futures::executor::block_on_stream;
 use futures::future::join_all;
 use parking_lot::Mutex;
+use process::Environment;
 use proxy::worktrees;
 use serde_json::json;
 use store::{Store, ThreadMeta, WorktreeRow};
@@ -78,6 +79,7 @@ impl Threads {
     /// Starts nothing of Claude yet.
     pub fn new(
         settings: ClaudeSettings,
+        environment: Environment,
         configured: Option<Arc<Configured>>,
         store: Store,
         events: EventSender,
@@ -85,7 +87,7 @@ impl Threads {
     ) -> Result<Self> {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new_cyclic(|this| Shared {
-            account: Account::new(settings, configured),
+            account: Account::new(settings, environment, configured),
             choices: Mutex::new(Choices::load(&store)),
             store,
             events,

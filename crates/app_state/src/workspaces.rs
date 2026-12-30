@@ -40,13 +40,13 @@ impl AppState {
         self.data.workspace = Some(workspace);
         self.show_changes(cx);
         self.forget_search(cx);
+        self.show_tasks(cx);
         for slot in [
             Slot::Projects,
             Slot::Worktrees,
             Slot::Threads,
             Slot::Workflows,
             Slot::Runs,
-            Slot::Tasks,
         ] {
             self.reload(slot, cx);
         }
@@ -112,6 +112,7 @@ impl AppState {
                 self.forget_tabs();
                 self.show_changes(cx);
                 self.forget_search(cx);
+                self.show_tasks(cx);
                 self.data.last_workspace = None;
             }
         }

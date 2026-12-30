@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Hotové části: `terminal`, `git`, `search`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`, `git`, `search`, `taskfile`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -60,10 +60,10 @@ flowchart TB
 | spuštění programu (`std::process::Command`) | `process`, terminál přes `pty` | `clippy.toml` |
 | databáze | `db`, dotazy na svoje tabulky mají části | závislost na `rusqlite` |
 | síť | `http_client` | závislost na `reqwest` |
-| proměnné prostředí procesu | `process`, a jen čte | `unsafe_code` |
+| proměnné prostředí procesu | nikdo je nemění, uživatelovy dává `process` | `clippy.toml` |
 
-`process` předá spouštěnému programu prostředí login shellu. Aplikace si kvůli tomu dnes přepisuje
-vlastní prostředí za běhu jiných vláken, což je poslední `unsafe`, které jde odstranit.
+`process::Environment` je prostředí login shellu. Kdo spouští program, dostane ho v konstruktoru a na
+jeho zjištění počká až volání `command`. Prostředí Aigentu se za běhu nemění.
 
 `proxy`, `rpc` a `plugin_host` (20 tisíc řádků z Lapce) mají výjimku, než je další plán rozpustí do
 `fs`, `git`, `search`, `lsp` a `pty`.

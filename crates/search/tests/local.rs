@@ -11,6 +11,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use process::Environment;
 use root::Roots;
 use search::{End, Error, FileMatches, Found, Id, LocalSearcher, Query, Searcher};
 
@@ -27,7 +28,8 @@ struct Test {
 fn start() -> Test {
     let folder = tempfile::tempdir().unwrap();
     paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let searcher = LocalSearcher::new(Roots::new(root::IDLE));
+    let searcher =
+        LocalSearcher::new(Roots::new(root::IDLE, Environment::inherited()));
     let (sender, found) = mpsc::channel();
     let heard = searcher.found();
     // The stream has no wait with a limit, the channel has.

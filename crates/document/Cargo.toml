@@ -41,6 +41,7 @@ backend     = { workspace = true }
 diagnostics = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
 plugin_host = { workspace = true, features = ["test-support"] }
+process     = { workspace = true }
 store       = { workspace = true }
 
 [lints]

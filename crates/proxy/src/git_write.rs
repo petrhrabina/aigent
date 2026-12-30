@@ -9,11 +9,12 @@ use std::{
     io::{self, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use anyhow::{Context, Result, bail};
 use git2::{ErrorCode, FileMode, Index, ObjectType, Tree};
+use process::Environment;
 use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
 
 use crate::git::WorkspaceRepository;
@@ -55,10 +56,14 @@ const OF_ANOTHER: [&str; 15] = [
 ];
 
 /// Runs git in the folder of the repository and waits for its end.
-pub(crate) fn git(root: &Path, args: &[&OsStr]) -> Result<()> {
+pub(crate) fn git(
+    root: &Path,
+    args: &[&OsStr],
+    environment: &Environment,
+) -> Result<()> {
     // A file and not a pipe: what a hook leaves running would hold a pipe open.
     let mut output = tempfile::tempfile()?;
-    let mut command = Command::new("git");
+    let mut command = environment.command("git");
     for name in OF_ANOTHER {
         command.env_remove(name);
     }
@@ -94,7 +99,12 @@ pub(crate) fn git(root: &Path, args: &[&OsStr]) -> Result<()> {
 
 /// Runs git with paths, which are names and no patterns. They go through a file, as thousands of
 /// them would not fit on the line of a command.
-fn git_with(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<()> {
+fn git_with(
+    root: &Path,
+    args: &[&str],
+    paths: &[PathBuf],
+    environment: &Environment,
+) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -109,7 +119,7 @@ fn git_with(root: &Path, args: &[&str], paths: &[PathBuf]) -> Result<()> {
     let mut all = vec![OsStr::new("--literal-pathspecs")];
     all.extend(args.iter().map(OsStr::new));
     all.extend([from.as_os_str(), OsStr::new("--pathspec-file-nul")]);
-    git(root, &all)
+    git(root, &all, environment)
 }
 
 /// Puts the files into the index as they are on the disk, or takes them out of it again.
@@ -117,11 +127,12 @@ pub(crate) fn stage(
     workspace: &Path,
     paths: &[PathBuf],
     is_staged: bool,
+    environment: &Environment,
 ) -> Result<()> {
     let files = WorkspaceRepository::of(workspace)?;
     let mut in_git = paths_in_git(&files, paths)?;
     if !is_staged {
-        return git_with(&files.root, &["reset", "--quiet"], &in_git);
+        return git_with(&files.root, &["reset", "--quiet"], &in_git, environment);
     }
     let index = files.repo.index()?;
     for path in &in_git {
@@ -137,7 +148,7 @@ pub(crate) fn stage(
         let is_there = files.root.join(path).symlink_metadata().is_ok();
         is_there || (0..4).any(|stage| index.get_path(path, stage).is_some())
     });
-    git_with(&files.root, &["add", "--all"], &in_git)
+    git_with(&files.root, &["add", "--all"], &in_git, environment)
 }
 
 fn paths_in_git(
@@ -163,7 +174,11 @@ fn has_marks(file: &Path) -> bool {
 
 /// Commits the index, with the hooks, the name and the signature that the user has set for git. It
 /// takes as long as the hooks do.
-pub(crate) fn commit(workspace: &Path, message: &str) -> Result<()> {
+pub(crate) fn commit(
+    workspace: &Path,
+    message: &str,
+    environment: &Environment,
+) -> Result<()> {
     let files = WorkspaceRepository::of(workspace)?;
     let mut text = OsStr::new("--message=").to_os_string();
     text.push(message);
@@ -177,13 +192,18 @@ pub(crate) fn commit(workspace: &Path, message: &str) -> Result<()> {
             OsStr::new("--quiet"),
             &text,
         ],
+        environment,
     )
 }
 
 /// Brings the files back to the last commit, in the folder and in the index. What they are now goes
 /// to the trash first, all in one folder, by their paths. A file the commit does not have is gone
 /// then.
-pub(crate) fn throw_away(workspace: &Path, paths: &[PathBuf]) -> Result<()> {
+pub(crate) fn throw_away(
+    workspace: &Path,
+    paths: &[PathBuf],
+    environment: &Environment,
+) -> Result<()> {
     let files = WorkspaceRepository::of(workspace)?;
     let root = &files.root;
     let head = match files.repo.head().and_then(|head| head.peel_to_tree()) {
@@ -216,7 +236,7 @@ pub(crate) fn throw_away(workspace: &Path, paths: &[PathBuf]) -> Result<()> {
     }
 
     keep_in_trash(&files, head.as_ref(), committed.iter().chain(&new))?;
-    git_with(root, &["reset", "--quiet"], &new)?;
+    git_with(root, &["reset", "--quiet"], &new, environment)?;
     for path in &new {
         remove(root, path)
             .with_context(|| format!("{} cannot be removed", path.display()))?;
@@ -225,7 +245,12 @@ pub(crate) fn throw_away(workspace: &Path, paths: &[PathBuf]) -> Result<()> {
         make_way_for(root, path)
             .with_context(|| format!("{} cannot be put back", path.display()))?;
     }
-    git_with(root, &["checkout", "--quiet", "HEAD"], &committed)
+    git_with(
+        root,
+        &["checkout", "--quiet", "HEAD"],
+        &committed,
+        environment,
+    )
 }
 
 /// Copies the files, and what is staged of them and nowhere else, to one folder and that to the

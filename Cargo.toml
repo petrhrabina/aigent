@@ -43,6 +43,7 @@ paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
 problems_view   = { path = "crates/problems_view" }
 project_view    = { path = "crates/project_view" }
+process = { path = "crates/process" }
 proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 release_channel = { path = "crates/release_channel" }
@@ -54,6 +55,7 @@ settings        = { path = "crates/settings" }
 settings_view   = { path = "crates/settings_view" }
 sidebar         = { path = "crates/sidebar" }
 store           = { path = "crates/store" }
+taskfile = { path = "crates/taskfile" }
 terminal        = { path = "crates/terminal" }
 terminal_view   = { path = "crates/terminal_view" }
 thread_view     = { path = "crates/thread_view" }
@@ -159,6 +161,7 @@ single_range_in_vec_init = "allow"
 
 allow_attributes_without_reason = "deny" # an exception says why
 dbg_macro                       = "deny" # debugging that was forgotten
+disallowed_methods = "deny" # each way out has one crate, see clippy.toml
 let_underscore_must_use         = "deny" # an error thrown away without a record
 redundant_clone                 = "deny" # a copy that nobody needs
 todo                            = "deny" # code that is not finished

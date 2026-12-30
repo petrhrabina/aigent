@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use domain::{Abilities, CopyError, FilesEdit, LanguageServers, Utf16Position};
+use process::Environment;
 
 use super::*;
 
@@ -16,7 +17,8 @@ use super::*;
 const LIMIT: Duration = Duration::from_secs(60);
 
 fn copy(from: &Path, to: &Path) {
-    let plugins = std::process::Command::new("cp")
+    let plugins = Environment::inherited()
+        .command("cp")
         .args(["-R".as_ref(), from.as_os_str(), to.as_os_str()])
         .status();
     assert!(plugins.unwrap().success());

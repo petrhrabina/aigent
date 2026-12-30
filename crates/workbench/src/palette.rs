@@ -101,7 +101,7 @@ impl Mode {
         let feature = match self {
             Mode::Files | Mode::Text => return state.offers_search(),
             Mode::Threads => Feature::Threads,
-            Mode::Tasks => Feature::Tasks,
+            Mode::Tasks => return state.offers_tasks(),
             Mode::Themes => Feature::Settings,
             Mode::Line => return is_offered(&GoToLine, state, cx),
             Mode::Symbols => return is_offered(&GoToSymbol, state, cx),
@@ -223,7 +223,7 @@ impl Palette {
             Mode::Commands => palette.commands(state, &words, cx),
             Mode::Threads => palette.threads(state, &words, cx),
             Mode::Places => palette.places(state, &words),
-            Mode::Tasks => palette.tasks(state, &words),
+            Mode::Tasks => palette.tasks(state, &words, cx),
             Mode::Text => palette.text(state, rest.trim(), cx),
             Mode::Line => palette.line(state, rest.trim(), cx),
             Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
@@ -446,8 +446,8 @@ impl Palette {
 
     /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
     /// terminal.
-    fn tasks(&mut self, state: &AppState, words: &Words) {
-        let tasks = state.tasks.items().iter().filter_map(|task| {
+    fn tasks(&mut self, state: &AppState, words: &Words, cx: &App) {
+        let tasks = state.tasks(cx).iter().filter_map(|task| {
             let label = format!("{}  ·  {}", task.name, task.description);
             let name = task.name.clone();
             words.are_in(&label).then(|| {

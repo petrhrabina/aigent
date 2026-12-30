@@ -22,7 +22,8 @@ thiserror  = "2.0"
 tracing    = "0.1"
 zstd       = { version = "0.14", default-features = false }
 
-paths = { workspace = true }
+paths   = { workspace = true }
+process = { workspace = true }
 
 [dev-dependencies]
 sha2 = "0.10"

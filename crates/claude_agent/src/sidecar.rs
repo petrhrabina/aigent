@@ -536,6 +536,8 @@ fn read_line(lines: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> 
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use process::Environment;
+
     use std::{fs, path::Path};
 
     use futures::{StreamExt, channel::mpsc::unbounded, executor::block_on};
@@ -545,7 +547,7 @@ pub(crate) mod tests {
 
     /// A sidecar in shell. `$line` is the last request, the first one is already answered.
     pub(crate) fn script(then: &str) -> Command {
-        let mut command = Command::new("sh");
+        let mut command = Environment::inherited().command("sh");
         let ready = json!({ "id": 1, "result": { "version": VERSION } });
 
         command
@@ -570,8 +572,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_program_that_is_no_sidecar_is_an_error() {
-        let start =
-            |program: &str| block_on(Sidecar::start(Command::new(program))).err();
+        let start = |program: &str| {
+            block_on(Sidecar::start(Environment::inherited().command(program))).err()
+        };
 
         assert!(matches!(start("true"), Some(Error::Ended)));
         assert!(matches!(start("/no/such/program"), Some(Error::Start(_))));
@@ -579,7 +582,7 @@ pub(crate) mod tests {
 
     #[test]
     fn another_version_of_the_protocol_is_an_error() {
-        let mut command = Command::new("sh");
+        let mut command = Environment::inherited().command("sh");
 
         command.args(["-c", r#"read -r line; echo '{"id":1,"error":{"code":-32602,"message":"Version 2"}}'; read -r line"#]);
 
@@ -590,7 +593,7 @@ pub(crate) mod tests {
 
     #[test]
     fn another_version_of_the_sidecar_is_an_error() {
-        let mut command = Command::new("sh");
+        let mut command = Environment::inherited().command("sh");
 
         command.args(["-c", r#"read -r line; echo '{"id":1,"result":{"version":"0.0.1"}}'; read -r line"#]);
 
@@ -698,7 +701,8 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        let mut command = Command::new(program::sidecar().unwrap());
+        let mut command =
+            Environment::inherited().command(program::sidecar().unwrap());
 
         command.current_dir(project.path());
 

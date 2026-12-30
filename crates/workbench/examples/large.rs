@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
@@ -182,14 +182,14 @@ fn open(folder: &Path) -> Bench {
         open_window(options, cx, move |window, cx| {
             let diagnostics = capture.diagnostics.clone();
             let layout = Layout::default();
-            let environment = Arc::new(OnceLock::from(()));
-            let git = LocalRepositories::new(backend.roots().clone(), environment);
+            let git = LocalRepositories::new(backend.roots().clone());
             let searcher = LocalSearcher::new(backend.roots().clone());
             let parts = Parts {
                 repositories: Some(Arc::new(git)),
                 searcher: Some(Arc::new(searcher)),
                 backend: Arc::new(backend),
                 shells: None,
+                tasks: None,
             };
             let state = cx.new(|cx| AppState::new(parts, diagnostics, layout, cx));
             *opened.borrow_mut() = Some((window.window_handle(), state.clone()));

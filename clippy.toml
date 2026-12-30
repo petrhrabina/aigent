@@ -2,3 +2,10 @@
 
 # A failed test is what an `unwrap` in it is for.
 allow-unwrap-in-tests = true
+
+# Each way out of the application has one crate, see docs/architecture.md.
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "`process::Environment::command` starts a program with the environment of the user" },
+  { path = "std::env::set_var", reason = "other threads read the environment, hand it to the program by `process::Environment`" },
+  { path = "std::env::remove_var", reason = "other threads read the environment" },
+]

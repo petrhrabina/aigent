@@ -20,9 +20,10 @@ tracing           = { workspace = true }
 
 lsp-types = { workspace = true }
 
-keeper = { workspace = true }
-proxy  = { workspace = true }
-rpc    = { workspace = true }
+keeper  = { workspace = true }
+process = { workspace = true }
+proxy   = { workspace = true }
+rpc     = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

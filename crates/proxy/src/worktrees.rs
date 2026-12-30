@@ -14,6 +14,7 @@ use git2::{
     BranchType, ErrorCode, Oid, Repository, Status, StatusOptions,
     WorktreeLockStatus,
 };
+use process::Environment;
 use rpc::RpcError;
 
 use crate::dispatch::{git_error, without_links};
@@ -142,11 +143,15 @@ fn worktree(repo: &Repository, name: &str) -> Result<Found> {
 ///
 /// [`RpcError::REFUSED_BY_GIT`] with what git or a hook has against it, and when the place or the
 /// branch is taken.
-pub fn add(folder: &Path, new: New) -> Result<(), RpcError> {
-    add_to(folder, new).map_err(|error| git_error(&error))
+pub fn add(
+    folder: &Path,
+    new: New,
+    environment: &Environment,
+) -> Result<(), RpcError> {
+    add_to(folder, new, environment).map_err(|error| git_error(&error))
 }
 
-fn add_to(folder: &Path, new: New) -> Result<()> {
+fn add_to(folder: &Path, new: New, environment: &Environment) -> Result<()> {
     let files = repository_of(folder)?;
     let repo = &files.repo;
     let is_known = match repo.find_branch(new.branch, BranchType::Local) {
@@ -180,7 +185,7 @@ fn add_to(folder: &Path, new: New) -> Result<()> {
     let [worktree, add] = ["worktree", "add"].map(OsStr::new);
     let (branch, path) = (OsStr::new(new.branch), new.path.as_os_str());
     let made = if is_known {
-        git(&files.root, &[worktree, add, path, branch])
+        git(&files.root, &[worktree, add, path, branch], environment)
     } else {
         let from = match new.from {
             // As an id it cannot be an option of git.
@@ -199,6 +204,7 @@ fn add_to(folder: &Path, new: New) -> Result<()> {
         git(
             &files.root,
             &[worktree, add, OsStr::new("-b"), branch, path, from],
+            environment,
         )
     };
     let Err(error) = made else {
@@ -414,8 +420,10 @@ pub fn remove(
     path: &Path,
     agreed: &Loss,
     with_branch: bool,
+    environment: &Environment,
 ) -> Result<(), RpcError> {
-    remove_from(folder, path, agreed, with_branch).map_err(|error| git_error(&error))
+    remove_from(folder, path, agreed, with_branch, environment)
+        .map_err(|error| git_error(&error))
 }
 
 fn remove_from(
@@ -423,6 +431,7 @@ fn remove_from(
     path: &Path,
     agreed: &Loss,
     with_branch: bool,
+    environment: &Environment,
 ) -> Result<()> {
     let (found, loss) = loss_of(folder, path)?;
     // What git ignores can come at any time, such as a log.
@@ -457,11 +466,11 @@ fn remove_from(
     }
     let mut arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
     arguments.push(path.as_os_str());
-    git(&root, &arguments)?;
+    git(&root, &arguments, environment)?;
 
     if let Some(branch) = loss.branch.filter(|_| with_branch) {
         let arguments = ["branch", "--quiet", "-D", "--", &branch].map(OsStr::new);
-        git(&root, &arguments).map_err(|error| {
+        git(&root, &arguments, environment).map_err(|error| {
             refused(format!(
                 "The worktree was removed, but its branch stays: {error:#}"
             ))

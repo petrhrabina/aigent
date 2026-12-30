@@ -6,11 +6,15 @@ use std::time::Instant;
 
 use grammars::{Grammars, NoGrammar, Release};
 use language::{LANGUAGES, Source};
+use process::Environment;
 
 fn main() {
     let folder = std::env::args().nth(1).expect("the folder for the release");
     let begun = Instant::now();
-    let grammars = Grammars::new(folder.into(), Release::current("Aigent"));
+    let grammars = Grammars::new(
+        folder.into(),
+        Release::current("Aigent", Environment::inherited()),
+    );
     let (mut compiled, mut loaded, mut without) = (0, 0, Vec::new());
     for language in LANGUAGES {
         if matches!(language.source, Source::Kit(_)) {

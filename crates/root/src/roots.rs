@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use parking_lot::{Mutex, RwLock};
+use process::Environment;
 
 use crate::messages::Listeners;
 use crate::{Error, Line, Listener, Root};
@@ -41,12 +42,14 @@ struct Shared {
     quiet: Mutex<HashMap<PathBuf, Instant>>,
     listeners: RwLock<Vec<Hears>>,
     idle: Duration,
+    environment: Environment,
 }
 
 impl Roots {
-    /// The proxy of a folder ends `idle` after nobody has needed it, see [`IDLE`].
+    /// The proxy of a folder ends `idle` after nobody has needed it, see [`IDLE`]. The programs that it
+    /// starts get `environment`.
     #[must_use]
-    pub fn new(idle: Duration) -> Self {
+    pub fn new(idle: Duration, environment: Environment) -> Self {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new(Shared {
             proxies: Mutex::default(),
@@ -54,6 +57,7 @@ impl Roots {
             quiet: Mutex::default(),
             listeners: RwLock::default(),
             idle,
+            environment,
         });
         let tidied = Arc::downgrade(&shared);
         let tidy = move || tidied.upgrade()?.tidy();
@@ -61,6 +65,12 @@ impl Roots {
             tracing::error!(%error, "the proxies of folders will not end by themselves");
         }
         Self { shared, keeper }
+    }
+
+    /// What the programs get that start over these folders.
+    #[must_use]
+    pub fn environment(&self) -> &Environment {
+        &self.shared.environment
     }
 
     /// Has each proxy that starts from now on listened to. `listener` is called before the first
@@ -100,10 +110,15 @@ impl Roots {
             // Another call was faster.
             Entry::Occupied(running) => Ok(running.get().clone()),
             Entry::Vacant(place) => {
-                let root = Root::start(cwd, LIMIT, |line| {
-                    let listeners = self.shared.listeners.read();
-                    Listeners(listeners.iter().map(|it| it(cwd, line)).collect())
-                });
+                let root = Root::start(
+                    cwd,
+                    LIMIT,
+                    self.shared.environment.clone(),
+                    |line| {
+                        let listeners = self.shared.listeners.read();
+                        Listeners(listeners.iter().map(|it| it(cwd, line)).collect())
+                    },
+                );
                 let root = root.map_err(|error| Error::NotStarted {
                     cwd: cwd.to_path_buf(),
                     source: Arc::new(error),
@@ -271,7 +286,8 @@ mod tests {
         fn new(idle: Duration) -> Self {
             let folder = tempfile::tempdir().unwrap();
             paths::Directory::set_home(&folder.path().join("home")).unwrap();
-            let (roots, heard) = (Roots::new(idle), Heard::default());
+            let (roots, heard) =
+                (Roots::new(idle, Environment::inherited()), Heard::default());
             let all = heard.clone();
             roots.listen(move |cwd, _| {
                 let name = cwd.file_name().unwrap().to_str().unwrap().to_string();

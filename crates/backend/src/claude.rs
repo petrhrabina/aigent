@@ -5,7 +5,7 @@ use std::env;
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use crossbeam_channel::{RecvTimeoutError, bounded};
 use domain::{BackendError, Profile, ProfileId};
 use futures::executor::block_on;
 use parking_lot::Mutex;
+use process::Environment;
 
 use crate::configuration::Configured;
 
@@ -30,8 +31,6 @@ pub struct ClaudeSettings {
     pub program: Option<PathBuf>,
     /// Added to the environment of Claude Code.
     pub env: Vec<(OsString, OsString)>,
-    /// Nothing starts until it is set: Claude Code needs the environment of the login shell.
-    pub environment: Arc<OnceLock<()>>,
     /// How long the Claude of a thread that nobody looks at and that does nothing keeps running. After
     /// five minutes the API forgets what it has read already, so there is nothing more to be gained
     /// by it, and it holds hundreds of megabytes. The next message starts it in half a second.
@@ -43,7 +42,6 @@ impl Default for ClaudeSettings {
         Self {
             program: None,
             env: Vec::new(),
-            environment: Arc::new(OnceLock::from(())),
             idle: Duration::from_mins(5),
         }
     }
@@ -95,6 +93,8 @@ fn is_too_old(reason: &str) -> bool {
 
 pub(crate) struct Account {
     pub settings: ClaudeSettings,
+    /// Nothing starts until it is known.
+    environment: Environment,
     /// Where the user can have chosen the program.
     configured: Option<Arc<Configured>>,
     /// One for all threads. The number tells it from the one that was here before it.
@@ -104,10 +104,12 @@ pub(crate) struct Account {
 impl Account {
     pub fn new(
         settings: ClaudeSettings,
+        environment: Environment,
         configured: Option<Arc<Configured>>,
     ) -> Self {
         Self {
             settings,
+            environment,
             configured,
             running: Mutex::new((0, None)),
         }
@@ -115,7 +117,7 @@ impl Account {
 
     /// The account as the window shows it, by the folder of its settings.
     pub fn profile(&self) -> Profile {
-        self.settings.environment.wait();
+        self.environment.wait();
         let given = self
             .settings
             .env
@@ -123,7 +125,7 @@ impl Account {
             .find(|(name, _)| name == CONFIG_DIR);
         let folder = given
             .map(|(_, value)| value.clone())
-            .or_else(|| env::var_os(CONFIG_DIR))
+            .or_else(|| self.environment.variable(CONFIG_DIR))
             .filter(|it| !it.is_empty())
             .map(PathBuf::from);
         let home = env::home_dir();
@@ -179,7 +181,7 @@ impl Account {
     }
 
     fn running(&self) -> Result<(u64, Claude), Fault> {
-        self.settings.environment.wait();
+        self.environment.wait();
         // Whoever comes meanwhile waits for the same start.
         let mut running = self.running.lock();
         if let (number, Some(claude)) = &*running {
@@ -187,6 +189,7 @@ impl Account {
         }
         let settings = Settings {
             claude_code: self.program(),
+            environment: self.environment.clone(),
             env: self.settings.env.clone(),
         };
         let claude = within(START, Claude::start(settings))?;
@@ -286,19 +289,19 @@ mod tests {
 
     #[test]
     fn nothing_starts_before_the_environment_is_known() {
-        let environment = Arc::new(OnceLock::new());
+        let environment = Environment::unknown();
         let account = Arc::new(Account::new(
             ClaudeSettings {
                 env: vec![(CONFIG_DIR.into(), "/somewhere/claude".into())],
-                environment: environment.clone(),
                 ..ClaudeSettings::default()
             },
+            environment.clone(),
             None,
         ));
         let (sender, told) = bounded(1);
         thread::spawn(move || sender.send(account.profile().name).unwrap());
         assert!(told.recv_timeout(Duration::from_millis(100)).is_err());
-        environment.set(()).unwrap();
+        environment.tell();
         let name = told.recv_timeout(Duration::from_secs(20)).unwrap();
         assert_eq!(name, "/somewhere/claude");
     }

@@ -1214,7 +1214,10 @@ impl PluginHostHandler {
             ExecuteProcess::METHOD => {
                 let params: ExecuteProcessParams =
                     serde_json::from_value(serde_json::to_value(params)?)?;
-                let output = std::process::Command::new(params.program)
+                let output = self
+                    .catalog_rpc
+                    .environment
+                    .command(params.program)
                     .args(params.args)
                     .output()?;
 
@@ -1639,6 +1642,7 @@ mod tests {
     use floem_rope::Rope;
     use jsonrpc_lite::{Id, JsonRpc, Params};
     use lsp_types::{SemanticTokens, TextDocumentIdentifier};
+    use process::Environment;
     use rpc::{
         core::CoreRpcHandler, plugin::VoltID, proxy::ProxyRpcHandler,
         style::LineStyle,
@@ -1817,7 +1821,11 @@ mod tests {
             }],
             core_rpc.clone(),
             PluginServerRpcHandler::new(volt(), None, None, io_tx),
-            PluginCatalogRpcHandler::new(core_rpc, proxy_rpc),
+            PluginCatalogRpcHandler::new(
+                core_rpc,
+                proxy_rpc,
+                Environment::inherited(),
+            ),
         );
         let register = |host: &mut PluginHostHandler, selector: Value| {
             let options =

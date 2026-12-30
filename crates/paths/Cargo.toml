@@ -13,6 +13,7 @@ name = "paths"
 path = "src/paths.rs"
 
 [dev-dependencies]
+process  = { workspace = true }
 tempfile = { workspace = true }
 
 [features]

@@ -3,11 +3,11 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, thread};
 
+use process::Environment;
 use sha2::{Digest, Sha256};
 
 use crate::{Archive, Release};
@@ -84,6 +84,7 @@ impl Server {
                 sha256: self.sha256.clone(),
             }],
             user_agent: "Aigent/test".to_string(),
+            environment: Environment::inherited(),
         }
     }
 
@@ -124,7 +125,8 @@ fn archive() -> Vec<u8> {
         format!("libtree-sitter-{LANGUAGE}{}", std::env::consts::DLL_SUFFIX);
     let built = folder.path().join(&library);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ron");
-    let compiled = Command::new("cc")
+    let compiled = Environment::inherited()
+        .command("cc")
         .args(["-shared", "-fPIC", "-I"])
         .arg(&source)
         .arg("-o")

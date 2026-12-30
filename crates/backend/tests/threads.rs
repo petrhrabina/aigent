@@ -14,7 +14,6 @@ mod conversations;
 mod stand_in;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -26,6 +25,7 @@ use domain::{
     Feature, ItemContent, NewThread, Permission, ProfileId, Request, RequestKind,
     Thread, ThreadDetail, ThreadId, ThreadStatus, WorkspaceId,
 };
+use process::Environment;
 use serde_json::json;
 use stand_in::StandIn;
 use store::Store;
@@ -73,8 +73,15 @@ impl World {
     }
 
     fn open_with(&self, settings: ClaudeSettings) -> Test {
+        self.open_in(Environment::inherited(), settings)
+    }
+
+    fn open_in(&self, environment: Environment, settings: ClaudeSettings) -> Test {
         let store = Store::open(&self.folder.path().join("aigent.db")).unwrap();
-        let backend = LocalBackend::new(store).with_claude(settings).unwrap();
+        let backend = LocalBackend::new(store)
+            .with_environment(environment)
+            .with_claude(settings)
+            .unwrap();
         let cwd = self.cwd();
         let known = backend.workspaces().unwrap().items.pop();
         let workspace =
@@ -214,7 +221,10 @@ fn until<T: std::fmt::Debug>(
 }
 
 fn is_running(pid: u32) -> bool {
-    let kill = Command::new("kill").args(["-0", &pid.to_string()]).output();
+    let kill = Environment::inherited()
+        .command("kill")
+        .args(["-0", &pid.to_string()])
+        .output();
     kill.unwrap().status.success()
 }
 
@@ -223,7 +233,8 @@ fn wait_for_end(pid: u32) {
 }
 
 fn parent_of(pid: u32) -> String {
-    let asked = Command::new("ps")
+    let asked = Environment::inherited()
+        .command("ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .output();
     let said = String::from_utf8(asked.unwrap().stdout).unwrap();
@@ -231,7 +242,11 @@ fn parent_of(pid: u32) -> String {
 }
 
 fn kill(pid: &str) {
-    let done = Command::new("kill").args(["-9", pid]).status().unwrap();
+    let done = Environment::inherited()
+        .command("kill")
+        .args(["-9", pid])
+        .status()
+        .unwrap();
     assert!(done.success());
 }
 
@@ -644,25 +659,21 @@ fn what_keeps_claude_from_starting_is_said() {
 #[test]
 fn claude_code_that_is_not_installed_is_no_fault() {
     let world = World::new();
-    #[expect(
-        unsafe_code,
-        reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
-    )]
-    // SAFETY: the test has a process of its own and no other thread yet.
-    unsafe {
-        std::env::set_var("PATH", "/usr/bin");
-        std::env::set_var("HOME", world.folder.path());
-    }
     if ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
         .iter()
         .any(|it| Path::new(it).exists())
     {
         return;
     }
-    let test = world.open_with(ClaudeSettings {
+    let settings = ClaudeSettings {
         program: None,
         ..world.settings()
-    });
+    };
+    let variables = [
+        ("PATH".into(), "/usr/bin".into()),
+        ("HOME".into(), world.folder.path().into()),
+    ];
+    let test = world.open_in(Environment::with(variables), settings);
     let profile = ProfileId::new("main");
     let error = test.backend.threads(&test.workspace, &profile).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Refused);

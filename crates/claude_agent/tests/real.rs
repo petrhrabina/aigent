@@ -76,6 +76,7 @@ impl World {
             claude_code: Some(program),
             // The sidecar itself reads stored conversations.
             env: vec![("CLAUDE_CONFIG_DIR".into(), home.into())],
+            ..Settings::default()
         })
         .await
         .unwrap();

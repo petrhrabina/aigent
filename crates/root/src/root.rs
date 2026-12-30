@@ -22,6 +22,7 @@ use std::time::Duration;
 use std::{io, thread};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
+use process::Environment;
 use proxy::dispatch::Dispatcher;
 use rpc::{
     RequestId, RpcError,
@@ -157,6 +158,7 @@ impl Root {
     pub(crate) fn start(
         cwd: &Path,
         limit: Duration,
+        environment: Environment,
         listeners: impl FnOnce(&Line) -> Listeners,
     ) -> io::Result<Self> {
         let rpc = ProxyRpcHandler::new();
@@ -170,8 +172,8 @@ impl Root {
             1,
         );
         let of_proxy = rpc.clone();
-        Self::over(rpc, cwd, limit, listeners, |core| {
-            Dispatcher::new(core, of_proxy)
+        Self::over(rpc, cwd, limit, listeners, move |core| {
+            Dispatcher::new(core, of_proxy, environment)
         })
     }
 

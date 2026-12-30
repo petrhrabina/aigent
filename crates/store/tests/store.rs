@@ -9,13 +9,13 @@ use std::{
     collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
-    process::{self, Command},
     thread,
     time::{Duration, SystemTime},
 };
 
 use domain::{ErrorKind, ProjectId, ThreadId, WorkspaceId};
 use paths::Directory;
+use process::Environment;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use store::{Store, ThreadMeta, WorkspaceRow, WorktreeRow};
@@ -247,13 +247,14 @@ fn child_that_ends_at_once() {
     let store = Store::open(Path::new(&path)).unwrap();
     add(&store, &["a"]);
     // Nothing is dropped, the thread that writes is still there.
-    process::exit(7);
+    std::process::exit(7);
 }
 
 #[test]
 fn a_confirmed_write_survives_the_end_of_the_process() {
     let (_folder, path) = place();
-    let output = Command::new(env::current_exe().unwrap())
+    let output = Environment::inherited()
+        .command(env::current_exe().unwrap())
         .args(["--exact", "child_that_ends_at_once", "--ignored"])
         .env(CHILD, &path)
         .output()

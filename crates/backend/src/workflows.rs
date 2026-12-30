@@ -1,6 +1,5 @@
 //! Workflows and their runs in the words of the window. The crate `workflow` does the work.
 
-use std::env::{self, VarError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -13,6 +12,7 @@ use domain::{
     Workflow, WorkflowId, WorkflowProblem, WorkspaceId,
 };
 use paths::Directory;
+use process::Environment;
 use serde::Deserialize;
 use serde_json::Value;
 use store::{Owner, RunRow, StepRow, Store};
@@ -36,6 +36,7 @@ impl Workflows {
         store: Store,
         claude: Option<impl Fn() -> Result<Claude> + Send + Sync + 'static>,
         events: EventSender,
+        environment: Environment,
     ) -> Result<Self> {
         let folder = |made: std::io::Result<PathBuf>| {
             made.map_err(|error| {
@@ -52,7 +53,7 @@ impl Workflows {
             pages: folder(Directory::pages_directory())?,
             runs: folder(Directory::runs_directory())?,
             claude,
-            variables: Box::new(variable),
+            variables: Box::new(move |name| environment.text(name)),
             changed: Box::new({
                 let events = events.clone();
                 move |workspace, run| {
@@ -208,18 +209,6 @@ impl Workflows {
             call.tools = tools(reader.items(), run.started, end);
         }
         Ok(run)
-    }
-}
-
-/// A variable of the environment, where the user keeps the secrets of headers.
-fn variable(name: &str) -> Option<String> {
-    match env::var(name) {
-        Ok(value) => Some(value),
-        Err(VarError::NotPresent) => None,
-        Err(VarError::NotUnicode(_)) => {
-            tracing::warn!(name, "a variable of the environment is not a text");
-            None
-        }
     }
 }
 

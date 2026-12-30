@@ -124,9 +124,7 @@ pub(crate) fn title_bar(
                 .flex_shrink_0()
                 .gap_1()
                 .pr_2()
-                .when(data.offers(Feature::Tasks), |this| {
-                    this.child(run_menu(state, cx))
-                })
+                .when(data.offers_tasks(), |this| this.child(run_menu(state, cx)))
                 .when(data.offers(Feature::Settings), |this| {
                     this.child(app_menu())
                 }),
@@ -180,7 +178,7 @@ fn palette_field(
 /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new
 /// terminal.
 fn run_menu(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
-    let tasks = state.read(cx).tasks.items().to_vec();
+    let tasks = state.read(cx).tasks(cx).to_vec();
     let entity = state.clone();
     Button::new("run-task")
         .ghost()

@@ -8,8 +8,9 @@
 #[path = "../build/sources.rs"]
 mod sources;
 
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
+use process::Environment;
 use sources::difference;
 use tempfile::{TempDir, tempdir};
 
@@ -32,7 +33,8 @@ fn built() -> TempDir {
 
 /// As the task does it.
 fn sum(project: &Path) {
-    let output = Command::new("sh")
+    let output = Environment::inherited()
+        .command("sh")
         .args(["-c", "shasum -a 256 src/*.ts package.json bun.lock"])
         .current_dir(project)
         .output()

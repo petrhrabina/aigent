@@ -196,8 +196,6 @@ impl LocalBackend {
             main: main.clone(),
             project: Some(new.project.clone()),
         })?;
-        // The hooks need it.
-        self.environment.wait();
         let from = new.from.as_deref().map(str::trim);
         let made = worktrees::add(
             &main,
@@ -206,6 +204,7 @@ impl LocalBackend {
                 from: from.filter(|from| !from.is_empty()),
                 path: &path,
             },
+            &self.environment,
         );
         if let Err(error) = made {
             match before {
@@ -294,9 +293,14 @@ impl LocalBackend {
             None => false,
         };
         self.roots.close(&cwd);
-        self.environment.wait();
-        worktrees::remove(&main, &cwd, &agreed(wanted), with_branch)
-            .map_err(told("The worktree was not removed"))?;
+        worktrees::remove(
+            &main,
+            &cwd,
+            &agreed(wanted),
+            with_branch,
+            &self.environment,
+        )
+        .map_err(told("The worktree was not removed"))?;
         // The row is for the threads that ran there.
         if !had_threads {
             self.store.forget_worktree_folder(&cwd)?;

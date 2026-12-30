@@ -27,6 +27,7 @@ loadable  = { workspace = true }
 pages     = { workspace = true }
 search    = { workspace = true }
 settings  = { workspace = true }
+taskfile  = { workspace = true }
 terminal  = { workspace = true, features = ["test-support"] }
 workflow  = { workspace = true }
 

@@ -11,9 +11,11 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs};
+
+use process::Environment;
 
 #[path = "../../backend/tests/support/conversations.rs"]
 mod conversations;
@@ -21,7 +23,7 @@ mod conversations;
 mod stand_in;
 
 use app_state::{AppState, Layout, Panel, Parts};
-use backend::{LocalBackend, PageFolders, TaskProgram};
+use backend::{LocalBackend, PageFolders};
 use conversations::{Conversations, Said, uuid};
 use diagnostics::Capture;
 use domain::{
@@ -40,6 +42,7 @@ use search::{LocalSearcher, Query};
 use serde_json::json;
 use stand_in::StandIn;
 use store::{Owner, Record, Store};
+use taskfile::{LocalTasks, Tasks};
 use terminal::{LocalShells, Program, Programs, Shells};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use workbench::Workbench;
@@ -689,15 +692,7 @@ fn real_backend(name: &str, folder: &Path, kind: &Folder) -> LocalBackend {
             with_claude(backend, &folder.join(name), kind)
         }
         Folder::Pages => with_pages(backend, &store, &folder.join(name)),
-        Folder::None | Folder::There => {
-            let Programs {
-                task, environment, ..
-            } = vim();
-            backend.with_tasks(TaskProgram {
-                path: task,
-                environment,
-            })
-        }
+        Folder::None | Folder::There => backend,
     }
 }
 
@@ -1143,18 +1138,21 @@ fn main() {
         let capture = diagnostics::capture(&format!("preview-{name}"));
         let backend = Arc::new(real_backend(name, disk.path(), &kind));
         let shells = matches!(kind, Folder::There).then(|| {
-            let environment = Arc::new(OnceLock::from(()));
             let roots = backend.roots().clone();
-            Arc::new(LocalShells::new(roots, vim(), environment)) as Arc<dyn Shells>
+            Arc::new(LocalShells::new(roots, vim())) as Arc<dyn Shells>
         });
-        let environment = Arc::new(OnceLock::from(()));
-        let git = LocalRepositories::new(backend.roots().clone(), environment);
+        let tasks = matches!(kind, Folder::None | Folder::There).then(|| {
+            let environment = Environment::inherited();
+            Arc::new(LocalTasks::new(vim().task, environment)) as Arc<dyn Tasks>
+        });
+        let git = LocalRepositories::new(backend.roots().clone());
         let searcher = LocalSearcher::new(backend.roots().clone());
         let parts = Parts {
             backend,
             shells,
             repositories: Some(Arc::new(git)),
             searcher: Some(Arc::new(searcher)),
+            tasks,
         };
         let (window, state) = open(&mut cx, &capture, parts);
         cx.update(|cx| state.update(cx, prepare));

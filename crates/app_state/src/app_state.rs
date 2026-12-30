@@ -21,6 +21,7 @@ mod places;
 mod search;
 mod servers;
 mod symbols;
+mod tasks;
 mod terminals;
 mod threads;
 mod workflows;
@@ -40,6 +41,7 @@ use git::{Changes, Repositories};
 use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
+use taskfile::{Taskfile, Tasks};
 use terminal::{Shells, Terminals};
 
 pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
@@ -77,6 +79,7 @@ pub struct Parts {
     pub shells: Option<Arc<dyn Shells>>,
     pub repositories: Option<Arc<dyn Repositories>>,
     pub searcher: Option<Arc<dyn Searcher>>,
+    pub tasks: Option<Arc<dyn Tasks>>,
 }
 
 pub struct AppState {
@@ -85,6 +88,7 @@ pub struct AppState {
     terminals: Option<Entity<Terminals>>,
     changes: Option<Entity<Changes>>,
     search: Option<Search>,
+    tasks: Option<Entity<Taskfile>>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The loads that run. A new load of the same data takes the place of the old one, which ends
@@ -155,6 +159,7 @@ impl AppState {
             shells,
             repositories,
             searcher,
+            tasks,
         } = parts;
         let mut problems = diagnostics.watch();
         cx.spawn(async move |this, cx| {
@@ -194,6 +199,10 @@ impl AppState {
         if let Some(search) = &search {
             Self::follow_search(search, cx);
         }
+        let tasks = tasks.map(|it| cx.new(|_| Taskfile::new(it)));
+        if let Some(tasks) = &tasks {
+            Self::follow_tasks(tasks, cx);
+        }
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -201,6 +210,7 @@ impl AppState {
             terminals,
             changes,
             search,
+            tasks,
             diffs: HashMap::new(),
             diagnostics,
             loads: HashMap::new(),
@@ -254,7 +264,7 @@ impl AppState {
                 | Feature::Pages
                 | Feature::Workflows => self.data.workspace.is_some(),
                 // These need the folder of the workspace too.
-                Feature::Files | Feature::Tasks | Feature::LanguageServers => {
+                Feature::Files | Feature::LanguageServers => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
                 }
             }
@@ -329,6 +339,8 @@ impl AppState {
         let mut snapshot = self.data.snapshot();
         snapshot["terminals"] = self.terminals_snapshot(cx);
         snapshot["search"] = self.search_snapshot(cx);
+        let tasks = self.tasks.as_ref();
+        snapshot["tasks"] = tasks.map(|it| it.read(cx).tasks().summary()).into();
         snapshot["git"] = self.changes_snapshot(cx);
         self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);

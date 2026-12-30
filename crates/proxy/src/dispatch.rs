@@ -18,6 +18,7 @@ use lsp_types::{
 };
 use parking_lot::Mutex;
 use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
+use process::Environment;
 use pty::{Message, Terminal, TerminalSender};
 use rpc::{
     RequestId, RpcError,
@@ -53,6 +54,8 @@ const GIT_EVENT_TOKEN: WatchToken = WatchToken(3);
 type GitChange = Box<dyn FnOnce() + Send>;
 
 pub struct Dispatcher {
+    /// For git and the hooks of the user.
+    environment: Environment,
     workspace: Option<PathBuf>,
     pub proxy_rpc: ProxyRpcHandler,
     core_rpc: CoreRpcHandler,
@@ -610,19 +613,19 @@ impl ProxyHandler for Dispatcher {
             }
             GitStage { paths, is_staged } => {
                 let paths: Vec<_> = paths.iter().map(|it| plain(it)).collect();
-                self.change_git(id, move |workspace| {
-                    git_write::stage(workspace, &paths, is_staged)
+                self.change_git(id, move |workspace, environment| {
+                    git_write::stage(workspace, &paths, is_staged, environment)
                 });
             }
             GitCommit { message } => {
-                self.change_git(id, move |workspace| {
-                    git_write::commit(workspace, &message)
+                self.change_git(id, move |workspace, environment| {
+                    git_write::commit(workspace, &message, environment)
                 });
             }
             GitThrowAway { paths } => {
                 let paths: Vec<_> = paths.iter().map(|it| plain(it)).collect();
-                self.change_git(id, move |workspace| {
-                    git_write::throw_away(workspace, &paths)
+                self.change_git(id, move |workspace, environment| {
+                    git_write::throw_away(workspace, &paths, environment)
                 });
             }
             GitGetRemoteFileUrl { file } => {
@@ -1200,9 +1203,16 @@ impl ProxyHandler for Dispatcher {
 
 impl Dispatcher {
     #[must_use]
-    pub fn new(core_rpc: CoreRpcHandler, proxy_rpc: ProxyRpcHandler) -> Self {
-        let plugin_rpc =
-            PluginCatalogRpcHandler::new(core_rpc.clone(), proxy_rpc.clone());
+    pub fn new(
+        core_rpc: CoreRpcHandler,
+        proxy_rpc: ProxyRpcHandler,
+        environment: Environment,
+    ) -> Self {
+        let plugin_rpc = PluginCatalogRpcHandler::new(
+            core_rpc.clone(),
+            proxy_rpc.clone(),
+            environment.clone(),
+        );
 
         let file_watcher = FileWatcher::new();
 
@@ -1220,6 +1230,7 @@ impl Dispatcher {
             searches: Searches::default(),
             window_id: 1,
             tab_id: 1,
+            environment,
         }
     }
 
@@ -1269,7 +1280,7 @@ impl Dispatcher {
     fn change_git(
         &mut self,
         id: RequestId,
-        change: impl FnOnce(&Path) -> Result<()> + Send + 'static,
+        change: impl FnOnce(&Path, &Environment) -> Result<()> + Send + 'static,
     ) {
         let Some(workspace) = self.workspace.clone() else {
             let error = git_error(&anyhow!("No folder is open"));
@@ -1277,13 +1288,14 @@ impl Dispatcher {
         };
         let (core_rpc, proxy_rpc) = (self.core_rpc.clone(), self.proxy_rpc.clone());
         let last_diff = self.last_diff.clone();
+        let environment = self.environment.clone();
         let changes = self.git_changes.get_or_insert_with(|| {
             let (sender, receiver) = crossbeam_channel::unbounded::<GitChange>();
             thread::spawn(move || receiver.into_iter().for_each(|change| change()));
             sender
         });
         let sent = changes.send(Box::new(move || {
-            let done = change(&workspace);
+            let done = change(&workspace, &environment);
             report_git_changes(&workspace, &core_rpc, &last_diff);
             core_rpc.patches_changed();
             let answer = done.map(|()| ProxyResponse::Success {});
@@ -1794,6 +1806,7 @@ mod tests {
     use floem_rope::{Rope, RopeDelta};
     use lsp_types::{Command, InlineCompletionTriggerKind, Position, Range};
     use parking_lot::Mutex;
+    use process::Environment;
     use rpc::{
         RpcError,
         buffer::BufferId,
@@ -1817,8 +1830,11 @@ mod tests {
     /// Runs a proxy that has no plugin and no workspace.
     fn proxy() -> ProxyRpcHandler {
         let proxy_rpc = ProxyRpcHandler::new();
-        let mut dispatcher =
-            Dispatcher::new(CoreRpcHandler::new(), proxy_rpc.clone());
+        let mut dispatcher = Dispatcher::new(
+            CoreRpcHandler::new(),
+            proxy_rpc.clone(),
+            Environment::inherited(),
+        );
         let rpc = proxy_rpc.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));
         proxy_rpc
@@ -2011,7 +2027,8 @@ mod tests {
         let path = folder.path().join("a.txt");
         std::fs::write(&path, "alpha").unwrap();
         let (core, proxy) = (CoreRpcHandler::new(), ProxyRpcHandler::new());
-        let mut dispatcher = Dispatcher::new(core.clone(), proxy.clone());
+        let mut dispatcher =
+            Dispatcher::new(core.clone(), proxy.clone(), Environment::inherited());
         let rpc = proxy.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));
         let open = |buffer_id| {
@@ -2228,8 +2245,11 @@ mod tests {
         f: impl FnOnce(&mut Dispatcher),
     ) -> Vec<String> {
         let core_rpc = CoreRpcHandler::new();
-        let mut dispatcher =
-            Dispatcher::new(core_rpc.clone(), ProxyRpcHandler::new());
+        let mut dispatcher = Dispatcher::new(
+            core_rpc.clone(),
+            ProxyRpcHandler::new(),
+            Environment::inherited(),
+        );
         dispatcher.workspace = Some(folder.to_path_buf());
         f(&mut dispatcher);
         core_rpc
@@ -2535,7 +2555,11 @@ mod tests {
     /// A proxy over the folder, and what it tells the app.
     fn proxy_of(folder: &Path) -> (ProxyRpcHandler, CoreRpcHandler) {
         let (proxy_rpc, core_rpc) = (ProxyRpcHandler::new(), CoreRpcHandler::new());
-        let mut dispatcher = Dispatcher::new(core_rpc.clone(), proxy_rpc.clone());
+        let mut dispatcher = Dispatcher::new(
+            core_rpc.clone(),
+            proxy_rpc.clone(),
+            Environment::inherited(),
+        );
         dispatcher.workspace = Some(folder.to_path_buf());
         let rpc = proxy_rpc.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));

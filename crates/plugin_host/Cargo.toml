@@ -30,10 +30,10 @@ zstd              = { workspace = true }
 lsp-types = { workspace = true }
 psp-types = { workspace = true }
 
-floem_rope        = { workspace = true }
-floem-editor-core = { workspace = true }
 buffer            = { workspace = true }
 encoding          = { workspace = true }
+floem-editor-core = { workspace = true }
+floem_rope        = { workspace = true }
 http_client       = { workspace = true }
 meta              = { workspace = true }
 paths             = { workspace = true }
@@ -44,8 +44,8 @@ ignore       = "0.4"
 jsonrpc-lite = "0.6.0"
 
 # wasm
-bytes         = "1"
-tokio         = { version = "1", default-features = false }
+bytes = "1"
+tokio = { version = "1", default-features = false }
 wasmtime      = { version = "48", default-features = false, features = [
     "addr2line",
     "anyhow",
@@ -59,6 +59,7 @@ wasmtime      = { version = "48", default-features = false, features = [
     "threads",
     "wat",
 ] }
+process       = { workspace = true }
 wasmtime-wasi = { version = "48", default-features = false, features = ["p0", "p1"] }
 
 [dependencies.wasi-experimental-http-wasmtime]
@@ -67,7 +68,7 @@ rev = "167e0f002b4e90656d855ad87eb060344848116c"
 # path = "../../wasi-experimental-http/crates/wasi-experimental-http-wasmtime"
 
 [dev-dependencies]
-paths = { workspace = true, features = ["test-support"] }
+paths    = { workspace = true, features = ["test-support"] }
 proptest = { workspace = true }
 
 [features]

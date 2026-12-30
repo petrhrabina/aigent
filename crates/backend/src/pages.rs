@@ -159,7 +159,7 @@ impl Pages {
         self.library(scope).page(scope, id)
     }
 
-    pub fn project_name(&self, project: &ProjectId) -> Result<String> {
+    pub(crate) fn project_name(&self, project: &ProjectId) -> Result<String> {
         Ok(self.store.project(project)?.name)
     }
 }

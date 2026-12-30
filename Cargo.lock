@@ -404,10 +404,11 @@ dependencies = [
  "meta",
  "objc2 0.6.5",
  "paths",
+ "process",
  "search",
  "serde_json",
  "store",
- "tempfile",
+ "taskfile",
  "terminal",
  "tracing",
  "ui",
@@ -432,6 +433,7 @@ dependencies = [
  "serde",
  "serde_json",
  "settings",
+ "taskfile",
  "terminal",
  "tracing",
 ]
@@ -819,6 +821,7 @@ dependencies = [
  "pages",
  "parking_lot",
  "paths",
+ "process",
  "proxy",
  "root",
  "rpc",
@@ -1364,6 +1367,7 @@ dependencies = [
  "futures",
  "jsonschema",
  "paths",
+ "process",
  "schemars",
  "serde",
  "serde_json",
@@ -1998,6 +2002,7 @@ dependencies = [
  "language",
  "log",
  "paths",
+ "process",
  "serde_json",
  "tempfile",
  "tracing",
@@ -2199,6 +2204,7 @@ dependencies = [
  "paths",
  "percent-encoding",
  "plugin_host",
+ "process",
  "proptest",
  "regex",
  "serde_json",
@@ -3124,6 +3130,7 @@ dependencies = [
  "loadable",
  "parking_lot",
  "paths",
+ "process",
  "root",
  "rpc",
  "serde_json",
@@ -4237,6 +4244,7 @@ dependencies = [
  "language",
  "libloading",
  "parking_lot",
+ "process",
  "sha2 0.10.8",
  "tar",
  "tempfile",
@@ -6389,6 +6397,7 @@ dependencies = [
  "serde_json",
  "settings",
  "similar",
+ "taskfile",
  "terminal",
  "workflow",
 ]
@@ -7383,6 +7392,7 @@ dependencies = [
 name = "paths"
 version = "0.4.6"
 dependencies = [
+ "process",
  "tempfile",
 ]
 
@@ -7685,6 +7695,7 @@ dependencies = [
  "meta",
  "parking_lot",
  "paths",
+ "process",
  "proptest",
  "psp-types",
  "rpc",
@@ -7866,6 +7877,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "process"
+version = "0.4.6"
+dependencies = [
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7949,6 +7968,7 @@ dependencies = [
  "parking_lot",
  "paths",
  "plugin_host",
+ "process",
  "pty",
  "regex",
  "rpc",
@@ -8756,6 +8776,7 @@ dependencies = [
  "lsp-types 0.95.1",
  "parking_lot",
  "paths",
+ "process",
  "proxy",
  "rpc",
  "tempfile",
@@ -9151,6 +9172,7 @@ dependencies = [
  "gpui-kit",
  "loadable",
  "paths",
+ "process",
  "root",
  "rpc",
  "tempfile",
@@ -9710,6 +9732,7 @@ dependencies = [
  "domain",
  "jsonschema",
  "paths",
+ "process",
  "proptest",
  "rusqlite",
  "serde",
@@ -10019,6 +10042,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
+name = "taskfile"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "gpui-kit",
+ "loadable",
+ "process",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "tauri-winrt-notification"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10082,6 +10120,7 @@ dependencies = [
  "gpui-kit",
  "parking_lot",
  "paths",
+ "process",
  "pty",
  "root",
  "rpc",
@@ -12826,6 +12865,7 @@ dependencies = [
  "page_view",
  "paths",
  "problems_view",
+ "process",
  "project_view",
  "search",
  "serde_json",
@@ -12833,6 +12873,7 @@ dependencies = [
  "settings_view",
  "sidebar",
  "store",
+ "taskfile",
  "tempfile",
  "terminal",
  "terminal_view",

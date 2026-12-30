@@ -1,0 +1,29 @@
+[package]
+name         = "taskfile"
+description  = "The tasks that can be run in a folder, by its Taskfile"
+license      = { workspace = true }
+version      = { workspace = true }
+authors      = { workspace = true }
+edition      = { workspace = true }
+rust-version = { workspace = true }
+publish      = { workspace = true }
+
+[lib]
+name = "taskfile"
+path = "src/taskfile.rs"
+
+[dependencies]
+diagnostics = { workspace = true }
+gpui-kit    = { workspace = true }
+loadable    = { workspace = true }
+process     = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

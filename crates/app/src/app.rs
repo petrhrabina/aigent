@@ -4,26 +4,24 @@
 //! Code, the first program that needs it, waits for it.
 
 mod crash;
-mod environment;
 mod failure;
 mod quit;
 
 use std::{env, error::Error, io, sync::Arc};
 
 use app_state::{AppState, Layout, Parts};
-use backend::{
-    ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders, TaskProgram,
-};
+use backend::{ClaudeSettings, ConfigurationFiles, LocalBackend, PageFolders};
 use diagnostics::Diagnostics;
 use domain::BackendError;
-use environment::Known;
 use git::LocalRepositories;
 use gpui_kit::{App, AppContext, TaskExt, application, init, open_window};
 use grammars::{Grammars, Release};
 use paths::Directory;
+use process::Environment;
 use search::LocalSearcher;
 use serde_json::json;
 use store::Store;
+use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
 use workbench::Workbench;
 
@@ -50,7 +48,7 @@ pub fn run() {
         match log {
             Ok(diagnostics) => {
                 println!("Log: {}", diagnostics.run_file().display());
-                let environment = environment::load(cx);
+                let environment = Environment::of_user();
                 start(diagnostics, environment, cx);
             }
             // Without the log the errors would be lost, so nothing else starts.
@@ -73,7 +71,7 @@ fn start_log() -> io::Result<Diagnostics> {
 }
 
 /// Opens the database in the background, and the window once it is open.
-fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
+fn start(diagnostics: Diagnostics, environment: Environment, cx: &mut App) {
     let opening = cx.background_spawn(async { open_parts(environment) });
     cx.spawn(async move |cx| {
         let opened = opening.await;
@@ -93,7 +91,7 @@ fn start(diagnostics: Diagnostics, environment: Known, cx: &mut App) {
     .detach();
 }
 
-fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
+fn open_parts(environment: Environment) -> domain::Result<(Parts, Layout)> {
     let no_home = |error| {
         BackendError::failed("The home folder of Aigent cannot be used", error)
     };
@@ -113,27 +111,20 @@ fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
         keys: Directory::keymap_path().map_err(no_home)?,
     };
     let who = format!("{}/{}", meta::NAME, meta::VERSION);
-    let grammars = Grammars::new(grammars, Release::current(who));
+    let grammars =
+        Grammars::new(grammars, Release::current(who, environment.clone()));
     let programs = Programs::of_user();
-    let tasks = TaskProgram {
-        path: programs.task.clone(),
-        environment: programs.environment.clone(),
-    };
+    let tasks = LocalTasks::new(&programs.task, environment.clone());
     let backend = LocalBackend::new(Store::open(&path)?)
+        .with_environment(environment)
         .with_grammars(grammars)
-        .with_tasks(tasks)
-        .with_environment(environment.clone())
         .with_pages(pages)?
         .with_configuration(files);
-    let shells =
-        LocalShells::new(backend.roots().clone(), programs, environment.clone());
-    let repositories =
-        LocalRepositories::new(backend.roots().clone(), environment.clone());
-    let claude = ClaudeSettings {
-        environment,
-        ..ClaudeSettings::default()
-    };
-    let backend = backend.with_claude(claude)?.with_workflows()?;
+    let shells = LocalShells::new(backend.roots().clone(), programs);
+    let repositories = LocalRepositories::new(backend.roots().clone());
+    let backend = backend
+        .with_claude(ClaudeSettings::default())?
+        .with_workflows()?;
     let layout = Layout::load(&backend);
     let searcher = LocalSearcher::new(backend.roots().clone());
     let parts = Parts {
@@ -141,6 +132,7 @@ fn open_parts(environment: Known) -> domain::Result<(Parts, Layout)> {
         shells: Some(Arc::new(shells)),
         repositories: Some(Arc::new(repositories)),
         searcher: Some(Arc::new(searcher)),
+        tasks: Some(Arc::new(tasks)),
     };
     Ok((parts, layout))
 }

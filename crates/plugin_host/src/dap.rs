@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io::{BufReader, BufWriter, Write},
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -13,6 +13,7 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
+use process::Environment;
 use rpc::{
     RpcError,
     dap_types::{
@@ -100,6 +101,7 @@ impl DapClient {
             &program,
             &self.dap_server.args,
             self.dap_server.cwd.as_ref(),
+            &self.plugin_rpc.environment,
         )?;
         let stdin = process.stdin.take().context("the adapter has no input")?;
         let stdout = process.stdout.take().context("the adapter has no output")?;
@@ -181,8 +183,9 @@ impl DapClient {
         server: &str,
         args: &[String],
         cwd: Option<&PathBuf>,
+        environment: &Environment,
     ) -> Result<Child> {
-        let mut process = Command::new(server);
+        let mut process = environment.command(server);
         if let Some(cwd) = cwd {
             process.current_dir(cwd);
         }

@@ -17,7 +17,6 @@ mod page_tools;
 mod pages;
 mod projects;
 mod servers;
-mod tasks;
 mod threads;
 mod transcript;
 mod workflows;
@@ -32,7 +31,7 @@ use domain::{
     ConfigurationFile, Decision, DocumentCopy, DocumentOrigin, DocumentText,
     EventSender, Feature, FileEdit, FileEntry, Joint, Listing, NewProject, NewRun,
     NewThread, NewWorktree, OpenedDocument, Page, PageContent, PageScope, Profile,
-    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, TaskInfo, Thread,
+    ProfileId, Project, ProjectId, Result, Run, RunId, SchemaInfo, Thread,
     ThreadDetail, ThreadId, Trial, Workflow, WorkflowId, WorkflowProblem, Workspace,
     WorkspaceId, Worktree, WorktreeId, WorktreeLoss, checked_name, folder_name,
 };
@@ -41,6 +40,7 @@ use git::Patch;
 use grammars::Grammars;
 use language::{Grammar, Language};
 use parking_lot::Mutex;
+use process::Environment;
 use proxy::search::LeftOut;
 use rpc::{
     RpcError,
@@ -61,7 +61,6 @@ use workflows::Workflows;
 pub use crate::pages::PageFolders;
 pub use claude::ClaudeSettings;
 pub use configuration::ConfigurationFiles;
-pub use tasks::TaskProgram;
 pub use transcript::TranscriptReader;
 
 /// How long the end of the application waits for the language servers. One that does not listen is
@@ -81,14 +80,12 @@ pub struct LocalBackend {
     grammars: Option<Grammars>,
     /// `None` offers no workflows.
     workflows: Option<Workflows>,
-    /// `None` offers no tasks.
-    tasks: Option<TaskProgram>,
     /// `None` offers no pages. The threads look here too, once Claude starts.
     pages: Arc<OnceLock<Arc<Pages>>>,
     /// `None` offers no settings, the default ones hold.
     configured: Option<Arc<Configured>>,
-    /// The program git does not start until it is set.
-    environment: Arc<OnceLock<()>>,
+    /// For all programs that work here: git with its hooks and Claude Code.
+    environment: Environment,
 }
 
 impl LocalBackend {
@@ -98,16 +95,15 @@ impl LocalBackend {
     pub fn new(store: Store) -> Self {
         let backend = Self {
             store,
-            roots: Roots::new(root::IDLE),
+            roots: Roots::new(root::IDLE, Environment::inherited()),
             making_thread: Mutex::default(),
             events: EventSender::default(),
             threads: None,
             grammars: None,
             workflows: None,
-            tasks: None,
             pages: Arc::default(),
             configured: None,
-            environment: Arc::new(OnceLock::from(())),
+            environment: Environment::inherited(),
         };
         backend.listen();
         backend
@@ -125,7 +121,7 @@ impl LocalBackend {
     #[must_use]
     pub fn with_idle_folders(self, idle: Duration) -> Self {
         let backend = Self {
-            roots: Roots::new(idle),
+            roots: Roots::new(idle, self.environment.clone()),
             ..self
         };
         backend.listen();
@@ -143,13 +139,17 @@ impl LocalBackend {
         }
     }
 
-    /// The program git waits until this is set: its hooks need the environment of the login shell.
+    /// With the environment for the programs of the user. It comes before all that uses it: the parts over
+    /// [`Self::roots`], [`Self::with_claude`] and [`Self::with_workflows`].
     #[must_use]
-    pub fn with_environment(self, environment: Arc<OnceLock<()>>) -> Self {
-        Self {
+    pub fn with_environment(self, environment: Environment) -> Self {
+        let backend = Self {
+            roots: Roots::new(root::IDLE, environment.clone()),
             environment,
             ..self
-        }
+        };
+        backend.listen();
+        backend
     }
 
     /// With the grammars that are not compiled in the kit, which come from the network.
@@ -157,15 +157,6 @@ impl LocalBackend {
     pub fn with_grammars(self, grammars: Grammars) -> Self {
         Self {
             grammars: Some(grammars),
-            ..self
-        }
-    }
-
-    /// Offers the tasks of the Taskfile too.
-    #[must_use]
-    pub fn with_tasks(self, program: TaskProgram) -> Self {
-        Self {
-            tasks: Some(program),
             ..self
         }
     }
@@ -196,9 +187,16 @@ impl LocalBackend {
     /// Fails when the thread that looks after idle sessions does not start.
     pub fn with_claude(mut self, settings: ClaudeSettings) -> Result<Self> {
         let (store, events) = (self.store.clone(), self.events.clone());
+        let environment = self.environment.clone();
         let (pages, configured) = (self.pages.clone(), self.configured.clone());
-        self.threads =
-            Some(Threads::new(settings, configured, store, events, pages)?);
+        self.threads = Some(Threads::new(
+            settings,
+            environment,
+            configured,
+            store,
+            events,
+            pages,
+        )?);
         Ok(self)
     }
 
@@ -212,7 +210,12 @@ impl LocalBackend {
     pub fn with_workflows(mut self) -> Result<Self> {
         let claude = self.threads.as_ref().map(Threads::claude);
         let (store, events) = (self.store.clone(), self.events.clone());
-        self.workflows = Some(Workflows::open(store, claude, events)?);
+        self.workflows = Some(Workflows::open(
+            store,
+            claude,
+            events,
+            self.environment.clone(),
+        )?);
         Ok(self)
     }
 
@@ -345,7 +348,6 @@ impl Backend for LocalBackend {
         match feature {
             Feature::Files | Feature::Projects | Feature::LanguageServers => true,
             Feature::Threads | Feature::Profiles => self.threads.is_some(),
-            Feature::Tasks => self.tasks.is_some(),
             Feature::Workflows => self.workflows.is_some(),
             Feature::Pages => self.pages.get().is_some(),
             Feature::Settings => self.configured.is_some(),
@@ -755,8 +757,6 @@ impl Backend for LocalBackend {
     ) -> Result<Trial> {
         let workflows = self.workflows("try a step")?;
         let cwd = self.main_folder(workspace)?;
-        // A variable of a header is in it.
-        self.environment.wait();
         workflows.try_step(workspace, project, &cwd, step, input)
     }
 
@@ -773,7 +773,6 @@ impl Backend for LocalBackend {
         let workspace = workflows.workspace_of(&new.workflow)?;
         let cwd =
             self.folder_of_run(&workspace, &new.project, new.worktree.as_ref())?;
-        self.environment.wait();
         workflows.start(new, cwd)
     }
 
@@ -792,14 +791,6 @@ impl Backend for LocalBackend {
         edit: &FileEdit,
     ) -> Result<Patch> {
         edits::patch(cwd, path, edit)
-    }
-
-    fn tasks(&self, cwd: &Path) -> Result<Listing<TaskInfo>> {
-        let program = self.tasks.as_ref();
-        let program = program.ok_or_else(|| BackendError::not_offered("tasks"))?;
-        // Its `PATH` is that by which the program is found.
-        self.environment.wait();
-        program.tasks(cwd)
     }
 
     fn lines(

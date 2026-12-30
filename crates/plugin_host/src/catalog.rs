@@ -825,7 +825,7 @@ impl PluginCatalog {
                 self.installing.insert(volt_id, install);
                 let plugin_rpc = self.plugin_rpc.clone();
                 thread::spawn(move || {
-                    let fetched = FetchedVolt::fetch(&volt);
+                    let fetched = FetchedVolt::fetch(&volt, &plugin_rpc.environment);
                     plugin_rpc.tell(VoltFetched(volt, install, fetched));
                 });
             }
@@ -1144,6 +1144,7 @@ impl PluginCatalog {
 mod tests {
     use floem_rope::RopeDelta;
     use lsp_types::{Url, VersionedTextDocumentIdentifier};
+    use process::Environment;
     use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
 
     use super::*;
@@ -1160,7 +1161,11 @@ mod tests {
             Vec::new(),
             Vec::new(),
             HashMap::new(),
-            PluginCatalogRpcHandler::new(core_rpc, proxy_rpc),
+            PluginCatalogRpcHandler::new(
+                core_rpc,
+                proxy_rpc,
+                Environment::inherited(),
+            ),
         );
         let uri = Url::parse("file:///a.rs").unwrap();
         let change = |version: i32, before: &str, after: &str| {

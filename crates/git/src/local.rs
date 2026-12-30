@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, bounded, select};
@@ -28,15 +28,13 @@ pub struct LocalRepositories {
     roots: Roots,
     known: Known,
     events: Sender<Changed>,
-    /// Set once the environment of the login shell is known.
-    environment: Arc<OnceLock<()>>,
 }
 
 impl LocalRepositories {
-    /// What changes a repository waits until `environment` is set: the hooks and the programs that sign
-    /// and filter need it.
+    /// What changes a repository waits until the environment of `roots` is known: the hooks and the programs
+    /// that sign and filter need it.
     #[must_use]
-    pub fn new(roots: Roots, environment: Arc<OnceLock<()>>) -> Self {
+    pub fn new(roots: Roots) -> Self {
         let (known, events) = (Known::default(), Sender::default());
         let (hearing, telling) = (known.clone(), events.clone());
         roots.listen(move |cwd, line| hearing.hears(cwd, line, telling.clone()));
@@ -44,7 +42,6 @@ impl LocalRepositories {
             roots,
             known,
             events,
-            environment,
         }
     }
 
@@ -55,7 +52,7 @@ impl LocalRepositories {
         request: ProxyRequest,
         failure: &str,
     ) -> Result<(), Error> {
-        self.environment.wait();
+        self.roots.environment().wait();
         let changed = self.roots.ask(cwd, |root| root.request_long(request));
         match changed {
             Ok(_) => Ok(()),

@@ -8,10 +8,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::{env, io};
 
 use futures::channel::mpsc::unbounded;
+use process::Environment;
 use root::{Line, Root, Roots, Use};
 use rpc::proxy::ProxyNotification;
 use rpc::terminal::{TermId, TerminalProfile};
@@ -24,8 +25,6 @@ use crate::{Error, Opened, Process, Program, Shells, Size, Start};
 pub struct Programs {
     /// The login shell of the user.
     pub shell: Program,
-    /// Added to the environment of Aigent, for the tasks too.
-    pub environment: HashMap<String, String>,
     /// The program that runs the tasks of a Taskfile.
     pub task: String,
 }
@@ -43,13 +42,12 @@ impl Programs {
                 path,
                 arguments: vec!["-l".to_string()],
             },
-            environment: HashMap::new(),
             task: "task".to_string(),
         }
     }
 
     /// What is to run. The shell that the user has chosen goes before their login shell.
-    fn profile(&self, start: &Start) -> TerminalProfile {
+    fn profile(&self, start: &Start, environment: &Environment) -> TerminalProfile {
         let (program, folder) = if let Some(task) = &start.task {
             let program = Program {
                 path: self.task.clone(),
@@ -72,9 +70,22 @@ impl Programs {
             arguments: Some(program.arguments),
             // Only a path that is not absolute has no address, then it is the home folder.
             workdir: url::Url::from_file_path(folder).ok(),
-            environment: Some(self.environment.clone()),
+            environment: Some(texts(environment)),
         }
     }
+}
+
+/// What is known of the environment now. A name or a value that is no text cannot be handed on.
+fn texts(environment: &Environment) -> HashMap<String, String> {
+    let variables = environment.variables_now().into_iter().flatten();
+    let texts = variables.filter_map(|(name, value)| {
+        let text = name.to_str().zip(value.to_str());
+        if text.is_none() {
+            tracing::warn!("a variable of the environment is not a text");
+        }
+        text.map(|(name, value)| (name.to_string(), value.to_string()))
+    });
+    texts.collect()
 }
 
 /// The shells and the tasks of the user.
@@ -82,18 +93,13 @@ pub struct LocalShells {
     roots: Roots,
     terminals: Terminals,
     programs: Programs,
-    /// Set once the environment of the login shell is known.
-    environment: Arc<OnceLock<()>>,
 }
 
 impl LocalShells {
-    /// A task waits until `environment` is set, as by it its programs are found.
+    /// All that runs has the environment of `roots`. A task waits until it is known, as by it its programs
+    /// are found.
     #[must_use]
-    pub fn new(
-        roots: Roots,
-        programs: Programs,
-        environment: Arc<OnceLock<()>>,
-    ) -> Self {
+    pub fn new(roots: Roots, programs: Programs) -> Self {
         let terminals = Terminals::default();
         let heard = terminals.clone();
         roots.listen(move |_, line| Hears {
@@ -104,7 +110,6 @@ impl LocalShells {
             roots,
             terminals,
             programs,
-            environment,
         }
     }
 
@@ -124,7 +129,7 @@ impl LocalShells {
         }
         line.tell(ProxyNotification::NewTerminal {
             term_id,
-            profile: self.programs.profile(start),
+            profile: self.programs.profile(start, self.roots.environment()),
             width: start.size.columns,
             height: start.size.lines,
         });
@@ -147,7 +152,7 @@ impl Shells for LocalShells {
     fn open(&self, start: &Start) -> Result<Opened, Error> {
         // A login shell makes its own.
         if start.task.is_some() {
-            self.environment.wait();
+            self.roots.environment().wait();
         }
         let opened = self.roots.ask(&start.cwd, |root| self.start(root, start));
         opened.map_err(|error| match error {

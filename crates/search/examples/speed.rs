@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use futures::channel::mpsc::UnboundedReceiver;
+use process::Environment;
 use root::Roots;
 use search::{Found, Id, LocalSearcher, Query, Searcher};
 
@@ -80,7 +81,8 @@ fn search(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     paths::Directory::set_home(&folder.path().join("home"))?;
-    let searcher = LocalSearcher::new(Roots::new(root::IDLE));
+    let searcher =
+        LocalSearcher::new(Roots::new(root::IDLE, Environment::inherited()));
     let mut events = searcher.found();
     let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let cwd = env::args().nth(1).unwrap_or_else(|| default.to_string());

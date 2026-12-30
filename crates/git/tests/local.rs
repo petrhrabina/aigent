@@ -8,11 +8,12 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use git::{ChangeKind, Changed, Error, LocalRepositories, Repositories};
+use process::Environment;
 use root::Roots;
 use rpc::proxy::ProxyRequest;
 
@@ -27,15 +28,15 @@ struct Test {
 }
 
 fn start() -> Test {
-    start_with(Arc::new(OnceLock::from(())))
+    start_with(Environment::inherited())
 }
 
 /// With a home folder of its own, which there can be once in a process: nextest gives each test one.
-fn start_with(environment: Arc<OnceLock<()>>) -> Test {
+fn start_with(environment: Environment) -> Test {
     let folder = tempfile::tempdir().unwrap();
     paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let roots = Roots::new(root::IDLE);
-    let git = LocalRepositories::new(roots.clone(), environment);
+    let roots = Roots::new(root::IDLE, environment);
+    let git = LocalRepositories::new(roots.clone());
     let (sender, changed) = mpsc::channel();
     let heard = git.changed();
     // The stream has no wait with a limit, the channel has.
@@ -132,6 +133,7 @@ fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
     for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
         #[expect(
             unsafe_code,
+            clippy::disallowed_methods,
             reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
         )]
         // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
@@ -139,7 +141,7 @@ fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
             std::env::set_var(name, "/dev/null");
         };
     }
-    let environment = Arc::new(OnceLock::new());
+    let environment = Environment::unknown();
     let test = start_with(environment.clone());
     let cwd = test.folder("app", &["a.md"]);
     let repository = init(&cwd);
@@ -175,7 +177,7 @@ fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
         });
         thread::sleep(Duration::from_millis(200));
         assert!(!index().is_index_modified(), "it did not wait");
-        environment.get_or_init(|| ());
+        environment.tell();
         let started = std::time::Instant::now();
         while !cwd.join(".git/runs").exists() {
             assert!(started.elapsed() < LIMIT, "the hook does not run");

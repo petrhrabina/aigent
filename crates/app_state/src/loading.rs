@@ -33,7 +33,6 @@ pub enum Slot {
     Thread,
     Page,
     Context,
-    Tasks,
     /// The contents of the selected tab. A file that is open already stays as it is.
     File,
 }
@@ -55,7 +54,6 @@ impl Slot {
             | Self::Runs
             | Self::Run => Feature::Workflows,
             Self::Page | Self::Context => Feature::Pages,
-            Self::Tasks => Feature::Tasks,
             Self::File => Feature::Files,
         })
     }
@@ -291,18 +289,6 @@ impl AppState {
                     project.to_string(),
                     move |backend| backend.agent_context(&id, &project),
                     |data| &mut data.context,
-                    |_, _| {},
-                    cx,
-                );
-            }
-            Slot::Tasks => {
-                let Some(cwd) = self.data.cwd() else { return };
-                self.load_list(
-                    slot,
-                    "tasks",
-                    cwd.display().to_string(),
-                    move |backend| backend.tasks(&cwd),
-                    |data| &mut data.tasks,
                     |_, _| {},
                     cx,
                 );

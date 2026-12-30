@@ -77,6 +77,7 @@ use lsp_types::{
 };
 use parking_lot::Mutex;
 use paths::Directory;
+use process::Environment;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
@@ -246,6 +247,8 @@ pub enum PluginCatalogNotification {
 #[derive(Clone)]
 pub struct PluginCatalogRpcHandler {
     pub core_rpc: CoreRpcHandler,
+    /// For the programs of the user, such as language servers.
+    pub(crate) environment: Environment,
     proxy_rpc: ProxyRpcHandler,
     plugin_tx: Sender<PluginCatalogRpc>,
     plugin_rx: Arc<Mutex<Option<Receiver<PluginCatalogRpc>>>>,
@@ -265,9 +268,14 @@ struct Edits {
 
 impl PluginCatalogRpcHandler {
     #[must_use]
-    pub fn new(core_rpc: CoreRpcHandler, proxy_rpc: ProxyRpcHandler) -> Self {
+    pub fn new(
+        core_rpc: CoreRpcHandler,
+        proxy_rpc: ProxyRpcHandler,
+        environment: Environment,
+    ) -> Self {
         let (plugin_tx, plugin_rx) = crossbeam_channel::unbounded();
         Self {
+            environment,
             given: Arc::new(Mutex::new(Given::new(core_rpc.clone()))),
             core_rpc,
             proxy_rpc,
@@ -1920,11 +1928,12 @@ fn registry() -> String {
 /// the theme was uninstalled since, or is being installed once more.
 pub fn install_theme(
     volt: VoltInfo,
+    environment: Environment,
 ) -> impl FnOnce() -> Result<Option<VoltMetadata>> + Send {
     let id = volt.id();
     let word = say_of_theme(&id);
     move || {
-        let fetched = FetchedVolt::fetch(&volt);
+        let fetched = FetchedVolt::fetch(&volt, &environment);
         let _alone = CHANGES_PLUGINS.lock();
         if LAST_WORDS.lock().get(&id) != Some(&word) {
             return Ok(None);
@@ -1962,7 +1971,8 @@ pub struct FetchedVolt {
 }
 
 impl FetchedVolt {
-    fn fetch(volt: &VoltInfo) -> Result<Self> {
+    fn fetch(volt: &VoltInfo, environment: &Environment) -> Result<Self> {
+        let proxy = http_client::Proxy::of_user(|name| environment.text(name));
         let url = format!(
             "{}/api/v1/plugins/{}/{}/{}/download",
             registry(),
@@ -1971,7 +1981,7 @@ impl FetchedVolt {
             volt.version
         );
 
-        let resp = http_client::get_url(&url, None)?;
+        let resp = http_client::get_url(&url, None, proxy.as_ref())?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -1979,7 +1989,7 @@ impl FetchedVolt {
         // this is the s3 url
         let url = resp.text()?;
 
-        let mut resp = http_client::get_url(&url, None)?;
+        let mut resp = http_client::get_url(&url, None, proxy.as_ref())?;
         if !resp.status().is_success() {
             return Err(anyhow!("can't download plugin"));
         }
@@ -2400,6 +2410,7 @@ mod tests {
     use std::path::Path;
 
     use lsp_types::Position;
+    use process::Environment;
     use rpc::{core::CoreRpcHandler, proxy::ProxyRpcHandler};
 
     use super::PluginCatalogRpcHandler;
@@ -2411,6 +2422,7 @@ mod tests {
         let catalog = PluginCatalogRpcHandler::new(
             CoreRpcHandler::new(),
             ProxyRpcHandler::new(),
+            Environment::inherited(),
         );
         let (answered, answer) = crossbeam_channel::bounded(1);
         catalog.hover(

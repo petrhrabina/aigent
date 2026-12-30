@@ -7,6 +7,7 @@ use std::{
 };
 
 use floem_rope::Rope;
+use process::Environment;
 use rpc::source_control::{
     FileDiff, FileDiffKind, LineChange, LineCounts, Operation, Patch, Staged,
 };
@@ -27,13 +28,13 @@ pub(crate) fn repository(files: &[&str]) -> (tempfile::TempDir, git2::Repository
             unsafe { git2::opts::set_search_path(level, "") }.unwrap();
         }
         for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
-            #[expect(unsafe_code, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
+            #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
             // SAFETY: as above, and nextest gives each test a process of its own.
             unsafe { std::env::set_var(name, "/dev/null") };
         }
         for who in ["AUTHOR", "COMMITTER"] {
             for name in ["NAME", "EMAIL", "DATE"] {
-                #[expect(unsafe_code, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
+                #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
                 // SAFETY: as above. git gives these to a hook, and the checks run from one.
                 unsafe { std::env::remove_var(format!("GIT_{who}_{name}")) };
             }
@@ -502,7 +503,7 @@ fn a_file_is_one_change_with_its_lines_and_what_is_staged_of_it() {
     write("gone.txt", "5\n");
     fs::remove_file(root.join("c.txt")).unwrap();
     let names = ["b.txt", "c.txt", "d.txt", "new.txt", "gone.txt"];
-    stage(root, &paths(&names), true).unwrap();
+    stage(root, &paths(&names), true, &Environment::inherited()).unwrap();
     write("b.txt", "1\n2\n");
     write("new.txt", "1\n");
     fs::remove_file(root.join("d.txt")).unwrap();
@@ -602,13 +603,16 @@ fn a_merge_is_told_and_ends_with_a_commit_of_the_solved_conflict() {
     assert!(of_a.unwrap().text.contains("+<<<<<<< "));
 
     // Neither git nor we take a file in which nobody has solved it.
-    refusal(commit(root, "Merge"));
+    refusal(commit(root, "Merge", &Environment::inherited()));
     let a = [root.join("a.txt")];
-    assert!(refusal(stage(root, &a, true)).contains("marks of a conflict"));
+    assert!(
+        refusal(stage(root, &a, true, &Environment::inherited()))
+            .contains("marks of a conflict")
+    );
     fs::write(&a[0], "both\n").unwrap();
-    stage(root, &a, true).unwrap();
+    stage(root, &a, true, &Environment::inherited()).unwrap();
     assert_eq!(listed(root), ["M a.txt staged", "M b.txt staged"]);
-    commit(root, "Merge").unwrap();
+    commit(root, "Merge", &Environment::inherited()).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_count(), 2);
     let known = git_diff_new(root).unwrap();
@@ -641,7 +645,13 @@ fn a_patch_has_the_whole_file_and_only_what_has_changed() {
     fs::write(root.join("empty.txt"), "").unwrap();
     fs::remove_file(root.join("gone.txt")).unwrap();
     fs::rename(root.join("old.txt"), root.join("moved.txt")).unwrap();
-    stage(root, &[root.join("old.txt"), root.join("moved.txt")], true).unwrap();
+    stage(
+        root,
+        &[root.join("old.txt"), root.join("moved.txt")],
+        true,
+        &Environment::inherited(),
+    )
+    .unwrap();
     fs::write(root.join("moved.txt"), lines("moved")).unwrap();
     fs::set_permissions(root.join("run.sh"), fs::Permissions::from_mode(0o755))
         .unwrap();
@@ -924,10 +934,15 @@ fn a_commit_takes_what_is_staged_and_leaves_the_rest() {
         fs::remove_file(root.join("sub/a.txt")).unwrap();
         let paths = ["a.txt", "sub/a.txt", "sub/new.txt"];
         let paths = paths.map(|name| told(&folder, &root, name));
-        stage(&folder, &paths, true).unwrap();
+        stage(&folder, &paths, true, &Environment::inherited()).unwrap();
         // It was written again since, that is not for this commit.
         fs::write(root.join("a.txt"), "later").unwrap();
-        commit(&folder, "Changes\n\n# a line that is no comment\n").unwrap();
+        commit(
+            &folder,
+            "Changes\n\n# a line that is no comment\n",
+            &Environment::inherited(),
+        )
+        .unwrap();
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         assert_eq!(
             head.message(),
@@ -947,7 +962,10 @@ fn a_commit_takes_what_is_staged_and_leaves_the_rest() {
             ],
             "{what}"
         );
-        assert!(refusal(commit(&folder, "Nothing")).contains("a.txt"));
+        assert!(
+            refusal(commit(&folder, "Nothing", &Environment::inherited()))
+                .contains("a.txt")
+        );
     }
 }
 
@@ -964,16 +982,16 @@ fn names_that_look_like_patterns_are_names() {
         for file in [name, other] {
             fs::write(root.join(file), "changed").unwrap();
         }
-        stage(root, &[root.join(name)], true).unwrap();
+        stage(root, &[root.join(name)], true, &Environment::inherited()).unwrap();
         let expected = |mark: &str| {
             let mut names = [format!("M {name}{mark}"), format!("M {other}")];
             names.sort_by_key(|it| it[2..].to_string());
             names
         };
         assert_eq!(listed(root), expected(" staged"));
-        stage(root, &[root.join(name)], false).unwrap();
+        stage(root, &[root.join(name)], false, &Environment::inherited()).unwrap();
         assert_eq!(listed(root), expected(""));
-        throw_away(root, &[root.join(name)]).unwrap();
+        throw_away(root, &[root.join(name)], &Environment::inherited()).unwrap();
         assert_eq!(listed(root), [format!("M {other}")]);
     }
 }
@@ -984,17 +1002,17 @@ fn a_rename_is_staged_and_taken_back_as_one() {
     let root = folder.path();
     fs::rename(root.join("old.txt"), root.join("new.txt")).unwrap();
     let both = [root.join("old.txt"), root.join("new.txt")];
-    stage(root, &both, true).unwrap();
+    stage(root, &both, true, &Environment::inherited()).unwrap();
     assert_eq!(listed(root), ["R new.txt staged"]);
     // git does not know the old name any more, and that is no reason to refuse the new one.
     fs::write(root.join("new.txt"), "old.txt\n").unwrap();
     assert_eq!(listed(root), ["R new.txt partly"]);
-    stage(root, &both, true).unwrap();
+    stage(root, &both, true, &Environment::inherited()).unwrap();
     assert_eq!(listed(root), ["R new.txt staged"]);
-    stage(root, &both, false).unwrap();
+    stage(root, &both, false, &Environment::inherited()).unwrap();
     assert!(listed(root).iter().all(|it| !it.contains("staged")));
-    stage(root, &both, true).unwrap();
-    commit(root, "Rename").unwrap();
+    stage(root, &both, true, &Environment::inherited()).unwrap();
+    commit(root, "Rename", &Environment::inherited()).unwrap();
     assert_eq!(committed(&repo), ["kept.txt", "new.txt"]);
 }
 
@@ -1009,13 +1027,18 @@ fn a_rename_in_case_only_is_committed_and_thrown_away() {
         (folder, repo)
     };
     let (folder, repo) = renamed();
-    commit(folder.path(), "Case").unwrap();
+    commit(folder.path(), "Case", &Environment::inherited()).unwrap();
     assert_eq!(committed(&repo), ["kept.txt", "old.txt"]);
     assert_eq!(git_diff_new(folder.path()).unwrap().diffs, []);
 
     let (folder, _repo) = renamed();
     let root = folder.path();
-    throw_away(root, &[root.join("Old.txt"), root.join("old.txt")]).unwrap();
+    throw_away(
+        root,
+        &[root.join("Old.txt"), root.join("old.txt")],
+        &Environment::inherited(),
+    )
+    .unwrap();
     assert_eq!(git_diff_new(root).unwrap().diffs, []);
     let names: Vec<_> = fs::read_dir(root)
         .unwrap()
@@ -1034,11 +1057,11 @@ fn the_first_commit_and_one_without_a_branch() {
     set(&repo, "user.email", "test@example.invalid");
     fs::write(root.join("a.txt"), "a").unwrap();
     let a = [root.join("a.txt")];
-    stage(root, &a, true).unwrap();
-    stage(root, &a, false).unwrap();
+    stage(root, &a, true, &Environment::inherited()).unwrap();
+    stage(root, &a, false, &Environment::inherited()).unwrap();
     assert_eq!(listed(root), ["A a.txt"]);
-    stage(root, &a, true).unwrap();
-    commit(root, "First").unwrap();
+    stage(root, &a, true, &Environment::inherited()).unwrap();
+    commit(root, "First", &Environment::inherited()).unwrap();
     let first = repo.head().unwrap().target().unwrap();
     assert_eq!(git_diff_new(root).unwrap().diffs, []);
 
@@ -1047,8 +1070,8 @@ fn the_first_commit_and_one_without_a_branch() {
     assert!(known.is_detached);
     assert_eq!(known.head, first.to_string()[..7]);
     fs::write(&a[0], "b").unwrap();
-    stage(root, &a, true).unwrap();
-    commit(root, "Second").unwrap();
+    stage(root, &a, true, &Environment::inherited()).unwrap();
+    commit(root, "Second", &Environment::inherited()).unwrap();
     let second = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(second.parent_id(0).unwrap(), first);
 }
@@ -1060,8 +1083,14 @@ fn a_commit_without_a_name_is_refused_and_not_made_up() {
     config.remove("user.name").unwrap();
     config.remove("user.email").unwrap();
     fs::write(folder.path().join("a.txt"), "changed").unwrap();
-    stage(folder.path(), &[folder.path().join("a.txt")], true).unwrap();
-    let said = refusal(commit(folder.path(), "Change"));
+    stage(
+        folder.path(),
+        &[folder.path().join("a.txt")],
+        true,
+        &Environment::inherited(),
+    )
+    .unwrap();
+    let said = refusal(commit(folder.path(), "Change", &Environment::inherited()));
     assert!(said.contains("user.email"), "{said}");
     assert_eq!(listed(folder.path()), ["M a.txt staged"]);
 }
@@ -1071,13 +1100,13 @@ fn the_hooks_of_the_repository_decide_about_a_commit() {
     let (folder, repo) = repository(&["a.txt"]);
     let root = folder.path();
     fs::write(root.join("a.txt"), "changed").unwrap();
-    stage(root, &[root.join("a.txt")], true).unwrap();
+    stage(root, &[root.join("a.txt")], true, &Environment::inherited()).unwrap();
     hook(
         &repo,
         "pre-commit",
         "echo out; echo no such spelling >&2; exit 1",
     );
-    let said = refusal(commit(root, "Change"));
+    let said = refusal(commit(root, "Change", &Environment::inherited()));
     assert_eq!(said, "out\nno such spelling");
     assert_eq!(listed(root), ["M a.txt staged"], "nothing is lost");
 
@@ -1089,7 +1118,7 @@ fn the_hooks_of_the_repository_decide_about_a_commit() {
     );
     hook(&repo, "commit-msg", "echo 'by the hook' >> \"$1\"");
     let started = std::time::Instant::now();
-    commit(root, "Change").unwrap();
+    commit(root, "Change", &Environment::inherited()).unwrap();
     assert!(started.elapsed().as_secs() < 30, "it waits for the program");
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.message(), Ok("Change\nby the hook\n"));
@@ -1113,14 +1142,17 @@ fn a_commit_is_signed_when_git_is_set_so() {
     set(&repo, "commit.gpgsign", "true");
     set(&repo, "gpg.program", program.to_str().unwrap());
     fs::write(root.join("a.txt"), "changed").unwrap();
-    stage(root, &[root.join("a.txt")], true).unwrap();
+    stage(root, &[root.join("a.txt")], true, &Environment::inherited()).unwrap();
     sign("echo no key >&2; exit 2");
-    assert!(refusal(commit(root, "Change")).contains("no key"));
+    assert!(
+        refusal(commit(root, "Change", &Environment::inherited()))
+            .contains("no key")
+    );
     sign(
         "echo '-----BEGIN PGP SIGNATURE-----'; echo signed; \
          echo '-----END PGP SIGNATURE-----'; echo '[GNUPG:] SIG_CREATED ' >&2",
     );
-    commit(root, "Change").unwrap();
+    commit(root, "Change", &Environment::inherited()).unwrap();
     let head = repo.head().unwrap().target().unwrap();
     let (signature, _) = repo.extract_signature(&head, None).unwrap();
     assert!(signature.windows(6).any(|it| it == b"signed"));
@@ -1138,6 +1170,7 @@ fn git_goes_to_the_folder_whatever_a_hook_has_set() {
     ] {
         #[expect(
             unsafe_code,
+            clippy::disallowed_methods,
             reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
         )]
         // SAFETY: nextest gives each test a process of its own.
@@ -1146,8 +1179,14 @@ fn git_goes_to_the_folder_whatever_a_hook_has_set() {
         };
     }
     fs::write(folder.path().join("a.txt"), "changed").unwrap();
-    stage(folder.path(), &[folder.path().join("a.txt")], true).unwrap();
-    commit(folder.path(), "Change").unwrap();
+    stage(
+        folder.path(),
+        &[folder.path().join("a.txt")],
+        true,
+        &Environment::inherited(),
+    )
+    .unwrap();
+    commit(folder.path(), "Change", &Environment::inherited()).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.message(), Ok("Change\n"));
     assert_eq!(listed(other.path()), [""; 0]);
@@ -1171,7 +1210,7 @@ fn what_is_thrown_away_is_as_committed_and_its_texts_are_in_the_trash() {
     write("kept.txt", "kept changed");
     write("staged.txt", "staged");
     let staged = [root.join("staged.txt")];
-    stage(root, &staged, true).unwrap();
+    stage(root, &staged, true, &Environment::inherited()).unwrap();
     write("staged.txt", "and changed again");
     fs::remove_dir_all(root.join("sub")).unwrap();
     rename(&repo, "old.txt", "moved.txt", true);
@@ -1183,7 +1222,12 @@ fn what_is_thrown_away_is_as_committed_and_its_texts_are_in_the_trash() {
         "old.txt",
         "moved.txt",
     ];
-    throw_away(root, &names.map(|name| root.join(name))).unwrap();
+    throw_away(
+        root,
+        &names.map(|name| root.join(name)),
+        &Environment::inherited(),
+    )
+    .unwrap();
     assert_eq!(listed(root), ["M kept.txt"]);
     for name in ["a.txt", "sub/gone.txt", "old.txt", "staged.txt"] {
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), name);
@@ -1208,13 +1252,13 @@ fn a_file_that_cannot_be_kept_is_not_thrown_away() {
     fs::write(root.join("a.txt"), "changed").unwrap();
     fs::write(root.join("new.txt"), "new").unwrap();
     let both = [root.join("a.txt"), root.join("new.txt")];
-    throw_away(root, &both).unwrap_err();
+    throw_away(root, &both, &Environment::inherited()).unwrap_err();
     assert_eq!(listed(root), ["M a.txt", "A new.txt"]);
 
     // Nor when git cannot write its index, as another one is at work.
     let (_home, trash) = own_trash();
     fs::write(repo.path().join("index.lock"), "").unwrap();
-    let said = refusal(throw_away(root, &both));
+    let said = refusal(throw_away(root, &both, &Environment::inherited()));
     assert!(said.contains("index.lock"), "{said}");
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "changed");
     assert_eq!(in_trash(&trash).len(), 2);
@@ -1237,12 +1281,21 @@ fn what_is_in_the_place_of_a_deleted_file_stays() {
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::write(&other, "new").unwrap();
         let path = folder.path().join(file);
-        let said = refusal(throw_away(folder.path(), std::slice::from_ref(&path)));
+        let said = refusal(throw_away(
+            folder.path(),
+            std::slice::from_ref(&path),
+            &Environment::inherited(),
+        ));
         assert!(said.contains(named), "{said}");
         assert_eq!(fs::read_to_string(&other).unwrap(), "new");
 
         // Both at once leave the place free.
-        throw_away(folder.path(), &[path.clone(), other]).unwrap();
+        throw_away(
+            folder.path(),
+            &[path.clone(), other],
+            &Environment::inherited(),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), file);
     }
 }
@@ -1260,7 +1313,7 @@ fn nothing_is_written_through_a_link() {
     for name in ["a.txt", "link"] {
         fs::remove_file(root.join(name)).unwrap();
         symlink(&other, root.join(name)).unwrap();
-        throw_away(root, &[root.join(name)]).unwrap();
+        throw_away(root, &[root.join(name)], &Environment::inherited()).unwrap();
     }
     assert_eq!(fs::read_to_string(&other).unwrap(), "other");
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "a.txt");
@@ -1285,7 +1338,11 @@ fn a_repository_in_the_repository_is_left_alone() {
     git2::Repository::init(root.join("own")).unwrap();
     fs::write(root.join("own/file"), "own").unwrap();
     for name in ["sub", "own"] {
-        let said = refusal(throw_away(root, &[root.join(name)]));
+        let said = refusal(throw_away(
+            root,
+            &[root.join(name)],
+            &Environment::inherited(),
+        ));
         assert!(said.contains("a repository of its own"), "{said}");
     }
     assert_eq!(fs::read_to_string(root.join("own/file")).unwrap(), "own");

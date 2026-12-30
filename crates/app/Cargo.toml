@@ -30,15 +30,16 @@ git         = { workspace = true }
 grammars    = { workspace = true }
 meta        = { workspace = true }
 paths       = { workspace = true }
+process     = { workspace = true }
 search      = { workspace = true }
 store       = { workspace = true }
+taskfile    = { workspace = true }
 terminal    = { workspace = true }
 ui          = { workspace = true }
 workbench   = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile = { workspace = true }
 
 paths = { workspace = true, features = ["test-support"] }
 

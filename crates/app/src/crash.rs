@@ -4,9 +4,11 @@ use std::{
     io,
     panic::{self, PanicHookInfo},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+use process::Environment;
 
 /// How many characters of the message the notice shows.
 const SHOWN: usize = 300;
@@ -35,7 +37,7 @@ pub(crate) fn install(log: Option<&Path>) {
 }
 
 fn show(text: &str) -> io::Result<()> {
-    let mut command = Command::new("/usr/bin/osascript");
+    let mut command = Environment::inherited().command("/usr/bin/osascript");
     for line in SCRIPT {
         command.args(["-e", line]);
     }

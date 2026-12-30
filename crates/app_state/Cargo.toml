@@ -28,6 +28,7 @@ language    = { workspace = true }
 loadable    = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
+taskfile    = { workspace = true }
 terminal    = { workspace = true }
 
 [dev-dependencies]

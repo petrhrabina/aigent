@@ -11,16 +11,17 @@ mod languages;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use backend::{ConfigurationFiles, LocalBackend, TaskProgram};
+use backend::{ConfigurationFiles, LocalBackend};
 use diagnostics::capture_all_threads;
 use document::Trouble;
 use domain::{ConfigurationFile, ErrorKind};
 use git::LocalRepositories;
 use gpui_kit::test::TestAppContextExt as _;
+use process::Environment;
 use search::{LocalSearcher, State};
 use store::Store;
+use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
 
 use super::*;
@@ -112,7 +113,7 @@ pub fn open_again(
     // The events come from other threads and in real time, which GPUI refuses otherwise.
     cx.executor().allow_parking();
     let backend = Arc::new(backend);
-    let parts = parts_of(&backend, None);
+    let parts = parts_of(&backend, None, None);
     open_over(capture, backend, parts, cx)
 }
 
@@ -120,15 +121,16 @@ pub fn open_again(
 fn parts_of(
     backend: &Arc<LocalBackend>,
     shells: Option<Arc<dyn terminal::Shells>>,
+    tasks: Option<Arc<dyn taskfile::Tasks>>,
 ) -> Parts {
-    let environment = Arc::new(OnceLock::from(()));
-    let git = LocalRepositories::new(backend.roots().clone(), environment);
+    let git = LocalRepositories::new(backend.roots().clone());
     let searcher = LocalSearcher::new(backend.roots().clone());
     Parts {
         backend: backend.clone(),
         shells,
         repositories: Some(Arc::new(git)),
         searcher: Some(Arc::new(searcher)),
+        tasks,
     }
 }
 
@@ -136,18 +138,15 @@ fn parts_of(
 pub fn open_with_shells(
     capture: Capture,
     backend: LocalBackend,
-    programs: Programs,
+    (programs, environment): (Programs, Environment),
     cx: &mut TestAppContext,
 ) -> Test<LocalBackend> {
     cx.executor().allow_parking();
-    let backend = backend.with_tasks(TaskProgram {
-        path: programs.task.clone(),
-        environment: programs.environment.clone(),
-    });
-    let environment = Arc::new(OnceLock::from(()));
-    let shells = LocalShells::new(backend.roots().clone(), programs, environment);
+    let backend = backend.with_environment(environment.clone());
+    let tasks = LocalTasks::new(&programs.task, environment);
+    let shells = LocalShells::new(backend.roots().clone(), programs);
     let backend = Arc::new(backend);
-    let parts = parts_of(&backend, Some(Arc::new(shells)));
+    let parts = parts_of(&backend, Some(Arc::new(shells)), Some(Arc::new(tasks)));
     open_over(capture, backend, parts, cx)
 }
 

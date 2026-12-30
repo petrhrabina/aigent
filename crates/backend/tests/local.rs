@@ -152,12 +152,11 @@ fn changes_on_the_disk_are_told_and_then_known() {
 #[test]
 fn what_is_not_offered_is_an_error_of_its_own() {
     let test = start();
-    let cwd = test.folder("app", &["a.md"]);
     assert!(test.backend.offers(Feature::Files));
-    assert!(!test.backend.offers(Feature::Tasks));
-    let error = test.backend.tasks(&cwd).unwrap_err();
+    assert!(!test.backend.offers(Feature::Workflows));
+    let error = test.backend.bricks().unwrap_err();
     assert_eq!(error.kind, ErrorKind::NotOffered);
-    assert_eq!(error.message, "Not available yet: tasks");
+    assert_eq!(error.message, "Not available yet: bricks of workflows");
 }
 
 /// What the list says, by names.

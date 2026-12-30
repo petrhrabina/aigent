@@ -28,6 +28,7 @@ zstd        = { workspace = true }
 
 http_client = { workspace = true }
 language    = { workspace = true }
+process     = { workspace = true }
 
 [dev-dependencies]
 grammars = { workspace = true, features = ["test-support"] }

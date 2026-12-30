@@ -8,7 +8,7 @@ use gpui_kit::Context;
 
 use crate::AppState;
 use crate::data::{
-    EditorTab, FilePlace, Leaving, Loadable, Location, Panel, Reveal, TabKind, View,
+    EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, View,
 };
 use crate::loading::Slot;
 
@@ -86,7 +86,7 @@ impl AppState {
         }
         self.data.root = root;
         self.show_changes(cx);
-        self.reload(Slot::Tasks, cx);
+        self.show_tasks(cx);
         self.look_at_servers();
         self.search_elsewhere(cx);
     }
@@ -106,7 +106,6 @@ impl AppState {
         let data = &mut self.data;
         data.root = None;
         data.throw_away = None;
-        data.tasks = Loadable::Loading;
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();

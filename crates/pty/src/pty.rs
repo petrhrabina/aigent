@@ -431,9 +431,10 @@ fn environment(profile: HashMap<String, String>) -> HashMap<String, String> {
         // rules of its own in `/etc/zshrc`.
         ("TERM_PROGRAM".into(), "Aigent".into()),
     ]);
-    let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()));
+    let has_locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|name| {
+        profile.get(*name).is_some_and(|value| !value.is_empty())
+            || env::var_os(name).is_some_and(|value| !value.is_empty())
+    });
     if !has_locale {
         environment.insert("LANG".into(), locale());
     }

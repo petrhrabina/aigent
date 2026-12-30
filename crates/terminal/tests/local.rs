@@ -6,15 +6,13 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
+use process::Environment;
 use root::Roots;
 use terminal::{
     Error, LocalShells, Opened, Output, Program, Programs, Shells, Size, Start,
@@ -41,24 +39,24 @@ fn start() -> Test {
     paths::Directory::set_home(&home).unwrap();
     let cwd = folder.path().canonicalize().unwrap().join("app");
     fs::create_dir(&cwd).unwrap();
-    let environment = HashMap::from(
-        [("PS1", "ready> "), ("ENV", ""), ("HISTFILE", "")]
-            .map(|(name, value)| (name.to_string(), value.to_string())),
-    );
-    let mut programs = Programs {
+    let programs = Programs {
         shell: Program {
             path: "/bin/sh".into(),
             arguments: Vec::new(),
         },
-        environment,
         task: folder.path().join("task").display().to_string(),
     };
     let home = home.display().to_string();
-    programs.environment.insert("HOME".into(), home);
-    let roots = Roots::new(root::IDLE);
-    let environment = Arc::new(OnceLock::from(()));
+    let environment = [
+        ("PS1", "ready> "),
+        ("ENV", ""),
+        ("HISTFILE", ""),
+        ("HOME", &home),
+    ];
+    let environment = environment.map(|(name, value)| (name.into(), value.into()));
+    let roots = Roots::new(root::IDLE, Environment::with(environment));
     Test {
-        shells: LocalShells::new(roots.clone(), programs, environment),
+        shells: LocalShells::new(roots.clone(), programs),
         roots,
         cwd,
         folder,
@@ -146,7 +144,8 @@ impl Reading {
 
 /// How many processes have this in their command.
 fn count(mark: &str) -> usize {
-    let list = Command::new("/bin/ps")
+    let list = Environment::inherited()
+        .command("/bin/ps")
         .args(["-axo", "command"])
         .output()
         .unwrap();

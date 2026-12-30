@@ -9,7 +9,7 @@ use std::{
 };
 
 use domain::BrickInfo;
-use http_client::{Answer, Request};
+use http_client::{Answer, Proxy, Request};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::{Captures, Regex};
 use serde::Deserialize;
@@ -277,6 +277,7 @@ impl Brick for Fetch {
         let (method, limit) =
             (settings.method, Duration::from_secs(settings.seconds));
         let size = settings.max_bytes;
+        let proxy = Proxy::of_user(&self.variables);
         let (sender, heard) = mpsc::channel();
         work.stop.on_stop({
             let sender = sender.clone();
@@ -290,6 +291,7 @@ impl Brick for Fetch {
                 method: &method,
                 url: &url,
                 user_agent: USER_AGENT,
+                proxy: proxy.as_ref(),
                 stays_on_server: has_secrets,
                 headers: &headers,
                 body: body.map(|it| it.to_string()),
