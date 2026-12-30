@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use domain::{
-    Answer, BackendError, BackendEvent, CopyEnded, CopyError, DocumentCopy,
-    DocumentEdit, DocumentOrigin, DocumentText, EventSender, LanguageServers,
-    OnDisk, OpenedDocument, Result as BackendResult, Saved,
+    Answer, BackendError, BackendEvent, CopyError, DocumentCopy, DocumentEdit,
+    DocumentOrigin, DocumentText, EventSender, OnDisk, OpenedDocument,
+    Result as BackendResult, Saved,
 };
 use git::{Change, Changed, LineChange, Patch, PatchFile};
+use lsp::{CopyEnded, LanguageServers};
 use transcript::FileEdit;
 
 use crate::tracked::{Key, Text, Tracked, line_changes};

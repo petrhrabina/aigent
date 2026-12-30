@@ -31,6 +31,7 @@ explorer    = { workspace = true }
 git         = { workspace = true }
 grammars    = { workspace = true }
 loadable    = { workspace = true }
+lsp         = { workspace = true }
 meta        = { workspace = true }
 page        = { workspace = true }
 paths       = { workspace = true }

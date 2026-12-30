@@ -1,15 +1,8 @@
-//! What language servers say, in the terms of `domain`.
+//! What language servers say, in the types of this crate.
 
 use std::ops::Range;
 use std::path::Path;
 
-use app_types::hover::{escape_markdown, hover_markdown};
-use domain::{
-    Abilities, ActionSteps, BackendError, CodeAction, CodeDiagnostic, Completion,
-    Completions, CopyError, Definition, EditOfFile, FileDiagnostics, FilesEdit,
-    Highlight, Hint, Hover, Parameter, ParameterLabel, RenameTarget, ServerItem,
-    ServerWork, Severity, Signature, Signatures, Symbol, TextChange, Utf16Position,
-};
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, Position,
     PublishDiagnosticsParams, SymbolKind, WorkDoneProgress,
@@ -17,6 +10,14 @@ use lsp_types::{
 use rpc::plugin::PluginId;
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::markdown::{escape_markdown, hover_markdown};
+use crate::{
+    Abilities, ActionSteps, CodeAction, CodeDiagnostic, Completion, Completions,
+    Definition, EditOfFile, Error, FileDiagnostics, FilesEdit, Highlight, Hint,
+    Hover, Parameter, ParameterLabel, RenameTarget, ServerItem, ServerWork,
+    Severity, Signature, Signatures, Symbol, TextChange, Utf16Position,
+};
 
 /// The versions of the protocol have a sign, ours begin at zero.
 pub(crate) fn number(version: i32) -> u64 {
@@ -408,7 +409,7 @@ pub(crate) fn steps(
     server: PluginId,
     edit: Option<lsp_types::WorkspaceEdit>,
     command: Option<lsp_types::Command>,
-) -> Result<ActionSteps, CopyError> {
+) -> Result<ActionSteps, Error> {
     Ok(ActionSteps {
         edit: edit.map(|edit| files_edit(cwd, edit)).transpose()?,
         command: command.map(|command| ServerItem {
@@ -444,7 +445,7 @@ pub(crate) fn rename_target(
 pub(crate) fn files_edit(
     cwd: &Path,
     edit: lsp_types::WorkspaceEdit,
-) -> Result<FilesEdit, CopyError> {
+) -> Result<FilesEdit, Error> {
     use lsp_types::{DocumentChangeOperation, DocumentChanges, TextDocumentEdit};
     let mut has_file_operations = false;
     let of_document = |it: TextDocumentEdit| {
@@ -476,9 +477,7 @@ pub(crate) fn files_edit(
     let mut files: Vec<EditOfFile> = Vec::new();
     for (uri, version, edits) in parts {
         let Ok(path) = uri.to_file_path() else {
-            return Err(CopyError::Failed(BackendError::refused(format!(
-                "It would change {uri}, which is not a file"
-            ))));
+            return Err(Error::NoFile(uri.to_string()));
         };
         let path = path_from(cwd, &path);
         let changes = edits.into_iter().map(change);
@@ -659,6 +658,6 @@ mod tests {
         ]}));
         assert!(with_new.unwrap().has_file_operations);
         let elsewhere = json!({ "changes": { "untitled:one": [change(0)] } });
-        assert!(matches!(edit(elsewhere), Err(CopyError::Failed(_))));
+        assert!(matches!(edit(elsewhere), Err(Error::NoFile(_))));
     }
 }

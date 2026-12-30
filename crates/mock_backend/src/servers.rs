@@ -1,14 +1,15 @@
 //! A made-up language server of the files in Rust and TypeScript. It knows words, not the languages,
 //! and only the files that were opened or written.
 
+use rpc::RpcError;
 use std::ops::Range;
 
-use domain::{
-    Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
-    Coloured, Completion, Completions, CopyEnded, CopyError, Definition, EditOfFile,
-    FilesEdit, Highlight, Hint, Hover, Indent, LanguageServers, Parameter,
-    ParameterLabel, Relation, RenameTarget, ServerItem, Signature, Signatures,
-    Symbol, TextChange, Utf16Position,
+use lsp::{
+    Abilities, ActionSteps, Asked, CodeAction, CodeDiagnostic, Coloured, Completion,
+    Completions, CopyEnded, Definition, EditOfFile, Error, FilesEdit, Highlight,
+    Hint, Hover, Indent, LanguageServers, Parameter, ParameterLabel, Relation,
+    RenameTarget, ServerItem, Signature, Signatures, Symbol, TextChange,
+    Utf16Position,
 };
 use serde_json::{Value, json};
 
@@ -457,8 +458,11 @@ impl LanguageServers for MockCopy {
         let (text, word) = self.word(at)?;
         let is_name = new_name.chars().all(is_letter);
         let Some(word) = word.filter(|_| is_name) else {
-            let error = BackendError::refused(format!("{new_name} is not a name"));
-            return Ok(Box::pin(async move { Err(CopyError::Failed(error)) }));
+            let error = Error::Failed(root::Error::Refused(RpcError {
+                code: 0,
+                message: format!("{new_name} is not a name"),
+            }));
+            return Ok(Box::pin(async move { Err(error) }));
         };
         let files = self.documents.texts(&self.key.0).into_iter();
         let files = files.filter_map(|(path, revision, other)| {

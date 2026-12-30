@@ -1,6 +1,6 @@
 //! The places in the code that a language server has named, such as the references to a name.
 
-use app_state::{AppState, Places};
+use app_state::AppState;
 use gpui_kit::component::{
     IndexPath,
     list::{List, ListState},
@@ -10,23 +10,28 @@ use gpui_kit::{
     AppContext, Context, Entity, IntoElement, ParentElement, Render, ScrollStrategy,
     Styled, Window, div,
 };
+use lsp::{Found, Places};
 use ui::{Matches, message};
 
-pub(crate) struct PlacesPanel {
-    state: Entity<AppState>,
+/// The list of places with their lines, by files.
+pub struct PlacesPanel {
+    places: Entity<Places>,
     list: Entity<ListState<Matches>>,
     /// The number of the places that are in the list.
     version: usize,
 }
 
 impl PlacesPanel {
+    /// Over the places of the state. A click goes to one.
     pub fn new(
         state: Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe_in(&state, window, |this, _, window, cx| {
-            let version = this.state.read(cx).places.version;
+        let places = state.read(cx).places().clone();
+        cx.observe_in(&places, window, |this, places, window, cx| {
+            let version = places.read(cx).found().version;
+            cx.notify();
             if this.version == version {
                 return;
             }
@@ -39,19 +44,18 @@ impl PlacesPanel {
                 list.scroll_to_item(first, ScrollStrategy::Top, window, cx);
                 cx.notify();
             });
-            cx.notify();
         })
         .detach();
-        let (read, opened) = (state.clone(), state.clone());
+        let read = places.clone();
         let rows = Matches::new(
             "place",
-            move |cx| &read.read(cx).places.files,
+            move |cx| &read.read(cx).found().files,
             move |chosen, cx| {
-                opened.update(cx, |state, cx| state.open_place(chosen.at, cx));
+                state.update(cx, |state, cx| state.open_place(chosen.at, cx));
             },
         );
         Self {
-            state,
+            places,
             list: cx.new(|cx| ListState::new(rows, window, cx)),
             version: 0,
         }
@@ -59,7 +63,7 @@ impl PlacesPanel {
 }
 
 /// What is above the list.
-fn summary(places: &Places) -> String {
+fn summary(places: &Found) -> String {
     let title = &places.title;
     if title.is_empty() {
         return "Find All References of a name in a file fills this list."
@@ -86,7 +90,7 @@ impl Render for PlacesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let places = &self.state.read(cx).places;
+        let places = self.places.read(cx).found();
         let list = (!places.files.is_empty()).then(|| {
             let list = List::new(&self.list).size_full();
             div().flex_1().min_h_0().child(list)

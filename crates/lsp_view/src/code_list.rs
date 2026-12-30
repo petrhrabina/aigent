@@ -3,8 +3,7 @@
 
 use std::collections::HashSet;
 
-use app_state::{AppState, CodeProblem, FileProblems};
-use domain::Severity;
+use app_state::AppState;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Selectable, Sizable, StyledExt,
     button::{Button, ButtonVariants},
@@ -18,6 +17,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
 };
+use lsp::{CodeProblem, FileProblems, Servers, Severity};
 use ui::message;
 
 /// All rows have the same height, the list needs it.
@@ -61,6 +61,7 @@ impl Kind {
 
 pub(crate) struct CodeList {
     state: Entity<AppState>,
+    servers: Entity<Servers>,
     list: Entity<ListState<Rows>>,
     /// The number of the problems that are in the list.
     version: usize,
@@ -69,11 +70,12 @@ pub(crate) struct CodeList {
 impl CodeList {
     pub fn new(
         state: Entity<AppState>,
+        servers: Entity<Servers>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&state, |this, _, cx| {
-            let version = this.state.read(cx).code_problems.version;
+        cx.observe(&servers, |this, servers, cx| {
+            let version = servers.read(cx).problems().version;
             if this.version != version {
                 this.version = version;
                 this.update_rows(cx);
@@ -82,6 +84,7 @@ impl CodeList {
         .detach();
         let mut rows = Rows {
             state: state.clone(),
+            servers: servers.clone(),
             hidden: vec![Kind::Notes],
             collapsed: HashSet::new(),
             shown: Vec::new(),
@@ -89,8 +92,9 @@ impl CodeList {
         };
         rows.update(cx);
         Self {
-            version: state.read(cx).code_problems.version,
+            version: servers.read(cx).problems().version,
             state,
+            servers,
             list: cx.new(|cx| ListState::new(rows, window, cx)),
         }
     }
@@ -146,7 +150,7 @@ impl Render for CodeList {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let problems = &self.state.read(cx).code_problems;
+        let problems = self.servers.read(cx).problems();
         let (errors, warnings) = (problems.errors, problems.warnings);
         let notes = problems.notes;
         let is_empty = self.is_empty(cx);
@@ -206,6 +210,7 @@ enum Row {
 
 struct Rows {
     state: Entity<AppState>,
+    servers: Entity<Servers>,
     hidden: Vec<Kind>,
     /// The files whose problems are hidden.
     collapsed: HashSet<String>,
@@ -217,7 +222,7 @@ impl Rows {
     fn update(&mut self, cx: &App) {
         self.shown.clear();
         let mut number = 0;
-        let files = &self.state.read(cx).code_problems.files;
+        let files = &self.servers.read(cx).problems().files;
         for (file_ix, file) in files.iter().enumerate() {
             let items = file.items.iter().enumerate();
             let shown = items
@@ -311,7 +316,7 @@ impl ListDelegate for Rows {
         ix: IndexPath,
         cx: &App,
     ) -> Option<SharedString> {
-        let files = &self.state.read(cx).code_problems.files;
+        let files = &self.servers.read(cx).problems().files;
         Some(match *self.shown.get(ix.row)? {
             Row::File(file, _) => files.get(file)?.path.clone().into(),
             Row::Problem(file, item, _) => {
@@ -326,7 +331,7 @@ impl ListDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let files = &self.state.read(cx).code_problems.files;
+        let files = &self.servers.read(cx).problems().files;
         let content = match *self.shown.get(ix.row)? {
             Row::File(file, count) => self.file(file, files.get(file)?, count, cx),
             Row::Problem(file, item, number) => {
@@ -366,7 +371,7 @@ impl ListDelegate for Rows {
         let Some(row) = row.copied() else { return };
         let (Row::File(file, _) | Row::Problem(file, ..)) = row;
         let state = self.state.read(cx);
-        let Some(file) = state.code_problems.files.get(file) else {
+        let Some(file) = self.servers.read(cx).problems().files.get(file) else {
             return;
         };
         let path = file.path.clone();

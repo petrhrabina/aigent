@@ -1,3 +1,5 @@
+//! What a language server says of a name, as Markdown.
+
 use lsp_types::{HoverContents, MarkedString, MarkupKind};
 
 /// What separates the parts of a hover answer that has several: a thematic break.
@@ -7,7 +9,7 @@ const PART_SEPARATOR: &str = "\n\n---\n\n";
 /// renders. Plain text is escaped so that it shows as written, a piece of code becomes a
 /// fenced code block, and the parts of an answer of several follow each other, the last
 /// first, with a line between them.
-pub fn hover_markdown(hover: lsp_types::Hover) -> String {
+pub(crate) fn hover_markdown(hover: lsp_types::Hover) -> String {
     match hover.contents {
         HoverContents::Scalar(text) => marked_string_markdown(text),
         HoverContents::Array(array) => array
@@ -49,7 +51,7 @@ pub(crate) fn fenced_code(language: &str, code: &str) -> String {
 /// Plain text as Markdown source that shows the text as written: punctuation that Markdown
 /// gives a meaning is escaped, the line breaks and the indentation are kept.
 #[must_use]
-pub fn escape_markdown(text: &str) -> String {
+pub(crate) fn escape_markdown(text: &str) -> String {
     // The lines of each paragraph: an empty line ends a paragraph.
     let mut paragraphs: Vec<Vec<String>> = vec![Vec::new()];
     for line in text.lines() {

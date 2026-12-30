@@ -2,13 +2,11 @@
 //! servers see.
 
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use serde_json::Value;
-
-use crate::{BackendError, LanguageServers, Severity};
 use git::LineChange;
+use lsp::{CopyEnded, LanguageServers};
+
+use crate::BackendError;
 
 /// A file that was opened, see [`crate::Backend::open_document`].
 pub struct OpenedDocument {
@@ -152,10 +150,6 @@ pub enum CopyError {
     Failed(BackendError),
 }
 
-/// The copy is gone with the part of the backend that had it. The document has to be opened again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CopyEnded;
-
 /// `text` in place of the bytes `range`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentEdit {
@@ -170,35 +164,4 @@ pub struct DocumentEdit {
 pub struct DocumentText {
     pub text: String,
     pub revision: u64,
-}
-
-/// A place in a text as language servers count it: from zero, and in units of UTF-16.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Utf16Position {
-    pub line: u32,
-    pub column: u32,
-}
-
-/// All that one server knows about a file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileDiagnostics {
-    pub cwd: PathBuf,
-    /// The path from `cwd`, or the whole one of a file outside of it.
-    pub path: String,
-    /// Tells the servers apart. A new list takes the place of the last one of the same server.
-    pub server: u64,
-    /// The number of the text that the places are in, if the server says it.
-    pub revision: Option<u64>,
-    pub items: Arc<[CodeDiagnostic]>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeDiagnostic {
-    pub range: Range<Utf16Position>,
-    pub severity: Severity,
-    pub code: Option<String>,
-    pub source: Option<String>,
-    pub message: String,
-    /// As the server has sent it. It gets it back when it is asked what to do with it.
-    pub item: Value,
 }

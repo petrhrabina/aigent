@@ -24,10 +24,11 @@ file_view     = { workspace = true }
 git           = { workspace = true }
 language      = { workspace = true }
 loadable      = { workspace = true }
+lsp           = { workspace = true }
+lsp_view      = { workspace = true }
 overview      = { workspace = true }
 page          = { workspace = true }
 page_view     = { workspace = true }
-problems_view = { workspace = true }
 project_view  = { workspace = true }
 search        = { workspace = true }
 settings      = { workspace = true }

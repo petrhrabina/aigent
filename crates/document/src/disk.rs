@@ -13,13 +13,14 @@
 //! backend compares it right before the write. Neither text gives way to the other without an answer
 //! of the user.
 
-use domain::{BackendError, CopyEnded, CopyError, DocumentOrigin, OnDisk, Saved};
+use domain::{BackendError, CopyError, DocumentOrigin, OnDisk, Saved};
 use futures::channel::oneshot;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::{Rope, RopeExt};
 use gpui_kit::{
     App, AppContext, Context, EntityInputHandler, Task, WeakEntity, Window,
 };
+use lsp::CopyEnded;
 
 use crate::edits::{self, LineEnding, Span};
 use crate::limits::{self, TooLarge};

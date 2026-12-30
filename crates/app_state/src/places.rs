@@ -1,26 +1,19 @@
-//! A list of places in the code that a language server has named: where a name is used, implemented or
-//! defined. It has the lines of the files, of the open ones as they are in the editor.
+//! What the window does with the places in the code that a language server has named: it asks for them, shows
+//! more of them as a list in the sidebar and jumps to a single one.
 
-use std::collections::BTreeMap;
-use std::ops::Range;
-use std::path::PathBuf;
+use gpui_kit::{App, Context, Entity};
+use lsp::{Definition, Places, Relation};
 
-use diagnostics::Call;
-use document::in_line;
-use domain::{BackendError, CopyError, Definition, Relation, Utf16Position};
-use gpui_kit::{AppContext as _, Context};
-use search::{FileMatches, LineMatch};
-
-use crate::code_data::Places;
 use crate::data::{EditorTab, Panel, Reveal, TabKind};
 use crate::{AppState, NoticeLevel, update};
 
-/// More places are of no use to read through.
-const MOST: usize = 2000;
-
-type Lines = BTreeMap<String, Vec<Range<Utf16Position>>>;
-
 impl AppState {
+    /// The list of places that the sidebar shows.
+    #[must_use]
+    pub fn places(&self) -> &Entity<Places> {
+        &self.places
+    }
+
     /// Finds what has to do with the name at the caret. References are always a list. A single place
     /// of another kind is where the user wants to go.
     pub fn find_related(&mut self, relation: Relation, cx: &mut Context<Self>) {
@@ -38,7 +31,7 @@ impl AppState {
         };
         let title = format!("{what} {name}");
         if relation == Relation::References {
-            self.begin_places(tab.cwd.clone(), title.clone(), cx);
+            self.begin_places(&tab, title.clone(), cx);
         }
         let asked = document.update(cx, |document, cx| {
             document.ask("related places", |it| it.related(relation, at), cx)
@@ -50,9 +43,8 @@ impl AppState {
                     this.show_places(&tab, title, found, cx);
                 }
                 (Relation::References, Err(error)) => {
-                    this.data.places.is_loading = false;
-                    this.data.places.error = Some(message_of(error));
-                    this.changed(cx);
+                    let why = error.to_string();
+                    this.places.update(cx, |it, cx| it.fail(why, cx));
                 }
                 (_, Ok(found)) => match &found[..] {
                     [] => {
@@ -63,7 +55,7 @@ impl AppState {
                     _ => this.show_places(&tab, title, found, cx),
                 },
                 (_, Err(error)) => {
-                    let message = message_of(error);
+                    let message = error.to_string();
                     Self::show(NoticeLevel::Warning, &title, message, cx);
                 }
             });
@@ -83,15 +75,15 @@ impl AppState {
         self.jump(tab, Reveal::Server(to.range.start), cx);
     }
 
-    /// Opens the panel with an empty list.
-    fn begin_places(&mut self, cwd: PathBuf, title: String, cx: &mut Context<Self>) {
-        self.data.places = Places {
-            cwd,
-            title,
-            is_loading: true,
-            version: self.data.places.version + 1,
-            ..Places::default()
-        };
+    /// Opens the panel with an empty list for the document of the tab.
+    fn begin_places(
+        &mut self,
+        from: &EditorTab,
+        title: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = from.cwd.clone();
+        self.places.update(cx, |it, cx| it.begin(cwd, title, cx));
         self.open_panel(Panel::Places, cx);
     }
 
@@ -100,67 +92,18 @@ impl AppState {
         &mut self,
         from: &EditorTab,
         title: String,
-        mut found: Vec<Definition>,
+        found: Vec<Definition>,
         cx: &mut Context<Self>,
     ) {
-        self.begin_places(from.cwd.clone(), title, cx);
-        found
-            .sort_by(|a, b| (&a.path, a.range.start).cmp(&(&b.path, b.range.start)));
-        let has_more = found.len() > MOST;
-        found.truncate(MOST);
-        let count = found.len();
-        let (mut open, mut closed) = (BTreeMap::new(), Lines::new());
-        for Definition { path, range, .. } in found {
-            let document = self.document(from.cwd.clone(), path.clone());
-            let Some(document) = document else {
-                closed.entry(path).or_default().push(range);
-                continue;
-            };
-            let (line, part) = document.read(cx).line_with(&range);
-            let line = LineMatch::around(number(&range), &line, part);
-            let lines: &mut Vec<_> = open.entry(path).or_default();
-            lines.push(line);
-        }
+        self.begin_places(from, title, cx);
         let files = self.explorer.as_ref().map(|it| it.read(cx).files());
-        let cwd = from.cwd.clone();
-        self.placing = Some(cx.spawn(async move |this, cx| {
-            let found = cx.background_spawn(async move {
-                let mut found = open;
-                for (path, places) in closed {
-                    let numbers: Vec<_> = places.iter().map(number).collect();
-                    let lines = files.as_ref().and_then(|files| {
-                        let call = Call {
-                            is_quiet: true,
-                            ..Call::new("explorer", "lines", &path)
-                        };
-                        let read =
-                            call.observe(|| files.lines(&cwd, &path, &numbers));
-                        // The place is of use without its line too, and why it has none is in the log.
-                        read.ok()
-                    });
-                    let lines =
-                        lines.unwrap_or_else(|| vec![String::new(); places.len()]);
-                    let lines = lines.iter().zip(&places).map(|(line, place)| {
-                        LineMatch::around(number(place), line, in_line(line, place))
-                    });
-                    found.insert(path, lines.collect());
-                }
-                let found = found.into_iter();
-                found
-                    .map(|(path, lines)| FileMatches { path, lines })
-                    .collect::<Vec<_>>()
-            });
-            let files = found.await;
-            update(&this, cx, |this, cx| {
-                let places = &mut this.data.places;
-                places.files = files;
-                places.count = count;
-                places.has_more = has_more;
-                places.is_loading = false;
-                places.version += 1;
-                this.changed(cx);
-            });
-        }));
+        self.places.clone().update(cx, |places, cx| {
+            let line = |path: &str, range: &_, cx: &App| {
+                let document = self.document(from.cwd.clone(), path.to_string())?;
+                Some(document.read(cx).line_with(range))
+            };
+            places.show(found, line, files, cx);
+        });
     }
 
     /// Goes to a place of the list, by the indexes of its file and of its line there. The arrow back
@@ -170,7 +113,7 @@ impl AppState {
         (file, line): (usize, usize),
         cx: &mut Context<Self>,
     ) {
-        let places = &self.data.places;
+        let places = self.places.read(cx).found();
         let Some(file) = places.files.get(file) else {
             return;
         };
@@ -189,32 +132,8 @@ impl AppState {
         self.data.reveal_length = length;
     }
 
-    pub(crate) fn forget_places(&mut self) {
+    pub(crate) fn forget_places(&mut self, cx: &mut Context<Self>) {
         self.placing = None;
-        self.data.places = Places {
-            version: self.data.places.version + 1,
-            ..Places::default()
-        };
-    }
-}
-
-fn number(place: &Range<Utf16Position>) -> usize {
-    place.start.line as usize + 1
-}
-
-pub(crate) fn message_of(error: CopyError) -> String {
-    match error {
-        CopyError::Failed(error) => error.message,
-        CopyError::OutOfStep | CopyError::Ended => {
-            "The language server has no answer now, try it again.".to_string()
-        }
-    }
-}
-
-/// The same for what is kept as a failed load.
-pub(crate) fn error_of(error: CopyError) -> BackendError {
-    match error {
-        CopyError::Failed(error) => error,
-        error => BackendError::refused(message_of(error)),
+        self.places.update(cx, Places::forget);
     }
 }

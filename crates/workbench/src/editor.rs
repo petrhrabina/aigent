@@ -1,7 +1,6 @@
 //! The commands of the editor: what the palette calls them, and when they have something to do. The editor of the kit handles most of them itself.
 
 use app_state::{AppState, OpenFile};
-use domain::Relation;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow};
 use gpui_kit::component::input::{
@@ -11,6 +10,7 @@ use gpui_kit::component::input::{
     ToggleCodeActions, ToggleComments, Undo,
 };
 use gpui_kit::{Action, Context, Div, Window, actions};
+use lsp::Relation;
 
 use crate::Workbench;
 

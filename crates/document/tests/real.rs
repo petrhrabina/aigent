@@ -20,6 +20,7 @@ mod questions;
 #[path = "real/server.rs"]
 mod server;
 
+use lsp::{Host, LocalHost, News};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -70,8 +71,10 @@ struct Test {
     capture: Capture,
     backend: Arc<LocalBackend>,
     events: RefCell<UnboundedReceiver<BackendEvent>>,
-    /// Those of the events that are not for a document.
-    others: RefCell<Vec<BackendEvent>>,
+    servers: LocalHost,
+    news: RefCell<UnboundedReceiver<News>>,
+    /// What of the news is not for a document.
+    others: RefCell<Vec<News>>,
     window: Cell<AnyWindowHandle>,
     shown: Entity<Shown>,
     language: &'static str,
@@ -97,6 +100,8 @@ impl Test {
         let cwd = cwd.canonicalize().unwrap();
         let backend = Arc::new(LocalBackend::new(store));
         let events = RefCell::new(backend.events());
+        let servers = LocalHost::new(backend.roots().clone());
+        let news = RefCell::new(servers.news());
 
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
@@ -108,6 +113,8 @@ impl Test {
             cwd,
             backend,
             events,
+            servers,
+            news,
             others: RefCell::default(),
             shown,
             language: "rust",
@@ -182,11 +189,13 @@ impl Test {
                     document.resend(cx);
                 }
                 BackendEvent::DocumentFileChanged { .. } => document.read_disk(cx),
-                BackendEvent::ServersChanged { .. } => document.look_for_servers(cx),
-                BackendEvent::ServersKnowMore { .. } => {
-                    document.servers_know_more(cx);
-                }
-                BackendEvent::Diagnostics(told) if told.path == FILE => {
+            });
+        }
+        while let Ok(news) = self.news.borrow_mut().try_recv() {
+            open.document.update(cx, |document, cx| match news {
+                News::Changed { .. } => document.look_for_servers(cx),
+                News::KnowMore { .. } => document.servers_know_more(cx),
+                News::Diagnostics(told) if told.path == FILE => {
                     document.take_diagnostics(&told, cx);
                 }
                 other => self.others.borrow_mut().push(other),

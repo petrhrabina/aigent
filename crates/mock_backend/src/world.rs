@@ -5,7 +5,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use domain::{ProjectId, Severity, Workspace, WorkspaceId};
+use domain::{ProjectId, Workspace, WorkspaceId};
+use lsp::Severity;
 use page::Scope;
 use thread::{Profile, ProfileId, ThreadStatus};
 

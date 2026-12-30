@@ -89,7 +89,6 @@ impl AppState {
         self.show_changes(cx);
         self.show_tasks(cx);
         self.show_files(cx);
-        self.look_at_servers();
         self.search_elsewhere(cx);
     }
 
@@ -104,7 +103,7 @@ impl AppState {
     }
 
     /// After a switch of the workspace nothing of the previous one may stay, but for its tabs.
-    pub(crate) fn forget_code(&mut self) {
+    pub(crate) fn forget_code(&mut self, cx: &mut Context<Self>) {
         let data = &mut self.data;
         data.root = None;
         data.root_cwd = None;
@@ -112,8 +111,7 @@ impl AppState {
         data.back.clear();
         data.forward.clear();
         data.location = Location::default();
-        self.forget_places();
-        self.look_at_servers();
+        self.forget_places(cx);
     }
 
     // The tabs of the center

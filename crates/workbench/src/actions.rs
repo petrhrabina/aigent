@@ -3,7 +3,6 @@
 //! are in `defaults/keymap.toml`, see `keymap`.
 
 use app_state::AppState;
-use domain::Feature;
 use gpui_kit::assets::IconName;
 use gpui_kit::{Action, App, actions};
 use terminal_view::{
@@ -314,8 +313,7 @@ pub(crate) fn is_offered(action: &dyn Action, state: &AppState, cx: &App) -> boo
     }
     if is(&RestartServers) {
         // They run only for the open files.
-        return state.offers(Feature::LanguageServers)
-            && state.active_file().is_some();
+        return state.offers_servers() && state.active_file().is_some();
     }
     if is(&SaveAll) {
         return state.has_unsaved_files(cx);

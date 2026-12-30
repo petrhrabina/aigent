@@ -92,7 +92,6 @@ impl AppState {
         self.show_tasks(cx);
         self.show_files(cx);
         self.show_threads(cx);
-        self.look_at_servers();
     }
 
     /// Nothing of the previous workspace may stay in sight, but for its tabs.
@@ -106,7 +105,7 @@ impl AppState {
             self.data.panel = Panel::Main;
         }
         self.forget_thread(cx);
-        self.forget_code();
+        self.forget_code(cx);
     }
 
     /// Is called with a new list. At the start it selects the last used workspace, later it takes

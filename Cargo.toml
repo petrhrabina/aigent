@@ -13,7 +13,6 @@ publish      = false
 [workspace.dependencies]
 # workspace member crates
 app_state       = { path = "crates/app_state" }
-app_types       = { path = "crates/app_types" }
 backend         = { path = "crates/backend" }
 buffer          = { path = "crates/buffer" }
 claude_agent    = { path = "crates/claude_agent" }
@@ -35,6 +34,8 @@ http_client     = { path = "crates/http_client" }
 keeper          = { path = "crates/keeper" }
 language        = { path = "crates/language" }
 loadable        = { path = "crates/loadable" }
+lsp             = { path = "crates/lsp" }
+lsp_view        = { path = "crates/lsp_view" }
 math            = { path = "crates/math" }
 mermaid         = { path = "crates/mermaid" }
 meta            = { path = "crates/meta" }
@@ -44,7 +45,6 @@ page            = { path = "crates/page" }
 page_view       = { path = "crates/page_view" }
 paths           = { path = "crates/paths" }
 plugin_host     = { path = "crates/plugin_host" }
-problems_view   = { path = "crates/problems_view" }
 process         = { path = "crates/process" }
 project         = { path = "crates/project" }
 project_view    = { path = "crates/project_view" }

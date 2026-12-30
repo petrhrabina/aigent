@@ -404,6 +404,7 @@ dependencies = [
  "gpui-kit",
  "grammars",
  "loadable",
+ "lsp",
  "meta",
  "objc2 0.6.5",
  "page",
@@ -432,11 +433,11 @@ dependencies = [
  "explorer",
  "fs",
  "futures",
- "fuzzy",
  "git",
  "gpui-kit",
  "language",
  "loadable",
+ "lsp",
  "mock_backend",
  "page",
  "project",
@@ -452,15 +453,6 @@ dependencies = [
  "workflow",
  "workspace",
  "worktree",
-]
-
-[[package]]
-name = "app_types"
-version = "0.4.6"
-dependencies = [
- "lsp-types 0.95.1",
- "rpc",
- "tracing",
 ]
 
 [[package]]
@@ -819,7 +811,6 @@ dependencies = [
 name = "backend"
 version = "0.4.6"
 dependencies = [
- "app_types",
  "db",
  "diagnostics",
  "domain",
@@ -831,7 +822,7 @@ dependencies = [
  "jiff 1.1.1",
  "language",
  "loadable",
- "lsp-types 0.95.1",
+ "lsp",
  "page",
  "paths",
  "process",
@@ -839,7 +830,6 @@ dependencies = [
  "record",
  "root",
  "rpc",
- "serde",
  "serde_json",
  "settings",
  "tempfile",
@@ -2234,6 +2224,7 @@ dependencies = [
  "git",
  "gpui-kit",
  "language",
+ "lsp",
  "lsp-types 0.97.0",
  "paths",
  "percent-encoding",
@@ -2266,6 +2257,7 @@ dependencies = [
  "git",
  "language",
  "loadable",
+ "lsp",
  "project",
  "record",
  "serde_json",
@@ -5715,6 +5707,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lsp"
+version = "0.4.6"
+dependencies = [
+ "diagnostics",
+ "events",
+ "explorer",
+ "futures",
+ "fuzzy",
+ "gpui-kit",
+ "loadable",
+ "lsp-types 0.95.1",
+ "root",
+ "rpc",
+ "search",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
 name = "lsp-types"
 version = "0.95.1"
 source = "git+https://github.com/lapce/lsp-types?rev=feaa1e2ec80975c9dadd400a238ceacf071058e6#feaa1e2ec80975c9dadd400a238ceacf071058e6"
@@ -5737,6 +5750,17 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
+]
+
+[[package]]
+name = "lsp_view"
+version = "0.4.6"
+dependencies = [
+ "app_state",
+ "diagnostics",
+ "gpui-kit",
+ "lsp",
+ "ui",
 ]
 
 [[package]]
@@ -6471,10 +6495,13 @@ dependencies = [
  "git",
  "language",
  "loadable",
+ "lsp",
  "page",
  "project",
  "record",
  "regex",
+ "root",
+ "rpc",
  "search",
  "serde_json",
  "settings",
@@ -7951,17 +7978,6 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
-
-[[package]]
-name = "problems_view"
-version = "0.4.6"
-dependencies = [
- "app_state",
- "diagnostics",
- "domain",
- "gpui-kit",
- "ui",
-]
 
 [[package]]
 name = "proc-macro-crate"
@@ -9671,6 +9687,7 @@ dependencies = [
  "git_view",
  "gpui-kit",
  "loadable",
+ "lsp_view",
  "page",
  "project_view",
  "search",
@@ -13072,12 +13089,13 @@ dependencies = [
  "jiff 1.1.1",
  "language",
  "loadable",
+ "lsp",
+ "lsp_view",
  "mock_backend",
  "overview",
  "page",
  "page_view",
  "paths",
- "problems_view",
  "process",
  "project",
  "project_view",

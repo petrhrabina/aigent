@@ -27,14 +27,10 @@ mod limits;
 mod marks;
 mod servers;
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use domain::{
-    Abilities, Backend, BackendError, CodeDiagnostic, CopyEnded, DocumentCopy,
-    DocumentText, FileDiagnostics, OpenedDocument, Utf16Position,
-};
+use domain::{Backend, BackendError, DocumentCopy, DocumentText, OpenedDocument};
 use gpui_kit::component::input::{EditorState, InputEditsEvent};
 use gpui_kit::component::{Rope, RopeExt, Theme};
 use gpui_kit::{
@@ -42,6 +38,7 @@ use gpui_kit::{
     Window,
 };
 use language::{Indent, Language};
+use lsp::{Abilities, CodeDiagnostic, CopyEnded, FileDiagnostics, Utf16Position};
 
 use autosave::Autosave;
 use changes::Changes;
@@ -56,7 +53,7 @@ pub use disk::{NotSaved, Trouble};
 pub use edits::LineEnding;
 pub use languages::{add_grammars, has_grammar};
 pub use limits::TooLarge;
-pub use servers::{RenameEnd, Wish, in_line};
+pub use servers::{RenameEnd, Wish};
 
 /// The way to the copy in the backend.
 enum Link {
@@ -497,58 +494,5 @@ fn mend_carets(editor: &Entity<EditorState>, cx: &mut Context<Document>) {
         .collect();
     if mended != selections {
         editor.update(cx, |editor, cx| editor.set_selections(mended, cx));
-    }
-}
-
-/// What the servers have said last of each file, open or not. A server says a thing only once, so
-/// it waits here for the file to be opened.
-#[derive(Default)]
-pub struct KnownDiagnostics {
-    /// By the folder and the path from it, and then by the server.
-    files: HashMap<(PathBuf, String), BTreeMap<u64, FileDiagnostics>>,
-}
-
-impl KnownDiagnostics {
-    /// Takes the place of what the same server has said of the same file. Returns whether that was
-    /// something else: servers repeat themselves with each letter.
-    pub fn keep(&mut self, told: FileDiagnostics) -> bool {
-        let file = (told.cwd.clone(), told.path.clone());
-        let servers = self.files.entry(file).or_default();
-        let known = servers.get(&told.server).map(|it| &it.items);
-        let is_same = match known {
-            Some(known) => *known == told.items,
-            None => told.items.is_empty(),
-        };
-        servers.insert(told.server, told);
-        servers.retain(|_, it| !it.items.is_empty());
-        if servers.is_empty() {
-            self.files.retain(|_, servers| !servers.is_empty());
-        }
-        !is_same
-    }
-
-    /// The files of a folder with what is known of each, in no order.
-    pub fn in_folder(
-        &self,
-        cwd: &Path,
-    ) -> impl Iterator<Item = (&str, impl Iterator<Item = &Arc<[CodeDiagnostic]>>)>
-    {
-        let files = self.files.iter().filter(move |((of, _), _)| of == cwd);
-        files.map(|((_, path), servers)| {
-            (path.as_str(), servers.values().map(|it| &it.items))
-        })
-    }
-
-    /// Of a document that was just opened. Its text is that of the disk, which the lists speak of:
-    /// the numbers in them are of an earlier opening.
-    pub fn give_to(&self, document: &mut Document, cx: &mut Context<Document>) {
-        let file = (document.cwd.clone(), document.path.clone());
-        for told in self.files.get(&file).into_iter().flat_map(BTreeMap::values) {
-            let told = FileDiagnostics {
-                revision: None,
-                ..told.clone()
-            };
-            document.take_diagnostics(&told, cx);
-        }
     }
 }

@@ -2,10 +2,10 @@
 //! [`super::server`]. It answers by a script and writes down what it was asked.
 
 use document::Wish;
-use domain::{CopyError, Relation, Utf16Position};
 use gpui_kit::component::input::{
     GoToDefinition, Rename, ShowHover, ToggleCodeActions,
 };
+use lsp::{Error, Relation, Utf16Position};
 use serde_json::{Value, json};
 
 use super::server::Server;
@@ -204,7 +204,7 @@ fn each_question_of_the_editor_gets_its_answer(cx: &mut TestAppContext) {
     let ran = test.answer(&open, cx, |document, cx| {
         document.ask("command", |it| it.run_command(&command), cx)
     });
-    assert_eq!((ran, asked("workspace/executeCommand")), (Ok(()), 1));
+    assert_eq!((ran.is_ok(), asked("workspace/executeCommand")), (true, 1));
 
     test.run(Rename, cx);
     test.pass_until(&open, cx, "field", |cx| {
@@ -375,10 +375,10 @@ async fn a_server_that_never_answers_ends_with_a_limit(cx: &mut TestAppContext) 
         !server.asked("textDocument/rename").is_empty()
     });
     cx.executor().advance_clock(Duration::from_secs(31));
-    let Err(CopyError::Failed(error)) = asked.await else {
+    let Err(error @ Error::Late(_)) = asked.await else {
         panic!("it has answered");
     };
-    assert!(error.message.contains("30 seconds"), "{error}");
+    assert!(error.to_string().contains("30 seconds"), "{error}");
     test.pass_until(&open, cx, "cancel", |_| {
         !server.asked("$/cancelRequest").is_empty()
     });
@@ -396,7 +396,7 @@ fn after_a_server_has_died_the_editor_goes_on_without_it(cx: &mut TestAppContext
         cx.read(|cx| open.document.read(cx).state().servers.clone())
     };
     test.pass_until(&open, cx, "end of the abilities", |cx| {
-        servers(cx) == domain::Abilities::default()
+        servers(cx) == lsp::Abilities::default()
     });
     test.write(&open, "x", cx);
     test.run(ShowHover, cx);
@@ -417,7 +417,7 @@ async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
         "textDocument/completion": [{ "label": "one" }],
     });
     let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
-    let command = domain::ServerItem {
+    let command = lsp::ServerItem {
         server: test.server_id(&open, cx),
         item: json!({ "title": "", "command": "fix" }),
     };
@@ -428,8 +428,8 @@ async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
     let (id, edit) = loop {
         assert!(started.elapsed() < Duration::from_secs(20), "no edit");
         cx.run_until_parked();
-        if let Ok(BackendEvent::EditAsked { id, edit, .. }) =
-            test.events.borrow_mut().try_recv()
+        if let Ok(News::EditAsked { id, edit, .. }) =
+            test.news.borrow_mut().try_recv()
         {
             break (id, edit);
         }
@@ -440,10 +440,10 @@ async fn a_command_asks_for_its_edit(cx: &mut TestAppContext) {
         document.change(&plan, cx);
     });
     cx.run_until_parked();
-    test.backend.answer_edit(&test.cwd, id, None).unwrap();
+    test.servers.answer_edit(&test.cwd, id, None);
     test.wait_for(&open, cx, "end", |_| !server.asked("$applied").is_empty());
     assert_eq!(server.asked("$applied")[0]["result"]["applied"], true);
-    assert_eq!(ran.await, Ok(()));
+    ran.await.unwrap();
     assert_eq!(Test::text(&open, cx), "async fn one() {}\n");
     test.run(Undo, cx);
     assert_eq!(Test::text(&open, cx), "fn one() {}\n");
@@ -466,7 +466,7 @@ impl Test {
 fn an_edit_for_an_older_text_finds_its_place_or_is_refused(cx: &mut TestAppContext) {
     let test = Test::plain("questions-edit", cx);
     let open = test.open("one two one\n", cx);
-    let change = |columns: Range<u32>, text: &str| domain::TextChange {
+    let change = |columns: Range<u32>, text: &str| lsp::TextChange {
         range: Utf16Position {
             line: 0,
             column: columns.start,
@@ -476,13 +476,13 @@ fn an_edit_for_an_older_text_finds_its_place_or_is_refused(cx: &mut TestAppConte
         },
         text: text.to_string(),
     };
-    let edit = |revision, changes: &[domain::TextChange]| domain::EditOfFile {
+    let edit = |revision, changes: &[lsp::TextChange]| lsp::EditOfFile {
         path: FILE.to_string(),
         revision,
         changes: changes.to_vec(),
     };
     test.write(&open, "😀 ", cx);
-    let plan = |edit: &domain::EditOfFile, asked, cx: &TestAppContext| {
+    let plan = |edit: &lsp::EditOfFile, asked, cx: &TestAppContext| {
         cx.read(|cx| open.document.read(cx).plan(edit, asked, cx))
     };
     let both = edit(Some(1), &[change(8..11, "ten"), change(0..3, "ten")]);

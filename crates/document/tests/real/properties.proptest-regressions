@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 7c61c43937dc042a79a3c2174eeea2d23866096fe0ef9c71f350af3b5565a13b # shrinks to ("\n\n\n", [Save([Write("\r\n"), Run(Index(6832127434707241340))]), Outside(Writes("")), Save([])])
+cc c54867cb399cd633dfc10a4cb201de5312d5750f360bd19c74de7dcc1b46361c # shrinks to (("  aaaa\t\r\na a  a aa", " "), [Select([(Index(5950562604422436006), Index(0))]), Run(Index(9564978408590137875)), Select([(Index(17392644412354720096), Index(1581149492032247282))]), Run(Index(15030680356355930947)), Select([(Index(12649195936257978251), Index(0))]), Run(Index(16397105843297379215))], (Index(0), Index(0)))

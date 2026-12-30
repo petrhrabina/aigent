@@ -6,7 +6,6 @@
 mod actions;
 mod changes;
 mod code;
-mod code_data;
 mod data;
 mod edits;
 mod explorer;
@@ -36,13 +35,13 @@ use workflow::{RunId, Workflows};
 use ::explorer::{Explorer, Files};
 use ::search::{Search, Searcher};
 use diagnostics::{Diagnostics, Failure, SHOWN};
-use document::KnownDiagnostics;
 use domain::{Backend, Feature};
 use futures::StreamExt;
 use git::{Changes, Repositories};
 use gpui_kit::{
     App, AppContext, AsyncApp, Context, Entity, EventEmitter, Task, WeakEntity,
 };
+use lsp::{Places, Servers, Symbols};
 use page::Pages;
 use project::Projects;
 use settings::Preferences;
@@ -52,11 +51,10 @@ use thread::{Conversations, ThreadId, Threads};
 use workspace::Workspaces;
 use worktree::Worktrees;
 
-pub use code_data::{CodeProblem, CodeProblems, FileProblems, Places, SymbolsOf};
 pub use data::{
     Answer, Data, EditorTab, FilePlace, Loadable, Location, OpenFile, Panel,
-    PanelSizes, Question, Reveal, RunningProgram, SymbolSearch, TabKind, ThrowAway,
-    View, WindowPlace,
+    PanelSizes, Question, Reveal, RunningProgram, TabKind, ThrowAway, View,
+    WindowPlace,
 };
 pub use files::CloseWindow;
 pub use layout::Layout;
@@ -92,6 +90,7 @@ pub struct Parts {
     pub pages: Option<Arc<dyn page::Source>>,
     pub workflows: Option<Arc<dyn workflow::Engine>>,
     pub threads: Option<Arc<dyn Conversations>>,
+    pub servers: Option<Arc<dyn lsp::Host>>,
     /// Without it the default ones hold.
     pub settings: Option<Arc<dyn settings::Files>>,
 }
@@ -110,15 +109,15 @@ pub struct AppState {
     pages: Option<Entity<Pages>>,
     workflows: Option<Entity<Workflows>>,
     threads: Option<Entity<Threads>>,
+    servers: Option<Entity<Servers>>,
+    symbols: Entity<Symbols>,
+    places: Entity<Places>,
     diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
-    known_diagnostics: KnownDiagnostics,
-    from_servers: servers::FromServers,
     /// The question whose answer is a list of places, a new one takes its place.
     placing: Option<Task<()>>,
-    symbol_list: symbols::SymbolList,
     /// The grammars on their way, by the name in the kit.
     grammars: HashMap<&'static str, Task<()>>,
     /// Waiting for saves before files are closed.
@@ -176,6 +175,7 @@ impl AppState {
             pages,
             workflows,
             threads,
+            servers,
             settings,
         } = parts;
         // Before the first load, so that no change is missed.
@@ -190,40 +190,32 @@ impl AppState {
             let layouts = layout.terminals.clone();
             cx.new(|_| Terminals::new(shells, layouts))
         });
-        if let Some(terminals) = &terminals {
-            Self::follow_terminals(terminals, cx);
-        }
+        Self::join(terminals.as_ref(), Self::follow_terminals, cx);
 
         let changes = repositories.map(|it| cx.new(|cx| Changes::new(it, cx)));
-        if let Some(changes) = &changes {
-            Self::follow_changes(changes, cx);
-        }
+        Self::join(changes.as_ref(), Self::follow_changes, cx);
         let search = searcher.map(|it| Search::new(it, cx));
-        if let Some(search) = &search {
-            Self::follow_search(search, cx);
-        }
+        Self::join(search.as_ref(), Self::follow_search, cx);
         let tasks = tasks.map(|it| cx.new(|_| Taskfile::new(it)));
-        if let Some(tasks) = &tasks {
-            Self::follow_tasks(tasks, cx);
-        }
+        Self::join(tasks.as_ref(), Self::follow_tasks, cx);
         let preferences = cx.new(|cx| Preferences::new(settings, cx));
         Self::follow_preferences(&preferences, cx);
         let explorer = files.map(|it| cx.new(|cx| Explorer::new(it, cx)));
-        if let Some(explorer) = &explorer {
-            Self::follow_explorer(explorer, cx);
-        }
+        Self::join(explorer.as_ref(), Self::follow_explorer, cx);
         let pages = pages.map(|it| cx.new(|cx| Pages::new(it, cx)));
-        if let Some(pages) = &pages {
-            Self::follow_pages(pages, cx);
-        }
+        Self::join(pages.as_ref(), Self::follow_pages, cx);
         let workflows = workflows.map(|it| cx.new(|cx| Workflows::new(it, cx)));
-        if let Some(workflows) = &workflows {
-            Self::follow_workflows(workflows, cx);
-        }
+        Self::join(workflows.as_ref(), Self::follow_workflows, cx);
         let threads = threads.map(|it| cx.new(|cx| Threads::new(it, cx)));
-        if let Some(threads) = &threads {
-            Self::follow_threads(threads, cx);
-        }
+        Self::join(threads.as_ref(), Self::follow_threads, cx);
+
+        let servers = servers.map(|it| cx.new(|cx| Servers::new(it, cx)));
+        Self::join(servers.as_ref(), Self::follow_servers, cx);
+        let symbols = cx.new(|_| Symbols::default());
+        cx.observe(&symbols, |this, _, cx| this.changed(cx))
+            .detach();
+        let places = cx.new(|_| Places::default());
+        cx.observe(&places, |this, _, cx| this.changed(cx)).detach();
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -239,13 +231,13 @@ impl AppState {
             pages,
             workflows,
             threads,
+            servers,
+            symbols,
+            places,
             diffs: HashMap::new(),
             diagnostics,
             known_problems: HashSet::new(),
-            known_diagnostics: KnownDiagnostics::default(),
-            from_servers: servers::FromServers::default(),
             placing: None,
-            symbol_list: symbols::SymbolList::default(),
             grammars: HashMap::new(),
             leaving: None,
             given_up: HashSet::new(),
@@ -262,6 +254,17 @@ impl AppState {
             state.data.is_bottom_open = false;
         }
         state
+    }
+
+    /// Hears of a part, when the window has it.
+    fn join<T>(
+        part: Option<&T>,
+        follow: impl FnOnce(&T, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(part) = part {
+            follow(part, cx);
+        }
     }
 
     /// Hears of new problems and of what the backend says by itself.
@@ -311,7 +314,7 @@ impl AppState {
     pub fn offers(&self, feature: Feature) -> bool {
         self.backend.offers(feature)
             && match feature {
-                Feature::Files | Feature::LanguageServers => {
+                Feature::Files => {
                     self.data.workspace.as_ref().is_some_and(|it| !it.missing)
                 }
             }
@@ -327,7 +330,8 @@ impl AppState {
             Panel::Pages | Panel::ProjectPages => self.offers_pages(),
             Panel::Workflows => self.offers_workflows(),
             Panel::Project => self.data.workspace.is_some(),
-            panel => panel.feature().is_none_or(|feature| self.offers(feature)),
+            Panel::Places => self.offers_servers(),
+            Panel::Main => true,
         }
     }
 
@@ -387,6 +391,7 @@ impl AppState {
         self.remember_location();
         self.follow_search_panel(cx);
         self.tell_folders();
+        self.look_at_servers(cx);
         self.show_pages(cx);
         let mut snapshot = self.data.snapshot();
         snapshot["workspaces"] = self.workspaces(cx).summary();
@@ -401,6 +406,8 @@ impl AppState {
         snapshot["workflows"] = self.workflows_snapshot(cx);
         snapshot["pages"] = self.pages_snapshot(cx);
         snapshot["git"] = self.changes_snapshot(cx);
+        snapshot["code_problems"] = self.servers_snapshot(cx);
+        snapshot["places"] = self.places.read(cx).found().count.into();
         self.diagnostics.set_state(snapshot);
         self.keep_layout(cx);
         cx.notify();

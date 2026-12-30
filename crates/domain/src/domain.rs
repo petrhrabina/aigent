@@ -5,27 +5,17 @@
 //! worktree is a place where the project is worked on, it comes and goes.
 
 mod backend;
-mod code;
 mod document;
 mod error;
 mod event;
-mod server;
 
 pub use backend::{Backend, Feature};
-pub use code::Severity;
 pub use document::{
-    Answer, CodeDiagnostic, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, FileDiagnostics, OnDisk, OpenedDocument, Saved,
-    Utf16Position,
+    Answer, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin, DocumentText,
+    OnDisk, OpenedDocument, Saved,
 };
 pub use error::{BackendError, ErrorKind, Result};
-pub use event::{BackendEvent, EventSender, ServerWork};
-pub use server::{
-    Abilities, ActionSteps, Asked, CodeAction, Coloured, Completion, Completions,
-    Definition, EditOfFile, FilesEdit, Highlight, Hint, Hover, Indent,
-    LanguageServers, Parameter, ParameterLabel, Relation, RenameTarget, ServerItem,
-    Signature, Signatures, Symbol, TextChange,
-};
+pub use event::{BackendEvent, EventSender};
 
 pub use ::project::{Project, ProjectId};
 pub use ::workspace::{Workspace, WorkspaceId};

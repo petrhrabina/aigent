@@ -16,12 +16,13 @@ mod status_bar;
 mod thread_panel;
 mod title_bar;
 
+use lsp::SymbolsOf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use app_state::{
     AppState, CloseWindow, Notice, NoticeLevel, Panel, PanelSizes, Question,
-    StartAsked, SymbolsOf, ThrowAway, update,
+    StartAsked, ThrowAway, update,
 };
 use diff_view::DiffView;
 use domain::WorkspaceId;
@@ -41,8 +42,8 @@ use gpui_kit::{
     IntoElement, ParentElement, Pixels, Render, ScrollHandle, Styled, Task, Window,
     div, px,
 };
+use lsp_view::ProblemsView;
 use overview::Overview;
-use problems_view::ProblemsView;
 use project_view::ProjectView;
 use settings_view::SettingsView;
 use sidebar::SidebarPanel;
@@ -293,8 +294,8 @@ impl Workbench {
         let (mode, rest) = Mode::of(query, self.state.read(cx), cx);
         let query = rest.trim().to_string();
         self.state.update(cx, |state, cx| match mode {
-            Mode::Symbols => state.find_symbols(SymbolsOf::File, query, cx),
-            Mode::AllSymbols => state.find_symbols(SymbolsOf::Project, query, cx),
+            Mode::Symbols => state.find_symbols(SymbolsOf::File, &query, cx),
+            Mode::AllSymbols => state.find_symbols(SymbolsOf::Project, &query, cx),
             _ => state.stop_finding_symbols(cx),
         });
     }

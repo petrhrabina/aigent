@@ -5,12 +5,12 @@ use std::path::PathBuf;
 
 use document::{Document, DocumentState};
 use domain::{
-    BackendError, Feature, ProjectId, ServerWork, Symbol, Utf16Position, Workspace,
-    WorkspaceId, Worktree, WorktreeId,
+    BackendError, ProjectId, Workspace, WorkspaceId, Worktree, WorktreeId,
 };
 use futures::channel::oneshot;
 use git::Change;
 use gpui_kit::{Entity, Subscription, Task};
+use lsp::Utf16Position;
 use page::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,8 +18,6 @@ use thread::{Thread, ThreadId};
 use transcript::FileEdit;
 use workflow::{BusyRun, WorkflowId};
 use worktree::Loss;
-
-use crate::code_data::{CodeProblems, Places, SymbolsOf};
 
 /// What the backend has loaded, with its error.
 pub type Loadable<T> = loadable::Loadable<T, BackendError>;
@@ -58,24 +56,6 @@ pub enum Panel {
     Workflows,
     Project,
     ProjectPages,
-}
-
-impl Panel {
-    /// What the backend has to offer for the panel to have something in it.
-    pub(crate) fn feature(self) -> Option<Feature> {
-        Some(match self {
-            // `AppState::offers_panel` asks the parts for theirs.
-            Self::Main
-            | Self::FileExplorer
-            | Self::Changes
-            | Self::Search
-            | Self::Pages
-            | Self::Project
-            | Self::ProjectPages
-            | Self::Workflows => return None,
-            Self::Places => Feature::LanguageServers,
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -246,15 +226,6 @@ pub struct PanelSizes {
     pub thread_width: Option<f32>,
 }
 
-/// What the palette searches for among the symbols.
-#[derive(Default)]
-pub struct SymbolSearch {
-    /// `None` while it does not.
-    pub query: Option<(SymbolsOf, String)>,
-    /// Those of the last query stay until the next ones are known.
-    pub found: Loadable<Vec<Symbol>>,
-}
-
 #[derive(Default)]
 pub struct Data {
     /// The selected workspace. `None` until they are loaded or when there is none.
@@ -288,14 +259,6 @@ pub struct Data {
     pub(crate) root_cwd: Option<PathBuf>,
     /// The folder that is to be the root once the worktrees are known, such as after a start.
     pub(crate) wanted_root: Option<PathBuf>,
-    /// The errors and warnings in the code. The problems of the application itself are in
-    /// `diagnostics()`.
-    pub code_problems: CodeProblems,
-    /// What the language servers of the folder are at, the one that says the most first.
-    pub server_works: Vec<ServerWork>,
-    pub places: Places,
-    pub symbols: SymbolSearch,
-
     /// The tabs of files and diffs, and the index of the selected one. `None` is the tab of the
     /// page.
     pub tabs: Vec<EditorTab>,
@@ -403,8 +366,6 @@ impl Data {
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
             "files": self.file_states(),
-            "code_problems": [self.code_problems.errors, self.code_problems.warnings],
-            "places": self.places.count,
             "history": [self.back.len(), self.forward.len()],
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),

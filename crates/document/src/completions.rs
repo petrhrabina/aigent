@@ -3,8 +3,8 @@
 
 use std::ops::Range;
 
-use domain::{Completion, Completions, ServerItem, TextChange};
 use gpui_kit::component::Rope;
+use lsp::{Completion, Completions, ServerItem, TextChange};
 
 use crate::convert::{bytes, kit_range, markdown};
 use crate::edits::Span;
@@ -194,7 +194,7 @@ pub(crate) fn marked(
 
 #[cfg(test)]
 mod tests {
-    use domain::Utf16Position;
+    use lsp::Utf16Position;
 
     use super::*;
 

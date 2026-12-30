@@ -21,11 +21,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::anyhow;
-use domain::{
-    Abilities, Asked, BackendError, CodeAction, CodeDiagnostic, Completions,
-    CopyEnded, CopyError, Definition, EditOfFile, FilesEdit, LanguageServers,
-    ServerItem, Utf16Position,
-};
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use gpui_kit::component::input::{
@@ -37,6 +32,11 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{ActiveTheme, Rope, RopeExt};
 use gpui_kit::{
     App, Context, Entity, EventEmitter, SharedString, Task, WeakEntity, Window, px,
+};
+use lsp::{
+    Abilities, Asked, CodeAction, CodeDiagnostic, Completions, CopyEnded,
+    Definition, EditOfFile, Error, FilesEdit, LanguageServers, ServerItem,
+    Utf16Position, in_line,
 };
 
 use crate::completions::{self, Offered};
@@ -61,7 +61,7 @@ const BEFORE_RETRY: Duration = Duration::from_millis(100);
 /// What the document cannot do by itself, as it is about other files or for the user to be told of.
 #[derive(Clone)]
 pub enum Wish {
-    /// Show a place of a file, whose path is as in [`domain::Definition::path`].
+    /// Show a place of a file, whose path is as in [`lsp::Definition::path`].
     Show { path: String, at: Utf16Position },
     /// Let the user choose one of the places where the name is defined.
     Choose(Vec<Definition>),
@@ -119,24 +119,21 @@ async fn within<T>(
     limit: Duration,
     timer: Task<()>,
     asked: Asked<T>,
-) -> std::result::Result<T, CopyError> {
+) -> std::result::Result<T, Error> {
     match select(asked, timer).await {
         Either::Left((answer, _)) => answer,
-        Either::Right(_) => Err(CopyError::Failed(BackendError::refused(format!(
-            "The language server has not answered in {} seconds",
-            limit.as_secs_f32()
-        )))),
+        Either::Right(_) => Err(Error::Late(limit)),
     }
 }
 
 /// `what` was asked for by the editor or by the user, who sees that nothing has come.
-fn log(what: &str, error: &CopyError) {
+fn log(what: &str, error: &Error) {
     match error {
         // Another question about the text of now is on its way, or the document is opened again.
-        CopyError::OutOfStep | CopyError::Ended => {
+        Error::OutOfStep | Error::Ended => {
             tracing::debug!(what, ?error, "no answer of a language server");
         }
-        CopyError::Failed(error) => {
+        error => {
             tracing::warn!(what, %error, "no answer of a language server");
         }
     }
@@ -151,7 +148,7 @@ impl Document {
             &dyn LanguageServers,
         ) -> std::result::Result<Asked<T>, CopyEnded>,
         cx: &Context<Self>,
-    ) -> Task<std::result::Result<T, CopyError>> {
+    ) -> Task<std::result::Result<T, Error>> {
         self.ask_within(LIMIT, what, question, cx)
     }
 
@@ -163,7 +160,7 @@ impl Document {
             &dyn LanguageServers,
         ) -> std::result::Result<Asked<T>, CopyEnded>,
         cx: &Context<Self>,
-    ) -> Task<std::result::Result<T, CopyError>> {
+    ) -> Task<std::result::Result<T, Error>> {
         let asked = match &self.copy {
             Link::Open(copy) => question(copy.servers()),
             Link::Opening { .. } | Link::Gone => Err(CopyEnded),
@@ -172,7 +169,7 @@ impl Document {
         cx.spawn(async move |_, _| {
             let answer = match asked {
                 Ok(asked) => within(limit, timer, asked).await,
-                Err(CopyEnded) => Err(CopyError::Ended),
+                Err(CopyEnded) => Err(Error::Ended),
             };
             answer.inspect_err(|error| log(what, error))
         })
@@ -284,7 +281,7 @@ impl Document {
                 match asked.await {
                     Ok(changes) => break (revision, changes),
                     // The accepted word is a change of the text, which some servers read first.
-                    Err(CopyError::OutOfStep) if left > 0 => left -= 1,
+                    Err(Error::OutOfStep) if left > 0 => left -= 1,
                     Err(_) => return,
                 }
                 cx.background_executor().timer(BEFORE_RETRY).await;
@@ -526,20 +523,6 @@ impl Document {
     }
 }
 
-/// Where a place of a server is in its first line, in bytes.
-#[must_use]
-pub fn in_line(line: &str, place: &Range<Utf16Position>) -> Range<usize> {
-    let line = Rope::from(line);
-    let first = |at: Utf16Position| Utf16Position { line: 0, ..at };
-    let start = offset_at(&line, first(place.start));
-    let end = if place.end.line == place.start.line {
-        offset_at(&line, first(place.end))
-    } else {
-        line.len()
-    };
-    start..end.max(start)
-}
-
 /// Answers the editor for one document, as long as its servers can do the same.
 /// The kit gets a copy for each of its traits.
 #[derive(Clone)]
@@ -648,12 +631,7 @@ impl Provider {
             })?;
             let changed = || anyhow!("the text has changed");
             let answer = asked.ok_or_else(changed)?.await;
-            let answer = answer.map_err(|error| match error {
-                CopyError::Failed(error) => anyhow!(error.message),
-                CopyError::Ended | CopyError::OutOfStep => {
-                    anyhow!("The language server has no answer now")
-                }
-            })?;
+            let answer = answer.map_err(|error| anyhow!(error.to_string()))?;
             let is_same = document.read_with(cx, |it, _| it.has_text(&text))?;
             is_same.then_some(answer).ok_or_else(changed)
         })
@@ -984,7 +962,7 @@ impl RenameProvider for Provider {
         cx: &mut App,
     ) -> Answered<Option<lsp_types::PrepareRenameResponse>> {
         if !self.abilities.prepares_rename {
-            let word = domain::RenameTarget::default();
+            let word = lsp::RenameTarget::default();
             let target = convert::rename_target(text, word);
             return Task::ready(Ok(Some(target)));
         }
@@ -1006,7 +984,7 @@ impl Document {
         at: Utf16Position,
         new_name: &str,
         cx: &Context<Self>,
-    ) -> Task<std::result::Result<FilesEdit, CopyError>> {
+    ) -> Task<std::result::Result<FilesEdit, Error>> {
         self.ask("rename", |it| it.rename(at, new_name), cx)
     }
 }

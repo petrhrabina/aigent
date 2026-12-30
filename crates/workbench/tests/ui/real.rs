@@ -128,6 +128,7 @@ fn parts_of(
     let git = LocalRepositories::new(backend.roots().clone());
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
+    let servers = lsp::LocalHost::new(backend.roots().clone());
     Parts {
         workspaces: Arc::new(backend.workspaces().clone()),
         projects: Arc::new(backend.projects().clone()),
@@ -144,6 +145,7 @@ fn parts_of(
         threads: backend
             .conversations()
             .map(|it| it as Arc<dyn Conversations>),
+        servers: Some(Arc::new(servers)),
         settings: None,
         tasks,
     }

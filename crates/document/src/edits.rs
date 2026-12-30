@@ -3,9 +3,9 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use domain::Utf16Position;
 use encoding::offset_utf16_to_utf8;
 use gpui_kit::component::{Rope, RopeExt};
+use lsp::Utf16Position;
 use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
 
 /// A part of a text that another one has taken the place of, in bytes.

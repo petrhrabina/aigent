@@ -1,13 +1,10 @@
 //! The page Problems: errors in the code from the language servers, and below them the warnings,
 //! errors and panics of the application from this run with the whole record of the journal.
 
-mod code_list;
-
 use std::collections::HashSet;
 
 use app_state::AppState;
 use diagnostics::Problem;
-use domain::Feature;
 use gpui_kit::component::{
     ActiveTheme, Sizable, StyledExt, accordion::Accordion, h_flex, tag::Tag, v_flex,
 };
@@ -20,22 +17,28 @@ use ui::{code, message};
 
 use crate::code_list::CodeList;
 
+/// The page.
 pub struct ProblemsView {
     state: Entity<AppState>,
-    code: Entity<CodeList>,
+    /// `None` when the window has no language servers.
+    code: Option<Entity<CodeList>>,
     /// The indexes of the expanded problems from the start of the run.
     open: HashSet<usize>,
 }
 
 impl ProblemsView {
+    /// Over the problems of the state and of the journal of this run.
     pub fn new(
         state: Entity<AppState>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        let servers = state.read(cx).servers().cloned();
         Self {
-            code: cx.new(|cx| CodeList::new(state.clone(), window, cx)),
+            code: servers.map(|servers| {
+                cx.new(|cx| CodeList::new(state.clone(), servers, window, cx))
+            }),
             state,
             open: HashSet::new(),
         }
@@ -118,11 +121,12 @@ impl Render for ProblemsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = self.state.read(cx);
-        let has_code = state.offers(Feature::LanguageServers);
+        let code = self.code.clone().filter(|_| state.offers_servers());
+        let has_code = code.is_some();
         let diagnostics = state.diagnostics();
         let problems = diagnostics.problems();
         let file = diagnostics.run_file().display().to_string();
-        let is_code_empty = self.code.read(cx).is_empty(cx);
+        let is_code_empty = code.as_ref().is_none_or(|it| it.read(cx).is_empty(cx));
 
         let of_app = v_flex()
             .w_full()
@@ -154,8 +158,8 @@ impl Render for ProblemsView {
             .size_full()
             .gap_4()
             .child(div().text_2xl().font_semibold().child("Problems"))
-            .when(has_code, |this| {
-                let code = div().w_full().child(self.code.clone());
+            .when_some(code, |this, code| {
+                let code = div().w_full().child(code);
                 this.child(if is_code_empty {
                     code.flex_shrink_0()
                 } else {

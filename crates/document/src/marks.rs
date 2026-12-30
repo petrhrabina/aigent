@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use domain::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
 use gpui_kit::component::{Rope, RopeExt};
+use lsp::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
 
 use crate::convert::{utf16, utf16_range};
 use crate::edits::Span;

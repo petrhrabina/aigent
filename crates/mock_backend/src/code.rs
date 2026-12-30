@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
+use lsp::{CodeDiagnostic, FileDiagnostics, Severity, Utf16Position};
 
 /// An edit by which the working copy differs from the last commit. The numbers of lines are from
 /// one and are those of the present text of the file.

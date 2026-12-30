@@ -1,13 +1,11 @@
 //! What holds for all that a user can write.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use domain::{
-    Answer, CodeDiagnostic, CopyEnded, DocumentEdit, DocumentOrigin,
-    FileDiagnostics, OnDisk, Saved, Severity, Utf16Position,
-};
+use domain::{Answer, DocumentEdit, DocumentOrigin, OnDisk, Saved};
 use git::LineChange;
 use gpui_kit::component::input::{
     Backspace, Copy, CopyLineDown, CopyLineUp, Cut, Delete, DeleteLine,
@@ -16,6 +14,7 @@ use gpui_kit::component::input::{
     MoveLineUp, Outdent, Paste, Redo, SelectAll, ToggleComments, Undo,
 };
 use gpui_kit::{App, ClipboardItem};
+use lsp::{CodeDiagnostic, CopyEnded, FileDiagnostics, Severity, Utf16Position};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::{Config, FileFailurePersistence, TestRunner};
@@ -39,12 +38,20 @@ pub enum Act {
 
 impl Act {
     pub fn moves_lines(&self) -> bool {
+        self.runs(|it| it.is::<MoveLineUp>() || it.is::<MoveLineDown>())
+    }
+
+    /// Whether it writes what was copied before.
+    fn pastes(&self) -> bool {
+        self.runs(<dyn Any>::is::<Paste>)
+    }
+
+    fn runs(&self, is_it: impl Fn(&dyn Any) -> bool) -> bool {
         let Self::Run(which) = self else {
             return false;
         };
         let actions = actions();
-        let action = actions[which.index(actions.len())].as_any();
-        action.is::<MoveLineUp>() || action.is::<MoveLineDown>()
+        is_it(actions[which.index(actions.len())].as_any())
     }
 }
 
@@ -316,7 +323,7 @@ impl DocumentCopy for BadWay {
         self.copy.changes()
     }
 
-    fn servers(&self) -> &dyn domain::LanguageServers {
+    fn servers(&self) -> &dyn lsp::LanguageServers {
         self.copy.servers()
     }
 }
@@ -370,6 +377,13 @@ fn marked(text: &str) -> Option<Range<usize>> {
         .next()
         .is_none()
         .then_some(start..start + MARKED.len())
+}
+
+/// Whether a part of [`MARKED`] was copied. Once it is pasted, nobody can tell the text that the diagnostic
+/// is about from its copy.
+fn is_copied(cx: &mut TestAppContext) -> bool {
+    let copied = cx.update(|cx| cx.read_from_clipboard()?.text());
+    copied.is_some_and(|it| it.contains(['«', '»']))
 }
 
 /// The same place as a language server would say it.
@@ -430,6 +444,9 @@ fn a_diagnostic_stays_at_its_text(cx: &mut TestAppContext) {
                 open.document.update(cx, |document, cx| {
                     document.take_diagnostics(&diagnostics, cx);
                 });
+            }
+            if act.pastes() && is_copied(cx) {
+                return;
             }
             // A line that is moved is written anew.
             if !act.moves_lines() {

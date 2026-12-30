@@ -1,6 +1,6 @@
 [package]
-name         = "problems_view"
-description  = "The page of the problems from the journal"
+name         = "lsp_view"
+description  = "What the language servers say: the page of the problems and the list of places"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -9,15 +9,15 @@ rust-version = { workspace = true }
 publish      = { workspace = true }
 
 [lib]
-name = "problems_view"
-path = "src/problems_view.rs"
+name = "lsp_view"
+path = "src/lsp_view.rs"
 
 [dependencies]
 gpui-kit = { workspace = true }
 
 app_state   = { workspace = true }
 diagnostics = { workspace = true }
-domain      = { workspace = true }
+lsp         = { workspace = true }
 ui          = { workspace = true }
 
 [lints]

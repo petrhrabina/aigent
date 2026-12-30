@@ -8,6 +8,7 @@ mod error;
 mod failure;
 mod quit;
 
+use lsp::LocalHost;
 use std::sync::Arc;
 use std::{env, io};
 
@@ -128,6 +129,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
     let layout = Layout::load(&backend);
     let searcher = LocalSearcher::new(backend.roots().clone());
     let files = LocalFiles::new(backend.roots().clone());
+    let servers = LocalHost::new(backend.roots().clone());
     let pages = backend.pages().map(|it| it as Arc<dyn page::Source>);
     let workflows = backend.workflows();
     let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
@@ -148,6 +150,7 @@ fn open_parts(environment: Environment) -> Result<(Parts, Layout), Error> {
         pages,
         workflows,
         threads,
+        servers: Some(Arc::new(servers)),
         settings: Some(settings),
         tasks: Some(Arc::new(tasks)),
     };

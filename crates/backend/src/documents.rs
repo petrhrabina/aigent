@@ -1,11 +1,12 @@
 //! The open documents of one proxy: the way to the copy of each.
 
+use lsp::{CopyEnded, LanguageServers, LocalQuestions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use domain::{
-    Answer, BackendError, CopyEnded, CopyError, DocumentCopy, DocumentEdit,
-    DocumentOrigin, DocumentText, LanguageServers, OnDisk, OpenedDocument, Saved,
+    Answer, BackendError, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin,
+    DocumentText, OnDisk, OpenedDocument, Saved,
 };
 use floem_rope::{Rope, RopeDelta};
 use fs::OpenOptions;
@@ -19,8 +20,6 @@ use rpc::{
 };
 
 use root::{Error as NoAnswer, Line, Root, Use};
-
-use crate::language_server::number;
 
 /// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
 /// in it would hold the window up. The limits below, for colours and for edits, are in `document`.
@@ -37,16 +36,26 @@ pub(crate) fn too_big(length: u64) -> Option<String> {
 
 pub(crate) struct OpenCopy {
     _use: Use,
-    pub(crate) line: Line,
-    /// The folder of the proxy.
-    pub(crate) cwd: PathBuf,
+    line: Line,
+    servers: LocalQuestions,
     /// Another opening of the same file has another one.
     id: BufferId,
-    pub(crate) path: PathBuf,
+    path: PathBuf,
 }
 
 impl OpenCopy {
-    pub(crate) fn check(&self) -> Result<(), CopyEnded> {
+    fn new(root: &Root, path: PathBuf) -> Self {
+        let cwd = root.cwd().to_path_buf();
+        Self {
+            _use: root.a_use(),
+            line: root.line(),
+            servers: LocalQuestions::new(root.line(), cwd, path.clone()),
+            id: BufferId::next(),
+            path,
+        }
+    }
+
+    fn check(&self) -> Result<(), CopyEnded> {
         if self.line.has_ended() {
             Err(CopyEnded)
         } else {
@@ -183,7 +192,7 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn servers(&self) -> &dyn LanguageServers {
-        self
+        &self.servers
     }
 }
 
@@ -248,13 +257,7 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
 
 pub(crate) fn open(root: &Root, path: PathBuf) -> Result<OpenedDocument, NoAnswer> {
     // Before the request: an opening whose answer nobody took is closed all the same.
-    let copy = OpenCopy {
-        _use: root.a_use(),
-        line: root.line(),
-        cwd: root.cwd().to_path_buf(),
-        id: BufferId::next(),
-        path: path.clone(),
-    };
+    let copy = OpenCopy::new(root, path.clone());
     let request = ProxyRequest::NewBuffer {
         buffer_id: copy.id,
         path,
@@ -282,13 +285,7 @@ pub(crate) fn reopen(
     text: DocumentText,
     origin: &DocumentOrigin,
 ) -> Result<Box<dyn DocumentCopy>, NoAnswer> {
-    let copy = OpenCopy {
-        _use: root.a_use(),
-        line: root.line(),
-        cwd: root.cwd().to_path_buf(),
-        id: BufferId::next(),
-        path: path.clone(),
-    };
+    let copy = OpenCopy::new(root, path.clone());
     root.request(ProxyRequest::ReopenBuffer {
         buffer_id: copy.id,
         path,
@@ -312,6 +309,7 @@ pub(crate) fn text(
     let found = items.find(|item| item.uri.to_file_path().as_deref() == Ok(path));
     Ok(found.map(|item| DocumentText {
         text: item.text,
-        revision: number(item.version),
+        // The versions of the protocol have a sign, ours begin at zero.
+        revision: item.version.max(0).unsigned_abs().into(),
     }))
 }

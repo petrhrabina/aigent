@@ -4,11 +4,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use app_state::{Loadable, Notice};
-use domain::{
-    BackendEvent, CodeDiagnostic, FileDiagnostics, ServerWork, Severity,
-    Utf16Position,
-};
 use gpui_kit::component::input::EditorState;
+use lsp::{
+    CodeDiagnostic, FileDiagnostics, News, ServerWork, Severity, Utf16Position,
+};
 use workbench::actions::{GoBack, GoForward, ShowProblems};
 
 use super::*;
@@ -310,11 +309,7 @@ fn an_open_file_with_a_server_rests(cx: &mut TestAppContext) {
 }
 
 /// What a server says of a file: the line from zero, how bad it is and the message.
-fn told(
-    cwd: &std::path::Path,
-    path: &str,
-    items: &[(u32, Severity, &str)],
-) -> BackendEvent {
+fn told(cwd: &std::path::Path, path: &str, items: &[(u32, Severity, &str)]) -> News {
     let items = items.iter().map(|(line, severity, message)| {
         let at = |column| Utf16Position {
             line: *line,
@@ -329,7 +324,7 @@ fn told(
             item: serde_json::Value::Null,
         }
     });
-    BackendEvent::Diagnostics(FileDiagnostics {
+    News::Diagnostics(FileDiagnostics {
         cwd: cwd.to_path_buf(),
         path: path.into(),
         server: 7,
@@ -348,7 +343,9 @@ impl Test {
     }
 
     fn sidebar_says(&self, text: &str, cx: &TestAppContext) {
-        let title = self.read(cx, |state| state.places.title.clone());
+        let title = self.read_with(cx, |state, cx| {
+            state.places().read(cx).found().title.clone()
+        });
         assert_eq!(title, text);
     }
 }
@@ -365,7 +362,7 @@ fn the_problems_are_listed_by_files_and_lead_to_their_places(
         cx,
     );
     let send = |path: &str, items: &[(u32, Severity, &str)]| {
-        test.backend.send(&told(&cwd, path, items));
+        test.backend.send_servers(&told(&cwd, path, items));
     };
     send("a.rs", &[(2, Warning, "unused"), (0, Hint, "a hint")]);
     send(
@@ -374,16 +371,16 @@ fn the_problems_are_listed_by_files_and_lead_to_their_places(
     );
     test.pass_a_while(cx);
     let counts = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let it = &state.code_problems;
+        test.read_with(cx, |state, cx| {
+            let it = state.code_problems(cx).unwrap();
             (it.errors, it.warnings, it.notes)
         })
     };
     assert_eq!(counts(cx), (1, 2, 1));
     test.run(ShowProblems, cx);
     // The file with an error is the first one, and the error in it. Hints are hidden.
-    let paths = test.read(cx, |state| {
-        let files = state.code_problems.files.iter();
+    let paths = test.read_with(cx, |state, cx| {
+        let files = state.code_problems(cx).unwrap().files.iter();
         files.map(|it| it.path.clone()).collect::<Vec<_>>()
     });
     assert_eq!(paths, ["b.rs", "a.rs"]);
@@ -428,7 +425,7 @@ fn thousands_of_problems_rest_and_only_those_in_sight_are_drawn(
     let many: Vec<_> = (0..2000)
         .map(|line| (line, Severity::Error, "it is bad"))
         .collect();
-    test.backend.send(&told(&cwd, "b.rs", &many));
+    test.backend.send_servers(&told(&cwd, "b.rs", &many));
     test.pass_a_while(cx);
     test.run(ShowProblems, cx);
     test.pass_a_while(cx);
@@ -438,7 +435,7 @@ fn thousands_of_problems_rest_and_only_those_in_sight_are_drawn(
     // A server that says the same again changes nothing.
     let before = test.draws.get();
     for _ in 0..20 {
-        test.backend.send(&told(&cwd, "b.rs", &many));
+        test.backend.send_servers(&told(&cwd, "b.rs", &many));
         cx.executor().advance_clock(Duration::from_millis(100));
         cx.run_until_parked();
     }
@@ -460,9 +457,9 @@ fn references_are_listed_with_their_lines(cx: &mut TestAppContext) {
     test.press("shift-f12", cx);
     test.pass_a_while(cx);
     test.sidebar_says("References to helper", cx);
-    let listed = test.read(cx, |state| {
+    let listed = test.read_with(cx, |state, cx| {
         assert_eq!(state.panel, Panel::Places);
-        let files = state.places.files.iter();
+        let files = state.places().read(cx).found().files.iter();
         let lines = files.flat_map(|file| {
             let lines = file.lines.iter();
             lines.map(|it| (file.path.clone(), it.line, it.text.clone()))
@@ -503,7 +500,8 @@ fn one_implementation_is_a_jump_and_more_of_them_a_list(cx: &mut TestAppContext)
     test.press("cmd-f12", cx);
     test.pass_a_while(cx);
     test.sidebar_says("Implementations of Move", cx);
-    assert_eq!(test.read(cx, |state| state.places.count), 2);
+    let count = |state: &AppState, cx: &App| state.places().read(cx).found().count;
+    assert_eq!(test.read_with(cx, count), 2);
     // Nothing to go to is said.
     test.go_to(3, 8, cx);
     test.press("cmd-f12", cx);
@@ -521,8 +519,8 @@ fn the_palette_goes_to_symbols(cx: &mut TestAppContext) {
     ];
     let (test, _) = open_files("servers-symbols", &files, cx);
     let found = |cx: &TestAppContext| {
-        test.read(cx, |state| {
-            let found = state.symbols.found.items().iter();
+        test.read_with(cx, |state, cx| {
+            let found = state.symbols().read(cx).found().items().iter();
             found.map(|it| it.name.clone()).collect::<Vec<_>>()
         })
     };
@@ -535,7 +533,7 @@ fn the_palette_goes_to_symbols(cx: &mut TestAppContext) {
     test.press("enter", cx);
     test.pass_a_while(cx);
     assert_eq!(test.place(cx), ("a.rs".into(), 3, 4));
-    assert!(test.read(cx, |state| state.symbols.query.is_none()));
+    assert!(test.read_with(cx, |state, cx| state.symbols().read(cx).of().is_none()));
 
     test.press("cmd-t", cx);
     test.pass_a_while(cx);
@@ -611,7 +609,7 @@ fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppConte
             message: Some(message),
             percent: None,
         });
-        test.backend.send(&BackendEvent::ServerWork {
+        test.backend.send_servers(&News::Work {
             cwd: cwd.clone(),
             id: (7, "index".into()),
             work,
@@ -642,7 +640,7 @@ fn the_work_of_a_server_is_seen_seldom_and_its_end_is_told(cx: &mut TestAppConte
         })
         .detach();
     });
-    test.backend.send(&BackendEvent::ServerFailed {
+    test.backend.send_servers(&News::Failed {
         cwd: cwd.clone(),
         name: "Rust".into(),
         why: "It has stopped by itself".into(),

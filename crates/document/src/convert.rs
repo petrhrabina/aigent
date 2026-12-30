@@ -6,12 +6,12 @@
 
 use std::ops::Range;
 
-use domain::{
+use gpui_kit::component::input::Position;
+use gpui_kit::component::{Rope, RopeExt};
+use lsp::{
     Definition, Highlight, Hint, Hover, ParameterLabel, RenameTarget, Signatures,
     Utf16Position,
 };
-use gpui_kit::component::input::Position;
-use gpui_kit::component::{Rope, RopeExt};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::edits::offset_at;
@@ -114,7 +114,7 @@ pub(crate) fn signatures(it: Signatures) -> lsp_types::SignatureHelp {
     let documentation = |it: Option<String>| {
         it.map(|it| lsp_types::Documentation::MarkupContent(markdown(it)))
     };
-    let parameter = |it: domain::Parameter| lsp_types::ParameterInformation {
+    let parameter = |it: lsp::Parameter| lsp_types::ParameterInformation {
         label: match it.label {
             ParameterLabel::Text(text) => lsp_types::ParameterLabel::Simple(text),
             // The kit counts these in UTF-16 too.

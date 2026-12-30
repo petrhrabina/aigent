@@ -7,9 +7,10 @@
 //! with its prefix, so the filter is here and the library gets a finished list.
 
 use loadable::Loadable;
+use lsp::SymbolsOf;
 use std::rc::Rc;
 
-use app_state::{AppState, EditorTab, SymbolsOf, TabKind};
+use app_state::{AppState, EditorTab, TabKind};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{
@@ -225,7 +226,9 @@ impl Palette {
             Mode::Tasks => palette.tasks(state, &words, cx),
             Mode::Text => palette.text(state, rest.trim(), cx),
             Mode::Line => palette.line(state, rest.trim(), cx),
-            Mode::Symbols | Mode::AllSymbols => palette.symbols(state, rest.trim()),
+            Mode::Symbols | Mode::AllSymbols => {
+                palette.symbols(state, rest.trim(), cx);
+            }
             Mode::Themes => palette.themes(state, &words, cx),
             Mode::Help => palette.help(state, cx),
         }
@@ -527,9 +530,10 @@ impl Palette {
     }
 
     /// Those of the file, or of the whole project when the state searches there.
-    fn symbols(&mut self, state: &AppState, query: &str) {
-        let of = state.symbols.query.as_ref().map(|(of, _)| *of);
-        self.empty = match &state.symbols.found {
+    fn symbols(&mut self, state: &AppState, query: &str, cx: &App) {
+        let symbols = state.symbols().read(cx);
+        let of = symbols.of();
+        self.empty = match symbols.found() {
             _ if of == Some(SymbolsOf::Project) && query.is_empty() => {
                 "Type a part of the name of a symbol"
             }
@@ -537,7 +541,7 @@ impl Palette {
             Loadable::Failed(_) => "The language server has not answered",
             Loadable::Ready(_) => "No symbol matches",
         };
-        let symbols = state.symbols.found.items().iter().map(|symbol| {
+        let symbols = symbols.found().items().iter().map(|symbol| {
             // In the order of the text, what is inside of another one is moved to the right.
             let indent = "    ".repeat(symbol.depth);
             let mut label = format!("{indent}{}  ·  {}", symbol.name, symbol.kind);

@@ -22,6 +22,7 @@ explorer     = { workspace = true }
 fuzzy        = { workspace = true }
 git_view     = { workspace = true }
 loadable     = { workspace = true }
+lsp_view     = { workspace = true }
 page         = { workspace = true }
 project_view = { workspace = true }
 search       = { workspace = true }

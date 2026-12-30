@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use document::{Document, RenameEnd, Wish};
-use domain::{ActionSteps, CopyError, FilesEdit, ServerItem, Utf16Position};
 use futures::channel::oneshot;
-use gpui_kit::{AppContext, AsyncApp, Context, Entity, Task, WeakEntity};
+use gpui_kit::{AsyncApp, Context, Entity, Task, WeakEntity};
+use lsp::{ActionSteps, Error, FilesEdit, ServerItem, Utf16Position};
 
 use crate::data::{EditorTab, FilePlace, Loadable, Location, Reveal, TabKind};
 use crate::{AppState, NoticeLevel, update};
@@ -195,7 +195,6 @@ impl AppState {
     ) {
         let command = self.command.as_ref().filter(|it| it.cwd == cwd);
         let texts = command.map(|it| it.texts.clone());
-        let backend = self.backend();
         cx.spawn(async move |this, cx| {
             let end = match texts {
                 Some(texts) => {
@@ -204,18 +203,20 @@ impl AppState {
                 }
                 None => Err("the user has not asked for it".to_string()),
             };
-            update(&this, cx, |_, cx| match &end {
-                Ok(edited) => Self::tell_edited("Edited", edited, cx),
-                Err(why) => {
-                    tracing::warn!(why, "an edit of a language server is refused");
+            update(&this, cx, |this, cx| {
+                match &end {
+                    Ok(edited) => Self::tell_edited("Edited", edited, cx),
+                    Err(why) => {
+                        tracing::warn!(
+                            why,
+                            "an edit of a language server is refused"
+                        );
+                    }
+                }
+                if let Some(servers) = &this.servers {
+                    servers.read(cx).answer_edit(&cwd, id, end.err());
                 }
             });
-            let answer = cx.background_spawn(async move {
-                backend.answer_edit(&cwd, id, end.err())
-            });
-            if let Err(error) = answer.await {
-                tracing::warn!(%error, "a language server waits for its edit");
-            }
         })
         .detach();
     }
@@ -321,17 +322,17 @@ impl AppState {
 
 /// The answer that a document was asked for, `None` when its text has changed before.
 async fn answered<T: 'static>(
-    asked: gpui_kit::Result<Option<Task<Result<T, CopyError>>>>,
+    asked: gpui_kit::Result<Option<Task<Result<T, Error>>>>,
 ) -> Result<T, String> {
     let changed = || "The text has changed meanwhile, try it again.".to_string();
     let closed = |_| "The file was closed meanwhile.".to_string();
     let asked = asked.map_err(closed)?.ok_or_else(changed)?;
     asked.await.map_err(|error| match error {
-        CopyError::Failed(error) => error.message,
-        CopyError::OutOfStep => changed(),
-        CopyError::Ended => {
+        Error::OutOfStep => changed(),
+        Error::Ended => {
             "The language server is not there now, try it again.".to_string()
         }
+        error => error.to_string(),
     })
 }
 

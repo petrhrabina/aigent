@@ -50,32 +50,10 @@ impl AppState {
     /// loaded when it is shown.
     pub(crate) fn on_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
-            // Of a folder that the tools do not work over. When they are switched to it,
-            // everything is loaded anew.
-            BackendEvent::Diagnostics(told) => self.on_diagnostics(told, cx),
-            BackendEvent::ServerWork { cwd, id, work } => {
-                self.on_server_work(cwd, id, work, cx);
-            }
-            BackendEvent::ServerFailed { name, why, .. } => {
-                Self::on_server_failed(&name, &why, cx);
-            }
             BackendEvent::DocumentOutOfStep { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {
                     document.update(cx, document::Document::resend);
                 }
-            }
-            BackendEvent::ServersChanged { cwd } => {
-                for document in self.documents_in(&cwd) {
-                    document.update(cx, document::Document::look_for_servers);
-                }
-            }
-            BackendEvent::ServersKnowMore { cwd } => {
-                for document in self.documents_in(&cwd) {
-                    document.update(cx, document::Document::servers_know_more);
-                }
-            }
-            BackendEvent::EditAsked { cwd, id, edit } => {
-                self.on_edit_asked(cwd, id, edit, cx);
             }
             BackendEvent::DocumentFileChanged { cwd, path } => {
                 if let Some(document) = self.document(cwd, path) {

@@ -4,7 +4,7 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Hotové části: `terminal`, `git`, `search`, `taskfile`, `explorer`, `settings`, `workspace`, `project`, `worktree`, `record`, `page`, `workflow`, `thread`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
+Hotové části: `terminal`, `git`, `search`, `taskfile`, `explorer`, `settings`, `workspace`, `project`, `worktree`, `record`, `page`, `workflow`, `thread`, `lsp`. Rozdělení ještě neproběhlo celé. Jak jsou crates rozdělené dnes, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -84,7 +84,7 @@ Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 | `page` | dokumentace z šablon a dat | `pages`, `domain/page`, `backend/pages*`, `app_state/pages` | `fs`, `record` |
 | `record` | záznamy, ze kterých jsou stránky, a jejich schémata | `store/records`, `schema*`, `queries`, `views` | `db`, `fs` |
 | `document` | otevřený soubor a co je v něm neuložené | dnešní `document`, `domain/document`, `backend/documents`, `edits`, `app_state/files`, `edits`, `languages` | `fs`, `git`, `language`, `lsp` |
-| `lsp` | co o kódu vědí jazykové servery | `domain/server`, `backend/language_server`, `servers`, `app_types`, `app_state/servers`, `symbols`, `places` | `fs`, `root` |
+| `lsp` | co o kódu vědí jazykové servery | `domain/server`, `backend/language_server`, `servers`, `app_types`, `app_state/servers`, `symbols`, `places` | `explorer`, `fuzzy`, `root`, `search` |
 | `git` | stav repozitáře, změny a commit | `domain/git`, `backend/git`, `app_state/changes` | `process`, `root` |
 | `explorer` | soubory složky, nad kterou pracují nástroje, a kdy jsou jiné | `FileEntry`, `backend/lines`, `app_state/code` | `fs`, `root` |
 | `search` | hledání v textu a ve jménech souborů | `domain/code`, `backend/search`, `app_state/search` | `fuzzy`, `root` |

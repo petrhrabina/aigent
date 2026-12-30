@@ -25,9 +25,12 @@ explorer   = { workspace = true }
 git        = { workspace = true }
 language   = { workspace = true }
 loadable   = { workspace = true }
+lsp        = { workspace = true }
 page       = { workspace = true }
 project    = { workspace = true }
 record     = { workspace = true }
+root       = { workspace = true }
+rpc        = { workspace = true }
 search     = { workspace = true }
 settings   = { workspace = true }
 taskfile   = { workspace = true }

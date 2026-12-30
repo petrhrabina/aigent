@@ -6,9 +6,9 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use domain::{CopyError, EditOfFile, Indent};
 use gpui_kit::component::Rope;
 use gpui_kit::{App, AppContext as _, Context, Task};
+use lsp::{EditOfFile, Error, Indent};
 
 use crate::edits::{self, LineEnding};
 use crate::servers::LIMIT;
@@ -55,11 +55,9 @@ impl Document {
         cx.spawn(async move |this, cx| {
             let closed = |_| "the file was closed".to_string();
             let changes = asked.await.map_err(|error| match error {
-                CopyError::Failed(error) => error.message,
-                CopyError::OutOfStep => "the text has changed meanwhile".to_string(),
-                CopyError::Ended => {
-                    "the language server is not there now".to_string()
-                }
+                Error::OutOfStep => "the text has changed meanwhile".to_string(),
+                Error::Ended => "the language server is not there now".to_string(),
+                error => error.to_string(),
             })?;
             let edit = EditOfFile {
                 path: String::new(),

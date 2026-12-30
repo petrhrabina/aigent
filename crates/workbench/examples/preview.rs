@@ -30,7 +30,7 @@ use backend::LocalBackend;
 use conversations::{Said, Stored, uuid};
 use db::Database;
 use diagnostics::Capture;
-use domain::{BackendError, Relation};
+use domain::BackendError;
 use git::LocalRepositories;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -38,6 +38,7 @@ use gpui_kit::{
     HeadlessAppContext, Point, TaskExt, WindowBounds, WindowOptions, init,
     open_window, platform, px, size,
 };
+use lsp::Relation;
 use mock_backend::MockBackend;
 use page::{Page, Scope};
 use record::{Owner, Record};
@@ -1180,6 +1181,7 @@ fn main() {
         let workflows = backend.workflows();
         let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
         let files = LocalFiles::new(backend.roots().clone());
+        let servers = lsp::LocalHost::new(backend.roots().clone());
         let parts = Parts {
             workspaces: Arc::new(backend.workspaces().clone()),
             projects: Arc::new(backend.projects().clone()),
@@ -1192,6 +1194,7 @@ fn main() {
             pages,
             workflows,
             threads,
+            servers: Some(Arc::new(servers)),
             settings: None,
             tasks,
         };

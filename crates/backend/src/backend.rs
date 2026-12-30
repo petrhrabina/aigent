@@ -7,9 +7,7 @@
 
 mod colours;
 mod documents;
-mod language_server;
 mod notifications;
-mod servers;
 
 use paths::Directory;
 use serde_json::Value;
@@ -31,7 +29,7 @@ use language::{Grammar, Language};
 use page::LocalPages;
 use process::Environment;
 use record::Records;
-use rpc::{RpcError, proxy::ProxyNotification};
+use rpc::RpcError;
 use workspace::LocalStore;
 
 use root::{Error as NoAnswer, Root, Roots};
@@ -119,9 +117,8 @@ impl LocalBackend {
     /// Hears what each proxy says by itself.
     fn listen(&self) {
         let events = self.events.clone();
-        self.roots.listen(move |cwd, line| {
-            Reader::new(cwd.to_path_buf(), events.clone(), line.clone())
-        });
+        self.roots
+            .listen(move |cwd, _| Reader::new(cwd.to_path_buf(), events.clone()));
     }
 
     /// Looks into the settings of the user for the program of Claude. It comes before [`Self::with_claude`].
@@ -328,7 +325,7 @@ impl Backend for LocalBackend {
 
     fn offers(&self, feature: Feature) -> bool {
         match feature {
-            Feature::Files | Feature::LanguageServers => true,
+            Feature::Files => true,
         }
     }
 
@@ -409,31 +406,8 @@ impl Backend for LocalBackend {
         self.roots.show(folders);
     }
 
-    fn restart_servers(&self, cwd: &Path) -> Result<()> {
-        let running = self.roots.running(cwd);
-        if let Some(proxy) = running {
-            proxy.line().tell(ProxyNotification::RestartServers {});
-        }
-        Ok(())
-    }
-
     fn end(&self) {
         self.roots.end(TO_END);
-    }
-
-    fn answer_edit(
-        &self,
-        cwd: &Path,
-        id: u64,
-        failure: Option<String>,
-    ) -> Result<()> {
-        let running = self.roots.running(cwd);
-        // The server that waits for it ends with its proxy.
-        if let Some(proxy) = running {
-            let answer = ProxyNotification::EditApplied { id, failure };
-            proxy.line().tell(answer);
-        }
-        Ok(())
     }
 }
 

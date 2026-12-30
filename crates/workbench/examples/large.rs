@@ -189,6 +189,7 @@ fn open(folder: &Path) -> Bench {
             let workflows = backend.workflows();
             let workflows = workflows.map(|it| it as Arc<dyn workflow::Engine>);
             let files = LocalFiles::new(backend.roots().clone());
+            let servers = lsp::LocalHost::new(backend.roots().clone());
             let parts = Parts {
                 workspaces: Arc::new(backend.workspaces().clone()),
                 projects: Arc::new(backend.projects().clone()),
@@ -199,6 +200,7 @@ fn open(folder: &Path) -> Bench {
                 pages,
                 workflows,
                 threads: None,
+                servers: Some(Arc::new(servers)),
                 settings: None,
                 backend: Arc::new(backend),
                 shells: None,

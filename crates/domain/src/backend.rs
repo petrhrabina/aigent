@@ -17,8 +17,6 @@ use crate::{
 pub enum Feature {
     /// The tree of files and the text of a file.
     Files,
-    /// Language servers: what is wrong in the code, and what they know of it.
-    LanguageServers,
 }
 
 /// The methods can take long, so they are called in the background.
@@ -91,28 +89,7 @@ pub trait Backend: Send + Sync {
     /// [`ErrorKind::Refused`] when the grammar cannot be downloaded or used, once for each try.
     fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>>;
 
-    /// Ends the language servers of the folder and starts those that its open documents need, also
-    /// one that has failed.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotOffered`] without language servers. A folder where none runs is no error.
-    fn restart_servers(&self, cwd: &Path) -> Result<()>;
-
     /// The application ends. Ends the programs that would go on without it, and waits for them for a
     /// moment.
     fn end(&self) {}
-
-    /// The end of the edit that [`BackendEvent::EditAsked`] has asked for, and why it was not done.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorKind::NotOffered`] without language servers. A server that has ended meanwhile is no
-    /// error.
-    fn answer_edit(
-        &self,
-        cwd: &Path,
-        id: u64,
-        failure: Option<String>,
-    ) -> Result<()>;
 }

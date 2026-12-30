@@ -5,7 +5,6 @@
 //! palette finds the archived ones.
 
 mod items;
-mod places_panel;
 mod section;
 mod sources;
 mod tree_panel;
@@ -39,12 +38,12 @@ use gpui_kit::{
     relative,
 };
 use loadable::Loadable;
+use lsp_view::PlacesPanel;
 use page::{Page, Scope};
 use search_view::SearchPanel;
 use thread::Profile;
 
 use items::{action, active, placeholder, project_item, run_item, worktree_item};
-use places_panel::PlacesPanel;
 use section::{AddButton, ArchiveToggle, Section};
 use sources::{FileExplorerSource, PageSource};
 use tree_panel::{TreePanel, TreePanelEvent};

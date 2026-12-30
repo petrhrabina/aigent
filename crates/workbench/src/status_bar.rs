@@ -4,7 +4,6 @@
 
 use app_state::{AppState, TabKind};
 use document::LineEnding;
-use domain::{Feature, ServerWork};
 use file_view::FileStatus;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -25,6 +24,7 @@ use gpui_kit::{
 };
 use language::{LANGUAGES, Language};
 use loadable::Loadable;
+use lsp::ServerWork;
 use thread::{Thread, ThreadStatus};
 
 use crate::Workbench;
@@ -67,8 +67,8 @@ impl Workbench {
             .when(data.offers_terminals(), |bar| bar.left(bottom))
             .when(data.offers_changes(), |bar| bar.left(root(&self.state, cx)))
             .left(problems(&self.state, cx))
-            .when_some(data.server_works.first(), |bar, work| {
-                bar.left(server_work(work, data.server_works.len(), cx))
+            .when_some(data.server_works(cx).first(), |bar, work| {
+                bar.left(server_work(work, data.server_works(cx).len(), cx))
             })
             .when(data.offers_threads(), |bar| bar.child(self.thread_tabs(cx)))
             .map(|bar| match (file, data.active_tab().map(|tab| tab.kind)) {
@@ -414,10 +414,11 @@ fn root(state: &Entity<AppState>, cx: &App) -> AnyElement {
 fn problems(state: &Entity<AppState>, cx: &App) -> impl IntoElement + use<> {
     let data = state.read(cx);
     let theme = cx.theme();
-    let (errors, warnings) =
-        (data.code_problems.errors, data.code_problems.warnings);
+    let (errors, warnings) = data
+        .code_problems(cx)
+        .map_or((0, 0), |it| (it.errors, it.warnings));
     let of_app = data.diagnostics().problems().len();
-    let has_code = data.offers(Feature::LanguageServers);
+    let has_code = data.offers_servers();
     let count = |icon: IconName, count: usize, color: Hsla| {
         h_flex()
             .gap_1()

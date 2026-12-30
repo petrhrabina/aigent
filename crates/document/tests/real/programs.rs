@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use domain::{Abilities, CopyError, FilesEdit, LanguageServers, Utf16Position};
+use lsp::{Abilities, Error, FilesEdit, LanguageServers, Utf16Position};
 use process::Environment;
 
 use super::*;
@@ -26,9 +26,9 @@ fn copy(from: &Path, to: &Path) {
 
 /// Waits for the answer in the time of the clock on the wall.
 fn wait<T: Send + 'static>(
-    asked: std::result::Result<domain::Asked<T>, domain::CopyEnded>,
-) -> std::result::Result<T, CopyError> {
-    let asked = asked.map_err(|_| CopyError::Ended)?;
+    asked: std::result::Result<lsp::Asked<T>, lsp::CopyEnded>,
+) -> std::result::Result<T, Error> {
+    let asked = asked.map_err(|_| Error::Ended)?;
     let (sender, end) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         // The test may have given up.
@@ -45,7 +45,7 @@ fn ask<T: Send + 'static>(
     copy: &dyn LanguageServers,
     question: impl Fn(
         &dyn LanguageServers,
-    ) -> std::result::Result<domain::Asked<T>, domain::CopyEnded>,
+    ) -> std::result::Result<lsp::Asked<T>, lsp::CopyEnded>,
     is_there: impl Fn(&T) -> bool,
 ) -> T {
     let started = std::time::Instant::now();
@@ -212,7 +212,7 @@ impl Project {
                 |_| true,
             );
             println!("{import:?}");
-            assert_ne!(import, [] as [domain::TextChange; 0]);
+            assert_ne!(import, [] as [lsp::TextChange; 0]);
         }
         self.capture.expect_errors(&[]);
     }

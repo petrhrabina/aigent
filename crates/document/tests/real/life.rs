@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use domain::{Abilities, ServerWork};
+use lsp::{Abilities, ServerWork};
 use plugin_host::test_support::end_servers_after;
 use serde_json::{Value, json};
 
@@ -76,8 +76,7 @@ fn a_server_runs_from_the_first_file_until_a_while_after_the_last(
     let open = test.open("fn three() {}\n", cx);
     test.wait_for(&open, cx, "second start", |_| asked("initialize") == 2);
     test.wait_for_hovers(&open, cx);
-    let is_failure =
-        |it: &BackendEvent| matches!(it, BackendEvent::ServerFailed { .. });
+    let is_failure = |it: &News| matches!(it, News::Failed { .. });
     assert!(!test.others.borrow().iter().any(is_failure));
     test.capture.expect_errors(&[]);
 }
@@ -90,14 +89,14 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
     let server = install(&json!({ "textDocument/hover": { "$die": true } }));
     let open = test.open("fn one() {}\n", cx);
     test.wait_for_hovers(&open, cx);
-    let at = domain::Utf16Position::default();
+    let at = lsp::Utf16Position::default();
     let asked = open.document.update(cx, |document, cx| {
         document.ask("hover", |it| it.hover(at), cx)
     });
     let failures = || {
         let others = test.others.borrow();
         let names = others.iter().filter_map(|it| match it {
-            BackendEvent::ServerFailed { cwd, name, .. } => {
+            News::Failed { cwd, name, .. } => {
                 assert_eq!(*cwd, test.cwd);
                 Some(name.clone())
             }
@@ -118,7 +117,7 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
     test.hear(&open, cx);
     assert_eq!(server.asked("initialize").len(), 1);
 
-    test.backend.restart_servers(&test.cwd).unwrap();
+    test.servers.restart(&test.cwd);
     test.wait_for_hovers(&open, cx);
     assert_eq!(server.asked("initialize").len(), 2);
     assert_eq!(server.seen().unwrap().text, "fn two() {}\n");
@@ -171,7 +170,7 @@ fn a_server_says_how_far_it_is(cx: &mut TestAppContext) {
     let works = || {
         let others = test.others.borrow();
         let works = others.iter().filter_map(|it| match it {
-            BackendEvent::ServerWork { work, .. } => Some(work.clone()),
+            News::Work { work, .. } => Some(work.clone()),
             _ => None,
         });
         works.collect::<Vec<_>>()

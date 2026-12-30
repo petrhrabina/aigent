@@ -3,8 +3,9 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use domain::{DocumentEdit, Utf16Position};
+use domain::DocumentEdit;
 use gpui_kit::component::Rope;
+use lsp::Utf16Position;
 
 use crate::edits::{Span, is_same, offset_at};
 

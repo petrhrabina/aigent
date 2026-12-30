@@ -111,6 +111,7 @@ pub struct MockBackend {
     /// How far tests and previews have moved the time forward.
     skipped: Mutex<Duration>,
     events: EventSender,
+    servers_say: events::Sender<lsp::News>,
     threads_changed: events::Sender<thread::News>,
     found: events::Sender<Found>,
     files_changed: events::Sender<PathBuf>,
@@ -142,6 +143,7 @@ impl MockBackend {
             pages: Some(self.clone()),
             workflows: Some(self.clone()),
             threads: Some(self.clone()),
+            servers: Some(self.clone()),
             settings: Some(self.clone()),
         }
     }
@@ -156,6 +158,7 @@ impl MockBackend {
             origin: SystemTime::now() - HISTORY,
             skipped: Mutex::default(),
             events: EventSender::default(),
+            servers_say: events::Sender::default(),
             threads_changed: events::Sender::default(),
             found: events::Sender::default(),
             files_changed: events::Sender::default(),
@@ -207,6 +210,11 @@ impl MockBackend {
     /// itself.
     pub fn send(&self, event: &BackendEvent) {
         self.events.send(event);
+    }
+
+    /// Has a language server say something by itself.
+    pub fn send_servers(&self, news: &lsp::News) {
+        self.servers_say.send(news);
     }
 
     /// Writes the template of a page as another program does, such as `prices.mdx`. `None` removes it.
@@ -841,11 +849,6 @@ impl Backend for MockBackend {
 
     fn watch_folders(&self, _: &[PathBuf]) {}
 
-    /// It runs no commands, so it asks for no edits either.
-    fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) -> Result<()> {
-        Ok(())
-    }
-
     fn open_document(&self, cwd: &Path, path: &str) -> Result<OpenedDocument> {
         let data = self.answer();
         // A file that a test has written need not be one that the world knows.
@@ -859,7 +862,7 @@ impl Backend for MockBackend {
             && documents::serves(path)
         {
             for told in code::of_files(cwd, all) {
-                self.send(&BackendEvent::Diagnostics(told));
+                self.send_servers(&lsp::News::Diagnostics(told));
             }
         }
         let events = self.events.clone();
@@ -887,9 +890,17 @@ impl Backend for MockBackend {
         let text = self.documents.text(cwd, path);
         text.ok_or_else(|| BackendError::not_found(format!("The document {path}")))
     }
+}
 
-    fn restart_servers(&self, cwd: &Path) -> Result<()> {
-        self.answer().restarts.push(cwd.to_path_buf());
-        Ok(())
+impl lsp::Host for MockBackend {
+    fn news(&self) -> UnboundedReceiver<lsp::News> {
+        self.servers_say.subscribe()
     }
+
+    fn restart(&self, cwd: &Path) {
+        self.data().restarts.push(cwd.to_path_buf());
+    }
+
+    /// It runs no commands, so it asks for no edits either.
+    fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) {}
 }

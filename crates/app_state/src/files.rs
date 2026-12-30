@@ -58,10 +58,15 @@ impl AppState {
                     let document = opened.map(|opened| {
                         let (cwd, path) = (tab.cwd.clone(), tab.path.clone());
                         let backend = this.backend();
+                        let servers = this.servers.as_ref();
+                        let known = servers
+                            .map_or_default(|it| it.read(cx).of_file(&cwd, &path));
                         cx.new(|cx| {
                             let mut document =
                                 Document::new(backend, cwd, path, opened);
-                            this.known_diagnostics.give_to(&mut document, cx);
+                            for told in &known {
+                                document.take_diagnostics(told, cx);
+                            }
                             document.set_autosave(this.autosave(cx), cx);
                             document
                         })

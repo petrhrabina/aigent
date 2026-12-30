@@ -2,25 +2,24 @@
 //! of its changes, and each can be given up.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
-use domain::{
-    Abilities, ActionSteps, Asked, BackendError, CodeAction, CodeDiagnostic,
-    Coloured, Completions, CopyEnded, CopyError, Definition, FilesEdit, Highlight,
-    Hint, Hover, Indent, LanguageServers, Relation, RenameTarget, ServerItem,
-    Signatures, Symbol, TextChange, Utf16Position,
-};
 use futures::channel::oneshot;
 use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse};
+use root::Line;
 use rpc::{
-    RequestId, RpcError,
+    RequestId,
     plugin::PluginId,
     proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
 };
 use serde::de::DeserializeOwned;
 
-use crate::documents::OpenCopy;
-use crate::language_server as told;
-use root::{Error as NoAnswer, Line};
+use crate::{
+    Abilities, ActionSteps, Asked, CodeAction, CodeDiagnostic, Coloured,
+    Completions, CopyEnded, Definition, Error, FilesEdit, Highlight, Hint, Hover,
+    Indent, LanguageServers, Relation, RenameTarget, ServerItem, Signatures, Symbol,
+    TextChange, Utf16Position, told,
+};
 
 /// Tells the servers that nobody waits for the answer any more, unless it came.
 struct Waiting {
@@ -37,7 +36,28 @@ impl Drop for Waiting {
     }
 }
 
-impl OpenCopy {
+/// The questions about the copy of one document that the proxy of its folder has.
+pub struct LocalQuestions {
+    line: Line,
+    cwd: PathBuf,
+    path: PathBuf,
+}
+
+impl LocalQuestions {
+    /// `path` is the whole one of the document, `cwd` the folder of the proxy that `line` leads to.
+    #[must_use]
+    pub fn new(line: Line, cwd: PathBuf, path: PathBuf) -> Self {
+        Self { line, cwd, path }
+    }
+
+    fn check(&self) -> Result<(), CopyEnded> {
+        if self.line.has_ended() {
+            Err(CopyEnded)
+        } else {
+            Ok(())
+        }
+    }
+
     /// Asks the servers. `read` takes the answer apart, `None` when it is one to another question.
     fn ask_servers<T: Default + Send + 'static>(
         &self,
@@ -63,44 +83,33 @@ impl OpenCopy {
             waiting.is_answered = true;
             match answer {
                 // The proxy has dropped the question with its end.
-                Err(oneshot::Canceled) => Err(CopyError::Ended),
+                Err(oneshot::Canceled) => Err(Error::Ended),
                 Ok(Ok(answer)) => {
-                    read(answer).ok_or_else(|| failed(NoAnswer::Unexpected))
+                    read(answer).ok_or(Error::Failed(root::Error::Unexpected))
                 }
-                Ok(Err(error)) if error.is_outdated() => Err(CopyError::OutOfStep),
+                Ok(Err(error)) if error.is_outdated() => Err(Error::OutOfStep),
                 // No server is for the file, or it has nothing to say.
                 Ok(Err(error)) if error.is_expected() => Ok(T::default()),
-                Ok(Err(error)) => Err(failed(NoAnswer::Refused(error))),
+                Ok(Err(error)) => Err(Error::Failed(root::Error::Refused(error))),
             }
         }))
     }
 
     /// The item as the server has sent it.
-    fn item<T: DeserializeOwned>(item: &ServerItem) -> Result<T, CopyError> {
+    fn item<T: DeserializeOwned>(item: &ServerItem) -> Result<T, Error> {
         serde_json::from_value(item.item.clone()).map_err(|error| {
             // Only what a server has sent is ever kept, so this is a fault of ours.
-            let message = "What a language server has sent cannot be read again";
-            CopyError::Failed(BackendError::failed(message, error))
+            Error::Unreadable(error.into())
         })
     }
 }
 
-fn failed(error: NoAnswer) -> CopyError {
-    let message = match &error {
-        NoAnswer::Refused(RpcError { message, .. }) => {
-            format!("The language server has failed: {message}")
-        }
-        error => format!("The language server has failed: {error}"),
-    };
-    CopyError::Failed(BackendError::failed(message, error))
-}
-
 /// An answer that is an error at once.
-fn wrong<T: Send + 'static>(error: CopyError) -> Asked<T> {
+fn wrong<T: Send + 'static>(error: Error) -> Asked<T> {
     Box::pin(async move { Err(error) })
 }
 
-impl LanguageServers for OpenCopy {
+impl LanguageServers for LocalQuestions {
     fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded> {
         let path = self.path.clone();
         self.ask_servers(
