@@ -1023,6 +1023,10 @@ fn volt_of_two_servers(folder: &Path, by_request: bool, then: &str) -> String {
 /// How many threads this process has, once those that only start something are gone.
 fn threads() -> usize {
     let count = || {
+        // Linux has a folder for each, and its `ps` has no such list.
+        if let Ok(all) = Path::new("/proc/self/task").read_dir() {
+            return all.count();
+        }
         let id = std::process::id().to_string();
         let mut ps = Environment::inherited().command("ps");
         let output = ps.args(["-M", "-p", &id]).output().unwrap();
