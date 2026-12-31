@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{
     EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher,
@@ -93,77 +93,73 @@ impl Subscriber {
 
 /// What the system was asked for.
 struct System {
-    watcher: RecommendedWatcher,
-    /// The paths that the system watches, and how deep. On macOS each change of them stops the reports of
-    /// all the others for a tenth of a second, so what lies in a watched folder has no own one.
-    asked: Vec<(PathBuf, Depth)>,
+    /// Where the watchers send what the system tells them.
+    reports: Sender<notify::Result<Event>>,
+    asked: Vec<Asked>,
+}
+
+/// One path that the system watches. Each has a watcher of its own: on macOS one for all of them would
+/// begin anew with each path that comes or goes, and what changes meanwhile would never be told.
+struct Asked {
+    path: PathBuf,
+    depth: Depth,
+    _watcher: RecommendedWatcher,
 }
 
 impl System {
-    /// Whether the reports of `path` come by the watch of a folder above it.
-    fn is_covered(&self, path: &Path) -> bool {
-        self.asked
-            .iter()
-            .any(|(asked, depth)| *depth == Depth::All && path.starts_with(asked))
+    fn watch(&self, path: &Path, depth: Depth) -> notify::Result<Asked> {
+        let reports = self.reports.clone();
+        let mut watcher = recommended_watcher(move |report| {
+            if reports.send(report).is_err() {
+                tracing::debug!("a report of files came at the end of their watch");
+            }
+        })?;
+        let mode = match depth {
+            Depth::Files => RecursiveMode::NonRecursive,
+            Depth::All => RecursiveMode::Recursive,
+        };
+        watcher.watch(path, mode)?;
+        Ok(Asked {
+            path: path.to_path_buf(),
+            depth,
+            _watcher: watcher,
+        })
     }
 
-    /// Takes back the watches that no subscriber needs and asks for those that are missing: of a path
-    /// that no watch covers any more, and a deeper one where a subscriber needs more than the path has.
-    /// Returns what the system has refused.
+    /// Asks for the watches that are missing, of a path that no watch covers and a deeper one where a
+    /// subscriber needs more than the path has, and only then ends those that nobody needs: so there is
+    /// no time without a watch. Returns what the system has refused.
     fn settle(
         &mut self,
         wanted: &[(PathBuf, Depth)],
     ) -> Vec<(PathBuf, notify::Error)> {
-        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.asked)
-            .into_iter()
-            .partition(|(asked, _)| wanted.iter().any(|(path, _)| path == asked));
-        self.asked = kept;
-        for (path, _) in gone {
-            self.take_back(&path);
-        }
-
+        let is_wanted =
+            |asked: &Asked| wanted.iter().any(|(path, _)| *path == asked.path);
         let mut refused = Vec::new();
         for (path, depth) in wanted {
-            let known = self.asked.iter().position(|(asked, _)| asked == path);
-            if let Some(known) = known {
-                if *depth == Depth::Files || self.asked[known].1 == Depth::All {
-                    continue;
-                }
-                // The system would keep both, and take back only one of them later.
-                self.asked.remove(known);
-                self.take_back(path);
-            } else if self.is_covered(path) {
+            let own = self.asked.iter().position(|it| it.path == *path);
+            let is_enough = |own: usize| {
+                *depth == Depth::Files || self.asked[own].depth == Depth::All
+            };
+            let is_covered = || {
+                self.asked.iter().any(|it| {
+                    it.depth == Depth::All
+                        && it.path != *path
+                        && path.starts_with(&it.path)
+                        && is_wanted(it)
+                })
+            };
+            if own.is_some_and(is_enough) || is_covered() {
                 continue;
             }
-            let mode = match depth {
-                Depth::Files => RecursiveMode::NonRecursive,
-                Depth::All => RecursiveMode::Recursive,
-            };
-            match self.watcher.watch(path, mode) {
-                Ok(()) => self.asked.push((path.clone(), *depth)),
-                Err(error) => refused.push((path.clone(), error)),
+            match (self.watch(path, *depth), own) {
+                (Ok(watch), Some(own)) => self.asked[own] = watch,
+                (Ok(watch), None) => self.asked.push(watch),
+                (Err(error), _) => refused.push((path.clone(), error)),
             }
         }
+        self.asked.retain(is_wanted);
         refused
-    }
-
-    fn take_back(&mut self, path: &Path) {
-        let Err(error) = self.watcher.unwatch(path) else {
-            return;
-        };
-        // A path that was deleted is no longer watched: there is nothing to take back.
-        let is_gone = match &error.kind {
-            notify::ErrorKind::WatchNotFound => true,
-            notify::ErrorKind::Io(io) => io.kind() == io::ErrorKind::InvalidInput,
-            _ => false,
-        };
-        if is_gone {
-            tracing::debug!("{path:?} is gone and no longer watched: {error:?}");
-        } else {
-            tracing::error!(
-                "the watch of {path:?} could not be taken back: {error:?}"
-            );
-        }
     }
 }
 
@@ -210,23 +206,20 @@ impl Watches {
     ///
     /// Fails when the system does not let files be watched.
     pub fn new() -> io::Result<Self> {
+        // Whether it can is known now, not with the first subscriber.
+        recommended_watcher(|_| {}).map_err(io::Error::other)?;
         let (sender, reports) = unbounded();
-        let watcher = recommended_watcher(move |report| {
-            if sender.send(report).is_err() {
-                tracing::debug!("a report of files came at the end of their watch");
-            }
-        });
-        Ok(Self::over(watcher.map_err(io::Error::other)?, reports))
+        Ok(Self::over(sender, reports))
     }
 
-    /// The set over `watcher`, which hears what comes by `reports`.
+    /// The set whose watchers send to `sender`, and which hears what comes by `reports`.
     fn over(
-        watcher: RecommendedWatcher,
+        sender: Sender<notify::Result<Event>>,
         reports: Receiver<notify::Result<Event>>,
     ) -> Self {
         let subscribers = Arc::new(Mutex::new(Vec::new()));
         let told = subscribers.clone();
-        // It ends when the watcher, which holds the sender, is dropped.
+        // It ends when all that hold the sender are gone: the system with its watchers.
         let teller = thread::spawn(move || {
             for report in reports {
                 tell(report, &told);
@@ -234,7 +227,7 @@ impl Watches {
         });
         Self(Arc::new(Shared {
             system: Mutex::new(System {
-                watcher,
+                reports: sender,
                 asked: Vec::new(),
             }),
             subscribers,
@@ -271,12 +264,6 @@ impl Watches {
             .find_map(|(path, error)| (path == subscriber.path).then_some(error));
         if let Some(error) = own {
             shared.remove(&subscriber);
-            // A deeper watch that was refused has taken the one of the others with it.
-            for (path, error) in shared.settle(&mut system) {
-                tracing::warn!(
-                    "{path:?} could not be watched again, its changes are not seen: {error:#}"
-                );
-            }
             return Err(io::Error::other(error));
         }
         drop(system);
@@ -290,7 +277,7 @@ impl Watches {
     #[cfg(test)]
     fn asked(&self) -> Vec<PathBuf> {
         let system = self.0.system.lock();
-        system.asked.iter().map(|(path, _)| path.clone()).collect()
+        system.asked.iter().map(|it| it.path.clone()).collect()
     }
 }
 
@@ -574,7 +561,7 @@ mod tests {
 
         // In place of the system's own reports.
         let (reports, taken) = unbounded();
-        let watches = Watches::over(recommended_watcher(|_| {}).unwrap(), taken);
+        let watches = Watches::over(reports.clone(), taken);
         let (sender, told) = mpsc::channel();
         let (missed, is_missed) = mpsc::channel();
         let _held = subscribe(&watches, &file, Depth::Files, 7, &sender);
@@ -678,6 +665,42 @@ mod tests {
         crate::write(&file, "another").unwrap();
         assert_eq!(is_done.recv_timeout(LIMIT), Ok(()));
         assert_eq!(watches.asked(), [] as [PathBuf; 0]);
+    }
+
+    #[test]
+    fn no_change_is_lost_while_other_watches_come_and_go() {
+        let (held, folder, _file) = folder_with_file();
+        let (sender, told) = mpsc::channel();
+        let watches = Watches::new().unwrap();
+        let _held = subscribe(&watches, &folder, Depth::All, 1, &sender);
+        // Elsewhere, so that each of them needs a watch of the system.
+        let others: Vec<_> = (0..10)
+            .map(|number| held.path().join(format!("other-{number}")))
+            .collect();
+        for other in &others {
+            crate::create_dir(other).unwrap();
+        }
+        let made: Vec<_> = (0..100)
+            .map(|number| folder.join(format!("{number}.txt")))
+            .collect();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for other in &others {
+                    drop(subscribe(&watches, other, Depth::All, 2, &sender));
+                }
+            });
+            for path in &made {
+                crate::write(path, "").unwrap();
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let mut left: Vec<_> = made.iter().collect();
+        while !left.is_empty() {
+            let (_, path) = told
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{} were never told", left.len()));
+            left.retain(|it| **it != path);
+        }
     }
 
     /// The system tells a watch of a folder alone nothing of what is deeper.
