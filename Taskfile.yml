@@ -14,11 +14,13 @@ includes:
     dir: ./claude_agent
 
 vars:
+  # Na Linuxu, kde běží CI, jde přeložit vše kromě crate app: ten volá Objective-C.
+  ALL_CRATES: --workspace{{if eq OS "linux"}} --exclude app{{end}}
   # Překlad pro kontroly a testy: profil checks, všechny cíle včetně testů.
-  CHECKS_BUILD: --profile checks --workspace --all-targets
+  CHECKS_BUILD: --profile checks {{.ALL_CRATES}} --all-targets
   APP_BUILD: --profile fastdev --package app --bin aigent
   # Dokumentace všech našich crates, bez závislostí.
-  DOC_BUILD: --profile checks --workspace --no-deps
+  DOC_BUILD: --profile checks {{.ALL_CRATES}} --no-deps
   # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
   MIRI_TOOLCHAIN: nightly-2026-11-17
   MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'

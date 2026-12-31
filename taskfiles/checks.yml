@@ -13,7 +13,7 @@ tasks:
     desc: 'Před commitem: opraví formát a zkontroluje, co jde rychle, nic nepřekládá'
     summary: |
       Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
-      Clippy a testy pouští CI na GitHubu po pushi do větve next, viz docs/testing.md.
+      Clippy a testy pouští CI na GitHubu nad každým PR, viz docs/testing.md.
       Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
     cmds:
       - task: fmt
@@ -63,6 +63,21 @@ tasks:
       - task: :test:miri
       - task: :test:mutants
         vars: { BASE: '{{.BASE}}' }
+
+  static:
+    desc: 'Kontroly, které nic nepřekládají, pustí všechny, i když některá selže: job Lint na GitHubu'
+    vars:
+      CHECKS: fmt:check lint:structure lint:xtask spell lint:deps lint:coupling lint:licenses
+    cmds:
+      # lint:licenses běží bez sítě a závislosti potřebuje stažené.
+      - cargo fetch --locked --quiet
+      - cmd: |
+          failed=
+          for check in {{.CHECKS}}; do
+            echo "== $check"
+            {{.TASK_EXE}} "checks:$check" || failed="$failed $check"
+          done
+          test -z "$failed" || { echo "Selhalo:$failed" >&2; exit 1; }
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí
