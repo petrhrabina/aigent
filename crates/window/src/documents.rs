@@ -1,13 +1,15 @@
 //! What the window decides about the open files: each has a tab, and the actions are about that of the selected
 //! one. The files themselves are in [`Documents`].
 
+use std::collections::HashSet;
+
 use document::{Document, DocumentState, Documents, Event, FileId, LineEnding};
 use document::{NotSaved, OpenFile};
 use gpui_kit::{App, Context, Entity};
 use language::Language;
 use serde_json::{Value, json};
 
-use crate::data::{EditorTab, TabKind};
+use crate::data::EditorTab;
 use crate::{NoticeLevel, WindowState};
 
 impl WindowState {
@@ -118,19 +120,18 @@ impl WindowState {
         self.file_of(self.data.active_tab()?, cx)
     }
 
-    /// Whether the file of the folder the tools work over is open with a text that is not saved.
+    /// The files of the folder that the tools work over which are open with a text that is not saved, by their
+    /// paths in it.
     #[must_use]
-    pub fn is_unsaved(&self, path: &str, cx: &App) -> bool {
-        let Some(cwd) = self.data.cwd() else {
-            return false;
+    pub fn unsaved(&self, cx: &App) -> HashSet<String> {
+        let (Some(documents), Some(cwd)) = (&self.documents, self.data.cwd()) else {
+            return HashSet::new();
         };
-        let tab = EditorTab {
-            cwd,
-            path: path.to_string(),
-            kind: TabKind::File,
-        };
-        let file = self.file_of(&tab, cx);
-        file.is_some_and(|it| it.state.is_unsaved)
+        let files = documents.read(cx).files();
+        files
+            .filter(|(id, file)| id.cwd == cwd && file.state.is_unsaved)
+            .map(|(id, _)| id.path.clone())
+            .collect()
     }
 
     pub(crate) fn document_of(

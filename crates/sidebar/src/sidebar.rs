@@ -16,7 +16,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use explorer::Explorer;
-use git_view::ChangesPanel;
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -30,7 +29,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext, Context, Entity, EntityId,
+    Anchor, AnyElement, AnyView, App, AppContext, Context, Entity, EntityId,
     InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
     relative,
@@ -65,8 +64,9 @@ pub struct SidebarPanel {
     project_pages: Entity<TreePanel>,
     /// `None` when the window cannot search.
     search: Option<Entity<SearchPanel>>,
-    /// `None` when the window has no git.
-    changes: Option<Entity<ChangesPanel>>,
+    /// The panel of the changes. `workbench` makes it, here is only its place. `None` when the window has no
+    /// git.
+    changes: Option<AnyView>,
     places: Entity<PlacesPanel>,
     /// The workspace and the project whose data the trees show.
     shown: (Option<WorkspaceId>, Option<ProjectId>),
@@ -102,6 +102,7 @@ impl SidebarPanel {
 
     pub fn new(
         state: Entity<WindowState>,
+        changes: Option<AnyView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -137,16 +138,13 @@ impl SidebarPanel {
         })
         .detach();
 
-        let git = state.read(cx).changes().cloned();
         let search = state.read(cx).search().cloned();
         let mut panel = Self {
             search: search.map(|search| {
                 let contents = search.contents;
                 cx.new(|cx| SearchPanel::new(state.clone(), contents, window, cx))
             }),
-            changes: git.map(|git| {
-                cx.new(|cx| ChangesPanel::new(state.clone(), git, window, cx))
-            }),
+            changes,
             places: cx.new(|cx| PlacesPanel::new(state.clone(), window, cx)),
             shown_cwd: None,
             left_out: Vec::new(),

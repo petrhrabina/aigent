@@ -20,6 +20,7 @@ diff_view     = { workspace = true }
 document      = { workspace = true }
 document_view = { workspace = true }
 git           = { workspace = true }
+git_view      = { workspace = true }
 language      = { workspace = true }
 loadable      = { workspace = true }
 lsp           = { workspace = true }

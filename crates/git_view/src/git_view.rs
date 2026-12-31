@@ -1,5 +1,10 @@
 //! The changes against the last commit: the message, the commit and the list of files. The check boxes
 //! are the index of git itself, so what was staged in a terminal is checked too.
+//!
+//! The panel knows nothing of the window. It works with [`Changes`], who makes it gives it the rest by
+//! [`ChangesPanel::set_unsaved`], and [`Event`] says what the user has done in it.
+
+use std::collections::HashSet;
 
 use git::{Change, ChangeKind, Changes, Operation, Staged, Status};
 use gpui_kit::assets::IconName;
@@ -14,13 +19,13 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, AppContext, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Task, TestSupportExt, Window, div, px, relative, uniform_list,
+    AnyElement, AppContext, Context, Entity, EventEmitter, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, TestSupportExt, Window, div, px,
+    relative, uniform_list,
 };
 use loadable::{Loadable, causes};
 use ui::{failed, line_counts, loading, message};
-use window::WindowState;
 
 /// The height of a changed file in the list.
 const ROW: Pixels = px(28.);
@@ -28,18 +33,30 @@ const ROW: Pixels = px(28.);
 /// How many lines of what git and the hooks have said are shown.
 const SAID: usize = 200;
 
+/// What the user has done in the panel, when it is for somebody else.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// On a changed file, by its path in the folder.
+    FileClicked(String),
+    /// On the button of all changes.
+    AllFilesClicked,
+    /// On the button that brings these back to the last commit. Nobody has asked the user yet.
+    ThrowAwayClicked(Vec<Change>),
+}
+
 pub struct ChangesPanel {
-    /// Which files are not saved, and what is opened by a click.
-    state: Entity<WindowState>,
     changes: Entity<Changes>,
+    /// The paths of the files that are open with a text that is not saved.
+    unsaved: HashSet<String>,
     message: Entity<TextareaState>,
     /// Waits for the end of the commit, to erase the message after a success.
     committing: Option<Task<()>>,
 }
 
+impl EventEmitter<Event> for ChangesPanel {}
+
 impl ChangesPanel {
     pub fn new(
-        state: Entity<WindowState>,
         changes: Entity<Changes>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -55,13 +72,20 @@ impl ChangesPanel {
             }
         })
         .detach();
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         cx.observe(&changes, |_, _, cx| cx.notify()).detach();
         Self {
-            state,
             changes,
+            unsaved: HashSet::new(),
             message,
             committing: None,
+        }
+    }
+
+    /// Which files of the folder are open with a text that is not saved. The commit does not take it.
+    pub fn set_unsaved(&mut self, unsaved: HashSet<String>, cx: &mut Context<Self>) {
+        if self.unsaved != unsaved {
+            self.unsaved = unsaved;
+            cx.notify();
         }
     }
 
@@ -119,20 +143,17 @@ impl ChangesPanel {
         cx: &Context<Self>,
     ) -> Button {
         let is_committing = self.changes.read(cx).is_committing();
-        let (throwing, thrown) = (self.state.clone(), change.clone());
+        let thrown = change.clone();
         Button::new(("throw-away", ix))
             .ghost()
             .xsmall()
             .icon(IconName::Undo2)
             .disabled(is_committing)
             .tooltip("Bring the file back to the last commit")
-            .on_click(move |_, _, cx| {
+            .on_click(cx.listener(move |_, _, _, cx| {
                 cx.stop_propagation();
-                let changes = vec![thrown.clone()];
-                throwing.update(cx, |state, cx| {
-                    state.ask_to_throw_away(changes, cx);
-                });
-            })
+                cx.emit(Event::ThrowAwayClicked(vec![thrown.clone()]));
+            }))
     }
 
     fn commit_button(
@@ -157,13 +178,7 @@ impl ChangesPanel {
     }
 
     /// One changed file. Its height is that of all the others, the list counts with that.
-    fn change(
-        &self,
-        ix: usize,
-        change: &Change,
-        is_unsaved: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn change(&self, ix: usize, change: &Change, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (name, folder) = match change.path.rsplit_once('/') {
             Some((folder, name)) => (name.to_string(), folder.to_string()),
@@ -181,7 +196,7 @@ impl ChangesPanel {
             ChangeKind::Conflicted => ("C", theme.danger, "In conflict"),
         };
         let group = SharedString::from(format!("change-{ix}"));
-        let (opening, path) = (self.state.clone(), change.path.clone());
+        let path = change.path.clone();
         let tip = SharedString::from(format!("{meaning}: {}", change.path));
 
         h_flex()
@@ -207,7 +222,7 @@ impl ChangesPanel {
                     .when(change.kind == ChangeKind::Deleted, |this| {
                         this.line_through()
                     })
-                    .child(if is_unsaved {
+                    .child(if self.unsaved.contains(&change.path) {
                         format!("{name} •")
                     } else {
                         name
@@ -246,9 +261,9 @@ impl ChangesPanel {
                     .child(letter),
             )
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(move |_, _, cx| {
-                opening.update(cx, |state, cx| state.open_diff(path.clone(), cx));
-            })
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(Event::FileClicked(path.clone()));
+            }))
             .into_any_element()
     }
 
@@ -257,25 +272,18 @@ impl ChangesPanel {
         let is_committing = self.changes.read(cx).is_committing();
         let is_all = changes.iter().all(|it| it.staged == Staged::Yes);
         let is_any = changes.iter().any(Change::is_staged);
-        let button = |id,
-                      icon,
-                      does: &'static str,
-                      act: fn(
-            &mut WindowState,
-            Vec<Change>,
-            &mut Context<WindowState>,
-        )| {
-            let (state, changes) = (self.state.clone(), self.changes.clone());
-            Button::new(id)
-                .ghost()
-                .xsmall()
-                .icon(icon)
-                .tooltip(does)
-                .on_click(move |_, _, cx| {
-                    let all = changes.read(cx).changed().to_vec();
-                    state.update(cx, |state, cx| act(state, all, cx));
-                })
-        };
+        let button =
+            |id, icon, does: &'static str, clicked: fn(&Changes) -> Event| {
+                Button::new(id)
+                    .ghost()
+                    .xsmall()
+                    .icon(icon)
+                    .tooltip(does)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let clicked = clicked(this.changes.read(cx));
+                        cx.emit(clicked);
+                    }))
+            };
         let staging = self.changes.clone();
         h_flex()
             .gap_2()
@@ -306,14 +314,14 @@ impl ChangesPanel {
                 "all-diffs",
                 IconName::FileDiff,
                 "Show all changes one under the other",
-                |state, _, cx| state.open_all_diffs(cx),
+                |_| Event::AllFilesClicked,
             ))
             .child(
                 button(
                     "throw-away-all",
                     IconName::Undo2,
                     "Bring all files back to the last commit",
-                    WindowState::ask_to_throw_away,
+                    |changes| Event::ThrowAwayClicked(changes.changed().to_vec()),
                 )
                 .disabled(is_committing),
             )
@@ -409,7 +417,6 @@ impl Render for ChangesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let state = self.state.read(cx);
         let changes = self.changes.read(cx);
         let git = match changes.status() {
             Loadable::Loading => return loading(cx),
@@ -422,7 +429,7 @@ impl Render for ChangesPanel {
             Loadable::Ready(git) => git,
         };
         let staged = git.changes.iter().filter(|it| it.is_staged());
-        let unsaved = staged.clone().filter(|it| state.is_unsaved(&it.path, cx));
+        let unsaved = staged.clone().filter(|it| self.unsaved.contains(&it.path));
         let (staged, unsaved) = (staged.count(), unsaved.count());
         let has_message = !self.message.read(cx).value().trim().is_empty();
         let is_busy = changes.is_committing();
@@ -453,14 +460,10 @@ impl Render for ChangesPanel {
                 "changes",
                 count,
                 cx.processor(|this, rows: std::ops::Range<usize>, _, cx| {
-                    let state = this.state.read(cx);
                     let changes = this.changes.read(cx).changed().iter().enumerate();
                     let changes = changes.skip(rows.start).take(rows.len());
                     changes
-                        .map(|(ix, change)| {
-                            let is_unsaved = state.is_unsaved(&change.path, cx);
-                            this.change(ix, change, is_unsaved, cx)
-                        })
+                        .map(|(ix, change)| this.change(ix, change, cx))
                         .collect::<Vec<_>>()
                 }),
             )

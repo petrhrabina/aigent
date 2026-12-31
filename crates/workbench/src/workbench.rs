@@ -10,6 +10,7 @@ mod menu;
 mod notices;
 mod open_page;
 mod palette;
+mod panels;
 mod place;
 mod question;
 mod setup;
@@ -220,9 +221,11 @@ impl Workbench {
         let settings = cx.new(|cx| {
             SettingsView::new(state.clone(), plugins, commands, window, cx)
         });
+        let changes = panels::changes(&state, window, cx);
         let mut this = Self {
             focus,
-            sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),
+            sidebar: cx
+                .new(|cx| SidebarPanel::new(state.clone(), changes, window, cx)),
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
             project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
             page: open_page::OpenPage::default(),

@@ -18,7 +18,6 @@ gpui-kit = { workspace = true }
 diagnostics  = { workspace = true }
 explorer     = { workspace = true }
 fuzzy        = { workspace = true }
-git_view     = { workspace = true }
 loadable     = { workspace = true }
 lsp_view     = { workspace = true }
 page         = { workspace = true }

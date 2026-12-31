@@ -47,8 +47,8 @@ flowchart TB
     app --> window
 ```
 
-Šipka `část_view` → `window` je dnešní stav. Cíl je v [Události a příkazy](#události-a-příkazy),
-šipku odebere další úkol.
+Šipka `část_view` → `window` je dnešní stav a postupně mizí, bez ní jsou `git_view` a `page_view`. Cíl je
+v [Události a příkazy](#události-a-příkazy).
 
 - `<část>` nezávisí na žádném `*_view`, na `ui`, `workbench` ani `app`.
 - `<část>_view` nezávisí na jiném `*_view`, stav jiné části čte z její entity. Výjimka jsou přehledy
@@ -70,9 +70,9 @@ flowchart TB
 - **Společný výčet událostí není**, každá část má vlastní.
 - **Reakce jedné části na událost druhé** se zapisují jen ve `window` a `workbench`. Části o sobě
   nevědí.
-- **Cíl, dnes ještě neplatí:** panel (`*_view`) nezávisí na `window`. Dostane entitu své části
-  a hodnoty, které potřebuje, a co uživatel udělal, oznámí jako fakt. Rozhodne `workbench`. Dnes
-  panely na `window` závisí a volají jeho akce, změní to a pohlídá další úkol.
+- **Panel (`*_view`) nezávisí na `window`.** Dostane entitu své části a hodnoty, které potřebuje,
+  a co uživatel udělal, oznámí jako fakt. Rozhodne `workbench`. Je to cíl, zatím ho splňuje `git_view`.
+  Návrat závislosti odmítne `rebuild-count`.
 
 ```mermaid
 flowchart LR
@@ -83,6 +83,19 @@ flowchart LR
     workbench -- příkaz: volání metody --> part
     part -- událost: co se změnilo --> panel
 ```
+
+### Panel bez okna
+
+Vzor je `git_view::ChangesPanel`, s oknem ho spojuje `workbench/src/panels.rs`.
+
+1. **Panel vyrobí `workbench`** a dá mu entitu jeho části. Entitu panel sám pozoruje a volá: co se týká
+   jen jeho části (zařadit do commitu, commitnout), přes `workbench` nejde.
+2. **Hodnotu, která není v entitě části,** dostane metodou `set_…`. Volá ji `follow`, hned a po každé
+   změně `WindowState`. Metoda hodnotu porovná a `notify` zavolá, jen když je jiná, takže se panel
+   zbytečně nekreslí. Hodnota je malá a panel ji nedopočítává.
+3. **Co uživatel udělal a týká se někoho jiného,** pošle panel přes `cx.emit` jako svůj `Event`
+   (`FileClicked`). `hear` má jeden `match` pro každý panel a v něm volání metod `WindowState`.
+4. **Kdo panel jen umístí** (`sidebar`), dostane hotový `AnyView` a jeho crate nezná.
 
 | Co nese | Čím | Kde |
 |---|---|---|
