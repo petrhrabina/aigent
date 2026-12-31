@@ -86,42 +86,52 @@ fn committed() -> String {
         .concat()
 }
 
+/// Git with none of the settings of the person who runs the tests, neither the program nor the library.
+pub(super) fn without_git_settings() {
+    for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
+        #[expect(
+            unsafe_code,
+            clippy::disallowed_methods,
+            reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
+        )]
+        // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
+        unsafe {
+            std::env::set_var(variable, "/dev/null");
+        };
+    }
+    for level in [
+        git2::ConfigLevel::ProgramData,
+        git2::ConfigLevel::System,
+        git2::ConfigLevel::XDG,
+        git2::ConfigLevel::Global,
+    ] {
+        #[expect(
+            unsafe_code,
+            reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own"
+        )]
+        // SAFETY: as above, and no repository was opened yet.
+        unsafe { git2::opts::set_search_path(level, "") }.unwrap();
+    }
+}
+
+/// Who commits in the repository.
+pub(super) fn name_the_user(cwd: &Path) {
+    let config = git2::Repository::open(cwd).unwrap().config();
+    let mut config = config.unwrap();
+    config.set_str("user.name", "Test").unwrap();
+    config
+        .set_str("user.email", "test@example.invalid")
+        .unwrap();
+}
+
 impl World for LocalParts {
     fn start(name: &str, cx: &mut TestAppContext) -> Start<Self> {
-        for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
-            #[expect(
-                unsafe_code,
-                clippy::disallowed_methods,
-                reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
-            )]
-            // SAFETY: nextest gives each test a process of its own, and nothing else runs in it yet.
-            unsafe {
-                std::env::set_var(variable, "/dev/null");
-            };
-        }
-        for level in [
-            git2::ConfigLevel::ProgramData,
-            git2::ConfigLevel::System,
-            git2::ConfigLevel::XDG,
-            git2::ConfigLevel::Global,
-        ] {
-            #[expect(
-                unsafe_code,
-                reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own"
-            )]
-            // SAFETY: as above, and no repository was opened yet.
-            unsafe { git2::opts::set_search_path(level, "") }.unwrap();
-        }
+        without_git_settings();
         let disk = Disk::new();
         let cwd = disk.folder("app", &[CLEAN]);
         fs::write(cwd.join(CHANGED), committed()).unwrap();
         super::real::commit_all(&cwd);
-        let config = git2::Repository::open(&cwd).unwrap().config();
-        let mut config = config.unwrap();
-        config.set_str("user.name", "Test").unwrap();
-        config
-            .set_str("user.email", "test@example.invalid")
-            .unwrap();
+        name_the_user(&cwd);
         fs::write(cwd.join(CHANGED), committed().replace("line 9\n", "nine\n"))
             .unwrap();
         let world = LocalParts::new(open_store());
@@ -247,7 +257,10 @@ impl<B: World> Start<B> {
 }
 
 impl<B> Test<B> {
-    fn listed(&self, cx: &TestAppContext) -> Vec<(String, ChangeKind, Staged)> {
+    pub(super) fn listed(
+        &self,
+        cx: &TestAppContext,
+    ) -> Vec<(String, ChangeKind, Staged)> {
         self.look(cx, |state, cx| {
             let git = state.git_status(cx);
             let changes = git.into_iter().flat_map(|git| &git.changes);
@@ -257,12 +270,12 @@ impl<B> Test<B> {
         })
     }
 
-    fn has(&self, path: &str, cx: &TestAppContext) -> bool {
+    pub(super) fn has(&self, path: &str, cx: &TestAppContext) -> bool {
         self.listed(cx).iter().any(|(it, ..)| it == path)
     }
 
     /// The patch of the tab in sight, once it is here.
-    fn patch(&self, cx: &TestAppContext) -> String {
+    pub(super) fn patch(&self, cx: &TestAppContext) -> String {
         self.look(cx, |state, cx| {
             let patch = state.active_diff(cx).and_then(|it| it.ready().cloned());
             patch.map_or_default(|it| it.text.clone())

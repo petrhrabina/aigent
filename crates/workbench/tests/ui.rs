@@ -13,6 +13,8 @@ mod changes;
 mod claude;
 #[path = "../../thread/tests/support/conversations.rs"]
 mod conversations;
+#[path = "ui/journeys.rs"]
+mod journeys;
 #[path = "ui/pages.rs"]
 mod pages;
 #[path = "ui/projects.rs"]

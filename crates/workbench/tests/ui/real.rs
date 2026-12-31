@@ -50,7 +50,7 @@ impl Disk {
     }
 }
 
-fn write(cwd: &Path, file: &str, text: &str) {
+pub(super) fn write(cwd: &Path, file: &str, text: &str) {
     let path = cwd.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -275,6 +275,41 @@ fn a_folder_that_cannot_be_read_is_told_once_and_found_by_retry(
         .expect_errors(&["files failed", "git_status failed"]);
 }
 
+/// The system tells of more than one change when a folder goes, and each has the tree read again.
+#[gpui_kit::test]
+async fn a_folder_that_goes_under_the_window_is_told_once(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.txt"]);
+    let test = open_real("real-folder-goes", &[&cwd], cx);
+    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
+    assert_eq!(test.tree(cx), ["a.txt"]);
+    let told = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let told = told.clone();
+        cx.subscribe(&test.state, move |_, notice: &Notice, _| {
+            told.borrow_mut().push(notice.message.clone());
+        })
+        .detach();
+    });
+    let version =
+        |state: &WindowState, cx: &App| state.explorer().unwrap().read(cx).version();
+    fs::remove_dir_all(&cwd).unwrap();
+    test.wait_for(cx, |window, _| !is_drawn(window, "a.txt"))
+        .await;
+    // Another change of the folder that is not there.
+    let before = test.look(cx, version);
+    fs::create_dir(&cwd).unwrap();
+    fs::remove_dir(&cwd).unwrap();
+    let later = std::time::Instant::now() + Duration::from_secs(2);
+    test.wait_until(cx, |state, cx| {
+        version(state, cx) > before || std::time::Instant::now() > later
+    })
+    .await;
+    test.draw(cx);
+    assert_eq!(told.borrow().len(), 1, "{:?}", told.borrow());
+    test.capture.expect_errors(&["files failed"]);
+}
+
 #[gpui_kit::test]
 fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     cx: &mut TestAppContext,
@@ -341,13 +376,13 @@ async fn a_plugin_that_cannot_be_installed_for_a_file_is_told(
 
 impl Test<LocalParts> {
     /// Opens the file from the tree, as the user does.
-    fn open_file(&self, name: &str, cx: &mut TestAppContext) {
+    pub(super) fn open_file(&self, name: &str, cx: &mut TestAppContext) {
         self.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
         self.click_label(name, cx);
     }
 
     /// The text of the editor in sight.
-    fn text(&self, cx: &TestAppContext) -> String {
+    pub(super) fn text(&self, cx: &TestAppContext) -> String {
         self.read_with(cx, |state, cx| {
             let document = state.active_file(cx).unwrap().document.ready().unwrap();
             document.read(cx).text()
@@ -355,7 +390,7 @@ impl Test<LocalParts> {
     }
 
     /// The titles of the tabs of files. A file with something unsaved says so.
-    fn tabs(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn tabs(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| {
             let tabs = window.find_all_by_role(gpui_kit::Role::Tab);
             let labels = tabs.iter().filter_map(|tab| tab.label());

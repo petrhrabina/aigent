@@ -119,6 +119,9 @@ pub struct TreePanel {
     old: HashSet<String>,
     /// The folders that could not be loaded.
     failed: HashSet<String>,
+    /// Why the root could not be loaded, as the user was told. It is loaded again after each change of the
+    /// data, and the same reason is no news until it could be loaded or the user has asked again.
+    told: Option<String>,
     /// The search failed, so the results are not complete.
     search_error: Option<String>,
     /// The folders that are being loaded.
@@ -175,6 +178,7 @@ impl TreePanel {
             folders: HashMap::new(),
             old: HashSet::new(),
             failed: HashSet::new(),
+            told: None,
             search_error: None,
             loading: HashMap::new(),
             expanded: HashSet::new(),
@@ -247,6 +251,7 @@ impl TreePanel {
         self.folders.clear();
         self.old.clear();
         self.failed.clear();
+        self.told = None;
         // Dropping the tasks ends them, so the old workspace does not overwrite the new one.
         self.loading.clear();
         self.expanded.clear();
@@ -329,12 +334,21 @@ impl TreePanel {
                     this.old.remove(&folder);
                     match nodes {
                         Ok(nodes) => {
+                            if folder == ROOT {
+                                this.told = None;
+                            }
                             Self::report(nodes.problems, cx);
                             this.folders.insert(folder.clone(), nodes.items);
                             this.load_inner(&folder, cx);
                         }
                         Err(error) => {
-                            Self::report([error], cx);
+                            let why = Some(error.to_string());
+                            if folder != ROOT || this.told != why {
+                                Self::report([error], cx);
+                            }
+                            if folder == ROOT {
+                                this.told = why;
+                            }
                             this.folders.remove(&folder);
                             this.failed.insert(folder);
                         }
@@ -466,6 +480,7 @@ impl TreePanel {
     ) {
         if let Some(folder) = id.strip_suffix(FAILED) {
             Self::used("retry folder", folder, cx);
+            self.told = None;
             return self.load(folder.to_string(), cx);
         }
         self.selected = Some(id.to_string());

@@ -75,7 +75,7 @@ impl World {
         open_again(capture, world, cx)
     }
 
-    fn starts(&self) -> usize {
+    pub(super) fn starts(&self) -> usize {
         self.claude.starts().len()
     }
 }
@@ -90,7 +90,7 @@ impl Test<LocalParts> {
     }
 
     /// The texts of the queue of the open thread.
-    fn queue(&self, cx: &TestAppContext) -> Vec<String> {
+    pub(super) fn queue(&self, cx: &TestAppContext) -> Vec<String> {
         let queue = self.chat(cx).queue;
         queue.messages.into_iter().map(|it| it.text).collect()
     }
@@ -143,13 +143,17 @@ impl Test<LocalParts> {
         answers(&self.detail(cx).items)
     }
 
-    fn send(&self, text: &str, cx: &mut TestAppContext) {
+    pub(super) fn send(&self, text: &str, cx: &mut TestAppContext) {
         self.write(text, cx);
         self.press("enter", cx);
     }
 
     /// Waits until the open thread is in the state and drawn.
-    async fn wait_for_status(&self, status: ThreadStatus, cx: &mut TestAppContext) {
+    pub(super) async fn wait_for_status(
+        &self,
+        status: ThreadStatus,
+        cx: &mut TestAppContext,
+    ) {
         self.wait_until(cx, |state, cx| {
             let detail = state.conversation(cx);
             detail.is_some_and(|it| it.thread.status == status)
@@ -397,7 +401,7 @@ async fn threads_and_a_draft_are_there_after_a_restart_without_claude(
 }
 
 /// Closes the window with its state and world, as the end of the application does.
-fn close(test: Test<LocalParts>, cx: &mut TestAppContext) -> Capture {
+pub(super) fn close(test: Test<LocalParts>, cx: &mut TestAppContext) -> Capture {
     test.act(cx, |state, cx| state.save_waiting(cx).detach());
     let Test {
         capture,

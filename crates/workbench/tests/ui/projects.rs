@@ -15,16 +15,16 @@ use super::real::{commit_all, open_again, open_store};
 use super::terminals::{shell, wait_for_text};
 use super::*;
 
-fn id(prefix: &str, worktree: &WorktreeId) -> SharedString {
+pub(super) fn id(prefix: &str, worktree: &WorktreeId) -> SharedString {
     SharedString::from(format!("{prefix}-{worktree}"))
 }
 
 impl<B> Test<B> {
-    fn question(&self, cx: &TestAppContext) -> Option<Question> {
+    pub(super) fn question(&self, cx: &TestAppContext) -> Option<Question> {
         self.read(cx, |state| state.question.clone())
     }
 
-    fn only_worktree(&self, cx: &TestAppContext) -> Worktree {
+    pub(super) fn only_worktree(&self, cx: &TestAppContext) -> Worktree {
         self.read_with(cx, |state, cx| {
             assert_eq!(state.worktrees(cx).items().len(), 1);
             state.worktrees(cx).items()[0].clone()
