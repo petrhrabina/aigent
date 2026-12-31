@@ -245,6 +245,8 @@ impl Journey {
 
     fn commit(&self, message: &str, cx: &mut TestAppContext) {
         self.press("ctrl-shift-g", cx);
+        // It is there once git knows of what was saved a moment ago.
+        self.until_drawn("stage-all", cx);
         self.click("stage-all", cx);
         self.click("commit-message", cx);
         self.write(message, cx);

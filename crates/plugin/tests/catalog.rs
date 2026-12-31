@@ -1023,10 +1023,10 @@ fn a_plugin_without_an_open_file_has_no_thread_and_no_process() {
             volt_of_two_servers(folder, true, "")
         });
     let waiting = threads();
-    assert_eq!(
-        waiting - before,
-        1,
-        "the one of the servers, none of a plugin"
+    // Not exactly one more: a thread of the system that was there before can be gone by now.
+    assert!(
+        waiting <= before + 1,
+        "{before} and then {waiting}: more than the one of the servers"
     );
     let has_run = || world.volt.dir.as_ref().unwrap().join("one").exists();
     assert!(!has_run());
