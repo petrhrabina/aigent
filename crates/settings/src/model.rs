@@ -109,6 +109,9 @@ pub struct TerminalSettings {
     pub click_moves_cursor: bool,
     /// How many lines the history has.
     pub scrollback: usize,
+    /// A command or a task that ran at least so long tells of its end where the user is not looking.
+    /// Zero is never.
+    pub notify_after_seconds: u64,
     /// The colour of a text.
     pub foreground: Color,
     /// What is behind it.

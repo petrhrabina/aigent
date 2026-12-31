@@ -75,7 +75,12 @@ To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako p
 - **Zavření záložky a odebrání projektu se ptá, jen když v něm agent pracuje nebo čeká.**
 - **Vlákna všech projektů vypisuje jeden bridge.** Kvůli tomu se bridge spustí hned po startu, Claude ne.
 - **Řádky a záložky se stavem nepulzují**, mají jen barvu a znak. Trvalá animace by pořád překreslovala okno.
-- **Systémové oznámení chybí.** Aigent zatím žádné posílat neumí.
+- **Systémová oznámení posílá GPUI** (`cx.show_system_notification`, 31. 12. 2026), jediné místo je `workbench/src/notices.rs`, ať je později využijí i threads. Oznamuje se jen tam, kde uživatel není: má fokus jinde, panel je schovaný nebo okno není aktivní.
+  - Kdy: příkaz nebo úloha Taskfile běžely aspoň `terminal.notify-after-seconds` (10 s, 0 vypíná obojí), nebo si o oznámení řekl program (OSC 9 a 777, na nastavení nezávisí). Konec příkazu se pozná jen podle značek integrace shellu (OSC 133), úloha končí s programem.
+  - Text je jméno úlohy nebo složka shellu, výsledek a doba. Příkaz ani výstup v něm nejsou, a proto ani titulek terminálu: shelly do něj příkaz píšou. Text programu se vypíše bez neviditelných znaků a pod jménem terminálu, aby se nevydával za jiný.
+  - Nové oznámení terminálu nahradí jeho předchozí. Klik ukáže okno, workspace a terminál. Oznámení z minulého běhu ukáže jen okno.
+  - Funguje jen nainstalovaná `.app`. Z `task run` macOS nic nepřijme, GPUI to jednou napíše do logu.
+  - Zamítnuto: `mac-notification-sys` (staré API, mění identitu celého procesu, s Aigentem vpředu se nic neukáže) a `user-notify` (LGPL).
 - **`.app` se podepisuje ad hoc**, tedy bez certifikátu. Pro vydání se zadá `CODESIGN_IDENTITY`.
 - **Stránka z palety dostane vlastní záložku, klik v panelu Pages přepíše stránku v té přední.** Panel se prochází jako web, jinak by po chvíli bylo záložek jako stránek.
 - **Akce na stránce smí volat jen `workflow/` a `docs/`.** Stránka je obsah a nesmí se dostat k agentovi.

@@ -33,6 +33,7 @@ cursor-blink            = false
 hide-mouse-while-typing = true
 click-moves-cursor      = true
 scrollback              = 10000       # lines
+notify-after-seconds    = 10          # of a command or a task, 0 never
 foreground              = "#FFFFFF"
 background              = "#292C33"
 bold-color              = "#EAEAEA"

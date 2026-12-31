@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui_kit::{AppContext, Entity, TestAppContext};
 use serde_json::json;
@@ -60,6 +61,16 @@ fn start(cx: &mut TestAppContext) -> Test {
                 Event::Emptied(workspace) => format!("{workspace} is empty"),
                 Event::Moved => "moved".to_string(),
                 Event::PathClicked { .. } => "a path was clicked".to_string(),
+                Event::CommandEnded {
+                    terminal,
+                    code,
+                    took,
+                } => format!("{terminal} ended {code:?} after {took:?}"),
+                Event::NotificationAsked {
+                    terminal,
+                    title,
+                    body,
+                } => format!("{terminal} asks {title}|{body}"),
             });
         })
         .detach();
@@ -74,6 +85,15 @@ fn start(cx: &mut TestAppContext) -> Test {
 impl Test {
     /// Opens a shell of the workspace, which has a folder of the same name.
     fn open(&self, workspace: &str, cx: &mut TestAppContext) -> Id {
+        self.start(workspace, None, cx)
+    }
+
+    fn start(
+        &self,
+        workspace: &str,
+        task: Option<&str>,
+        cx: &mut TestAppContext,
+    ) -> Id {
         let cwd = PathBuf::from(format!("/{workspace}"));
         let place = Place {
             workspace: WorkspaceId::new(workspace),
@@ -81,7 +101,7 @@ impl Test {
             cwd,
         };
         let id = self.terminals.update(cx, |it, cx| {
-            let id = it.open(place, None, cx);
+            let id = it.open(place, task.map(Into::into), cx);
             it.fit(id, SIZE, None, cx);
             id
         });
@@ -143,6 +163,39 @@ fn a_shell_that_the_user_ends_closes_and_one_that_did_not_start_stays(
     let reason = "The folder /gone does not exist";
     assert_eq!(phase, Phase::Failed(reason.into()));
     assert_eq!(*test.told.borrow(), ["shop is empty", reason]);
+}
+
+#[gpui_kit::test]
+fn a_command_and_a_task_say_how_long_they_ran(cx: &mut TestAppContext) {
+    let test = start(cx);
+    let settle = |id: Id, cx: &mut TestAppContext| {
+        let terminal = test.read(cx, |it, _| it.find(id).unwrap().terminal.clone());
+        terminal.update(cx, Terminal::settle);
+        cx.run_until_parked();
+    };
+    let shell = |index: usize| test.shells.0.lock().unwrap()[index].clone();
+    let id = test.open("shop", cx);
+    settle(id, cx);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    shell(0).print("\x1b]133;C\x07");
+    settle(id, cx);
+    cx.executor().advance_clock(Duration::from_secs(3));
+    shell(0).print("\x1b]133;D;2\x07\x1b]9;it is ready\x07");
+    settle(id, cx);
+    let told = ["1 ended Some(2) after 3s", "1 asks |it is ready"];
+    assert_eq!(*test.told.borrow(), told);
+
+    // The marks of a shell inside of a task are not those of the task.
+    test.told.borrow_mut().clear();
+    let id = test.start("shop", Some("run"), cx);
+    settle(id, cx);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    shell(1).print("\x1b]133;C\x07\x1b]133;D;0\x07");
+    settle(id, cx);
+    cx.executor().advance_clock(Duration::from_secs(4));
+    shell(1).end(None);
+    settle(id, cx);
+    assert_eq!(*test.told.borrow(), ["2 ended None after 8s"]);
 }
 
 #[gpui_kit::test]

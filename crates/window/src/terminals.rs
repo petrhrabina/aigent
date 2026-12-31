@@ -37,6 +37,8 @@ impl WindowState {
             Event::PathClicked { path, line, column } => {
                 this.open_path(path, *line, *column, cx);
             }
+            // Only the workbench knows whether the user is in the terminal.
+            Event::CommandEnded { .. } | Event::NotificationAsked { .. } => {}
         })
         .detach();
     }
@@ -75,6 +77,39 @@ impl WindowState {
             self.start_terminal(None, None, cx);
         }
         self.changed(cx);
+    }
+
+    /// Shows the terminal, of whatever workspace it is. Returns whether it is in sight: it can be closed
+    /// by now, and the user can be asked about unsaved files before the workspace changes.
+    pub fn go_to_terminal(&mut self, id: Id, cx: &mut Context<Self>) -> bool {
+        self.note("go to terminal", id);
+        let Some(terminals) = self.terminals.clone() else {
+            return false;
+        };
+        let place = terminals.read(cx).find(id).map(|it| it.place.clone());
+        let Some(Place { workspace, .. }) = place else {
+            return false;
+        };
+        terminals.update(cx, |it, cx| it.select(id, cx));
+        let is_shown = |this: &Self| {
+            this.data
+                .workspace
+                .as_ref()
+                .is_some_and(|it| it.id == workspace)
+        };
+        if !is_shown(self) {
+            let known = self.workspaces(cx).items().iter();
+            let found = known.clone().find(|it| it.id == workspace).cloned();
+            if let Some(found) = found {
+                self.select_workspace(found, cx);
+            }
+        }
+        if !is_shown(self) {
+            return false;
+        }
+        self.data.is_bottom_open = true;
+        self.changed(cx);
+        true
     }
 
     /// A new shell in `folder`, or without it in the folder that the tools work over. `None` when no

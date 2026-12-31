@@ -235,6 +235,15 @@ impl TerminalPanels {
         }
     }
 
+    /// Whether what the user writes goes to this terminal, or to the search in it.
+    pub fn is_user_in(&self, id: Id, window: &Window, cx: &App) -> bool {
+        let view = self.shown(cx).and_then(|dock| dock.view(id, cx));
+        window.is_window_active()
+            && view.is_some_and(|view| {
+                view.read(cx).focus_handle(cx).contains_focused(window, cx)
+            })
+    }
+
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.docks.values().any(|dock| dock.has_focus(window, cx))
     }

@@ -7,6 +7,7 @@ pub mod changes;
 pub mod editor;
 mod keymap;
 mod menu;
+mod notices;
 mod open_page;
 mod palette;
 mod place;
@@ -204,6 +205,8 @@ impl Workbench {
                 .update(cx, |state, cx| state.set_place(place, cx));
         })
         .detach();
+
+        Self::follow_notices(&state, window, cx);
 
         let file = cx.new(|cx| DocumentView::new(state.clone(), window, cx));
         // The status bar shows the cursor of the editor.

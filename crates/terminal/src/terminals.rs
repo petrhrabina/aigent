@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use diagnostics::{Call, note};
 use gpui_kit::{AppContext, Context, Entity, EventEmitter, Subscription, Task};
@@ -64,6 +65,25 @@ pub enum Event {
     Emptied(WorkspaceId),
     /// The view has another order of the terminals. Nothing is to be drawn.
     Moved,
+    /// A command of a shell has ended, or a task.
+    CommandEnded {
+        /// In which one.
+        terminal: Id,
+        /// `None` when it is not known, or after a signal.
+        code: Option<i32>,
+        /// How long it ran.
+        took: Duration,
+    },
+    /// A program wants the user to be told this, wherever they are. The texts are its own, so they can
+    /// be anything.
+    NotificationAsked {
+        /// In which one it runs.
+        terminal: Id,
+        /// Can be empty.
+        title: String,
+        /// The text.
+        body: String,
+    },
     /// The user has clicked in one of them on the path of a file that is on the disk.
     PathClicked {
         /// The whole one.
@@ -172,6 +192,20 @@ impl Terminals {
                     path: path.clone(),
                     line: *line,
                     column: *column,
+                });
+            }
+            TerminalEvent::CommandEnded { code, took } => {
+                cx.emit(Event::CommandEnded {
+                    terminal: id,
+                    code: *code,
+                    took: *took,
+                });
+            }
+            TerminalEvent::NotificationAsked { title, body } => {
+                cx.emit(Event::NotificationAsked {
+                    terminal: id,
+                    title: title.clone(),
+                    body: body.clone(),
                 });
             }
             // Who shows the terminal takes the others.

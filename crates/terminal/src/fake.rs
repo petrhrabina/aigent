@@ -8,6 +8,9 @@ use crossbeam_channel::{Sender, unbounded};
 
 use crate::{Opened, Output, Process, Size, Start};
 
+/// The task that runs until [`FakeShell::end`]. The others are done at once.
+const ENDLESS: &str = "run";
+
 /// The other end of a terminal of the window, for tests. Copies are the same one.
 #[derive(Clone)]
 pub struct FakeShell(Arc<Mutex<Shell>>);
@@ -57,7 +60,11 @@ impl FakeShell {
         match &new.task {
             Some(task) => {
                 shell.print(&task_output(task));
-                shell.end(Some(0));
+                if task == ENDLESS {
+                    shell.running = Some(task.clone());
+                } else {
+                    shell.end(Some(0));
+                }
             }
             None => shell.prompt(),
         }

@@ -54,6 +54,8 @@ program = "/opt/homebrew/bin/claude"
   s nastavením aplikace Ghostty Aigent nečte.
 - Změna nastavení terminálu platí hned i v otevřených terminálech. `click-moves-cursor` a skok na příkaz
   (`cmd-up`, `cmd-down`) potřebují zsh a nainstalovanou aplikaci Ghostty, z které se bere integrace.
+- `notify-after-seconds` je, po kolika sekundách běhu pošle konec příkazu nebo úlohy oznámení macOS, když uživatel není
+  v tom terminálu. 0 je vypne. Příkaz potřebuje zsh a aplikaci Ghostty jako výše, oznámení posílá jen nainstalovaný Aigent.
 - `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
 
 ## Klávesy

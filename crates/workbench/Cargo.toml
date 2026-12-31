@@ -32,6 +32,7 @@ search        = { workspace = true }
 settings      = { workspace = true }
 settings_view = { workspace = true }
 sidebar       = { workspace = true }
+terminal      = { workspace = true }
 terminal_view = { workspace = true }
 thread        = { workspace = true }
 thread_view   = { workspace = true }
@@ -59,7 +60,7 @@ paths       = { workspace = true, features = ["test-support"] }
 process     = { workspace = true }
 project     = { workspace = true }
 record      = { workspace = true }
-terminal    = { workspace = true }
+terminal    = { workspace = true, features = ["test-support"] }
 transcript  = { workspace = true }
 ui          = { workspace = true, features = ["test-support"] }
 workspace   = { workspace = true }

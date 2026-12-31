@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 #[cfg(feature = "test-support")]
@@ -56,6 +57,22 @@ pub enum TerminalEvent {
     Ended,
     /// The program rang.
     BellRang,
+    /// A command of the shell has ended, or the task that runs here instead of one. A shell that does
+    /// not mark its commands says nothing.
+    CommandEnded {
+        /// `None` when it is not known, or after a signal.
+        code: Option<i32>,
+        /// How long it ran.
+        took: Duration,
+    },
+    /// The program wants the user to be told this, wherever they are. The texts are its own, so they
+    /// can be anything.
+    NotificationAsked {
+        /// Can be empty.
+        title: String,
+        /// The text.
+        body: String,
+    },
     /// The user or the program has copied this text.
     TextCopied(String),
     /// This text was not pasted, as it can run a command by itself.
@@ -88,6 +105,8 @@ pub struct Terminal {
     task: Option<String>,
     title: Option<String>,
     phase: Phase,
+    /// When the task began, or the command of the shell that runs now.
+    began: Option<Instant>,
     has_input: bool,
     frame: Option<Arc<Frame>>,
     /// Its other end goes away once nothing runs.
@@ -115,6 +134,7 @@ impl Terminal {
             task,
             title: None,
             phase: Phase::Starting,
+            began: None,
             has_input: false,
             frame: None,
             has_ended: None,
@@ -147,6 +167,7 @@ impl Terminal {
         }
         self.process = Some(process);
         self.phase = Phase::Running;
+        self.began = self.task.is_some().then(|| cx.background_executor().now());
         self.has_ended = Some(has_ended);
         cx.notify();
         #[cfg(feature = "test-support")]
@@ -179,6 +200,16 @@ impl Terminal {
                 }
             }
             Event::BellRang => cx.emit(TerminalEvent::BellRang),
+            // A shell inside of a task marks its commands too.
+            Event::CommandStarted | Event::CommandEnded(_)
+                if self.task.is_some() => {}
+            Event::CommandStarted => {
+                self.began = Some(cx.background_executor().now());
+            }
+            Event::CommandEnded(code) => self.command_ended(code, cx),
+            Event::NotificationAsked { title, body } => {
+                cx.emit(TerminalEvent::NotificationAsked { title, body });
+            }
             Event::TextCopied(text) => cx.emit(TerminalEvent::TextCopied(text)),
             Event::PasteHeld(text) => cx.emit(TerminalEvent::PasteHeld(text)),
             Event::LinkClicked(address) => {
@@ -194,8 +225,20 @@ impl Terminal {
             }
             // The end of one that was closed is no news.
             Event::Ended(_) | Event::Failed(_) if self.process.is_none() => {}
-            Event::Ended(code) => self.end(Phase::Ended(code), cx),
+            Event::Ended(code) => {
+                if self.task.is_some() {
+                    self.command_ended(code, cx);
+                }
+                self.end(Phase::Ended(code), cx);
+            }
             Event::Failed(reason) => self.end(Phase::Failed(reason), cx),
+        }
+    }
+
+    fn command_ended(&mut self, code: Option<i32>, cx: &mut Context<Self>) {
+        if let Some(began) = self.began.take() {
+            let took = cx.background_executor().now() - began;
+            cx.emit(TerminalEvent::CommandEnded { code, took });
         }
     }
 

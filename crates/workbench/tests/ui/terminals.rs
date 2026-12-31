@@ -5,7 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 
 use diagnostics::capture_all_threads;
 use gpui_kit::{
-    ClipboardItem, CursorHideMode, Keystroke, Pixels, ScrollDelta, point,
+    ClipboardItem, CursorHideMode, Keystroke, Pixels, ScrollDelta,
+    SystemNotificationResponse, point,
 };
 use process::Environment;
 use terminal::{FakeShell, Frame, Program, Programs};
@@ -787,6 +788,182 @@ fn a_bell_is_in_the_title_until_the_user_comes(cx: &mut TestAppContext) {
     assert_eq!(test.count_label("🔔 gpui", cx), 1);
     test.press("cmd-shift-[", cx);
     assert_eq!(test.count_label("🔔 gpui", cx), 0);
+    test.capture.expect_errors(&[]);
+}
+
+/// Notifications of macOS, by the platform of GPUI for tests.
+impl Test {
+    /// The window with one terminal in which the user is.
+    fn open_for_notices(name: &str, cx: &mut TestAppContext) -> Self {
+        // It takes none without the name of the application.
+        cx.update(|cx| cx.set_app_identity("test", "Aigent"));
+        let test = open(name, 4, cx);
+        test.come_back(cx);
+        test.run(ToggleBottom, cx);
+        test
+    }
+
+    fn come_back(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+        self.draw(cx);
+    }
+
+    /// Goes to another application.
+    fn go_away(&self, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(self.window, cx).deactivate_window();
+        self.draw(cx);
+    }
+
+    /// A command that takes so long, as the integration of a shell marks it.
+    fn run_marked(
+        &self,
+        shell: usize,
+        code: i32,
+        seconds: u64,
+        cx: &mut TestAppContext,
+    ) {
+        self.shell(shell).print("\x1b]133;C\x07secret output\r\n");
+        self.draw(cx);
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        self.shell(shell).print(&format!("\x1b]133;D;{code}\x07"));
+        self.draw(cx);
+    }
+}
+
+/// The titles and the texts of all that were sent.
+fn sent(cx: &TestAppContext) -> Vec<(String, String)> {
+    let shown = cx.shown_system_notifications().into_iter();
+    shown
+        .map(|it| (it.title.to_string(), it.body.to_string()))
+        .collect()
+}
+
+fn pair(title: &str, body: &str) -> (String, String) {
+    (title.to_string(), body.to_string())
+}
+
+#[gpui_kit::test]
+fn a_long_command_tells_of_its_end_where_the_user_is_not(cx: &mut TestAppContext) {
+    let test = Test::open_for_notices("notice-command", cx);
+    test.run_marked(0, 0, 60, cx);
+    assert_eq!(sent(cx), [], "the user is in it");
+
+    // The title of a shell can have the command in it.
+    test.shell(0).print("\x1b]2;deploy --password x\x07");
+    test.go_away(cx);
+    test.run_marked(0, 0, 9, cx);
+    assert_eq!(sent(cx), [], "it was short");
+    test.run_marked(0, 0, 10, cx);
+    let mut all = vec![pair("gpui", "Done in 10.0s")];
+    assert_eq!(sent(cx), all, "the window is not active");
+    test.come_back(cx);
+    test.run_marked(0, 0, 60, cx);
+    assert_eq!(sent(cx), all, "the user is back");
+
+    test.press("cmd-d", cx);
+    test.run_marked(0, 2, 126, cx);
+    all.push(pair("gpui", "Failed in 2m 6s, exit code 2"));
+    assert_eq!(sent(cx), all, "the user is in the one beside");
+    test.run_marked(1, 0, 60, cx);
+    assert_eq!(sent(cx), all);
+
+    test.run(ToggleBottom, cx);
+    test.run_marked(1, 0, 60, cx);
+    all.push(pair("gpui", "Done in 1m 0s"));
+    assert_eq!(sent(cx), all, "the panel is hidden");
+
+    test.world
+        .write_settings("[terminal]\nnotify-after-seconds = 0\n");
+    test.draw(cx);
+    test.run_marked(1, 0, 600, cx);
+    assert_eq!(sent(cx), all, "they are turned off");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_long_task_and_a_program_that_asks_send_a_notification(cx: &mut TestAppContext) {
+    let test = Test::open_for_notices("notice-task", cx);
+    test.act(cx, |state, cx| state.run_task("run".into(), cx));
+    test.go_away(cx);
+    // This one is done at once.
+    test.act(cx, |state, cx| state.run_task("build".into(), cx));
+    cx.executor().advance_clock(Duration::from_secs(30));
+    test.shell(1).end(Some(1));
+    test.draw(cx);
+    let task = pair("task run", "Failed in 30.0s, exit code 1");
+    assert_eq!(sent(cx), std::slice::from_ref(&task));
+
+    // What a program asks for is up to it, whatever is set for the others.
+    test.world
+        .write_settings("[terminal]\nnotify-after-seconds = 0\n");
+    test.shell(0).print("\x1b]9;it is ready\x07");
+    test.draw(cx);
+    test.shell(0).print("\x1b]777;notify;Claude;needs you\x07");
+    test.draw(cx);
+    let asked = [
+        task,
+        pair("gpui", "it is ready"),
+        pair("gpui", "Claude\nneeds you"),
+    ];
+    assert_eq!(sent(cx), asked);
+    // The last one of a terminal takes the place of those before.
+    assert_eq!(cx.delivered_system_notifications().len(), 2);
+
+    test.come_back(cx);
+    test.press("cmd-shift-]", cx);
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("1"));
+    test.shell(0).print("\x1b]9;again\x07");
+    test.draw(cx);
+    assert_eq!(sent(cx), asked, "the user is in it");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_notification_goes_to_its_terminal(cx: &mut TestAppContext) {
+    let test = Test::open_for_notices("notice-click", cx);
+    test.press("cmd-t", cx);
+    test.shell(0).print("\x1b]9;it is ready\x07");
+    test.draw(cx);
+    let tag = cx.shown_system_notifications()[0].tag.clone();
+    let click = |tag: gpui_kit::SharedString, cx: &mut TestAppContext| {
+        cx.simulate_system_notification_response(SystemNotificationResponse {
+            tag,
+            action_id: None,
+        });
+        test.draw(cx);
+    };
+    let workspace = |cx: &TestAppContext| {
+        test.read(cx, |state| state.workspace.as_ref().unwrap().name.clone())
+    };
+    let name = workspace(cx);
+
+    // From another workspace, with the panel hidden and from another application.
+    test.run(ToggleBottom, cx);
+    test.act(cx, |state, cx| {
+        let other = state.workspaces(cx).items()[0].clone();
+        state.select_workspace(other, cx);
+    });
+    test.go_away(cx);
+    assert_ne!(workspace(cx), name);
+    click(tag.clone(), cx);
+    assert_eq!(workspace(cx), name);
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("1"));
+    drop(test.shell(0).take_written());
+    test.press("x", cx);
+    assert_eq!(test.shell(0).take_written(), "x", "the keys go to it");
+    let is_active = cx
+        .update_window(test.window, |_, window, _| window.is_window_active())
+        .unwrap();
+    assert!(is_active);
+
+    // One of an earlier run, and one whose terminal is closed, only bring the window.
+    test.press("cmd-shift-]", cx);
+    click("1-terminal-1".into(), cx);
+    assert_eq!(test.last_terminal(cx).as_deref(), Some("2"));
+    test.click("close-terminal-1", cx);
+    click(tag, cx);
+    assert_eq!(test.terminals(cx), ["2"]);
     test.capture.expect_errors(&[]);
 }
 

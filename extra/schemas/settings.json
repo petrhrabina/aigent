@@ -149,6 +149,12 @@
           "minimum": 0,
           "maximum": 1000000
         },
+        "notify-after-seconds": {
+          "description": "A command or a task that ran at least so many seconds sends a notification of macOS when you are elsewhere, 0 never. A command needs a shell that is integrated with the terminal.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        },
         "foreground": {
           "description": "The colour of a text, as #FFFFFF.",
           "type": "string",

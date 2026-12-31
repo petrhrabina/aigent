@@ -17,11 +17,12 @@ use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use libghostty_vt::color::PaletteIndex;
 use libghostty_vt::effect::{
-    ClipboardMime, ClipboardWrite, ConformanceLevel, DeviceAttributeFeature,
-    DeviceAttributes, DeviceType, OnBell, OnClipboardWrite, OnColorScheme,
-    OnDeviceAttributes, OnPtyWrite, OnRenderHold, OnSize, OnTitleChanged,
-    OnXtversion, PrimaryDeviceAttributes, Replied, SecondaryDeviceAttributes,
-    TertiaryDeviceAttributes,
+    ClipboardMime, ClipboardWrite, ConformanceLevel, DesktopNotification,
+    DeviceAttributeFeature, DeviceAttributes, DeviceType, OnBell, OnClipboardWrite,
+    OnColorScheme, OnDesktopNotification, OnDeviceAttributes, OnPtyWrite,
+    OnRenderHold, OnSemanticPrompt, OnSize, OnTitleChanged, OnXtversion,
+    PrimaryDeviceAttributes, PromptKind, Replied, SecondaryDeviceAttributes,
+    SemanticPrompt, SemanticPromptKind, TertiaryDeviceAttributes,
 };
 use libghostty_vt::mode::Mode;
 use libghostty_vt::paste;
@@ -176,6 +177,15 @@ pub(crate) enum Event {
     ScreenChanged(Box<Frame>),
     TitleChanged(String),
     BellRang,
+    /// The shell has started a command. Only one that marks its commands says so.
+    CommandStarted,
+    /// It has ended, with the exit code when the shell has told it. Each has started before.
+    CommandEnded(Option<i32>),
+    /// The program wants the user to be told this, wherever they are.
+    NotificationAsked {
+        title: String,
+        body: String,
+    },
     /// By the user, or by the program for the clipboard.
     TextCopied(String),
     /// A pasted text was not given to the program, as it can run a command by itself.
@@ -268,6 +278,8 @@ struct Answers {
     size: Rc<Cell<Size>>,
     screen: Rc<RefCell<Screen>>,
     hold: Rc<RefCell<Hold>>,
+    /// The shell has started a command and has not told of its end.
+    is_command_running: bool,
 }
 
 /// The time when the program does not want to be seen drawing.
@@ -297,6 +309,48 @@ impl OnPtyWrite for Answers {
 impl OnBell for Answers {
     fn on_bell(&mut self, _: &Terminal<'_>) {
         self.tell(Event::BellRang);
+    }
+}
+
+impl OnSemanticPrompt for Answers {
+    /// Shells skip some of the marks and repeat others: zsh tells of an end also when nothing was run.
+    fn on_semantic_prompt<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        prompt: SemanticPrompt<'t>,
+    ) {
+        match prompt.kind() {
+            Ok(SemanticPromptKind::OutputStart) => {
+                self.is_command_running = true;
+                self.tell(Event::CommandStarted);
+            }
+            Ok(SemanticPromptKind::CommandEnd) => {
+                if std::mem::take(&mut self.is_command_running) {
+                    self.tell(Event::CommandEnded(prompt.exit_code()));
+                }
+            }
+            // Nobody has told of the end, and when it was is not known.
+            Ok(SemanticPromptKind::PromptStart)
+                if matches!(prompt.prompt_kind(), Ok(PromptKind::Primary)) =>
+            {
+                self.is_command_running = false;
+            }
+            Ok(_) => {}
+            Err(error) => tracing::debug!("a mark of the shell is new: {error}"),
+        }
+    }
+}
+
+impl OnDesktopNotification for Answers {
+    fn on_desktop_notification<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        asked: DesktopNotification<'t>,
+    ) {
+        self.tell(Event::NotificationAsked {
+            title: text(asked.title()),
+            body: text(asked.body()),
+        });
     }
 }
 
@@ -488,10 +542,13 @@ impl Core {
                 size: size.clone(),
                 screen: screen.clone(),
                 hold: Rc::clone(&hold),
+                is_command_running: false,
             })?
             .with_on_pty_write()?
             .with_on_bell()?
             .with_on_title_changed()?
+            .with_on_semantic_prompt()?
+            .with_on_desktop_notification()?
             .with_on_size()?
             .with_on_xtversion()?
             .with_on_device_attributes()?
@@ -1897,5 +1954,47 @@ mod tests {
         assert_eq!(moves(&mut core, 1, 1), 0);
         let (mut plain, _heard) = super::tests::core("$ echo");
         assert_eq!(moves(&mut plain, 3, 0), 0);
+    }
+
+    /// What the terminal says after `output`, in a few words.
+    fn told(output: &str) -> Vec<String> {
+        let (_core, mut heard) = core(output);
+        let told = events(&mut heard).into_iter().map(|event| match event {
+            Event::CommandStarted => "started".to_string(),
+            Event::CommandEnded(code) => format!("ended {code:?}"),
+            Event::NotificationAsked { title, body } => format!("{title}|{body}"),
+            other => panic!("{other:?}"),
+        });
+        told.collect()
+    }
+
+    #[test]
+    fn a_command_ends_once_with_its_code() {
+        let run = |end: &str| {
+            format!("{PROMPT}make\r\n\x1b]133;C\x07done\r\n\x1b]133;D{end}\x07")
+        };
+        assert_eq!(told(&run(";0")), ["started", "ended Some(0)"]);
+        assert_eq!(told(&run(";2")), ["started", "ended Some(2)"]);
+        assert_eq!(told(&run("")), ["started", "ended None"]);
+        // An empty line and the first prompt have an end without a command.
+        let nothing =
+            format!("\x1b]133;D;0\x07{PROMPT}\r\n\x1b]133;D;0\x07{PROMPT}");
+        assert_eq!(told(&nothing), [] as [String; 0]);
+        // One whose end was not told does not go on until the next one.
+        let lost = format!("\x1b]133;C\x07{PROMPT}\r\n\x1b]133;D;0\x07");
+        assert_eq!(told(&lost), ["started"]);
+        // The prompt on the right side and that of another line are no new prompts.
+        let more =
+            "\x1b]133;C\x07\x1b]133;P;k=r\x07\x1b]133;A;k=s\x07\x1b]133;D;1\x07";
+        assert_eq!(told(more), ["started", "ended Some(1)"]);
+    }
+
+    #[test]
+    fn a_program_asks_for_a_notification() {
+        assert_eq!(told("\x1b]9;it is ready\x07"), ["|it is ready"]);
+        let both = "\x1b]777;notify;Claude;needs you\x1b\\";
+        assert_eq!(told(both), ["Claude|needs you"]);
+        // This is how far a program is, which is no text for the user.
+        assert_eq!(told("\x1b]9;4;1;50\x07"), [] as [String; 0]);
     }
 }

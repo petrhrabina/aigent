@@ -95,7 +95,7 @@ const FONT_SIZE: Kind = Kind::Number {
 };
 
 /// All of them in the order of the window.
-pub const SETTINGS: [Setting; 39] = [
+pub const SETTINGS: [Setting; 40] = [
     setting(
         "window.theme",
         "Theme",
@@ -291,6 +291,17 @@ pub const SETTINGS: [Setting; 39] = [
             min: 0.,
             max: 1_000_000.,
             step: 1000.,
+        },
+    ),
+    setting(
+        "terminal.notify-after-seconds",
+        "Notify after",
+        "A command or a task that ran at least so many seconds sends a notification of macOS when you \
+         are elsewhere, 0 never. A command needs a shell that is integrated with the terminal.",
+        Kind::Whole {
+            min: 0.,
+            max: 86_400.,
+            step: 5.,
         },
     ),
     setting(
