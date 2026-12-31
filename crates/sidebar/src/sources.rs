@@ -84,8 +84,16 @@ impl TreeSource for FileExplorerSource {
             return Ok(Listing::default());
         };
         let params = format!("{} {folder}", cwd.display());
-        let read = Call::new("explorer", "files", &params)
-            .observe(|| files.entries(cwd, folder, &self.left_out))?;
+        let read = Call::new("explorer", "files", &params).observe(|| {
+            match files.entries(cwd, folder, &self.left_out) {
+                // A folder can go after the one above it was read. That is no error: what has made it go
+                // is told soon, and then it is not in the tree.
+                Err(explorer::Error::NotFound(_)) if !folder.is_empty() => {
+                    Ok(Listing::default())
+                }
+                read => read,
+            }
+        })?;
         Ok(nodes(read, |file| Node {
             id: file.path,
             title: file.name,
@@ -162,5 +170,58 @@ fn found_file(path: &str) -> Node {
         title,
         icon: NodeIcon::OfFile,
         is_folder: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use explorer::Entry;
+    use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+
+    use super::*;
+
+    /// Files whose folders have all just gone.
+    struct Gone;
+
+    impl Files for Gone {
+        fn changed(&self) -> UnboundedReceiver<PathBuf> {
+            unbounded().1
+        }
+
+        fn watch(&self, _: Option<&Path>) {}
+
+        fn entries(
+            &self,
+            cwd: &Path,
+            folder: &str,
+            _: &[String],
+        ) -> Result<Listing<Entry, explorer::Error>, explorer::Error> {
+            Err(explorer::Error::NotFound(cwd.join(folder)))
+        }
+
+        fn lines(
+            &self,
+            cwd: &Path,
+            path: &str,
+            _: &[usize],
+        ) -> Result<Vec<String>, explorer::Error> {
+            Err(explorer::Error::NotFound(cwd.join(path)))
+        }
+    }
+
+    #[test]
+    fn a_folder_that_goes_while_the_tree_is_read_is_no_error() {
+        let source = FileExplorerSource {
+            files: Some(Arc::new(Gone)),
+            searcher: None,
+            left_out: Vec::new(),
+            cwd: Some("/a".into()),
+            paths: Mutex::default(),
+        };
+        assert!(source.read_folder("src").unwrap().items.is_empty());
+        // The folder that is worked over is another matter.
+        assert!(source.read_folder("").is_err());
     }
 }

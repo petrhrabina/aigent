@@ -35,5 +35,8 @@ workflow     = { workspace = true }
 workspace    = { workspace = true }
 worktree     = { workspace = true }
 
+[dev-dependencies]
+futures = { workspace = true }
+
 [lints]
 workspace = true

@@ -9625,6 +9625,7 @@ version = "0.4.6"
 dependencies = [
  "diagnostics",
  "explorer",
+ "futures",
  "fuzzy",
  "git_view",
  "gpui-kit",
