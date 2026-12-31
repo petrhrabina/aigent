@@ -59,7 +59,7 @@
 
 - Pracuje se ve větvi `next`. Po každém dílčím celku commit a push, testuje CI (`.github/workflows/ci.yml`). Repozitář je veřejný: nic soukromého do něj nepatří.
 - Při každém pushi se podívej, jestli předchozí běh CI nespadl (`gh run list --branch next`). Když ano, oprav to hned: lokálně pusť jen testy, které spadly, a pushni opravu.
-- **Na GitHubu píše Claude pod svým jménem, nikdy pod uživatelovým.** Commit, PR i komentář proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …` a `sh .githooks/scripts/as-claude.sh gh pr create …`: autorem je pak `aigent-claude[bot]`. Komentář piš, jen když o něj uživatel řekne, ostatní patří do odpovědi. `git push` a čtení přes `gh` zůstávají bez něj.
+- **Agenti používají jen účet `aigent-claude[bot]`, nikdy uživatelův.** Commit, push i zápis přes `gh` proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …`, `… git push …` a `… gh pr create …`. Bez něj je hook `only-as-claude.ts` odmítne, čtení povolí. Do `main` přímo pushuje jen uživatel, agent tam smí jen přes PR. Komentář piš, jen když o něj uživatel řekne.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - `main` se posune na `next`, až když je CI zelené a uživatel to chce.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.

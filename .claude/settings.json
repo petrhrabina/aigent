@@ -12,6 +12,19 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/only-as-claude.ts"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "EnterWorktree|Agent",
         "hooks": [
           {
