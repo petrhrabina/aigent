@@ -72,6 +72,6 @@ tasks:
       - open target/doc/window/index.html
 
   preview:
-    desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu]'
+    desc: 'Nakreslí stránky okna do target/preview, bez otevření okna: task preview [-- část názvu [900x600 [zvětšení 1.5]]]'
     deps: [prepare]
     cmd: cargo run --quiet --profile checks --package workbench --example preview -- {{.CLI_ARGS}}

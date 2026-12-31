@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, ParentElement, SharedString,
-    Styled, Window, div,
+    Styled, Window, div, px,
 };
 use serde_json::{Value, json};
 use settings::{Kind, SETTINGS, Setting};
@@ -242,7 +242,8 @@ impl Fields {
                                 .accessibility_label(title)
                                 .with_size(options.size())
                         });
-                        div().w_64().children(list).children(font)
+                        // Not by the letters: larger ones leave less place for it.
+                        div().w(px(224.)).children(list).children(font)
                     });
                 let field = field
                     .on_reset(move |_| !is_default, move |_, cx| set(key, None, cx));

@@ -10,8 +10,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Anchor, App, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, TestSupportExt,
-    TitlebarOptions, Window, WindowOptions, assets, div, px,
+    ParentElement, Pixels, Rems, Size, StatefulInteractiveElement, Styled,
+    TestSupportExt, TitlebarOptions, Window, WindowOptions, assets, div, px, rems,
+    size,
 };
 use window::{WindowPlace, WindowState};
 
@@ -29,12 +30,19 @@ const WINDOW_BUTTONS: Pixels = px(80.);
 
 const PALETTE_WIDTH: Pixels = px(520.);
 
+/// That of the kit, but it grows with the letters.
+const HEIGHT: Rems = rems(2.125);
+
+/// The sidebar and the panel of a thread still fit into it.
+const SMALLEST: Size<Pixels> = size(px(720.), px(480.));
+
 /// A window whose title bar the application draws, at the place of the last run.
 pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
     let (display_id, bounds) = bounds_for(place, cx);
     WindowOptions {
         display_id,
         window_bounds: Some(bounds),
+        window_min_size: Some(SMALLEST),
         titlebar: Some(TitlebarOptions {
             // The bar does not show the title, it is for the switcher of windows and Mission
             // Control.
@@ -95,6 +103,7 @@ pub(crate) fn title_bar(
 
     TitleBar::new()
         .pl_0()
+        .h(HEIGHT)
         .bg(theme.title_bar)
         .child(
             h_flex()

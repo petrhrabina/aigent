@@ -30,8 +30,9 @@ use fake_world::FakeWorld;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
-    HeadlessAppContext, InputEvent as _, MouseDownEvent, MouseUpEvent, Point,
-    TaskExt, WindowBounds, WindowOptions, init, open_window, platform, px, size,
+    HeadlessAppContext, InputEvent as _, MouseDownEvent, MouseUpEvent, Pixels,
+    Point, Size, TaskExt, WindowBounds, WindowOptions, init, open_window, platform,
+    px, size,
 };
 use lsp::Relation;
 use page::{Page, Scope};
@@ -1014,16 +1015,30 @@ fn query_of(name: &str) -> &'static str {
     }
 }
 
+/// The size of the window, `900x600` as the second argument.
+fn window_size() -> Size<Pixels> {
+    let asked = env::args().nth(2);
+    let asked = asked.as_deref().and_then(|it| it.split_once('x'));
+    let (width, height) = asked.unwrap_or(("1440", "900"));
+    size(px(width.parse().unwrap()), px(height.parse().unwrap()))
+}
+
+/// How many times larger the letters are, the third argument.
+fn window_zoom() -> Option<f64> {
+    env::args().nth(3).map(|it| it.parse().unwrap())
+}
+
 fn open(
     cx: &mut HeadlessAppContext,
     capture: &Capture,
     parts: Parts,
 ) -> (AnyWindowHandle, Entity<WindowState>) {
+    let (wide, zoom) = (window_size(), window_zoom());
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
         let bounds = Bounds {
             origin: Point::default(),
-            size: size(px(1440.), px(900.)),
+            size: wide,
         };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -1038,6 +1053,12 @@ fn open(
                 let layout = Layout::default();
                 let state =
                     cx.new(|cx| WindowState::new(parts, diagnostics, layout, cx));
+                if let Some(zoom) = zoom {
+                    let preferences = state.read(cx).preferences().clone();
+                    preferences.update(cx, |it, cx| {
+                        it.set("window.zoom", Some(json!(zoom)), cx);
+                    });
+                }
                 *opened.borrow_mut() = Some((window.window_handle(), state.clone()));
                 cx.new(|cx| Workbench::new(state, window, cx))
             }
@@ -1091,7 +1112,8 @@ fn save(
     println!("{}", file.display());
 }
 
-/// Draws only the pages whose name contains the first argument, without it all of them.
+/// Draws only the pages whose name contains the first argument, without it all of them. The next two are
+/// the size of the window and the zoom, such a picture is in a folder of its own.
 #[expect(
     clippy::too_many_lines,
     reason = "it is a table of the pictures that the preview makes"
@@ -1099,7 +1121,9 @@ fn save(
 fn main() {
     let folder =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/preview"));
-    fs::create_dir_all(folder).expect("the folder for previews can be written");
+    let of_size: Vec<_> = env::args().skip(2).collect();
+    let folder = folder.join(of_size.join("-"));
+    fs::create_dir_all(&folder).expect("the folder for previews can be written");
     let folder = folder.canonicalize().expect("the folder was made");
     let wanted = env::args().nth(1).unwrap_or_default();
 

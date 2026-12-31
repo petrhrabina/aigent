@@ -30,9 +30,9 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext, Context, Entity, EntityId,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, px,
-    relative,
+    InteractiveElement, IntoElement, ParentElement, Rems, Render, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div,
+    relative, rems,
 };
 use loadable::Loadable;
 use lsp_view::PlacesPanel;
@@ -49,7 +49,7 @@ use sources::{FileExplorerSource, PageSource};
 use tree_panel::{TreePanel, TreePanelEvent};
 pub use workspaces::rename_workspace;
 
-pub const WIDTH: Pixels = px(260.);
+pub const WIDTH: Rems = rems(16.25);
 
 /// A list that can be switched to its archived items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

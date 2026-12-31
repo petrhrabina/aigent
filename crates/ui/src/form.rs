@@ -10,8 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
-    Styled, Task, WeakFocusHandle, Window, div, px,
+    App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Rems,
+    Render, Styled, Task, WeakFocusHandle, Window, div, rems,
 };
 
 /// One text field of a form.
@@ -20,6 +20,9 @@ pub struct Field {
     pub placeholder: &'static str,
     pub value: String,
 }
+
+/// As in the kit, but it grows with the letters.
+pub const DIALOG_WIDTH: Rems = rems(28.);
 
 /// Sends the values in the same order as the fields.
 type Submit<E> = Box<dyn Fn(Vec<String>, &mut App) -> Task<Result<(), E>>>;
@@ -56,7 +59,10 @@ pub fn open_form<E: Failure>(
         if let Some(first) = first.as_ref().filter(|_| needs_focus.replace(false)) {
             first.focus(window, cx);
         }
-        dialog.title(title).w(px(420.)).child(form.clone())
+        dialog
+            .title(title)
+            .w(rems(26.25).to_pixels(window.rem_size()))
+            .child(form.clone())
     });
 }
 
@@ -198,10 +204,11 @@ pub fn confirm(
     cx: &mut App,
 ) {
     let go_back = focus_keeper(window, cx);
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    window.open_alert_dialog(cx, move |alert, window, _| {
         let action = action.clone();
         let (confirmed, cancelled) = (go_back.clone(), go_back.clone());
         alert
+            .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
             .confirm()
             .title(title)
             .description(description.clone())
@@ -227,9 +234,10 @@ pub fn tell(
     cx: &mut App,
 ) {
     let go_back = focus_keeper(window, cx);
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    window.open_alert_dialog(cx, move |alert, window, _| {
         let go_back = go_back.clone();
         alert
+            .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
             .title(title)
             .description(description.clone())
             .on_close(move |_, window, cx| go_back(window, cx))

@@ -45,7 +45,8 @@ impl ThreadView {
         };
         v_flex()
             .w_full()
-            .flex_shrink_0()
+            // Only what Claude asks gives way in a low window, the message stays in sight.
+            .min_h_0()
             .gap_2()
             .on_action(cx.listener(move |this, _: &Escape, _, cx| {
                 if is_busy {
@@ -68,6 +69,7 @@ impl ThreadView {
             .child(
                 v_flex()
                     .w_full()
+                    .flex_shrink_0()
                     .rounded(cx.theme().radius)
                     .border_1()
                     .border_color(border)
@@ -100,7 +102,10 @@ impl ThreadView {
         let is_starting = chat.claude == ClaudeState::Starting;
         h_flex()
             .w_full()
+            // In a narrow panel the right side goes below, the send button must not be out of it.
+            .flex_wrap()
             .justify_between()
+            .gap_1()
             .p_2()
             .child(
                 h_flex()
@@ -110,6 +115,7 @@ impl ThreadView {
             )
             .child(
                 h_flex()
+                    .ml_auto()
                     .gap_1()
                     .children(
                         chat.context.as_ref().map(|it| context::number(it, cx)),

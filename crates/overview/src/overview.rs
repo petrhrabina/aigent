@@ -18,7 +18,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, assets, div,
+    ParentElement, Render, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, assets, div,
 };
 use loadable::Loadable;
 use project::Project;
@@ -79,7 +80,8 @@ impl Overview {
 
         h_flex()
             .w_full()
-            // Next to the panel of a thread the label wraps, the cards stay equally high even so.
+            // Next to the panel of a thread they do not fit into one row.
+            .flex_wrap()
             .items_stretch()
             .gap_3()
             .when(state.workspace.is_some(), |this| {
@@ -325,7 +327,9 @@ fn card(
     cx: &App,
 ) -> impl IntoElement {
     v_flex()
-        .min_w_0()
+        .id(label)
+        .test_support()
+        .min_w_40()
         .flex_1()
         .gap_1()
         .p_4()

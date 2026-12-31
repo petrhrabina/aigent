@@ -97,7 +97,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 - **Rozhovor s libovolnými položkami** dá threadu `FakeWorld::give_items`, vzory položek jsou `every_item` a `long_conversation`. Změna se v okně ukáže nejdřív za 30 ms falešného času.
 - **Dialog systému na výběr složky** test zodpoví přes `cx.simulate_path_prompt_response`.
 
-**Vzhled** ukáže `task preview`: nakreslí do `target/preview` stránky nad vymyšleným světem a další (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je.
+**Vzhled** ukáže `task preview`: nakreslí do `target/preview` stránky nad vymyšleným světem a další (`real-*`) nad skutečnou dočasnou složkou, okno neotevře. Obrázky se zatím s ničím neporovnávají, prohlédni si je. Malé okno a velké písmo: `task preview -- thread 900x600 1.5`. Co v nich musí zůstat na dosah, hlídá `crates/workbench/tests/ui/sizes.rs`.
 
 **Rychlost** velkých souborů a diffů (`-- diff`) změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs` a `LONG` v `diff_view`.
 

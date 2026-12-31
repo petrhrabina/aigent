@@ -19,8 +19,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, App, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Pixels, SharedString, Styled, TestSupportExt,
-    Window, deferred, div, px,
+    MouseButton, ParentElement, Rems, SharedString, Styled, TestSupportExt, Window,
+    deferred, div, px, rems,
 };
 use search::State;
 use window::{EditorTab, TabKind, WindowState};
@@ -30,7 +30,7 @@ use crate::changes::path_of;
 use crate::editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use crate::keymap;
 
-const WIDTH: Pixels = px(560.);
+const WIDTH: Rems = rems(35.);
 
 /// How many items of one group are shown. The archive and the files can have thousands of them.
 const SHOWN: usize = 100;
@@ -767,7 +767,16 @@ fn item(
     icon: Icon,
     run: impl Fn(&mut WindowState, &mut Context<WindowState>) + 'static,
 ) -> Item {
-    let item = CommandItem::new().label(label).icon(icon);
+    let text = SharedString::from(label);
+    // Drawn here, the library would cut a long one without a mark.
+    let item = CommandItem::new().label(text.clone()).child(move |_, _| {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .child(icon.clone().size_4())
+            .child(div().flex_1().min_w_0().truncate().child(text.clone()))
+    });
     (item, Run::State(Rc::new(run)))
 }
 
@@ -783,10 +792,10 @@ fn command(
     let item = CommandItem::new().label(label).child(move |window, _| {
         h_flex()
             .flex_1()
+            .min_w_0()
             .gap_2()
             .child(Icon::new(icon).size_4())
-            .child(label)
-            .child(div().flex_1())
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .children(keymap::key_of(shown.as_ref(), focus.as_ref(), window))
     });
     (item, Run::Action(action))

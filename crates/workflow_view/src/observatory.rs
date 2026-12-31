@@ -17,8 +17,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement,
-    Pixels, StatefulInteractiveElement, Styled, Window, div, px, relative,
+    App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Rems,
+    StatefulInteractiveElement, Styled, Window, div, px, relative, rems,
 };
 use ui::{dollars, seconds};
 use workflow::{Agent, Run, State, Step, StepRun, Tokens};
@@ -26,14 +26,14 @@ use workflow::{Agent, Run, State, Step, StepRun, Tokens};
 use crate::WorkflowView;
 use crate::timeline::{Range, call_bar};
 
-const LABEL_WIDTH: Pixels = px(200.);
-const TIME_WIDTH: Pixels = px(68.);
-const COST_WIDTH: Pixels = px(60.);
-const SHARE_WIDTH: Pixels = px(48.);
-const TOKENS_WIDTH: Pixels = px(136.);
+const LABEL_WIDTH: Rems = rems(12.5);
+const TIME_WIDTH: Rems = rems(4.25);
+const COST_WIDTH: Rems = rems(3.75);
+const SHARE_WIDTH: Rems = rems(3.);
+const TOKENS_WIDTH: Rems = rems(8.5);
 /// A narrower table would squeeze the time axis, so it rather scrolls to the side.
-const MIN_WIDTH: Pixels = px(800.);
-const ROW_HEIGHT: Pixels = px(24.);
+const MIN_WIDTH: Rems = rems(50.);
+const ROW_HEIGHT: Rems = rems(1.5);
 /// Of how many points the curve of the price is.
 const COST_POINTS: u32 = 80;
 
@@ -235,7 +235,7 @@ impl WorkflowView {
                 ),
             )
             .child(
-                track_cell(range, cx).h(px(48.)).child(
+                track_cell(range, cx).h(rems(3.)).child(
                     div().absolute().inset_0().child(
                         AreaChart::new(points)
                             .id("cost-over-time")
@@ -326,8 +326,8 @@ impl WorkflowView {
                     this.child(
                         range
                             .bar(run.start, run.end())
-                            .top(px(9.))
-                            .h(px(6.))
+                            .top(rems(0.5625))
+                            .h(rems(0.375))
                             .rounded_full()
                             .bg(color),
                     )
@@ -412,7 +412,7 @@ fn chevron(is_open: bool) -> IconName {
 }
 
 fn header_row(range: Range) -> TableRow {
-    let head = |width: Pixels, text: &'static str| {
+    let head = |width: Rems, text: &'static str| {
         TableHead::new()
             .w(width)
             .min_w(width)
@@ -469,7 +469,7 @@ fn track_cell(range: Range, cx: &App) -> TableCell {
     )
 }
 
-fn number_cell(width: Pixels) -> TableCell {
+fn number_cell(width: Rems) -> TableCell {
     TableCell::new()
         .w(width)
         .min_w(width)
