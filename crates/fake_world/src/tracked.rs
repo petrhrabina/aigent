@@ -62,8 +62,9 @@ impl Tracked {
             _ => "",
         };
         let (old, new) = (self.head.as_deref(), now.as_deref());
-        let diff =
-            TextDiff::from_lines(old.unwrap_or_default(), new.unwrap_or_default());
+        let old = lines(old.unwrap_or_default());
+        let new = lines(new.unwrap_or_default());
+        let diff = compared(&old, &new);
         let hunks = diff
             .unified_diff()
             .context_radius(usize::MAX / 4)
@@ -73,10 +74,25 @@ impl Tracked {
     }
 }
 
+/// The lines as git has them. `TextDiff::from_lines` would end one by a lone `\r` too.
+fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
+fn compared<'a>(
+    old: &'a [&'a str],
+    new: &'a [&'a str],
+) -> TextDiff<'a, 'a, 'a, str> {
+    TextDiff::configure()
+        .newline_terminated(true)
+        .diff_slices(old, new)
+}
+
 pub(crate) fn line_changes(old: &Text, new: &Text) -> Vec<LineChange> {
     let (old, new) = (old.as_deref(), new.as_deref());
-    let diff =
-        TextDiff::from_lines(old.unwrap_or_default(), new.unwrap_or_default());
+    let old = lines(old.unwrap_or_default());
+    let new = lines(new.unwrap_or_default());
+    let diff = compared(&old, &new);
     let changes = diff.ops().iter().filter(|op| {
         // An unchanged part has both sides too.
         op.tag() != similar::DiffTag::Equal

@@ -347,6 +347,37 @@ fn a_change_is_read_and_committed_for_real(cx: &mut TestAppContext) {
     a_change_is_read_and_committed::<LocalParts>("changes-commit-real", cx);
 }
 
+/// A line of git ends only by `\n`, a `\r` inside of it is a character as any other.
+fn a_file_with_strange_ends_of_lines_has_a_diff<B: World>(
+    name: &str,
+    cx: &mut TestAppContext,
+) {
+    let start = B::start(name, cx);
+    let test = &start.test;
+    start.put(CHANGED, Some("a\r\nb\rc"));
+    test.click(("change", start.row(CHANGED, cx)), cx);
+    start.until("the diff", cx, |test, cx| {
+        test.patch(cx).contains("+a\r\n+b\rc\n\\ No newline")
+    });
+    start.until("its lines", cx, |test, cx| test.count("source", cx) > 0);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_file_with_strange_ends_of_lines_has_a_diff_in_the_mock(
+    cx: &mut TestAppContext,
+) {
+    a_file_with_strange_ends_of_lines_has_a_diff::<FakeWorld>("changes-ends", cx);
+}
+
+#[gpui_kit::test]
+fn a_file_with_strange_ends_of_lines_has_a_diff_for_real(cx: &mut TestAppContext) {
+    a_file_with_strange_ends_of_lines_has_a_diff::<LocalParts>(
+        "changes-ends-real",
+        cx,
+    );
+}
+
 fn what_is_thrown_away_is_asked_about<B: World>(
     name: &str,
     cx: &mut TestAppContext,

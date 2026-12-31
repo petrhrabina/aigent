@@ -13062,6 +13062,7 @@ dependencies = [
  "process",
  "project",
  "project_view",
+ "proptest",
  "record",
  "search",
  "serde_json",

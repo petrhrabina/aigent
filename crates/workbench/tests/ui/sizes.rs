@@ -7,13 +7,13 @@ use super::*;
 use crate::claude::World;
 
 impl<B: 'static> Test<B> {
-    fn resize(&self, width: f32, height: f32, cx: &mut TestAppContext) {
+    pub(super) fn resize(&self, width: f32, height: f32, cx: &mut TestAppContext) {
         VisualTestContext::from_window(self.window, cx)
             .simulate_resize(size(px(width), px(height)));
         self.draw(cx);
     }
 
-    fn zoom(&self, zoom: f64, cx: &mut TestAppContext) {
+    pub(super) fn zoom(&self, zoom: f64, cx: &mut TestAppContext) {
         self.act(cx, |state, cx| {
             let preferences = state.preferences().clone();
             preferences

@@ -7,6 +7,8 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+#[path = "ui/chance.rs"]
+mod chance;
 #[path = "ui/changes.rs"]
 mod changes;
 #[path = "ui/claude.rs"]
