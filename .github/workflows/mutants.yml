@@ -1,0 +1,60 @@
+# Breaks the changed code on purpose and lists what no test noticed (cargo-mutants). It takes hours, so it
+# runs by hand, or when this file changes. A missed one fails nothing: it is a line to look at.
+name: Mutants
+
+on:
+  push:
+    branches: [next]
+    paths: [.github/workflows/mutants.yml]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: What is changed is counted from this commit
+        default: main
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTC_WRAPPER: ''
+  # The commit before the terminal, the servers and the files were rewritten.
+  BASE: ${{ inputs.base || '8204e147' }}
+
+jobs:
+  mutants:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only crates with tests of their own: the views are tested by those of `workbench`, which are not
+        # run here. GitHub gives five computers with macOS, one is left for CI.
+        include:
+          - { name: Servers, crates: -p lsp }
+          - { name: Terminal, crates: -p terminal -p pty }
+          - { name: Files, crates: -p document -p plugin }
+          - name: Rest
+            crates: -p git -p fs -p buffer -p search -p worktree -p explorer -p settings
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest,cargo-mutants
+      - run: task claude_agent:build ghostty:library
+      - run: git diff --default-prefix "$(git merge-base "$BASE" HEAD)" HEAD > "$RUNNER_TEMP/changes.diff"
+      # 2 says that some were missed, 3 that some never ended.
+      - run: >-
+          cargo mutants --in-place --no-shuffle --output "$RUNNER_TEMP" --in-diff "$RUNNER_TEMP/changes.diff"
+          $CRATES || [ $? -eq 2 ] || [ $? -eq 3 ]
+        env:
+          CRATES: ${{ matrix.crates }}
+      - run: cat "$RUNNER_TEMP/mutants.out/missed.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+        if: '!cancelled()'
