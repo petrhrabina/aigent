@@ -38,7 +38,7 @@ pub fn dollars(cost: f64) -> String {
 pub fn short_number(number: u64) -> String {
     match number {
         0..1_000 => number.to_string(),
-        1_000..10_000 => format!("{:.1}k", number as f64 / 1_024.0),
+        1_000..10_000 => format!("{:.1}k", number as f64 / 1e3),
         10_000..1_000_000 => format!("{}k", number / 1_000),
         _ => format!("{:.1}M", number as f64 / 1e6),
     }
