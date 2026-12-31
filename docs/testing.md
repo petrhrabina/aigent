@@ -198,7 +198,7 @@ Obojí předchozí a k tomu:
 | `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
 | `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
 
-Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. Celou aplikaci zkouší GitHub ve workflow Mutants, který má job na každý crate a spouští se jen ručně: `gh workflow run mutants.yml --ref next`. Vyrábí ho `task test:mutants:workflow`, ručně se nemění. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
 
 ## Kam patří nový test
 

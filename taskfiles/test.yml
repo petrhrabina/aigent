@@ -82,7 +82,7 @@ tasks:
       Ověřuje testy, ne kód: „missed“ znamená, že kód šel rozbít a žádný test nespadl.
       Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p buffer
       Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
-      Celou větev naráz na čtyřech strojích GitHubu: gh workflow run mutants.yml --ref next -f base=main.
+      Celou aplikaci zkouší GitHub, viz test:mutants:workflow.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
     deps: [':prepare']
     preconditions:
@@ -99,6 +99,20 @@ tasks:
         if: '[ -n "{{.CLI_ARGS}}" ]'
       # Kód 3 znamená timeout, i když k němu něco testům uniklo.
       - test ! -s target/mutants/mutants.out/missed.txt
+
+  mutants:workflow:
+    desc: 'Vyrobí workflow Mutants pro GitHub, s jedním jobem na každý crate ve složce crates/'
+    summary: |
+      Pusť ji, když crate přibude, zmizí nebo hodně vyroste. Velký crate rozdělí na části, protože GitHub dá jednomu
+      jobu nejvýš 6 hodin. Crate, ve kterém není co rozbít, job nemá.
+      Sama se workflow nespouští, celá aplikace trvá dny:
+        gh workflow run mutants.yml --ref next
+        gh workflow run mutants.yml --ref next -f crate=git
+        gh workflow run mutants.yml --ref next -f base=main
+    preconditions:
+      - sh: command -v cargo-mutants && command -v jq
+        msg: '{{.MISSING_TOOL}}'
+    cmd: cargo mutants --workspace --list --json | jq --raw-output --from-file .github/scripts/mutants-workflow.jq > .github/workflows/mutants.yml
 
   miri:
     desc: 'Pustí testy v interpretu, který najde chyby paměti v unsafe kódu (miri): task test:miri [CRATES=fuzzy]'
