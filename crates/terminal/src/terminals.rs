@@ -64,6 +64,15 @@ pub enum Event {
     Emptied(WorkspaceId),
     /// The view has another order of the terminals. Nothing is to be drawn.
     Moved,
+    /// The user has clicked in one of them on the path of a file that is on the disk.
+    PathClicked {
+        /// The whole one.
+        path: PathBuf,
+        /// The line that was written with it, from one.
+        line: Option<usize>,
+        /// The column that was written with it, from one.
+        column: Option<usize>,
+    },
 }
 
 /// The terminals of all workspaces.
@@ -156,10 +165,17 @@ impl Terminals {
         self.last += 1;
         let id = Id(self.last);
         let terminal = cx.new(|_| Terminal::new(place.folder.clone(), task));
-        let watch = cx.subscribe(&terminal, move |this, _, event, cx| {
-            if *event == TerminalEvent::Ended {
-                this.ended(id, cx);
+        let watch = cx.subscribe(&terminal, move |this, _, event, cx| match event {
+            TerminalEvent::Ended => this.ended(id, cx),
+            TerminalEvent::PathClicked { path, line, column } => {
+                cx.emit(Event::PathClicked {
+                    path: path.clone(),
+                    line: *line,
+                    column: *column,
+                });
             }
+            // Who shows the terminal takes the others.
+            _ => {}
         });
         self.selected.insert(place.workspace.clone(), id);
         self.open.push(OpenTerminal {

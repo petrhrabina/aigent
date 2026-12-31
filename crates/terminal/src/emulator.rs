@@ -3,7 +3,8 @@
 //! [`Frame`] each time the window has drawn the last one.
 
 use std::cell::{Cell, RefCell};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Once, Weak};
 use std::time::{Duration, Instant};
@@ -38,7 +39,7 @@ use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
 use libghostty_vt::{Error, Terminal, fmt, focus, key, mouse, sys};
 
 use crate::frame::{Frame, Link, Marks, Screen, Span};
-use crate::links;
+use crate::links::{self, WrittenPath};
 use crate::options::Options;
 use crate::shells::{Output, Process, Size};
 
@@ -181,11 +182,37 @@ pub(crate) enum Event {
     PasteHeld(String),
     /// With the address of the link.
     LinkClicked(String),
+    PathClicked(FilePlace),
     /// The selected text was made the one that is looked for.
     SelectionSearched(String),
     /// With the exit code, `None` after a signal.
     Ended(Option<i32>),
     Failed(String),
+}
+
+/// A file that is on the disk, and the place in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FilePlace {
+    /// The whole one.
+    pub path: PathBuf,
+    /// From one.
+    pub line: Option<usize>,
+    /// From one.
+    pub column: Option<usize>,
+}
+
+/// Where a link leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Address(String),
+    File(FilePlace),
+}
+
+/// What the disk has said of the paths under the mouse. It is asked again only over another text, or when
+/// something can have changed.
+struct Checked {
+    written: Vec<WrittenPath>,
+    found: Option<(Range<usize>, FilePlace)>,
 }
 
 /// What a terminal stands on.
@@ -194,6 +221,8 @@ pub(crate) struct Setup {
     pub size: Size,
     /// Not the one that holds it: the end of the program is up to who has the terminal.
     pub process: Weak<dyn Process>,
+    /// Where the program was started, for the time when nobody knows where it is.
+    pub folder: PathBuf,
     pub output: Receiver<Output>,
     /// It ends when nobody can send them any more.
     pub commands: Receiver<Command>,
@@ -394,6 +423,7 @@ struct Selecting {
 struct Core {
     terminal: Terminal<'static>,
     process: Weak<dyn Process>,
+    folder: PathBuf,
     /// Nothing comes from it after the end of the program.
     output: Receiver<Output>,
     commands: Receiver<Command>,
@@ -413,8 +443,9 @@ struct Core {
     held: Vec<mouse::Button>,
     /// Where the mouse was the last time.
     last_mouse: Option<MouseInput>,
-    /// The address that was pressed, it is opened when it is let go over it.
-    pressed_link: Option<String>,
+    /// The link that was pressed, it is opened when it is let go over it.
+    pressed_link: Option<Target>,
+    checked: Option<Checked>,
     selecting: Selecting,
 
     search: Option<Search<'static>>,
@@ -439,6 +470,7 @@ impl Core {
             options,
             size,
             process,
+            folder,
             output,
             commands,
             events,
@@ -479,6 +511,7 @@ impl Core {
         let mut core = Self {
             terminal,
             process,
+            folder,
             output,
             commands,
             events,
@@ -495,6 +528,7 @@ impl Core {
             held: Vec::new(),
             last_mouse: None,
             pressed_link: None,
+            checked: None,
             selecting: Selecting {
                 gesture: Gesture::new()?,
                 press,
@@ -620,6 +654,8 @@ impl Core {
     /// Returns how many bytes it was.
     fn hear(&mut self, output: Output) -> usize {
         self.is_changed = true;
+        // A command can have made the file or gone to another folder.
+        self.checked = None;
         match output {
             Output::Bytes(bytes) => {
                 self.terminal.vt_write(&bytes);
@@ -879,7 +915,7 @@ impl Core {
         let link = self.link_at(input)?;
         match input.action {
             MouseAction::Press(mouse::Button::Left) if link.is_some() => {
-                self.pressed_link = link.as_ref().map(|it| it.address.clone());
+                self.pressed_link = link.as_ref().map(|(_, to)| to.clone());
             }
             MouseAction::Press(button) if is_tracked => {
                 self.held.push(button);
@@ -890,10 +926,13 @@ impl Core {
             }
             MouseAction::Release(button) => {
                 let pressed = self.pressed_link.take();
-                if let (Some(pressed), Some(link)) = (pressed, &link)
-                    && pressed == link.address
+                if let (Some(pressed), Some((_, to))) = (pressed, &link)
+                    && pressed == *to
                 {
-                    self.tell(Event::LinkClicked(pressed));
+                    self.tell(match pressed {
+                        Target::Address(address) => Event::LinkClicked(address),
+                        Target::File(place) => Event::PathClicked(place),
+                    });
                 }
                 if let Some(at) = self.held.iter().position(|it| *it == button) {
                     self.held.remove(at);
@@ -912,7 +951,7 @@ impl Core {
             MouseAction::Press(_) | MouseAction::Move => {}
             MouseAction::Wheel(lines) => self.wheel(input, lines, is_tracked)?,
         }
-        self.marks.link = link;
+        self.marks.link = link.map(|(link, _)| link);
         Ok(())
     }
 
@@ -1200,19 +1239,26 @@ impl Core {
     // Links
 
     /// The link under the mouse, while the command key is held.
-    fn link_at(&self, input: MouseInput) -> Result<Option<Link>, Error> {
+    fn link_at(
+        &mut self,
+        input: MouseInput,
+    ) -> Result<Option<(Link, Target)>, Error> {
         let size = self.size.get();
         let is_in = input.x >= 0.
             && input.y >= 0.
             && input.x < f32::from(size.columns) * f32::from(size.cell_width)
             && input.y < f32::from(size.lines) * f32::from(size.cell_height);
         if !is_in || !input.modifiers.contains(key::Mods::SUPER) {
+            self.checked = None;
             return Ok(None);
         }
         let at = self.cell_at(input.x, input.y);
         let row = u16::try_from(at.y).unwrap_or(u16::MAX);
         match self.address_in(at.x, row)? {
-            Some(address) => self.marked_link(at.x, row, address).map(Some),
+            Some(address) => {
+                let link = self.marked_link(at.x, row, address.clone())?;
+                Ok(Some((link, Target::Address(address))))
+            }
             None => self.written_link(at.x, row),
         }
     }
@@ -1253,8 +1299,12 @@ impl Core {
         })
     }
 
-    /// An address that is only a text. It can go on in the next lines.
-    fn written_link(&self, x: u16, row: u16) -> Result<Option<Link>, Error> {
+    /// An address or a path that is only a text. It can go on in the next lines.
+    fn written_link(
+        &mut self,
+        x: u16,
+        row: u16,
+    ) -> Result<Option<(Link, Target)>, Error> {
         let size = self.size.get();
         let line = |row: u16| {
             let at = Coordinate {
@@ -1300,7 +1350,15 @@ impl Core {
                 written.push(if character == '\0' { ' ' } else { character });
             }
         }
-        let Some(range) = links::address_at(&written, under) else {
+        let address = links::address_at(&written, under).map(|range| {
+            let address = written[range.clone()].to_string();
+            (range, Target::Address(address))
+        });
+        let found = address.or_else(|| {
+            let (range, place) = self.file_at(&written, under)?;
+            Some((range, Target::File(place)))
+        });
+        let Some((range, target)) = found else {
             return Ok(None);
         };
         let mut spans: Vec<Span> = Vec::new();
@@ -1315,10 +1373,44 @@ impl Core {
                 }),
             }
         }
-        Ok(Some(Link {
-            address: written[range].to_string(),
-            spans,
-        }))
+        let address = match &target {
+            Target::Address(address) => address.clone(),
+            Target::File(place) => {
+                let numbers = [place.line, place.column].into_iter().flatten();
+                numbers.fold(place.path.display().to_string(), |all, number| {
+                    format!("{all}:{number}")
+                })
+            }
+        };
+        Ok(Some((Link { address, spans }, target)))
+    }
+
+    /// The file whose path is under the mouse. The disk is not asked while the mouse stays over one text.
+    fn file_at(
+        &mut self,
+        text: &str,
+        at: usize,
+    ) -> Option<(Range<usize>, FilePlace)> {
+        let written = links::paths_at(text, at);
+        let known = self.checked.take().filter(|it| it.written == written);
+        let checked = known.unwrap_or_else(|| {
+            let process = self.process.upgrade();
+            let folder = process
+                .and_then(|it| it.folder())
+                .unwrap_or_else(|| self.folder.clone());
+            let home = std::env::home_dir();
+            let found = written.iter().find_map(|it| {
+                let path = links::whole_path(&it.path, &folder, home.as_deref())?;
+                let place = FilePlace {
+                    path,
+                    line: it.line,
+                    column: it.column,
+                };
+                place.path.is_file().then_some((it.range.clone(), place))
+            });
+            Checked { written, found }
+        });
+        self.checked.insert(checked).found.clone()
     }
 
     // The search
@@ -1480,6 +1572,11 @@ mod tests {
 
     /// A terminal without a shell, whose cell has ten by twenty pixels.
     fn core(text: &str) -> (Core, UnboundedReceiver<Event>) {
+        core_in(PathBuf::from("/"), text)
+    }
+
+    /// The same, which was started in the folder.
+    fn core_in(folder: PathBuf, text: &str) -> (Core, UnboundedReceiver<Event>) {
         let size = Size {
             columns: 20,
             lines: 4,
@@ -1492,6 +1589,7 @@ mod tests {
             options: Arc::default(),
             size,
             process: gone,
+            folder,
             output: never(),
             commands: never(),
             events,
@@ -1566,6 +1664,62 @@ mod tests {
             matches!(&opened[..], [Event::LinkClicked(it)] if *it == link.address),
             "{opened:?}"
         );
+    }
+
+    #[test]
+    fn a_path_over_two_lines_is_one_link_and_a_click_tells_the_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("long-name-of.rs");
+        fs::write(&path, "").unwrap();
+        let text = "error in ./long-name-of.rs:42:7, sorry";
+        let (mut core, mut heard) = core_in(folder.path().into(), text);
+        let command = key::Mods::SUPER;
+        mouse(&mut core, MouseAction::Move, (2.5, 1.5), key::Mods::empty());
+        assert_eq!(core.marks.link, None);
+        mouse(&mut core, MouseAction::Move, (2.5, 1.5), command);
+        let link = core.marks.link.clone().unwrap();
+        assert_eq!(link.address, format!("{}:42:7", path.display()));
+        let spans =
+            [(0, 9..20), (1, 0..11)].map(|(row, columns)| Span { row, columns });
+        assert_eq!(link.spans, spans);
+
+        mouse(&mut core, MouseAction::Press(LEFT), (2.5, 1.5), command);
+        mouse(&mut core, MouseAction::Release(LEFT), (9.5, 0.5), command);
+        let place = FilePlace {
+            path,
+            line: Some(42),
+            column: Some(7),
+        };
+        let opened = events(&mut heard);
+        assert!(
+            matches!(&opened[..], [Event::PathClicked(it)] if *it == place),
+            "{opened:?}"
+        );
+    }
+
+    #[test]
+    fn a_path_is_a_link_only_when_the_disk_has_it_and_it_is_asked_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.rs");
+        let (mut core, _heard) = core_in(folder.path().into(), "a.rs:1");
+        let mut is_link = |x: f32, modifiers: key::Mods| {
+            mouse(&mut core, MouseAction::Move, (x, 0.5), modifiers);
+            core.marks.link.is_some()
+        };
+        let command = key::Mods::SUPER;
+        assert!(!is_link(0.5, command));
+        fs::write(&path, "").unwrap();
+        // The mouse is still over the same text.
+        assert!(!is_link(1.5, command));
+        assert!(!is_link(1.5, key::Mods::empty()));
+        assert!(is_link(1.5, command));
+        fs::remove_file(&path).unwrap();
+        assert!(is_link(2.5, command));
+
+        // What has run since then can have removed it.
+        core.hear(Output::Bytes(b"\r\n".to_vec()));
+        mouse(&mut core, MouseAction::Move, (2.5, 0.5), command);
+        assert_eq!(core.marks.link, None);
     }
 
     #[test]

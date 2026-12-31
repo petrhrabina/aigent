@@ -59,6 +59,7 @@ fn start(cx: &mut TestAppContext) -> Test {
                 Event::NotOpened(error) => error.to_string(),
                 Event::Emptied(workspace) => format!("{workspace} is empty"),
                 Event::Moved => "moved".to_string(),
+                Event::PathClicked { .. } => "a path was clicked".to_string(),
             });
         })
         .detach();
