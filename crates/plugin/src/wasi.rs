@@ -1,3 +1,5 @@
+//! A plugin as a program in WASM: where it is on the disk, its start, and the messages with it.
+
 mod pipe;
 #[cfg(test)]
 pub mod tests;
@@ -24,12 +26,7 @@ use lsp_types::{
 };
 use paths::Directory;
 use psp_types::{Notification, Request};
-use rpc::{
-    RpcError,
-    core::CoreRpcHandler,
-    plugin::{VoltID, VoltInfo, VoltMetadata},
-    style::LineStyle,
-};
+use rpc::{RpcError, core::CoreRpcHandler, plugin::VoltID, style::LineStyle};
 use wasi_experimental_http_wasmtime::{HttpCtx, HttpState};
 use wasmtime_wasi::{
     FsPerms, I32Exit, WasiCtxBuilder, p0,
@@ -37,17 +34,19 @@ use wasmtime_wasi::{
 };
 
 use self::pipe::WasiPipe;
-use super::{
-    PluginCatalogRpcHandler, client_capabilities,
-    document_change::DocumentChange,
-    psp::{
-        PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
-        PluginServerRpc, ResponseSender, RpcCallback, handle_plugin_server_message,
-        without_message,
-    },
-    volt_icon,
+use crate::{
+    News, PluginsRpc,
+    volt::{VoltInfo, VoltMetadata},
 };
-use crate::psp::PluginServerRpcHandler;
+use lsp::{
+    DocumentChange, ServersRpc, client_capabilities,
+    host::PluginHostHandler,
+    psp::{
+        PluginHandlerNotification, PluginServerHandler, PluginServerRpc,
+        PluginServerRpcHandler, ResponseSender, RpcCallback,
+        handle_plugin_server_message, one_line, without_message,
+    },
+};
 
 pub struct Plugin {
     host: PluginHostHandler,
@@ -147,7 +146,7 @@ impl Plugin {
     fn initialize(&mut self) {
         let workspace = self.host.workspace.clone();
         let configurations = self.configurations.as_ref().map(unflatten_map);
-        let root_uri = workspace.and_then(|p| crate::workspace_uri(&p));
+        let root_uri = workspace.and_then(|p| lsp::workspace_uri(&p));
         let server_rpc = self.host.server_rpc.clone();
         let catalog_rpc = self.host.catalog_rpc.clone();
         self.host.server_rpc.server_request_async(
@@ -200,7 +199,7 @@ impl Plugin {
                     }
                 },
                 Err(err) => {
-                    crate::psp::log_request_error(&err);
+                    lsp::psp::log_request_error(&err);
                 }
             },
         );
@@ -208,7 +207,7 @@ impl Plugin {
 }
 
 pub(crate) fn load_all_volts(
-    plugin_rpc: &PluginCatalogRpcHandler,
+    plugin_rpc: &PluginsRpc,
     extra_plugin_paths: &[PathBuf],
     disabled_volts: &[VoltID],
 ) {
@@ -218,7 +217,7 @@ pub(crate) fn load_all_volts(
         .filter_map(|meta| {
             meta.wasm.as_ref()?;
             let icon = volt_icon(&meta);
-            plugin_rpc.core_rpc.volt_installed(meta.clone(), icon);
+            plugin_rpc.news.send(&News::Installed(meta.clone(), icon));
             if disabled_volts.contains(&meta.id()) {
                 return None;
             }
@@ -354,8 +353,7 @@ fn find_volts(
 /// ```
 /// use fs::File;
 /// use std::io::Write;
-/// use plugin_host::wasi::load_volt;
-/// use rpc::plugin::VoltMetadata;
+/// use plugin::{volt::VoltMetadata, wasi::load_volt};
 ///
 /// let parent_path = std::env::current_dir().unwrap();
 /// let mut file = File::create(parent_path.join("volt.toml")).unwrap();
@@ -449,7 +447,7 @@ fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
 ///
 /// Fails when the plugin is not installed or the loop of the plugins has ended.
 pub(crate) fn enable_volt(
-    plugin_rpc: &PluginCatalogRpcHandler,
+    plugin_rpc: &PluginsRpc,
     extra_plugin_paths: &[PathBuf],
     volt: &VoltInfo,
 ) -> Result<()> {
@@ -466,7 +464,7 @@ pub(crate) fn enable_volt(
 pub(crate) fn start_or_tell(
     workspace: Option<PathBuf>,
     configurations: Option<HashMap<String, serde_json::Value>>,
-    plugin_rpc: &PluginCatalogRpcHandler,
+    plugin_rpc: &ServersRpc,
     meta: &VoltMetadata,
 ) {
     // A theme, which has nothing to start.
@@ -492,23 +490,12 @@ pub(crate) fn tell_not_started(
     core_rpc.show_error(&format!("Plugin: {name}"), message);
 }
 
-/// Why `err` came about, in one line for a message.
+/// Why `err` came about, in one line for a message. A plugin can have ended by itself too.
 #[must_use]
 pub fn reason(err: &anyhow::Error) -> String {
     match err.downcast_ref::<I32Exit>() {
         Some(exit) => format!("it exited with code {}", exit.0),
-        None => one_line(&err.root_cause().to_string()),
-    }
-}
-
-fn one_line(text: &str) -> String {
-    const LONGEST: usize = 200;
-    let words: Vec<_> = text.split_whitespace().collect();
-    let line = words.join(" ");
-    let line = line.trim_end_matches('.');
-    match line.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}...", &line[..end]),
-        None => line.to_string(),
+        None => lsp::psp::reason(err),
     }
 }
 
@@ -529,13 +516,13 @@ fn panic_text(stderr: &str) -> Option<String> {
 /// Ends what waits for a volt, and what it has given itself, once its thread ends.
 struct EndsIo {
     volt: PluginServerRpcHandler,
-    catalog: PluginCatalogRpcHandler,
+    catalog: ServersRpc,
 }
 
 impl Drop for EndsIo {
     fn drop(&mut self) {
         self.volt.end_io();
-        self.catalog.given.lock().take_back(self.volt.plugin_id);
+        self.catalog.take_back(self.volt.plugin_id);
         self.catalog.core_rpc.servers_changed();
     }
 }
@@ -571,7 +558,7 @@ fn system_of(
 fn host_of(
     workspace: Option<PathBuf>,
     meta: &VoltMetadata,
-    plugin_rpc: &PluginCatalogRpcHandler,
+    plugin_rpc: &ServersRpc,
     rpc: &PluginServerRpcHandler,
 ) -> PluginHostHandler {
     PluginHostHandler::new(
@@ -725,7 +712,7 @@ fn tell_start<T>(
 pub(crate) fn start_volt(
     workspace: Option<PathBuf>,
     configurations: Option<HashMap<String, serde_json::Value>>,
-    plugin_rpc: &PluginCatalogRpcHandler,
+    plugin_rpc: &ServersRpc,
     meta: &VoltMetadata,
 ) -> Result<()> {
     let engine = wasmtime::Engine::default();
@@ -762,7 +749,7 @@ pub(crate) fn start_volt(
     linker.func_wrap("lapce", "host_handle_rpc", move || {
         answer_volt(&local_rpc, stdout.read_all(), &local_stdin, &volt_name);
     })?;
-    let log_target = format!("plugin_host::wasi::{}::{}", meta.author, meta.name);
+    let log_target = format!("plugin::wasi::{}::{}", meta.author, meta.name);
     let log_stderr = move || {
         let msg = String::from_utf8_lossy(&stderr.read_all()).into_owned();
         if !msg.is_empty() {
@@ -851,4 +838,19 @@ fn unflatten_map(map: &HashMap<String, serde_json::Value>) -> serde_json::Value 
         }
     }
     new
+}
+
+pub(crate) fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
+    let dir = volt.dir.as_ref()?;
+    let icon = dir.join(volt.icon.as_ref()?);
+    match fs::read(&icon) {
+        Ok(icon) => Some(icon),
+        Err(err) => {
+            tracing::warn!(
+                "the icon {icon:?} of the plugin {} could not be read: {err:#}",
+                volt.id()
+            );
+            None
+        }
+    }
 }

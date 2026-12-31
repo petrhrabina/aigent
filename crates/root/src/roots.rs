@@ -9,10 +9,9 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use parking_lot::{Mutex, RwLock};
-use process::Environment;
 
 use crate::messages::Listeners;
-use crate::{Error, Line, Listener, Root};
+use crate::{Error, Line, Listener, Root, Serves};
 
 /// How long the proxy of a folder stays after the window has left it. The user often comes back, and a
 /// language server takes minutes to know a large project again.
@@ -41,14 +40,14 @@ struct Shared {
     quiet: Mutex<HashMap<PathBuf, Instant>>,
     listeners: RwLock<Vec<Hears>>,
     idle: Duration,
-    environment: Environment,
+    serves: Arc<dyn Serves>,
 }
 
 impl Roots {
-    /// The proxy of a folder ends `idle` after nobody has needed it, see [`IDLE`]. The programs that it
-    /// starts get `environment`.
+    /// The proxy of a folder ends `idle` after nobody has needed it, see [`IDLE`]. `serves` is
+    /// what the proxies do.
     #[must_use]
-    pub fn new(idle: Duration, environment: Environment) -> Self {
+    pub fn new(idle: Duration, serves: Arc<dyn Serves>) -> Self {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new(Shared {
             proxies: Mutex::default(),
@@ -56,7 +55,7 @@ impl Roots {
             quiet: Mutex::default(),
             listeners: RwLock::default(),
             idle,
-            environment,
+            serves,
         });
         let tidied = Arc::downgrade(&shared);
         let tidy = move || tidied.upgrade()?.tidy();
@@ -103,15 +102,11 @@ impl Roots {
             // Another call was faster.
             Entry::Occupied(running) => Ok(running.get().clone()),
             Entry::Vacant(place) => {
-                let root = Root::start(
-                    cwd,
-                    LIMIT,
-                    self.shared.environment.clone(),
-                    |line| {
+                let root =
+                    Root::start(cwd, LIMIT, self.shared.serves.clone(), |line| {
                         let listeners = self.shared.listeners.read();
                         Listeners(listeners.iter().map(|it| it(cwd, line)).collect())
-                    },
-                );
+                    });
                 let root = root.map_err(|error| Error::NotStarted {
                     cwd: cwd.to_path_buf(),
                     source: Arc::new(error),
@@ -160,7 +155,7 @@ impl Roots {
     /// Ends all proxies and waits for their language servers, but not for longer than `limit`.
     pub fn end(&self, limit: Duration) {
         self.close(Path::new("/"));
-        if !proxy::wait_for_servers(limit) {
+        if !self.shared.serves.wait_for_end(limit) {
             tracing::warn!("a language server has not ended with the application");
         }
     }
@@ -230,8 +225,12 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use parking_lot::MutexGuard;
-    use rpc::core::CoreNotification;
-    use rpc::proxy::ProxyRequest;
+    use rpc::RequestId;
+    use rpc::core::{CoreNotification, CoreRpcHandler};
+    use rpc::proxy::{
+        Abilities, ProxyHandler, ProxyNotification, ProxyRequest, ProxyResponse,
+        ProxyRpcHandler,
+    };
 
     use super::*;
 
@@ -257,6 +256,35 @@ mod tests {
         }
     }
 
+    /// A proxy that answers each question.
+    struct Answers(ProxyRpcHandler);
+
+    impl ProxyHandler for Answers {
+        fn handle_notification(&mut self, _: ProxyNotification) {}
+
+        fn handle_request(&mut self, id: RequestId, _: ProxyRequest) {
+            let abilities = Abilities::default();
+            let answer = ProxyResponse::GetAbilitiesResponse { abilities };
+            self.0.handle_response(id, Ok(answer));
+        }
+    }
+
+    struct Answering;
+
+    impl Serves for Answering {
+        fn handler(
+            &self,
+            _: CoreRpcHandler,
+            rpc: ProxyRpcHandler,
+        ) -> Box<dyn ProxyHandler> {
+            Box::new(Answers(rpc))
+        }
+
+        fn wait_for_end(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
     struct Ear(Heard, String);
 
     impl Listener for Ear {
@@ -278,9 +306,8 @@ mod tests {
     impl World {
         fn new(idle: Duration) -> Self {
             let folder = tempfile::tempdir().unwrap();
-            paths::Directory::set_home(&folder.path().join("home")).unwrap();
             let (roots, heard) =
-                (Roots::new(idle, Environment::inherited()), Heard::default());
+                (Roots::new(idle, Arc::new(Answering)), Heard::default());
             let all = heard.clone();
             roots.listen(move |cwd, _| {
                 let name = cwd.file_name().unwrap().to_str().unwrap().to_string();

@@ -1,29 +1,19 @@
-mod abilities;
-pub mod catalog;
-mod document_change;
-mod given;
-pub mod lsp;
-pub mod psp;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_support;
-pub mod wasi;
+//! What is asked of the language servers of one folder and told to them. [`ServersRpc`] takes it from any
+//! thread, and one thread does it over [`ServersOfFolder`].
 
 use std::{
     borrow::Cow,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, LazyLock,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    thread,
-    time::Duration,
 };
 
 use anyhow::{Result, anyhow};
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
-use flate2::read::GzDecoder;
 use floem_rope::{Rope, RopeDelta};
 use lsp_types::{
     CallHierarchyClientCapabilities, CallHierarchyIncomingCall,
@@ -74,34 +64,41 @@ use lsp_types::{
     },
 };
 use parking_lot::Mutex;
-use paths::Directory;
 use process::Environment;
+use psp_types::StartLspServerParams;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
-    plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
+    plugin::{PluginId, VoltID},
     proxy::Abilities,
     style::LineStyle,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
-use tar::Archive;
-use tempfile::TempDir;
 
-use self::{
-    catalog::PluginCatalog,
+use buffer::language_id_from_path;
+
+use crate::{
     document_change::DocumentChange,
     given::Given,
     psp::{CloneableCallback, PluginServerRpcHandler, RpcCallback},
-    wasi::load_volt,
 };
-use buffer::language_id_from_path;
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it is made once and moved a few times, a box would be one more allocation for each"
-)]
-pub enum PluginCatalogRpc {
+/// A server that a plugin wants to have.
+pub(crate) struct ServerToStart {
+    pub(crate) params: StartLspServerParams,
+    pub(crate) workspace: Option<PathBuf>,
+    pub(crate) volt_id: VoltID,
+    pub(crate) volt_display_name: String,
+    pub(crate) spawner: PluginServerRpcHandler,
+    pub(crate) plugin_id: PluginId,
+    pub(crate) pwd: Option<PathBuf>,
+    /// Disconnects when the plugin has ended.
+    pub(crate) spawner_ended: Receiver<()>,
+}
+
+pub(crate) enum ServersMessage {
+    Start(Box<ServerToStart>),
     ServerRequest {
         plugin_id: Option<PluginId>,
         request_sent: Option<Arc<AtomicUsize>>,
@@ -147,13 +144,13 @@ pub enum PluginCatalogRpc {
         text_document: TextDocumentIdentifier,
         text: Rope,
     },
-    Handler(PluginCatalogNotification),
+    Handler(ServersNotification),
     Shutdown,
 }
 
-pub enum PluginCatalogNotification {
-    UpdatePluginConfigs(HashMap<String, HashMap<String, serde_json::Value>>),
-    UnactivatedVolts(Vec<VoltMetadata>),
+/// What has happened to the servers of a folder, or is to happen with them all.
+pub enum ServersNotification {
+    /// A plugin or a language server runs.
     PluginServerLoaded(PluginServerRpcHandler),
     /// A plugin has said what it can do. This can come before the plugin itself does.
     PluginInitialized(PluginId),
@@ -161,28 +158,22 @@ pub enum PluginCatalogNotification {
     ServerStopped(PluginId),
     /// Ends all that runs and starts what the open files need.
     RestartServers,
-    InstallVolt(VoltInfo),
-    /// What the install of this number has fetched, or why it has nothing.
-    VoltFetched(VoltInfo, u64, Result<FetchedVolt>),
-    /// The version that the install of this number has put in its place, or why it could not.
-    VoltInPlace(VoltInfo, u64, Result<VoltMetadata>),
-    /// An uninstall has dropped an install or update of the volt, and then failed itself.
-    InstallDropped(VoltInfo),
-    StopVolt(VoltInfo),
-    EnableVolt(VoltInfo),
-    ReloadVolt(VoltMetadata),
-    RemoveVolt(VoltMetadata),
+    /// [`Plugins::hear`](crate::Plugins::hear) has something to do.
+    PluginsWoken,
+    /// Ends all that runs.
     Shutdown,
 }
 
+/// The way to the servers of one folder, from any thread. A copy leads to the same ones.
 #[derive(Clone)]
-pub struct PluginCatalogRpcHandler {
+pub struct ServersRpc {
+    /// Takes what they say by themselves.
     pub core_rpc: CoreRpcHandler,
     /// For the programs of the user, such as language servers.
-    pub(crate) environment: Environment,
-    plugin_tx: Sender<PluginCatalogRpc>,
-    plugin_rx: Arc<Mutex<Option<Receiver<PluginCatalogRpc>>>>,
-    given: Arc<Mutex<Given>>,
+    pub environment: Environment,
+    plugin_tx: Sender<ServersMessage>,
+    plugin_rx: Arc<Mutex<Option<Receiver<ServersMessage>>>>,
+    pub(crate) given: Arc<Mutex<Given>>,
     /// The request of the app that this handler asks for, if there is one.
     asked_by: Option<RequestId>,
     /// The edits that servers wait for, by the number the app has got them with.
@@ -196,7 +187,8 @@ struct Edits {
     waiting: HashMap<u64, (PluginServerRpcHandler, jsonrpc_lite::Id)>,
 }
 
-impl PluginCatalogRpcHandler {
+impl ServersRpc {
+    /// Nothing runs yet. What starts gets `environment`.
     #[must_use]
     pub fn new(core_rpc: CoreRpcHandler, environment: Environment) -> Self {
         let (plugin_tx, plugin_rx) = crossbeam_channel::unbounded();
@@ -213,28 +205,58 @@ impl PluginCatalogRpcHandler {
 
     /// The same handler, whose requests end when [`Self::cancel`] is called with this number.
     #[must_use]
-    pub fn for_request(&self, id: RequestId) -> Self {
+    pub(crate) fn for_request(&self, id: RequestId) -> Self {
         Self {
             asked_by: Some(id),
             ..self.clone()
         }
     }
 
+    /// Takes back all that the plugin has given, and takes nothing more from it.
+    pub fn take_back(&self, plugin: PluginId) {
+        self.given.lock().take_back(plugin);
+    }
+
+    /// Has [`Plugins::hear`](crate::Plugins::hear) called on the thread of the servers.
+    pub fn wake_plugins(&self) {
+        if self.notify(ServersNotification::PluginsWoken).is_err() {
+            tracing::debug!("the servers of the folder have ended already");
+        }
+    }
+
+    /// The first plugin or server that has said it runs, for a test that has no loop.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there comes none.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn first_loaded(&self) -> PluginServerRpcHandler {
+        let messages = self.plugin_rx.lock().take().expect("there is no loop");
+        let mut loaded = messages.iter().filter_map(|told| match told {
+            ServersMessage::Handler(ServersNotification::PluginServerLoaded(
+                plugin,
+            )) => Some(plugin),
+            _ => None,
+        });
+        loaded.next().expect("a plugin has started")
+    }
+
     /// Gives up what was asked for the request of the app. It ends with an error then.
-    pub fn cancel(&self, id: RequestId) {
-        if let Err(err) = self.plugin_tx.send(PluginCatalogRpc::Cancel(id)) {
+    pub(crate) fn cancel(&self, id: RequestId) {
+        if let Err(err) = self.plugin_tx.send(ServersMessage::Cancel(id)) {
             tracing::error!("{:?}", err);
         }
     }
 
     /// What the servers of the file can be asked for.
-    pub fn abilities(
+    pub(crate) fn abilities(
         &self,
         path: &Path,
         f: impl FnOnce(Result<Abilities, RpcError>) + Send + 'static,
     ) {
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
-        let asked = PluginCatalogRpc::Abilities {
+        let asked = ServersMessage::Abilities {
             language_id,
             path: path.to_path_buf(),
             f: Box::new(f),
@@ -244,7 +266,7 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    fn ask_for_edit(
+    pub(crate) fn ask_for_edit(
         &self,
         server: PluginServerRpcHandler,
         id: jsonrpc_lite::Id,
@@ -261,7 +283,7 @@ impl PluginCatalogRpcHandler {
     }
 
     /// Tells the server how the edit that it has asked for ended.
-    pub fn edit_applied(&self, number: u64, failure: Option<&str>) {
+    pub(crate) fn edit_applied(&self, number: u64, failure: Option<&str>) {
         let waiting = self.edits.lock().waiting.remove(&number);
         let Some((server, id)) = waiting else {
             tracing::warn!("no server waits for the edit {number}");
@@ -274,151 +296,38 @@ impl PluginCatalogRpcHandler {
         server.answer_later(id, &answer);
     }
 
-    /// Handles what comes for the plugins until nobody can send more.
+    /// What comes for the servers. Whoever has it does it.
     ///
     /// # Panics
     ///
     /// Panics when it is called a second time.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each message, and all it does is to pass it on"
-    )]
-    pub fn mainloop(&self, plugin: &mut PluginCatalog) {
-        let plugin_rx = self
-            .plugin_rx
-            .lock()
-            .take()
-            .expect("the loop of the plugins runs once");
-        loop {
-            let msg = match plugin.next_end() {
-                Some(end) => plugin_rx.recv_deadline(end),
-                None => plugin_rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            let msg = match msg {
-                Ok(msg) => msg,
-                Err(RecvTimeoutError::Timeout) => {
-                    plugin.end_idle();
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => return,
-            };
-            match msg {
-                PluginCatalogRpc::ServerRequest {
-                    plugin_id,
-                    request_sent,
-                    asked_by,
-                    method,
-                    params,
-                    language_id,
-                    path,
-                    check,
-                    f,
-                } => {
-                    plugin.handle_server_request(
-                        plugin_id,
-                        request_sent,
-                        asked_by,
-                        method,
-                        params,
-                        language_id,
-                        path,
-                        check,
-                        f,
-                    );
-                }
-                PluginCatalogRpc::ServerNotification {
-                    plugin_id,
-                    method,
-                    params,
-                    language_id,
-                    path,
-                    check,
-                } => {
-                    plugin.handle_server_notification(
-                        plugin_id,
-                        method,
-                        params,
-                        language_id,
-                        path,
-                        check,
-                    );
-                }
-                PluginCatalogRpc::Cancel(asked_by) => plugin.cancel(asked_by),
-                PluginCatalogRpc::Abilities {
-                    language_id,
-                    path,
-                    f,
-                } => f.call(Ok(plugin.abilities_for(&language_id, &path))),
-                PluginCatalogRpc::Handler(notification) => {
-                    plugin.handle_notification(notification);
-                }
-                PluginCatalogRpc::FormatSemanticTokens {
-                    plugin_id,
-                    tokens,
-                    text,
-                    f,
-                } => {
-                    plugin.format_semantic_tokens(plugin_id, tokens, text, f);
-                }
-                PluginCatalogRpc::DidOpenTextDocument { document } => {
-                    plugin.handle_did_open_text_document(&document);
-                }
-                PluginCatalogRpc::DidCloseTextDocument {
-                    language_id,
-                    document,
-                } => {
-                    plugin.handle_did_close_text_document(&language_id, &document);
-                }
-                PluginCatalogRpc::DidSaveTextDocument {
-                    language_id,
-                    path,
-                    text_document,
-                    text,
-                } => {
-                    plugin.handle_did_save_text_document(
-                        &language_id,
-                        &path,
-                        &text_document,
-                        &text,
-                    );
-                }
-                PluginCatalogRpc::DidChangeTextDocument(change) => {
-                    plugin.handle_did_change_text_document(change);
-                }
-                PluginCatalogRpc::Shutdown => {
-                    return;
-                }
-            }
-        }
+    pub(crate) fn take_messages(&self) -> Receiver<ServersMessage> {
+        let messages = self.plugin_rx.lock().take();
+        messages.expect("the loop of the servers runs once")
+    }
+
+    /// Has a server of a plugin started.
+    pub(crate) fn start_server(&self, server: ServerToStart) -> Result<()> {
+        self.plugin_tx
+            .send(ServersMessage::Start(Box::new(server)))
+            .map_err(|_| anyhow!("the servers of the folder have ended"))
     }
 
     /// Ends the catalog and its plugins. A catalog that has ended already, as after an
     /// earlier call, has no one left to tell, which is no error.
-    pub fn shutdown(&self) {
-        if self
-            .catalog_notification(PluginCatalogNotification::Shutdown)
-            .is_err()
-            || self.plugin_tx.send(PluginCatalogRpc::Shutdown).is_err()
+    pub(crate) fn shutdown(&self) {
+        if self.notify(ServersNotification::Shutdown).is_err()
+            || self.plugin_tx.send(ServersMessage::Shutdown).is_err()
         {
             tracing::debug!("the plugin catalog has ended already");
         }
     }
 
-    fn catalog_notification(
-        &self,
-        notification: PluginCatalogNotification,
-    ) -> Result<()> {
+    fn notify(&self, notification: ServersNotification) -> Result<()> {
         self.plugin_tx
-            .send(PluginCatalogRpc::Handler(notification))
+            .send(ServersMessage::Handler(notification))
             .map_err(|e| anyhow!(e.to_string()))?;
         Ok(())
-    }
-
-    /// Tells the catalog, from a thread that has no one else to tell.
-    fn tell(&self, notification: PluginCatalogNotification) {
-        if let Err(err) = self.catalog_notification(notification) {
-            tracing::error!("{:?}", err);
-        }
     }
 
     fn send_request_to_all_plugins<P, Resp>(
@@ -508,7 +417,7 @@ impl PluginCatalogRpcHandler {
     ) {
         let params = serde_json::to_value(params)
             .expect("the parameters of the protocol are plain data");
-        let rpc = PluginCatalogRpc::ServerRequest {
+        let rpc = ServersMessage::ServerRequest {
             plugin_id,
             request_sent,
             asked_by: self.asked_by,
@@ -535,7 +444,7 @@ impl PluginCatalogRpcHandler {
     ) {
         let params = serde_json::to_value(params)
             .expect("the parameters of the protocol are plain data");
-        let rpc = PluginCatalogRpc::ServerNotification {
+        let rpc = ServersMessage::ServerNotification {
             plugin_id,
             method: method.into(),
             params,
@@ -548,45 +457,41 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    pub fn format_semantic_tokens(
+    pub(crate) fn format_semantic_tokens(
         &self,
         plugin_id: PluginId,
         tokens: SemanticTokens,
         text: Rope,
         f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
     ) {
-        if let Err(err) =
-            self.plugin_tx.send(PluginCatalogRpc::FormatSemanticTokens {
-                plugin_id,
-                tokens,
-                text,
-                f,
-            })
-        {
+        if let Err(err) = self.plugin_tx.send(ServersMessage::FormatSemanticTokens {
+            plugin_id,
+            tokens,
+            text,
+            f,
+        }) {
             tracing::error!("{:?}", err);
         }
     }
 
-    pub fn did_save_text_document(&self, path: &Path, text: Rope) {
+    pub(crate) fn did_save_text_document(&self, path: &Path, text: Rope) {
         let Some(uri) = file_uri(path) else {
             return;
         };
         let text_document = TextDocumentIdentifier::new(uri);
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
-        if let Err(err) =
-            self.plugin_tx.send(PluginCatalogRpc::DidSaveTextDocument {
-                language_id,
-                text_document,
-                path: path.into(),
-                text,
-            })
-        {
+        if let Err(err) = self.plugin_tx.send(ServersMessage::DidSaveTextDocument {
+            language_id,
+            text_document,
+            path: path.into(),
+            text,
+        }) {
             tracing::error!("{:?}", err);
         }
     }
 
     /// Tells of the edits of one change, each in the text after the one before it.
-    pub fn did_change_text_document(
+    pub(crate) fn did_change_text_document(
         &self,
         path: &Path,
         rev: u64,
@@ -602,13 +507,13 @@ impl PluginCatalogRpcHandler {
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
         let change =
             DocumentChange::new(language_id, document, deltas, text, new_text);
-        let change = PluginCatalogRpc::DidChangeTextDocument(change);
+        let change = ServersMessage::DidChangeTextDocument(change);
         if let Err(err) = self.plugin_tx.send(change) {
             tracing::error!("{:?}", err);
         }
     }
 
-    pub fn get_definition(
+    pub(crate) fn get_definition(
         &self,
         path: &Path,
         position: Position,
@@ -641,7 +546,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_type_definition(
+    pub(crate) fn get_type_definition(
         &self,
         path: &Path,
         position: Position,
@@ -674,7 +579,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn call_hierarchy_incoming(
+    pub(crate) fn call_hierarchy_incoming(
         &self,
         path: &Path,
         item: CallHierarchyItem,
@@ -703,7 +608,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn show_call_hierarchy(
+    pub(crate) fn show_call_hierarchy(
         &self,
         path: &Path,
         position: Position,
@@ -735,7 +640,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_references(
+    pub(crate) fn get_references(
         &self,
         path: &Path,
         position: Position,
@@ -771,7 +676,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_lsp_folding_range(
+    pub(crate) fn get_lsp_folding_range(
         &self,
         path: &Path,
         cb: impl FnOnce(
@@ -802,7 +707,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn go_to_implementation(
+    pub(crate) fn go_to_implementation(
         &self,
         path: &Path,
         position: Position,
@@ -835,7 +740,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_code_actions(
+    pub(crate) fn get_code_actions(
         &self,
         path: &Path,
         range: Range,
@@ -871,7 +776,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_code_lens(
+    pub(crate) fn get_code_lens(
         &self,
         path: &Path,
         cb: impl FnOnce(PluginId, Result<Option<Vec<CodeLens>>, RpcError>)
@@ -901,7 +806,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_code_lens_resolve(
+    pub(crate) fn get_code_lens_resolve(
         &self,
         path: &Path,
         code_lens: &CodeLens,
@@ -920,7 +825,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_inlay_hints(
+    pub(crate) fn get_inlay_hints(
         &self,
         path: &Path,
         range: Range,
@@ -949,7 +854,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_inline_completions(
+    pub(crate) fn get_inline_completions(
         &self,
         path: &Path,
         position: Position,
@@ -985,7 +890,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_document_symbols(
+    pub(crate) fn get_document_symbols(
         &self,
         path: &Path,
         cb: impl FnOnce(PluginId, Result<DocumentSymbolResponse, RpcError>)
@@ -1015,7 +920,7 @@ impl PluginCatalogRpcHandler {
 
     /// Of the servers for the file at `path`: those of other languages would answer sooner that they
     /// know of none.
-    pub fn get_workspace_symbols(
+    pub(crate) fn get_workspace_symbols(
         &self,
         path: &Path,
         query: String,
@@ -1041,7 +946,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_document_highlights(
+    pub(crate) fn get_document_highlights(
         &self,
         path: &Path,
         position: Position,
@@ -1074,7 +979,7 @@ impl PluginCatalogRpcHandler {
     }
 
     /// Formats the range, or the whole file when there is none.
-    pub fn get_document_formatting(
+    pub(crate) fn get_document_formatting(
         &self,
         path: &Path,
         range: Option<Range>,
@@ -1119,7 +1024,7 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    pub fn prepare_rename(
+    pub(crate) fn prepare_rename(
         &self,
         path: &Path,
         position: Position,
@@ -1147,7 +1052,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn rename(
+    pub(crate) fn rename(
         &self,
         path: &Path,
         position: Position,
@@ -1180,7 +1085,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_semantic_tokens(
+    pub(crate) fn get_semantic_tokens(
         &self,
         path: &Path,
         cb: impl FnOnce(PluginId, Result<SemanticTokens, RpcError>)
@@ -1208,7 +1113,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn get_selection_range(
+    pub(crate) fn get_selection_range(
         &self,
         path: &Path,
         positions: Vec<Position>,
@@ -1238,7 +1143,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn hover(
+    pub(crate) fn hover(
         &self,
         path: &Path,
         position: Position,
@@ -1267,7 +1172,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn completion(
+    pub(crate) fn completion(
         &self,
         path: &Path,
         position: Position,
@@ -1309,7 +1214,7 @@ impl PluginCatalogRpcHandler {
     }
 
     /// Has the server carry out one of its own commands.
-    pub fn execute_command(
+    pub(crate) fn execute_command(
         &self,
         plugin_id: PluginId,
         command: Command,
@@ -1332,7 +1237,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn completion_resolve(
+    pub(crate) fn completion_resolve(
         &self,
         plugin_id: PluginId,
         item: CompletionItem,
@@ -1363,7 +1268,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn signature_help(
+    pub(crate) fn signature_help(
         &self,
         path: &Path,
         position: Position,
@@ -1404,7 +1309,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn action_resolve(
+    pub(crate) fn action_resolve(
         &self,
         item: CodeAction,
         plugin_id: PluginId,
@@ -1435,7 +1340,7 @@ impl PluginCatalogRpcHandler {
         );
     }
 
-    pub fn did_open_document(
+    pub(crate) fn did_open_document(
         &self,
         path: &Path,
         language_id: String,
@@ -1445,7 +1350,7 @@ impl PluginCatalogRpcHandler {
         match Url::from_file_path(path) {
             Ok(path) => {
                 if let Err(err) =
-                    self.plugin_tx.send(PluginCatalogRpc::DidOpenTextDocument {
+                    self.plugin_tx.send(ServersMessage::DidOpenTextDocument {
                         document: TextDocumentItem::new(
                             path,
                             language_id,
@@ -1463,51 +1368,43 @@ impl PluginCatalogRpcHandler {
         }
     }
 
-    pub fn did_close_document(&self, path: &Path, language_id: String) {
+    pub(crate) fn did_close_document(&self, path: &Path, language_id: String) {
         let Ok(uri) = Url::from_file_path(path) else {
             tracing::error!("Failed to parse URL from file path: {path:?}");
             return;
         };
         let document = TextDocumentIdentifier::new(uri);
-        if let Err(err) =
-            self.plugin_tx.send(PluginCatalogRpc::DidCloseTextDocument {
-                language_id,
-                document,
-            })
-        {
+        if let Err(err) = self.plugin_tx.send(ServersMessage::DidCloseTextDocument {
+            language_id,
+            document,
+        }) {
             tracing::error!("{:?}", err);
         }
     }
 
-    /// Hands over plugins that wait for what activates them.
+    /// Tells that a plugin or a language server runs.
     ///
     /// # Errors
     ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn unactivated_volts(&self, volts: Vec<VoltMetadata>) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::UnactivatedVolts(volts))
-    }
-
-    pub(crate) fn plugin_server_loaded(
+    /// Fails when the servers of the folder have ended.
+    pub fn plugin_server_loaded(
         &self,
         plugin: PluginServerRpcHandler,
     ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::PluginServerLoaded(
-            plugin,
-        ))
+        self.notify(ServersNotification::PluginServerLoaded(plugin))
     }
 
     /// Tells the catalog that the plugin has said what it can do.
-    pub(crate) fn plugin_initialized(&self, plugin: PluginId) {
-        let initialized = PluginCatalogNotification::PluginInitialized(plugin);
-        if let Err(err) = self.catalog_notification(initialized) {
+    pub fn plugin_initialized(&self, plugin: PluginId) {
+        let initialized = ServersNotification::PluginInitialized(plugin);
+        if let Err(err) = self.notify(initialized) {
             // The catalog has ended, as it does when Lapce closes.
             tracing::debug!("a plugin has started after the catalog ended: {err:#}");
         }
     }
 
     pub(crate) fn server_stopped(&self, server: PluginId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::ServerStopped(server))
+        self.notify(ServersNotification::ServerStopped(server))
     }
 
     /// Ends the language servers and starts those that an open file needs.
@@ -1515,73 +1412,14 @@ impl PluginCatalogRpcHandler {
     /// # Errors
     ///
     /// Fails when the loop of the plugins has ended.
-    pub fn restart_servers(&self) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::RestartServers)
-    }
-
-    /// Gives the plugins their settings, by the names of the plugins.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn update_plugin_configs(
-        &self,
-        configs: HashMap<String, HashMap<String, serde_json::Value>>,
-    ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::UpdatePluginConfigs(
-            configs,
-        ))
-    }
-
-    /// Downloads the plugin and starts it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn install_volt(&self, volt: VoltInfo) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::InstallVolt(volt))
-    }
-
-    /// Ends the plugin and its servers.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn stop_volt(&self, volt: VoltInfo) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::StopVolt(volt))
-    }
-
-    /// Ends the plugin and deletes its folder.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn remove_volt(&self, volt: VoltMetadata) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::RemoveVolt(volt))
-    }
-
-    /// Ends the plugin and starts it again.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn reload_volt(&self, volt: VoltMetadata) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::ReloadVolt(volt))
-    }
-
-    /// Starts a plugin that was disabled.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn enable_volt(&self, volt: VoltInfo) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::EnableVolt(volt))
+    pub(crate) fn restart_servers(&self) -> Result<()> {
+        self.notify(ServersNotification::RestartServers)
     }
 }
 
 /// The URI of the file at `path` for a plugin or server, or `None`, which is logged, for a path
 /// that is not absolute: the proxy only has files with a full path, so that is a bug of Lapce.
-fn file_uri(path: &Path) -> Option<Url> {
+pub(crate) fn file_uri(path: &Path) -> Option<Url> {
     // The error carries nothing.
     let uri = Url::from_file_path(path).ok();
     if uri.is_none() {
@@ -1595,7 +1433,8 @@ fn file_uri(path: &Path) -> Option<Url> {
 
 /// The URI of the workspace for a plugin or server to work in, or `None`, which is logged, for
 /// a workspace whose path is not absolute: the plugin or server then starts without one.
-pub(crate) fn workspace_uri(workspace: &Path) -> Option<Url> {
+#[must_use]
+pub fn workspace_uri(workspace: &Path) -> Option<Url> {
     // The error carries nothing.
     let uri = Url::from_directory_path(workspace).ok();
     if uri.is_none() {
@@ -1613,317 +1452,6 @@ fn not_a_file_uri(path: &Path) -> RpcError {
         code: 0,
         message: format!("{} is not an absolute path", path.display()),
     }
-}
-
-pub(crate) fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
-    let dir = volt.dir.as_ref()?;
-    let icon = dir.join(volt.icon.as_ref()?);
-    match fs::read(&icon) {
-        Ok(icon) => Some(icon),
-        Err(err) => {
-            tracing::warn!(
-                "the icon {icon:?} of the plugin {} could not be read: {err:#}",
-                volt.id()
-            );
-            None
-        }
-    }
-}
-
-/// The environment variable that names a test's own registry.
-#[cfg(any(test, feature = "test-support"))]
-pub const TEST_REGISTRY: &str = "LAPCE_TEST_REGISTRY";
-
-fn registry() -> String {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Ok(registry) = std::env::var(TEST_REGISTRY) {
-        return registry;
-    }
-    "https://plugins.lapce.dev".to_string()
-}
-
-/// Gives what installs or updates the theme `volt`, for a thread of its own. That gives `None` if
-/// the theme was uninstalled since, or is being installed once more.
-pub fn install_theme(
-    volt: VoltInfo,
-    environment: Environment,
-) -> impl FnOnce() -> Result<Option<VoltMetadata>> + Send {
-    let id = volt.id();
-    let word = say_of_theme(&id);
-    move || {
-        let fetched = FetchedVolt::fetch(&volt, &environment);
-        let _alone = CHANGES_PLUGINS.lock();
-        if LAST_WORDS.lock().get(&id) != Some(&word) {
-            return Ok(None);
-        }
-        fetched?.put_in_place().map(Some)
-    }
-}
-
-/// Gives what uninstalls the theme `volt`, for a thread of its own.
-pub fn uninstall_theme(volt: VoltMetadata) -> impl FnOnce() -> Result<()> + Send {
-    say_of_theme(&volt.id());
-    move || {
-        let _alone = CHANGES_PLUGINS.lock();
-        remove_volt_folder(&volt)
-    }
-}
-
-/// The number of the last install or uninstall of each theme, which do not go through the catalog.
-static LAST_WORDS: LazyLock<Mutex<HashMap<VoltID, u64>>> =
-    LazyLock::new(Default::default);
-
-fn say_of_theme(id: &VoltID) -> u64 {
-    let mut words = LAST_WORDS.lock();
-    let word = words.entry(id.clone()).or_default();
-    *word += 1;
-    *word
-}
-
-/// A plugin from the registry that is whole, but not in its place yet. Dropped, it is gone.
-pub struct FetchedVolt {
-    pub id: VoltID,
-    /// In the folder of plugins, since a rename stays on one volume. Its name begins with a dot,
-    /// which no plugin's does.
-    pub folder: TempDir,
-}
-
-impl FetchedVolt {
-    fn fetch(volt: &VoltInfo, environment: &Environment) -> Result<Self> {
-        let proxy = http_client::Proxy::of_user(|name| environment.text(name));
-        let url = format!(
-            "{}/api/v1/plugins/{}/{}/{}/download",
-            registry(),
-            volt.author,
-            volt.name,
-            volt.version
-        );
-
-        let resp = http_client::get_url(&url, None, proxy.as_ref())?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("can't download plugin"));
-        }
-
-        // this is the s3 url
-        let url = resp.text()?;
-
-        let mut resp = http_client::get_url(&url, None, proxy.as_ref())?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("can't download plugin"));
-        }
-
-        let is_zstd = resp
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            == Some("application/zstd");
-
-        let plugins = Directory::plugins_directory()?;
-        remove_left_installs(&plugins);
-        let fetched = Self {
-            id: volt.id(),
-            folder: tempfile::Builder::new()
-                .prefix(FETCHED)
-                .tempdir_in(plugins)?,
-        };
-        let new = fetched.new_folder();
-        fs::create_dir(&new)?;
-        if is_zstd {
-            Archive::new(zstd::Decoder::new(&mut resp)?).unpack(&new)?;
-        } else {
-            Archive::new(GzDecoder::new(&mut resp)).unpack(&new)?;
-        }
-        load_volt(&new)?;
-        Ok(fetched)
-    }
-
-    #[must_use]
-    pub fn new_folder(&self) -> PathBuf {
-        self.folder.path().join("new")
-    }
-
-    /// Takes the place of the version that is there, which has been stopped. If it cannot, that
-    /// one stays as it is. The caller holds `CHANGES_PLUGINS`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the version that is there cannot be moved away or the new one cannot be moved in,
-    /// and when its `volt.toml` cannot be read.
-    pub fn put_in_place(self) -> Result<VoltMetadata> {
-        let place = Directory::plugins_directory()?.join(self.id.to_string());
-        let old = self.folder.path().join("old");
-        // Of a link only the link is moved, and not the place where the plugin is developed.
-        let is_there = place.symlink_metadata().is_ok();
-        if is_there {
-            try_for_five_seconds(|| fs::rename(&place, &old))?;
-        }
-        let new = self.new_folder();
-        // What holds a folder for a moment, as a server that is still ending, is waited for.
-        if let Err(err) = try_for_five_seconds(|| fs::rename(&new, &place)) {
-            if is_there
-                && let Err(back) = try_for_five_seconds(|| fs::rename(&old, &place))
-            {
-                // The error that is returned tells why the new version is not there.
-                tracing::warn!(
-                    "the old version of {} could not be put back to {place:?}: \
-                     {back:#}",
-                    self.id
-                );
-                let kept = self.folder.keep().join("old");
-                return Err(not_put_back(&kept, &err));
-            }
-            return Err(err.into());
-        }
-        if let Err(err) = remove_installed(self.folder.path()) {
-            tracing::error!("the old version of {} is left: {err}", self.id);
-        }
-        load_volt(&place)
-    }
-}
-
-/// The place comes first, as the end of a long message is cut.
-#[must_use]
-pub fn not_put_back(kept: &Path, err: &std::io::Error) -> anyhow::Error {
-    let kept = kept.display();
-    anyhow!("the old version is in {kept}, and cannot be put back: {err}")
-}
-
-const FETCHED: &str = ".install-";
-
-/// Removes what installs have left that a closed Lapce has cut short. One that is younger than a
-/// day can still go on, in another window.
-pub fn remove_left_installs(plugins: &Path) {
-    const DAY: Duration = Duration::from_hours(24);
-    let entries = match plugins.read_dir() {
-        Ok(entries) => entries,
-        // No plugin was installed yet, so nothing is left.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-        Err(err) => {
-            tracing::warn!(
-                "the folder of plugins {plugins:?} could not be read, what \
-                 installs have left in it stays: {err:#}"
-            );
-            return;
-        }
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(err) => {
-                tracing::warn!(
-                    "an entry of the folder of plugins {plugins:?} could not be \
-                     read and is skipped: {err:#}"
-                );
-                continue;
-            }
-        };
-        // One whose age cannot be told is left, as a young one is.
-        let is_old = || {
-            let changed = entry.metadata().ok()?.modified().ok()?;
-            Some(changed.elapsed().ok()? > DAY)
-        };
-        // The version from before, which could not be put back, is nowhere else.
-        let has_both = ["old", "new"]
-            .iter()
-            .all(|name| entry.path().join(name).symlink_metadata().is_ok());
-        if entry.file_name().to_string_lossy().starts_with(FETCHED)
-            && !has_both
-            && is_old() == Some(true)
-            && let Err(err) = fs::remove_dir_all(entry.path())
-        {
-            tracing::warn!(
-                "what an install has left in {} could not be removed: {err:#}",
-                entry.path().display()
-            );
-        }
-    }
-}
-
-/// Held by who changes what is in the folder of plugins.
-static CHANGES_PLUGINS: Mutex<()> = Mutex::new(());
-
-/// Uninstalls `volt`, which has been stopped, from its `installed` folder, and tells how that went.
-fn remove_volt(
-    core_rpc: &CoreRpcHandler,
-    volt: &VoltMetadata,
-    installed: Option<PathBuf>,
-) -> bool {
-    let _alone = CHANGES_PLUGINS.lock();
-    let removed = installed.map_or(Ok(()), |installed| remove_installed(&installed));
-    match &removed {
-        Ok(()) => core_rpc.volt_removed(volt.info(), false),
-        Err(err) => tell_not_uninstalled(core_rpc, volt, err),
-    }
-    removed.is_ok()
-}
-
-fn tell_not_uninstalled(
-    core_rpc: &CoreRpcHandler,
-    volt: &VoltMetadata,
-    err: &impl std::fmt::Display,
-) {
-    core_rpc.show_error(
-        "Uninstall Plugin",
-        format!("Could not uninstall {}: {err}", volt.display_name),
-    );
-}
-
-/// Removes what Lapce has installed of `volt`, and nothing outside the folder of plugins.
-fn remove_volt_folder(volt: &VoltMetadata) -> Result<()> {
-    if let Some(installed) = installed_folder(volt)? {
-        remove_installed(&installed)?;
-    }
-    Ok(())
-}
-
-/// The entry of the folder of plugins that `volt` is, `None` if its folder is gone already. An
-/// error for a plugin that Lapce did not install.
-fn installed_folder(volt: &VoltMetadata) -> Result<Option<PathBuf>> {
-    let folder = volt.dir.as_ref().ok_or(anyhow!("it has no folder"))?;
-    if !folder.exists() {
-        return Ok(None);
-    }
-    // `folder` is where links lead to, which can be the place where a plugin is developed.
-    Directory::plugins_directory()?
-        .read_dir()?
-        .filter_map(|entry| match entry {
-            Ok(entry) => Some(entry.path()),
-            Err(err) => {
-                tracing::warn!(
-                    "an entry of the folder of plugins could not be read and is \
-                     skipped: {err:#}"
-                );
-                None
-            }
-        })
-        // An entry that leads nowhere, as a broken link, is not the plugin's folder.
-        .find(|path| path.canonicalize().is_ok_and(|path| path == *folder))
-        .map(Some)
-        .ok_or_else(|| {
-            anyhow!("Aigent did not install it, it is in {}", folder.display())
-        })
-}
-
-/// Removes `installed` from the folder of plugins, if it is there. Of a link only the link goes.
-fn remove_installed(installed: &Path) -> std::io::Result<()> {
-    try_for_five_seconds(|| match fs::remove_dir_all(installed) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        done => done,
-    })
-}
-
-/// A change of a folder that something holds for a moment, as a server that is still ending.
-fn try_for_five_seconds(
-    change: impl Fn() -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    // Only the error of the last try is returned: the earlier ones are why it tries again.
-    for _ in 0..10 {
-        if change().is_ok() {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(500));
-    }
-    change()
 }
 
 /// The kinds of tokens by the protocol. A server can have others too.
@@ -1953,11 +1481,13 @@ const TOKEN_TYPES: [SemanticTokenType; 23] = [
     SemanticTokenType::DECORATOR,
 ];
 
+/// What the application can do, as a server or a plugin is told when it starts.
 #[expect(
     clippy::too_many_lines,
     reason = "it is a table of what Aigent can do, as the protocol wants it"
 )]
-fn client_capabilities() -> ClientCapabilities {
+#[must_use]
+pub fn client_capabilities() -> ClientCapabilities {
     // https://github.com/rust-lang/rust-analyzer/blob/master/docs/dev/lsp-extensions.md#server-status
     let mut experimental = Map::new();
     experimental.insert("serverStatusNotification".into(), true.into());
@@ -2131,16 +1661,14 @@ mod tests {
     use process::Environment;
     use rpc::core::CoreRpcHandler;
 
-    use super::PluginCatalogRpcHandler;
+    use super::ServersRpc;
 
     /// A path without a URI is answered with an error, and no plugin is asked: the catalog's
     /// queue stays empty.
     #[test]
     fn a_request_about_a_path_that_is_not_absolute_is_answered_with_an_error() {
-        let catalog = PluginCatalogRpcHandler::new(
-            CoreRpcHandler::new(),
-            Environment::inherited(),
-        );
+        let catalog =
+            ServersRpc::new(CoreRpcHandler::new(), Environment::inherited());
         let (answered, answer) = crossbeam_channel::bounded(1);
         catalog.hover(
             Path::new("not/absolute.rs"),

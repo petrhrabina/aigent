@@ -6,6 +6,7 @@
 )]
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use buffer::OpenFiles;
@@ -14,11 +15,19 @@ use document::{
 };
 use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
+use lsp::LocalServes;
+use plugin::LocalPlugins;
 use process::Environment;
 use root::Roots;
 
 /// Far more than anything here takes.
 const LONG: Duration = Duration::from_secs(20);
+
+/// The language servers that the installed plugins give.
+fn serves() -> Arc<LocalServes> {
+    let plugins = Arc::new(LocalPlugins::default());
+    Arc::new(LocalServes::new(Environment::inherited(), plugins))
+}
 
 struct Test {
     folder: tempfile::TempDir,
@@ -35,7 +44,7 @@ impl Test {
         fs::create_dir_all(&cwd).unwrap();
         let open_files = OpenFiles::default();
         let copies = LocalCopies::new(
-            Roots::new(root::IDLE, Environment::inherited()),
+            Roots::new(root::IDLE, serves()),
             Watches::new().unwrap(),
             open_files.clone(),
         );

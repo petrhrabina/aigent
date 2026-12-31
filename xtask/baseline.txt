@@ -1,4 +1,1 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
-module-cycle plugin_host lsp
-module-cycle plugin_host psp
-module-cycle plugin_host wasi

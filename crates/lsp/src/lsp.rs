@@ -8,17 +8,38 @@
 
 #![deny(missing_docs)]
 
+mod abilities;
 mod answers;
 mod asked;
+mod client;
 mod diagnostic;
+mod dispatch;
+mod document_change;
 mod error;
+mod filter;
+mod folder;
+mod given;
+#[expect(
+    missing_docs,
+    reason = "it is the protocol of Lapce, whose names are those of the messages"
+)]
+pub mod host;
 mod known;
 mod local;
 mod markdown;
 mod place;
 mod places;
+mod plugins;
+#[expect(
+    missing_docs,
+    reason = "it is the protocol of Lapce, whose names are those of the messages"
+)]
+pub mod psp;
 mod questions;
+mod requests;
+mod running;
 mod servers;
+mod serving;
 mod symbols;
 mod told;
 
@@ -33,14 +54,23 @@ pub use answers::{
     Symbol, TextChange,
 };
 pub use asked::LocalQuestions;
+pub use client::wait_for_servers;
 pub use diagnostic::{CodeDiagnostic, FileDiagnostics, Severity};
+pub use document_change::DocumentChange;
 pub use error::{CopyEnded, Error};
+pub use folder::ServersOfFolder;
 pub use known::{CodeProblem, CodeProblems, FileProblems};
 pub use local::LocalHost;
 pub use place::{Utf16Position, in_line};
 pub use places::{Found, Places};
+pub use plugins::{PluginSource, Plugins};
 pub use questions::{Asked, LanguageServers};
+pub use requests::{
+    ServersNotification, ServersRpc, client_capabilities, workspace_uri,
+};
+pub use running::Running;
 pub use servers::{Event, Servers};
+pub use serving::LocalServes;
 pub use symbols::{Source, Symbols, SymbolsOf};
 
 /// Runs the language servers of each folder. They start with the first open document that they are for. The

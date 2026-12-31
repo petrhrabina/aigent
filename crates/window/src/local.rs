@@ -12,9 +12,10 @@ use explorer::LocalFiles;
 use fs::Watches;
 use git::LocalRepositories;
 use grammars::Grammars;
-use lsp::LocalHost;
+use lsp::{LocalHost, LocalServes};
 use page::LocalPages;
 use paths::Directory;
+use plugin::LocalPlugins;
 use process::Environment;
 use record::Records;
 use root::Roots;
@@ -96,7 +97,9 @@ impl LocalParts {
         let projects = project::LocalStore::new(database.clone());
         let records = Records::new(database.clone());
         let open_files = OpenFiles::default();
-        let roots = Roots::new(idle, environment.clone());
+        let plugins = Arc::new(LocalPlugins::default());
+        let serves = LocalServes::new(environment.clone(), plugins);
+        let roots = Roots::new(idle, Arc::new(serves));
         let watches = Watches::new()
             .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(

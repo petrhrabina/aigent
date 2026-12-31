@@ -19,8 +19,8 @@ serde             = { workspace = true }
 serde_json        = { workspace = true }
 tracing           = { workspace = true }
 
-lsp-types     = { workspace = true }
-floem_rope    = { workspace = true }
+lsp-types  = { workspace = true }
+floem_rope = { workspace = true }
 
 [lints]
 workspace = true

@@ -20,16 +20,12 @@ tracing           = { workspace = true }
 
 lsp-types = { workspace = true }
 
-fs      = { workspace = true }
-keeper  = { workspace = true }
-process = { workspace = true }
-proxy   = { workspace = true }
-rpc     = { workspace = true }
+fs     = { workspace = true }
+keeper = { workspace = true }
+rpc    = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-
-paths = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

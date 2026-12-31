@@ -1,5 +1,5 @@
-//! What the tests of the plugins are made of, here and in `proxy`, whose dispatcher the tests of
-//! the catalog run on.
+//! What the tests of the plugins are made of, here and in `document`, whose tests run
+//! the servers that a plugin starts.
 
 #![expect(
     clippy::unwrap_used,

@@ -13,15 +13,15 @@ name = "document"
 path = "src/document.rs"
 
 [dependencies]
-anyhow   = { workspace = true }
+anyhow            = { workspace = true }
 crossbeam-channel = { workspace = true }
-futures  = { workspace = true }
-gpui-kit = { workspace = true }
-notify   = { workspace = true }
-parking_lot = { workspace = true }
-regex    = { workspace = true }
-similar  = { workspace = true }
-tracing  = { workspace = true }
+futures           = { workspace = true }
+gpui-kit          = { workspace = true }
+notify            = { workspace = true }
+parking_lot       = { workspace = true }
+regex             = { workspace = true }
+similar           = { workspace = true }
+tracing           = { workspace = true }
 
 percent-encoding = { version = "2.3.1" }
 
@@ -54,7 +54,7 @@ tempfile   = { workspace = true }
 diagnostics = { workspace = true }
 fs          = { workspace = true }
 paths       = { workspace = true, features = ["test-support"] }
-plugin_host = { workspace = true, features = ["test-support"] }
+plugin      = { workspace = true, features = ["test-support"] }
 process     = { workspace = true }
 
 [lints]

@@ -8,7 +8,7 @@ use rpc::{core::CoreRpcHandler, plugin::PluginId};
 
 /// What plugins and their servers have given that stays until they take it back, kept apart for
 /// each, so that one that ends takes its own along.
-pub struct Given {
+pub(crate) struct Given {
     core_rpc: CoreRpcHandler,
     /// The files that each has diagnostics of.
     diagnostics: HashSet<(PluginId, Url)>,
@@ -17,7 +17,7 @@ pub struct Given {
 }
 
 impl Given {
-    pub fn new(core_rpc: CoreRpcHandler) -> Self {
+    pub(crate) fn new(core_rpc: CoreRpcHandler) -> Self {
         Self {
             core_rpc,
             diagnostics: HashSet::new(),
@@ -44,7 +44,7 @@ impl Given {
         self.core_rpc.publish_diagnostics(plugin, diagnostics);
     }
 
-    pub fn progress(&mut self, plugin: PluginId, progress: ProgressParams) {
+    pub(crate) fn progress(&mut self, plugin: PluginId, progress: ProgressParams) {
         if self.ended.contains(&plugin) {
             return;
         }

@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use lsp::{Abilities, ServerWork};
-use plugin_host::test_support::end_servers_after;
+use plugin::test_support::end_servers_after;
 use serde_json::{Value, json};
 
 use super::server::Server;
@@ -155,7 +155,7 @@ fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
 }
 
 fn proxy_servers_left() -> bool {
-    !plugin_host::lsp::wait_for_servers(Duration::ZERO)
+    !lsp::wait_for_servers(Duration::ZERO)
 }
 
 #[gpui_kit::test]

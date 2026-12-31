@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
 };
 
@@ -8,7 +9,6 @@ use encoding::rope_text_pos::RopeTextPosition;
 use floem_editor_core::buffer::rope_text::RopeTextRef;
 use floem_rope::Rope;
 use lsp_types::{Position, Range};
-use plugin_host::{PluginCatalogRpcHandler, catalog::PluginCatalog};
 use process::Environment;
 use rpc::{
     RequestId, RpcError,
@@ -20,6 +20,8 @@ use rpc::{
     style::{LineStyle, SemanticStyles},
 };
 
+use crate::{PluginSource, ServersOfFolder, ServersRpc};
+
 /// An open file as the servers have been told of it. It goes away once they run without the proxy.
 struct Document {
     /// A later opening of the same file has another one, and nothing of the earlier one is for it.
@@ -28,51 +30,39 @@ struct Document {
     rev: u64,
 }
 
-pub struct Dispatcher {
+/// Does what the app asks of the servers of one folder, and keeps the texts that they are told.
+pub(crate) struct Dispatcher {
     workspace: Option<PathBuf>,
     pub proxy_rpc: ProxyRpcHandler,
     core_rpc: CoreRpcHandler,
-    catalog_rpc: PluginCatalogRpcHandler,
+    catalog_rpc: ServersRpc,
+    plugins: Arc<dyn PluginSource>,
     documents: HashMap<PathBuf, Document>,
     window_id: usize,
     tab_id: usize,
 }
 
 impl ProxyHandler for Dispatcher {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each message, and all it does is to pass it on"
-    )]
     fn handle_notification(&mut self, rpc: ProxyNotification) {
         use ProxyNotification::{
-            DisableVolt, DocumentChanged, DocumentClosed, DocumentOpened,
-            DocumentSaved, EditApplied, EnableVolt, Initialize, InstallVolt,
-            LspCancel, OpenPaths, ReloadVolt, RemoveVolt, RestartServers, Shutdown,
-            UpdatePluginConfigs,
+            DocumentChanged, DocumentClosed, DocumentOpened, DocumentSaved,
+            EditApplied, Initialize, LspCancel, OpenPaths, RestartServers, Shutdown,
         };
         match rpc {
             Initialize {
                 workspace,
-                disabled_volts,
-                extra_plugin_paths,
-                plugin_configurations,
                 window_id,
                 tab_id,
             } => {
                 self.window_id = window_id;
                 self.tab_id = tab_id;
                 self.workspace = workspace;
-                let plugin_rpc = self.catalog_rpc.clone();
+                let rpc = self.catalog_rpc.clone();
                 let workspace = self.workspace.clone();
+                let plugins = self.plugins.clone();
                 thread::spawn(move || {
-                    let mut plugin = PluginCatalog::new(
-                        workspace,
-                        disabled_volts,
-                        extra_plugin_paths,
-                        plugin_configurations,
-                        plugin_rpc.clone(),
-                    );
-                    plugin_rpc.mainloop(&mut plugin);
+                    let plugins = plugins.of_folder(workspace, rpc.clone());
+                    ServersOfFolder::new(rpc, plugins).mainloop();
                 });
             }
             OpenPaths { paths } => {
@@ -115,39 +105,8 @@ impl ProxyHandler for Dispatcher {
                     self.close_document(&path);
                 }
             }
-            UpdatePluginConfigs { configs } => {
-                if let Err(err) = self.catalog_rpc.update_plugin_configs(configs) {
-                    tracing::error!("{:?}", err);
-                }
-            }
             RestartServers {} => {
                 if let Err(err) = self.catalog_rpc.restart_servers() {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            InstallVolt { volt } => {
-                let catalog_rpc = self.catalog_rpc.clone();
-                if let Err(err) = catalog_rpc.install_volt(volt) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            ReloadVolt { volt } => {
-                if let Err(err) = self.catalog_rpc.reload_volt(volt) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            RemoveVolt { volt } => {
-                if let Err(err) = self.catalog_rpc.remove_volt(volt) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DisableVolt { volt } => {
-                if let Err(err) = self.catalog_rpc.stop_volt(volt) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            EnableVolt { volt } => {
-                if let Err(err) = self.catalog_rpc.enable_volt(volt) {
                     tracing::error!("{:?}", err);
                 }
             }
@@ -635,14 +594,15 @@ impl Dispatcher {
         core_rpc: CoreRpcHandler,
         proxy_rpc: ProxyRpcHandler,
         environment: Environment,
+        plugins: Arc<dyn PluginSource>,
     ) -> Self {
-        let catalog_rpc =
-            PluginCatalogRpcHandler::new(core_rpc.clone(), environment);
+        let catalog_rpc = ServersRpc::new(core_rpc.clone(), environment);
         Self {
             workspace: None,
             proxy_rpc,
             core_rpc,
             catalog_rpc,
+            plugins,
             documents: HashMap::new(),
             window_id: 1,
             tab_id: 1,
@@ -691,7 +651,12 @@ fn not_open(path: &Path) -> RpcError {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, sync::mpsc, thread, time::Duration};
+    use std::{
+        path::PathBuf,
+        sync::{Arc, mpsc},
+        thread,
+        time::Duration,
+    };
 
     use floem_rope::{Rope, RopeDelta};
     use lsp_types::{Command, InlineCompletionTriggerKind, Position, Range};
@@ -707,6 +672,7 @@ mod tests {
     };
 
     use super::Dispatcher;
+    use crate::plugins::Nobody;
 
     /// Runs a proxy that has no plugin and no workspace.
     fn proxy() -> ProxyRpcHandler {
@@ -715,6 +681,7 @@ mod tests {
             CoreRpcHandler::new(),
             proxy_rpc.clone(),
             Environment::inherited(),
+            Arc::new(Nobody),
         );
         let rpc = proxy_rpc.clone();
         thread::spawn(move || rpc.mainloop(&mut dispatcher));
@@ -865,6 +832,7 @@ mod tests {
             CoreRpcHandler::new(),
             ProxyRpcHandler::new(),
             Environment::inherited(),
+            Arc::new(Nobody),
         );
         let path = || PathBuf::from("/a.txt");
         let edit = |id, text: &str| ProxyNotification::DocumentChanged {

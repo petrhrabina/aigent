@@ -1,6 +1,6 @@
 [package]
 name         = "lsp"
-description  = "What the language servers know of the code, and their answers about an open document"
+description  = "The language servers: their life, what they know of the code, and their answers about an open document"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -13,25 +13,44 @@ name = "lsp"
 path = "src/lsp.rs"
 
 [dependencies]
-diagnostics = { workspace = true }
-events      = { workspace = true }
-explorer    = { workspace = true }
-futures     = { workspace = true }
-fuzzy       = { workspace = true }
-gpui-kit    = { workspace = true }
-loadable    = { workspace = true }
-lsp-types   = { workspace = true }
-parking_lot = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
-search      = { workspace = true }
-serde       = { workspace = true }
-serde_json  = { workspace = true }
-thiserror   = { workspace = true }
-tracing     = { workspace = true }
+anyhow            = { workspace = true }
+buffer            = { workspace = true }
+crossbeam-channel = { workspace = true }
+diagnostics       = { workspace = true }
+dyn-clone         = "1.0.16"
+encoding          = { workspace = true }
+events            = { workspace = true }
+explorer          = { workspace = true }
+floem-editor-core = { workspace = true }
+floem_rope        = { workspace = true }
+futures           = { workspace = true }
+fuzzy             = { workspace = true }
+globset           = { workspace = true }
+gpui-kit          = { workspace = true }
+jsonrpc-lite      = "0.6.0"
+loadable          = { workspace = true }
+lsp-types         = { workspace = true }
+meta              = { workspace = true }
+parking_lot       = { workspace = true }
+process           = { workspace = true }
+psp-types         = { workspace = true }
+root              = { workspace = true }
+rpc               = { workspace = true }
+search            = { workspace = true }
+serde             = { workspace = true }
+serde_json        = { workspace = true }
+thiserror         = { workspace = true }
+tracing           = { workspace = true }
+
+[features]
+default = []
+# Lets the tests of `plugin` see what a server was told.
+test-support = []
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+proptest = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

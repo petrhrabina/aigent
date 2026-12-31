@@ -32,6 +32,7 @@ loadable    = { workspace = true }
 lsp         = { workspace = true }
 page        = { workspace = true }
 paths       = { workspace = true }
+plugin      = { workspace = true }
 process     = { workspace = true }
 project     = { workspace = true }
 record      = { workspace = true }

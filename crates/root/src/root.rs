@@ -23,8 +23,6 @@ use std::time::Duration;
 use std::{io, thread};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
-use process::Environment;
-use proxy::dispatch::Dispatcher;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
@@ -39,6 +37,20 @@ use crate::messages::Listeners;
 pub use error::Error;
 pub use messages::Listener;
 pub use roots::{IDLE, Roots};
+
+/// What a proxy does with its messages, for all folders.
+pub trait Serves: Send + Sync {
+    /// Handles the messages of one proxy. `core` takes what it says by itself, `rpc` the answers.
+    fn handler(
+        &self,
+        core: CoreRpcHandler,
+        rpc: ProxyRpcHandler,
+    ) -> Box<dyn ProxyHandler>;
+
+    /// Waits until the programs of all proxies have ended, but not for longer than `limit`. Returns
+    /// whether they have. The proxies were told to end.
+    fn wait_for_end(&self, limit: Duration) -> bool;
+}
 
 /// Closed when the thread that holds the other end has ended, whatever the way.
 type Ended = Receiver<Infallible>;
@@ -158,22 +170,15 @@ impl Root {
     pub(crate) fn start(
         cwd: &Path,
         limit: Duration,
-        environment: Environment,
+        serves: Arc<dyn Serves>,
         listeners: impl FnOnce(&Line) -> Listeners,
     ) -> io::Result<Self> {
         let rpc = ProxyRpcHandler::new();
         // The first in the queue, or a request would find a proxy without a folder.
-        rpc.initialize(
-            Some(cwd.to_path_buf()),
-            Vec::new(),
-            Vec::new(),
-            std::collections::HashMap::new(),
-            1,
-            1,
-        );
+        rpc.initialize(Some(cwd.to_path_buf()), 1, 1);
         let of_proxy = rpc.clone();
         Self::over(rpc, cwd, limit, listeners, move |core| {
-            Dispatcher::new(core, of_proxy, environment)
+            serves.handler(core, of_proxy)
         })
     }
 

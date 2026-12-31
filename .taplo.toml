@@ -1,5 +1,4 @@
 include = ["**/*.toml"]
-exclude = ["crates/proxy/src/**"]
 
 [[rule]]
 include = ["**/Cargo.toml", ".taplo.toml", "Cargo.toml"]

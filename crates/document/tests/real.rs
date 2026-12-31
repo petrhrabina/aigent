@@ -20,7 +20,8 @@ mod questions;
 #[path = "real/server.rs"]
 mod server;
 
-use lsp::{Host, LocalHost, News};
+use lsp::{Host, LocalHost, LocalServes, News};
+use plugin::LocalPlugins;
 use process::Environment;
 use root::Roots;
 use std::cell::{Cell, RefCell};
@@ -68,6 +69,12 @@ fn open_window(shown: &Entity<Shown>, cx: &mut TestAppContext) -> AnyWindowHandl
     *cx.windows().last().unwrap()
 }
 
+/// The language servers that the installed plugins give.
+fn serves() -> Arc<LocalServes> {
+    let plugins = Arc::new(LocalPlugins::default());
+    Arc::new(LocalServes::new(Environment::inherited(), plugins))
+}
+
 struct Test {
     _folder: tempfile::TempDir,
     cwd: PathBuf,
@@ -100,7 +107,7 @@ impl Test {
         fs::create_dir(&cwd).unwrap();
         // As the workspaces have it, and the servers say it.
         let cwd = cwd.canonicalize().unwrap();
-        let roots = Roots::new(root::IDLE, Environment::inherited());
+        let roots = Roots::new(root::IDLE, serves());
         let copies = Arc::new(LocalCopies::new(
             roots.clone(),
             Watches::new().unwrap(),

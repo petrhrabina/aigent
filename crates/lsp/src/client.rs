@@ -1,3 +1,5 @@
+//! One language server as a process, from its start to its end.
+
 use std::{
     io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
@@ -28,17 +30,17 @@ use rpc::{
 };
 use serde_json::Value;
 
-use super::{
-    client_capabilities,
+use crate::{
+    ServersRpc, client_capabilities,
     document_change::DocumentChange,
+    host::PluginHostHandler,
     psp::{
-        PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
+        PluginHandlerNotification, PluginServerHandler, PluginServerRpc,
         PluginServerRpcHandler, ResponseSender, RpcCallback, STOPPED_EARLY,
-        handle_plugin_server_message, without_message,
+        handle_plugin_server_message, reason, without_message,
     },
+    requests::ServerToStart,
 };
-
-use crate::PluginCatalogRpcHandler;
 
 const HEADER_CONTENT_LENGTH: &str = "content-length";
 const HEADER_CONTENT_TYPE: &str = "content-type";
@@ -83,8 +85,8 @@ impl Drop for Counted {
     }
 }
 
-pub struct LspClient {
-    plugin_rpc: PluginCatalogRpcHandler,
+pub(crate) struct LspClient {
+    plugin_rpc: ServersRpc,
     server_rpc: PluginServerRpcHandler,
     process: Counted,
     /// It has answered `initialize`, so it knows of `shutdown` too.
@@ -264,7 +266,7 @@ fn write_messages(
 struct Read {
     server: String,
     server_rpc: PluginServerRpcHandler,
-    catalog_rpc: PluginCatalogRpcHandler,
+    catalog_rpc: ServersRpc,
     volt_id: VoltID,
     name: String,
     answers: Sender<JsonRpc>,
@@ -313,7 +315,7 @@ impl Read {
                         level,
                         format!("lsp server {} stopped! ({err:#})", self.server),
                         Some(format!(
-                            "plugin_host::lsp::{}::{}::stopped",
+                            "lsp::client::{}::{}::stopped",
                             self.volt_id.author, self.volt_id.name
                         )),
                     );
@@ -345,7 +347,7 @@ fn log_errors(stderr: ChildStderr, core_rpc: &CoreRpcHandler, volt_id: &VoltID) 
                     rpc::core::LogLevel::Trace,
                     without_message(line.trim_end()).into_owned(),
                     Some(format!(
-                        "plugin_host::lsp::{}::{}::stderr",
+                        "lsp::client::{}::{}::stderr",
                         volt_id.author, volt_id.name
                     )),
                 );
@@ -372,7 +374,7 @@ impl LspClient {
         reason = "each argument is another thing, a struct for them would be made only to be taken apart"
     )]
     fn new(
-        plugin_rpc: PluginCatalogRpcHandler,
+        plugin_rpc: ServersRpc,
         document_selector: &DocumentSelector,
         workspace: Option<PathBuf>,
         volt_id: VoltID,
@@ -477,8 +479,8 @@ impl LspClient {
         clippy::too_many_arguments,
         reason = "each argument is another thing, a struct for them would be made only to be taken apart"
     )]
-    pub fn start(
-        plugin_rpc: PluginCatalogRpcHandler,
+    pub(crate) fn start(
+        plugin_rpc: ServersRpc,
         document_selector: &DocumentSelector,
         workspace: Option<PathBuf>,
         volt_id: VoltID,
@@ -705,38 +707,47 @@ impl LspClient {
     }
 }
 
-pub struct DocumentFilter {
-    /// The document must have this language id, if it exists
-    pub language_id: Option<String>,
-    /// The document's path must match this glob, if it exists
-    pub pattern: Option<globset::GlobMatcher>,
-    // TODO: URI Scheme from lsp-types document filter
-}
-impl DocumentFilter {
-    /// Constructs a document filter from the LSP version
-    /// This ignores any fields that are badly constructed
-    pub(crate) fn from_lsp_filter_loose(
-        filter: &lsp_types::DocumentFilter,
-    ) -> DocumentFilter {
-        DocumentFilter {
-            language_id: filter.language.clone(),
-            // TODO: clean this up
-            pattern: filter
-                .pattern
-                .as_deref()
-                .and_then(|pattern| match globset::Glob::new(pattern) {
-                    Ok(glob) => Some(glob),
-                    Err(err) => {
-                        tracing::warn!(
-                            "a document filter's pattern {pattern:?} is not a glob \
-                             and is ignored: {err:#}"
-                        );
-                        None
-                    }
-                })
-                .map(|x| globset::Glob::compile_matcher(&x)),
+/// Starts the server, on a thread of its own, and tells who wants it if it does not start.
+pub(crate) fn start_or_tell(rpc: ServersRpc, server: ServerToStart) {
+    let ServerToStart {
+        params,
+        workspace,
+        volt_id,
+        volt_display_name,
+        spawner,
+        plugin_id,
+        pwd,
+        spawner_ended,
+    } = server;
+    thread::spawn(move || {
+        if let Err(err) = LspClient::start(
+            rpc,
+            &params.document_selector,
+            workspace,
+            volt_id,
+            volt_display_name,
+            Some(spawner.plugin_id),
+            Some(plugin_id),
+            pwd,
+            &params.server_uri,
+            &params.server_args,
+            params.options,
+            &spawner_ended,
+        ) {
+            // One that was given up with its plugin has not failed.
+            if spawner.stop_was_asked() {
+                tracing::debug!("{err:?}");
+            } else {
+                tracing::error!("{err:?}");
+            }
+            spawner.handle_rpc(PluginServerRpc::Handler(
+                PluginHandlerNotification::SpawnedPluginFailed {
+                    plugin_id,
+                    why: reason(&err),
+                },
+            ));
         }
-    }
+    });
 }
 
 pub(crate) enum LspHeader {

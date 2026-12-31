@@ -14,11 +14,7 @@ use lsp_types::{
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    RequestId, RpcError,
-    file::PathObject,
-    plugin::{PluginId, VoltInfo, VoltMetadata},
-};
+use crate::{RequestId, RpcError, file::PathObject, plugin::PluginId};
 
 pub enum CoreRpc {
     Request(RequestId, CoreRequest),
@@ -77,18 +73,6 @@ pub enum CoreNotification {
     },
     LspCancel {
         params: CancelParams,
-    },
-    VoltInstalled {
-        volt: VoltMetadata,
-        icon: Option<Vec<u8>>,
-    },
-    VoltInstalling {
-        volt: VoltInfo,
-        error: String,
-    },
-    VoltRemoved {
-        volt: VoltInfo,
-        only_installing: bool,
     },
     Log {
         level: LogLevel,
@@ -206,21 +190,6 @@ impl CoreRpcHandler {
         {
             tracing::error!("{:?}", err);
         }
-    }
-
-    pub fn volt_installed(&self, volt: VoltMetadata, icon: Option<Vec<u8>>) {
-        self.notification(CoreNotification::VoltInstalled { volt, icon });
-    }
-
-    pub fn volt_installing(&self, volt: VoltInfo, error: String) {
-        self.notification(CoreNotification::VoltInstalling { volt, error });
-    }
-
-    pub fn volt_removed(&self, volt: VoltInfo, only_installing: bool) {
-        self.notification(CoreNotification::VoltRemoved {
-            volt,
-            only_installing,
-        });
     }
 
     pub fn log(&self, level: LogLevel, message: String, target: Option<String>) {

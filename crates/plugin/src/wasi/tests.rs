@@ -7,17 +7,15 @@ use std::{
 };
 
 use process::Environment;
-use rpc::{
-    core::{CoreNotification, CoreRpc, CoreRpcHandler},
-    plugin::VoltMetadata,
-};
+use rpc::core::{CoreNotification, CoreRpc, CoreRpcHandler};
 use serde_json::{Value, json};
 
 use super::{load_volt, start_or_tell, start_volt, unflatten_map};
+use lsp::{ServersRpc, psp::PluginServerRpcHandler};
+
 use crate::{
-    PluginCatalogNotification, PluginCatalogRpc, PluginCatalogRpcHandler,
-    psp::PluginServerRpcHandler,
     test_support::{READ, is_alone, volt, volt_that},
+    volt::VoltMetadata,
 };
 
 #[test]
@@ -47,7 +45,7 @@ fn test_unflatten_map() {
 )]
 fn test_load_volt() {
     let proxy_crate_dir = std::env::current_dir()
-        .expect("Can't get the \"plugin_host\" crate's directory")
+        .expect("Can't get the \"plugin\" crate's directory")
         .join("src")
         .join("wasi")
         .join("plugins");
@@ -61,7 +59,7 @@ fn test_load_volt() {
     // This should return Err since the file does not exist
     if let Ok(volt_metadata) = load_volt(&proxy_crate_dir) {
         panic!(
-            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}"
+            "Unexpected result from `plugin::wasi::load_volt` function: {volt_metadata:?}"
         );
     }
 
@@ -82,7 +80,7 @@ fn test_load_volt() {
     // This should return Err since the `*.png` file cannot be read as a String
     if let Ok(volt_metadata) = load_volt(&path) {
         panic!(
-            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}",
+            "Unexpected result from `plugin::wasi::load_volt` function: {volt_metadata:?}",
         );
     }
 
@@ -103,7 +101,7 @@ fn test_load_volt() {
     // This should return Err since the data in the file cannot be interpreted as VoltMetadata
     if let Ok(volt_metadata) = load_volt(&path) {
         panic!(
-            "Unexpected result from `plugin_host::wasi::load_volt` function: {volt_metadata:?}",
+            "Unexpected result from `plugin::wasi::load_volt` function: {volt_metadata:?}",
         );
     }
 
@@ -286,18 +284,9 @@ impl Started {
             config: None,
         };
         let core_rpc = CoreRpcHandler::new();
-        let catalog =
-            PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
+        let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
         start_volt(None, None, &catalog, &meta).unwrap();
-        let to_catalog = catalog.plugin_rx.lock().take().unwrap();
-        // That it is initialized can come before it.
-        let plugin = to_catalog.iter().find_map(|told| match told {
-            PluginCatalogRpc::Handler(
-                PluginCatalogNotification::PluginServerLoaded(plugin),
-            ) => Some(plugin),
-            _ => None,
-        });
-        let plugin = plugin.expect("the catalog is told of the volt");
+        let plugin = catalog.first_loaded();
         Self { core_rpc, plugin }
     }
 
@@ -540,7 +529,7 @@ fn what_a_volt_writes_as_an_error_is_in_the_log() {
     // The last once it is done with the message, though it does not ask for it.
     let next = || heard.recv_timeout(Duration::from_secs(10)).ok();
     let of_volt: Vec<_> = std::iter::from_fn(next)
-        .filter(|(target, _)| target == "plugin_host::wasi::test::volt")
+        .filter(|(target, _)| target == "plugin::wasi::test::volt")
         .map(|(_, text)| text)
         .take(3)
         .collect();
@@ -660,8 +649,7 @@ fn a_plugin_without_its_wasm_file_is_told() {
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let volt = load_volt(folder.path()).unwrap();
     let core_rpc = CoreRpcHandler::new();
-    let catalog =
-        PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
+    let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &volt);
     let Ok(CoreRpc::Notification(rpc)) = core_rpc.rx().try_recv() else {
         panic!("nothing is told");
@@ -680,8 +668,7 @@ fn a_theme_is_not_told_as_one_that_did_not_start() {
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let theme = load_volt(folder.path()).unwrap();
     let core_rpc = CoreRpcHandler::new();
-    let catalog =
-        PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
+    let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &theme);
     assert!(core_rpc.rx().try_recv().is_err());
 }

@@ -41,11 +41,10 @@ overview        = { path = "crates/overview" }
 page            = { path = "crates/page" }
 page_view       = { path = "crates/page_view" }
 paths           = { path = "crates/paths" }
-plugin_host     = { path = "crates/plugin_host" }
+plugin          = { path = "crates/plugin" }
 process         = { path = "crates/process" }
 project         = { path = "crates/project" }
 project_view    = { path = "crates/project_view" }
-proxy           = { path = "crates/proxy" }
 pty             = { path = "crates/pty" }
 record          = { path = "crates/record" }
 release_channel = { path = "crates/release_channel" }
@@ -71,16 +70,16 @@ workspace       = { path = "crates/workspace" }
 worktree        = { path = "crates/worktree" }
 
 # external crates
-anyhow             = { version = "1.0" }
-crossbeam-channel  = { version = "0.5.12" }
-flate2             = { version = "1.0" }
-futures            = { version = "0.3" }
-git2               = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
-globset            = { version = "0.4.14" }
-ignore             = { version = "0.4" }
-image              = { version = "0.25", default-features = false }
-jiff               = { version = "1.1" }
-jsonschema         = { version = "0.68", default-features = false }
+anyhow            = { version = "1.0" }
+crossbeam-channel = { version = "0.5.12" }
+flate2            = { version = "1.0" }
+futures           = { version = "0.3" }
+git2              = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
+globset           = { version = "0.4.14" }
+ignore            = { version = "0.4" }
+image             = { version = "0.25", default-features = false }
+jiff              = { version = "1.1" }
+jsonschema        = { version = "0.68", default-features = false }
 # The parser of gpui-kit, so this is its version.
 fs-err             = "3.3.3"
 markdown           = { version = "1.0" }
@@ -146,14 +145,14 @@ features = [
 
 [workspace.dependencies.floem-editor-core]
 # path = "../floem/crates/editor_core/"
-git = "https://github.com/lapce/floem"
-rev = "ce18988a351fd8ba52672035b8b0d765506b60bb"
+git      = "https://github.com/lapce/floem"
+rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde"]
 
 [workspace.dependencies.floem_rope]
 # path = "../floem/crates/rope/"
-git = "https://github.com/lapce/floem"
-rev = "ce18988a351fd8ba52672035b8b0d765506b60bb"
+git      = "https://github.com/lapce/floem"
+rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde", "find"]
 
 # The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are
@@ -172,7 +171,7 @@ single_range_in_vec_init = "allow"
 
 allow_attributes_without_reason = "deny" # an exception says why
 dbg_macro                       = "deny" # debugging that was forgotten
-disallowed_methods = "deny" # each way out has one crate, see clippy.toml
+disallowed_methods              = "deny" # each way out has one crate, see clippy.toml
 let_underscore_must_use         = "deny" # an error thrown away without a record
 redundant_clone                 = "deny" # a copy that nobody needs
 todo                            = "deny" # code that is not finished
