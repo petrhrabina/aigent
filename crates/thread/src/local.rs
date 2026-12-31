@@ -101,7 +101,7 @@ impl LocalConversations {
         let known = self.shared.worktrees.folders(cwd)?;
         // Claude Code itself looks only to the worktrees that git has now.
         let now = repository::list(cwd).unwrap_or_else(|error| {
-            tracing::debug!("the worktrees are not known: {}", error.message);
+            tracing::debug!("the worktrees are not known: {error}");
             Vec::new()
         });
         let is_now =

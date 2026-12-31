@@ -13,7 +13,7 @@ struct Test {
 }
 
 fn open(schema: Value, given: Option<Value>, cx: &mut TestAppContext) -> Test {
-    cx.update(gpui_kit::init);
+    cx.update(ui::start_kit);
     let made = std::rc::Rc::new(std::cell::RefCell::new(None));
     let opening = cx.update(|cx| {
         let made = made.clone();

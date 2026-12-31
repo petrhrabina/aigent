@@ -5,7 +5,6 @@
 
 use std::{
     ffi::OsStr,
-    fmt,
     io::{self, Read as _, Seek as _, SeekFrom, Write as _},
     os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
@@ -15,25 +14,13 @@ use std::{
 use anyhow::{Context, Result, bail};
 use git2::{ErrorCode, FileMode, Index, ObjectType, Tree};
 use process::Environment;
-use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
 
-use crate::git::WorkspaceRepository;
+use crate::Error;
+use crate::repository::WorkspaceRepository;
 
-/// git has run and said no, or the rules here have.
-#[derive(Debug)]
-pub(crate) struct Refused(pub(crate) String);
-
-impl fmt::Display for Refused {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Refused {}
-
-#[must_use]
-pub fn refused(message: impl Into<String>) -> anyhow::Error {
-    Refused(message.into()).into()
+/// The rules here have said no.
+fn refused(reason: impl Into<String>) -> anyhow::Error {
+    Error::refused(reason).into()
 }
 
 /// What leads git to a repository (`git rev-parse --local-env-vars`). Whoever was started by a hook
@@ -60,8 +47,18 @@ const OF_ANOTHER: [&str; 15] = [
 ///
 /// # Errors
 ///
-/// Fails with what git has said when it has ended with an error, and when it is not installed.
-pub fn git(root: &Path, args: &[&OsStr], environment: &Environment) -> Result<()> {
+/// [`Error::Refused`] with what git has said when it has ended with an error, and when it is not
+/// installed.
+pub fn run(
+    root: &Path,
+    args: &[&OsStr],
+    environment: &Environment,
+) -> Result<(), Error> {
+    ran(root, args, environment)
+        .map_err(|error| Error::of("git did not run", &error))
+}
+
+fn ran(root: &Path, args: &[&OsStr], environment: &Environment) -> Result<()> {
     // A file and not a pipe: what a hook leaves running would hold a pipe open.
     let mut output = tempfile::tempfile()?;
     let mut command = environment.command("git");
@@ -91,11 +88,11 @@ pub fn git(root: &Path, args: &[&OsStr], environment: &Environment) -> Result<()
     output.seek(SeekFrom::Start(0))?;
     output.read_to_end(&mut said)?;
     let said = String::from_utf8_lossy(&said).trim().to_string();
-    Err(refused(if said.is_empty() {
-        format!("git has ended with {status}")
+    Err(if said.is_empty() {
+        refused(format!("git has ended with {status}"))
     } else {
-        said
-    }))
+        Error::said(said).into()
+    })
 }
 
 /// Runs git with paths, which are names and no patterns. They go through a file, as thousands of
@@ -120,7 +117,7 @@ fn git_with(
     let mut all = vec![OsStr::new("--literal-pathspecs")];
     all.extend(args.iter().map(OsStr::new));
     all.extend([from.as_os_str(), OsStr::new("--pathspec-file-nul")]);
-    git(root, &all, environment)
+    Ok(run(root, &all, environment)?)
 }
 
 /// Puts the files into the index as they are on the disk, or takes them out of it again.
@@ -183,7 +180,7 @@ pub(crate) fn commit(
     let files = WorkspaceRepository::of(workspace)?;
     let mut text = OsStr::new("--message=").to_os_string();
     text.push(message);
-    git(
+    Ok(run(
         &files.root,
         &[
             OsStr::new("-c"),
@@ -194,7 +191,7 @@ pub(crate) fn commit(
             &text,
         ],
         environment,
-    )
+    )?)
 }
 
 /// Brings the files back to the last commit, in the folder and in the index. What they are now goes
@@ -264,6 +261,15 @@ pub fn keep_in_trash<'a>(
     files: &WorkspaceRepository,
     head: Option<&Tree>,
     paths: impl Iterator<Item = &'a PathBuf>,
+) -> Result<(), Error> {
+    kept_in_trash(files, head, paths)
+        .map_err(|error| Error::of("The files cannot be kept in the trash", &error))
+}
+
+fn kept_in_trash<'a>(
+    files: &WorkspaceRepository,
+    head: Option<&Tree>,
+    paths: impl Iterator<Item = &'a PathBuf>,
 ) -> Result<()> {
     let index = files.repo.index()?;
     let folder = tempfile::tempdir()?;
@@ -321,9 +327,16 @@ fn to_trash(folder: &Path) -> Result<()> {
             }
         }
     }
-    let mut trash = trash::TrashContext::new();
+    let trash = trash::TrashContext::new();
     // The other way asks the Finder, which the user has to allow first.
-    trash.set_delete_method(DeleteMethod::NsFileManager);
+    #[cfg(target_os = "macos")]
+    let trash = {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
+
+        let mut trash = trash;
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+        trash
+    };
     trash
         .delete(folder)
         .context("The files cannot be moved to the trash, nothing was thrown away")

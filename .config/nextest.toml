@@ -10,3 +10,11 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 [[profile.default.overrides]]
 filter = 'test(/properties::/)'
 slow-timeout = { period = "120s", terminate-after = 10 }
+
+# On GitHub: only what has failed is printed, and claude-fix.yml reads it from the file.
+[profile.ci]
+status-level = "fail"
+final-status-level = "fail"
+
+[profile.ci.junit]
+path = "junit.xml"

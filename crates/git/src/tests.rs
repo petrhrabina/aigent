@@ -1,73 +1,19 @@
-//! git in the proxy: what is told of a repository, the patches, and what changes it.
+//! What git says of a repository, the patches, and what changes it.
 
 use std::{
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
+use buffer::OpenFiles;
 use floem_rope::Rope;
 use process::Environment;
-use rpc::source_control::{
-    FileDiff, FileDiffKind, LineChange, LineCounts, Operation, Patch, Staged,
-};
 
-use crate::git::{git_diff_new, git_get_remote_file_url};
-use crate::git_patch::{Open, line_changes, patch};
-use crate::git_write::{Refused, commit, stage, throw_away};
-
-/// A repository with one commit of `files`, each with its name as its text.
-pub(crate) fn repository(files: &[&str]) -> (tempfile::TempDir, git2::Repository) {
-    // The settings of who runs the tests are not to count.
-    static ALONE: std::sync::Once = std::sync::Once::new();
-    ALONE.call_once(|| {
-        use git2::ConfigLevel::{Global, ProgramData, System, XDG};
-        for level in [ProgramData, System, XDG, Global] {
-            #[expect(unsafe_code, reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own")]
-            // SAFETY: a test comes here before it opens a repository, which reads them.
-            unsafe { git2::opts::set_search_path(level, "") }.unwrap();
-        }
-        for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
-            #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
-            // SAFETY: as above, and nextest gives each test a process of its own.
-            unsafe { std::env::set_var(name, "/dev/null") };
-        }
-        for who in ["AUTHOR", "COMMITTER"] {
-            for name in ["NAME", "EMAIL", "DATE"] {
-                #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
-                // SAFETY: as above. git gives these to a hook, and the checks run from one.
-                unsafe { std::env::remove_var(format!("GIT_{who}_{name}")) };
-            }
-        }
-    });
-    let folder = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(folder.path()).unwrap();
-    let mut config = repo.config().unwrap();
-    config.set_bool("core.autocrlf", false).unwrap();
-    config.set_str("user.name", "Fixture").unwrap();
-    config
-        .set_str("user.email", "fixture@example.invalid")
-        .unwrap();
-    let mut index = repo.index().unwrap();
-    for name in files {
-        let path = folder.path().join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, name).unwrap();
-        index.add_path(Path::new(name)).unwrap();
-    }
-    index.write().unwrap();
-    let tree = index.write_tree().unwrap();
-    let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "Files",
-        &repo.find_tree(tree).unwrap(),
-        &[],
-    )
-    .unwrap();
-    (folder, repo)
-}
+use crate::patch::{line_changes, patch, path_from};
+use crate::read::{FileDiff, state};
+use crate::support::{commit_all, in_trash, own_trash, repository};
+use crate::write::{commit, stage, throw_away};
+use crate::{ChangeKind, Error, LineChange, LineCounts, Operation, Patch, Staged};
 
 /// Repositories with a.txt and sub/a.txt committed, by what is opened of them: the folder
 /// to open, the repository's folder as it is told from there, and what holds them.
@@ -154,35 +100,17 @@ fn changes_go_by_their_own_paths_whatever_is_opened_of_the_repository() {
             FileDiff::Added(told("sub/new.txt")),
         ];
         wanted.sort_by_key(|diff| diff.path().clone());
-        assert_eq!(git_diff_new(&folder).unwrap().diffs, wanted, "{what}");
+        assert_eq!(state(&folder).unwrap().diffs, wanted, "{what}");
     }
-}
-
-#[test]
-fn the_remote_url_of_a_file_has_its_path_in_the_repository() {
-    let (folder, repo) = repository(&["sub/a.txt"]);
-    let branch = repo.head().unwrap().shorthand().unwrap().to_string();
-    repo.remote("origin", "https://example.invalid/someone/project.git")
-        .unwrap();
-    let mut config = repo.config().unwrap();
-    config
-        .set_str(&format!("branch.{branch}.remote"), "origin")
-        .unwrap();
-    let sub = folder.path().join("sub");
-    let url = git_get_remote_file_url(&sub, &sub.join("a.txt")).unwrap();
-    let commit = repo.head().unwrap().peel_to_commit().unwrap().id();
-    assert_eq!(
-        url,
-        format!("https://example.invalid/someone/project/blob/{commit}/sub/a.txt")
-    );
 }
 
 #[test]
 fn the_changed_lines_are_counted() {
     let (folder, repo) = repository(&["a.txt", "moved.txt", "gone.txt"]);
     let count = || {
-        let lines = git_diff_new(folder.path()).unwrap().lines;
-        (lines.added, lines.removed)
+        let states = state(folder.path()).unwrap().states.into_iter();
+        let lines = states.filter_map(|it| it.lines);
+        lines.fold((0, 0), |all, it| (all.0 + it.added, all.1 + it.removed))
     };
     assert_eq!(count(), (0, 0));
     // Each has its name as its only line.
@@ -208,11 +136,9 @@ fn a_new_file_staged_and_then_deleted_is_not_renamed_to_itself() {
     index.add_path(Path::new("new.txt")).unwrap();
     index.write().unwrap();
     fs::remove_file(&new).unwrap();
-    let diffs = git_diff_new(folder.path()).unwrap().diffs;
+    let diffs = state(folder.path()).unwrap().diffs;
     assert!(
-        diffs
-            .iter()
-            .all(|diff| diff.kind() != FileDiffKind::Renamed),
+        diffs.iter().all(|diff| diff.kind() != ChangeKind::Renamed),
         "{diffs:?}"
     );
 }
@@ -255,7 +181,7 @@ fn a_file_renamed_and_edited_is_one_change() {
         rename(&repo, "old.txt", "new.txt", both);
         fs::write(&new, on_disk).unwrap();
         assert_eq!(
-            git_diff_new(root).unwrap().diffs,
+            state(root).unwrap().diffs,
             [FileDiff::Renamed {
                 old,
                 new,
@@ -301,7 +227,7 @@ fn moved_folder(
 fn an_edited_file_is_found_in_a_large_folder_that_was_moved() {
     // libgit2 gives up at 1,000 old files a new one.
     let (folder, _repo) = moved_folder(1_100, |i| i == 999);
-    let diffs = git_diff_new(folder.path()).unwrap().diffs;
+    let diffs = state(folder.path()).unwrap().diffs;
     assert_eq!(diffs.len(), 1_100);
     for diff in diffs {
         let name = diff.path().file_name().unwrap().to_owned();
@@ -319,7 +245,7 @@ fn an_edited_file_is_found_in_a_large_folder_that_was_moved() {
 #[test]
 fn too_many_new_and_deleted_files_are_not_compared() {
     let (folder, _repo) = moved_folder(250, |_| true);
-    let diffs = git_diff_new(folder.path()).unwrap().diffs;
+    let diffs = state(folder.path()).unwrap().diffs;
     assert_eq!(diffs.len(), 500);
 }
 
@@ -333,7 +259,7 @@ fn two_new_files_are_not_both_the_one_that_was_renamed() {
     index.add_path(Path::new("copy.txt")).unwrap();
     index.write().unwrap();
     assert_eq!(
-        git_diff_new(root).unwrap().diffs,
+        state(root).unwrap().diffs,
         [
             FileDiff::Renamed {
                 old: root.join("old.txt"),
@@ -361,7 +287,7 @@ fn staged_changes_stay_listed_where_git_lacks_an_old_text() {
     fs::rename(object, root.join("kept")).unwrap();
     fs::remove_file(root.join("kept")).unwrap();
     assert_eq!(
-        git_diff_new(root).unwrap().diffs,
+        state(root).unwrap().diffs,
         [
             FileDiff::Added(root.join("new.txt")),
             FileDiff::Deleted(root.join("old.txt")),
@@ -377,7 +303,7 @@ fn a_new_file_unlike_the_deleted_one_is_not_that_renamed() {
     fs::write(root.join("old.txt"), "another text altogether\n".repeat(9)).unwrap();
     rename(&repo, "old.txt", "new.txt", true);
     assert_eq!(
-        git_diff_new(root).unwrap().diffs,
+        state(root).unwrap().diffs,
         [
             FileDiff::Added(root.join("new.txt")),
             FileDiff::Deleted(root.join("old.txt")),
@@ -385,26 +311,10 @@ fn a_new_file_unlike_the_deleted_one_is_not_that_renamed() {
     );
 }
 
-/// Commits all that is in the folder.
-pub(crate) fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
-    index.update_all(["*"], None).unwrap();
-    let all = git2::IndexAddOption::DEFAULT;
-    index.add_all(["*"], all, None).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
-    let head = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let parents: Vec<_> = head.iter().collect();
-    repo.commit(Some("HEAD"), &who, &who, "All", &tree, &parents)
-        .unwrap();
-}
-
 /// The changed files by their names in the folder, with the first letter of the change and how much of
 /// it is staged.
 fn listed(folder: &Path) -> Vec<String> {
-    let known = git_diff_new(folder).unwrap();
+    let known = state(folder).unwrap();
     assert_eq!(known.diffs.len(), known.states.len());
     let all = known.diffs.iter().zip(&known.states);
     all.map(|(diff, state)| {
@@ -445,43 +355,11 @@ fn hook(repo: &git2::Repository, name: &str, script: &str) {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// What git or the rules have said against it.
+/// All that git or the rules have said against it.
 #[track_caller]
 fn refusal(result: anyhow::Result<()>) -> String {
-    let error = result.unwrap_err();
-    assert!(error.downcast_ref::<Refused>().is_some(), "{error:?}");
-    format!("{error:#}")
-}
-
-/// Gives the test its own home folder and with it a trash.
-pub(crate) fn own_trash() -> (tempfile::TempDir, PathBuf) {
-    let home = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(home.path()).unwrap();
-    let trash = home.path().join("trash");
-    (home, trash)
-}
-
-/// The files in the trash with their texts, by the number of the throwing away.
-pub(crate) fn in_trash(trash: &Path) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    let mut folders = vec![trash.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() && !path.is_symlink() {
-                folders.push(path);
-                continue;
-            }
-            let name = path.strip_prefix(trash).unwrap().display().to_string();
-            let text = match fs::read_link(&path) {
-                Ok(target) => format!("-> {}", target.display()),
-                Err(_) => fs::read_to_string(&path).unwrap(),
-            };
-            found.push((name, text));
-        }
-    }
-    found.sort();
-    found
+    let result = result.map_err(|error| Error::of("It was not done", &error));
+    crate::support::refusal(result)
 }
 
 // The list of changes
@@ -523,7 +401,7 @@ fn a_file_is_one_change_with_its_lines_and_what_is_staged_of_it() {
             "A new.txt partly",
         ]
     );
-    let known = git_diff_new(root).unwrap();
+    let known = state(root).unwrap();
     let lines = |name: &str| {
         let at = known
             .diffs
@@ -559,7 +437,7 @@ fn a_renamed_file_has_only_the_lines_that_changed() {
     commit_all(&repo);
     fs::write(root.join("old.txt"), format!("{text}and another\n")).unwrap();
     rename(&repo, "old.txt", "new.txt", true);
-    let known = git_diff_new(root).unwrap();
+    let known = state(root).unwrap();
     assert_eq!(listed(root), ["R new.txt staged"]);
     let lines = LineCounts {
         added: 1,
@@ -595,10 +473,15 @@ fn in_a_merge() -> (tempfile::TempDir, git2::Repository) {
 fn a_merge_is_told_and_ends_with_a_commit_of_the_solved_conflict() {
     let (folder, repo) = in_a_merge();
     let root = folder.path();
-    let known = git_diff_new(root).unwrap();
+    let known = state(root).unwrap();
     assert_eq!(known.operation, Some(Operation::Merge));
     assert_eq!(listed(root), ["C a.txt", "M b.txt staged"]);
-    let of_a = patch(root, &known.diffs, Some(&root.join("a.txt")), &Open::new());
+    let of_a = patch(
+        root,
+        &known.diffs,
+        Some(&root.join("a.txt")),
+        &OpenFiles::default(),
+    );
     assert!(of_a.unwrap().text.contains("+<<<<<<< "));
 
     // Neither git nor we take a file in which nobody has solved it.
@@ -614,15 +497,21 @@ fn a_merge_is_told_and_ends_with_a_commit_of_the_solved_conflict() {
     commit(root, "Merge", &Environment::inherited()).unwrap();
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_count(), 2);
-    let known = git_diff_new(root).unwrap();
+    let known = state(root).unwrap();
     assert_eq!((known.operation, known.diffs.len()), (None, 0));
 }
 
 // The patch
 
 fn patch_of(folder: &Path, file: &str) -> Patch {
-    let known = git_diff_new(folder).unwrap().diffs;
-    patch(folder, &known, Some(&folder.join(file)), &Open::new()).unwrap()
+    let known = state(folder).unwrap().diffs;
+    patch(
+        folder,
+        &known,
+        Some(&folder.join(file)),
+        &OpenFiles::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -660,7 +549,7 @@ fn a_patch_has_the_whole_file_and_only_what_has_changed() {
     assert!(text.contains("--- a/a.txt\n+++ b/a.txt\n@@ -1,50 +1,50 @@\n 1\n"));
     assert!(text.contains(" 24\n-25\n+new\n 26\n") && text.ends_with(" 50\n"));
     assert_eq!(modified.files[0].name, "a.txt");
-    assert_eq!(modified.files[0].path, root.join("a.txt"));
+    assert_eq!(modified.files[0].path, "a.txt");
 
     let has = |file: &str, parts: &[&str]| {
         let patch = patch_of(root, file);
@@ -693,8 +582,8 @@ fn a_patch_has_the_whole_file_and_only_what_has_changed() {
     has("run.sh", &["old mode 100644\nnew mode 100755"]);
 
     // All of them at once, in the order of the list.
-    let known = git_diff_new(root).unwrap().diffs;
-    let all = patch(root, &known, None, &Open::new()).unwrap();
+    let known = state(root).unwrap().diffs;
+    let all = patch(root, &known, None, &OpenFiles::default()).unwrap();
     let names: Vec<_> = all.files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(
         names,
@@ -747,8 +636,9 @@ fn a_patch_has_what_is_open_and_not_saved() {
     let root = folder.path();
     let a = root.join("a.txt");
     fs::write(&a, "saved\n").unwrap();
-    let open = Open::from([(a.clone(), Rope::from("written\n"))]);
-    let known = git_diff_new(root).unwrap().diffs;
+    let open = OpenFiles::default();
+    let _a = open.open(&a, Rope::from("written\n"));
+    let known = state(root).unwrap().diffs;
     let text = patch(root, &known, Some(&a), &open).unwrap().text;
     assert!(
         text.contains("+written\n") && !text.contains("saved"),
@@ -757,10 +647,12 @@ fn a_patch_has_what_is_open_and_not_saved() {
 
     // Of a file that nobody has saved a change of, git says nothing yet.
     let b = root.join("b.txt");
-    let open = Open::from([(b.clone(), Rope::from("written\n"))]);
+    let _b = open.open(&b, Rope::from("written\n"));
     let text = patch(root, &known, Some(&b), &open).unwrap().text;
     assert!(text.contains("+written\n"));
-    let text = patch(root, &known, Some(&b), &Open::new()).unwrap().text;
+    let text = patch(root, &known, Some(&b), &OpenFiles::default())
+        .unwrap()
+        .text;
     assert_eq!(text, "", "it is as it was committed");
 }
 
@@ -854,7 +746,8 @@ fn line_breaks_that_git_changes_by_itself_are_no_change() {
         let text = patch_of(root, "a.txt").text;
         assert_eq!(text.contains("-1\n"), !is_same, "{text}");
         let changes =
-            line_changes(root, &[], &a, Rope::from("1\r\n2\r\n3\r\n")).unwrap();
+            line_changes(root, &[], &a, Some(&Rope::from("1\r\n2\r\n3\r\n")))
+                .unwrap();
         let expected = if is_same { (2, 1, 0) } else { (0, 3, 2) };
         assert_eq!(changed_lines(&changes.unwrap()), [expected]);
     }
@@ -874,14 +767,15 @@ fn a_patch_before_the_first_commit_and_from_a_part_of_the_repository() {
     for (what, folder, root, _held) in opened() {
         fs::write(root.join("a.txt"), "changed\n").unwrap();
         fs::write(root.join("sub/a.txt"), "changed\n").unwrap();
-        let known = git_diff_new(&folder).unwrap().diffs;
-        let all = patch(&folder, &known, None, &Open::new()).unwrap();
+        let known = state(&folder).unwrap().diffs;
+        let all = patch(&folder, &known, None, &OpenFiles::default()).unwrap();
         let files = all
             .files
             .iter()
             .map(|it| (it.name.as_str(), it.path.clone()));
         let expected = ["a.txt", "sub/a.txt"];
-        let expected = expected.map(|name| (name, told(&folder, &root, name)));
+        let from = |name| path_from(&folder, &told(&folder, &root, name)).unwrap();
+        let expected = expected.map(|name| (name, from(name)));
         assert_eq!(files.collect::<Vec<_>>(), expected, "{what}");
     }
 }
@@ -900,7 +794,8 @@ fn the_changed_lines_of_an_open_file_have_their_places() {
     fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
     commit_all(&repo);
     let of = |path: &Path, text: &str| {
-        let changes = line_changes(root, &[], path, Rope::from(text)).unwrap();
+        let changes =
+            line_changes(root, &[], path, Some(&Rope::from(text))).unwrap();
         changes.map(|changes| changed_lines(&changes))
     };
     let of_a = |text: &str| of(&a, text).unwrap();
@@ -917,7 +812,7 @@ fn the_changed_lines_of_an_open_file_have_their_places() {
     assert_eq!(of(&elsewhere.path().join("b.txt"), "b"), None);
     assert_eq!(of(&root.join("ignored.txt"), "b"), None);
     assert_eq!(of(&root.join("b.txt"), "b"), Some(vec![]));
-    let none = line_changes(elsewhere.path(), &[], &a, Rope::from("b"));
+    let none = line_changes(elsewhere.path(), &[], &a, Some(&Rope::from("b")));
     assert_eq!(none.unwrap(), None, "no repository");
 }
 
@@ -952,7 +847,7 @@ fn a_commit_takes_what_is_staged_and_leaves_the_rest() {
         let tree = head.tree().unwrap();
         let blob = tree.get_name("a.txt").unwrap().id();
         assert_eq!(repo.find_blob(blob).unwrap().content(), b"staged");
-        let left = git_diff_new(&folder).unwrap().diffs;
+        let left = state(&folder).unwrap().diffs;
         assert_eq!(
             left,
             [
@@ -1028,7 +923,7 @@ fn a_rename_in_case_only_is_committed_and_thrown_away() {
     let (folder, repo) = renamed();
     commit(folder.path(), "Case", &Environment::inherited()).unwrap();
     assert_eq!(committed(&repo), ["kept.txt", "old.txt"]);
-    assert_eq!(git_diff_new(folder.path()).unwrap().diffs, []);
+    assert_eq!(state(folder.path()).unwrap().diffs, []);
 
     let (folder, _repo) = renamed();
     let root = folder.path();
@@ -1038,7 +933,7 @@ fn a_rename_in_case_only_is_committed_and_thrown_away() {
         &Environment::inherited(),
     )
     .unwrap();
-    assert_eq!(git_diff_new(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().diffs, []);
     let names: Vec<_> = fs::read_dir(root)
         .unwrap()
         .map(|it| it.unwrap().file_name())
@@ -1062,12 +957,12 @@ fn the_first_commit_and_one_without_a_branch() {
     stage(root, &a, true, &Environment::inherited()).unwrap();
     commit(root, "First", &Environment::inherited()).unwrap();
     let first = repo.head().unwrap().target().unwrap();
-    assert_eq!(git_diff_new(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().diffs, []);
 
     repo.set_head_detached(first).unwrap();
-    let known = git_diff_new(root).unwrap();
+    let known = state(root).unwrap();
     assert!(known.is_detached);
-    assert_eq!(known.head, first.to_string()[..7]);
+    assert_eq!(known.branch.as_deref(), Some(&first.to_string()[..7]));
     fs::write(&a[0], "b").unwrap();
     stage(root, &a, true, &Environment::inherited()).unwrap();
     commit(root, "Second", &Environment::inherited()).unwrap();
@@ -1121,7 +1016,7 @@ fn the_hooks_of_the_repository_decide_about_a_commit() {
     assert!(started.elapsed().as_secs() < 30, "it waits for the program");
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.message(), Ok("Change\nby the hook\n"));
-    assert_eq!(git_diff_new(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().diffs, []);
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).unwrap(),
         "formatted\n"

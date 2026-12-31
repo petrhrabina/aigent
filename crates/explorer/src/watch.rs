@@ -4,17 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
 
 use events::Sender;
-use fs::{Depth, Event, Report, Subscription, Watches};
+use fs::{Depth, Quiet, Report, Subscription, Watches};
 use notify::EventKind;
 use notify::event::ModifyKind;
 use parking_lot::Mutex;
-
-/// How long it waits for more after the first change.
-const JOINED: Duration = Duration::from_millis(500);
 
 /// The watch of the one folder that is worked over.
 pub(crate) struct Watch {
@@ -70,45 +65,47 @@ fn subscribe(
     cwd: &Path,
     changed: &Sender<PathBuf>,
 ) -> io::Result<Subscription> {
-    let news = Arc::new(News::new(cwd, changed.clone()));
-    watches.subscribe(cwd, Depth::All, move |report| match report {
-        Report::Changed(event) => news.on_event(event),
-        // What was missed says nothing of the next change: the watch goes on.
-        Report::Missed => {}
-    })
+    let news = News::new(cwd, changed.clone());
+    watches.subscribe(cwd, Depth::All, move |report| news.on_report(report))
 }
 
-/// What has come and was not told yet.
-#[derive(Default)]
-struct Waiting {
+/// What waits to be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum What {
     /// Something else than the copies.
-    has_files: bool,
-    /// The copies that saves make and remove, and whether each has just been made.
-    copies: HashMap<PathBuf, bool>,
+    Files,
+    /// The copies that saves make and remove. A save of a large file takes longer than the quiet.
+    Copies,
 }
 
 /// Joins the reports of one folder.
 struct News {
-    cwd: PathBuf,
-    changed: Sender<PathBuf>,
-    /// `None` while there is nothing to tell.
-    waiting: Mutex<Option<Waiting>>,
-    /// The copies of saves that have outlived them, so they are seen.
-    copies_that_stay: Mutex<HashSet<PathBuf>>,
+    copies: Arc<Copies>,
+    joined: Quiet<What>,
 }
 
 impl News {
     fn new(cwd: &Path, changed: Sender<PathBuf>) -> Self {
+        let copies = Arc::new(Copies::default());
+        let (cwd, waiting) = (cwd.to_path_buf(), copies.clone());
+        let tell = move |what| {
+            if what == What::Files || waiting.are_seen() {
+                changed.send(&cwd);
+            }
+        };
         Self {
-            cwd: cwd.to_path_buf(),
-            changed,
-            waiting: Mutex::default(),
-            copies_that_stay: Mutex::default(),
+            copies,
+            joined: Quiet::new(tell),
         }
     }
 
-    /// Only what comes, goes or gets another name is news, a write is not.
-    fn on_event(self: &Arc<Self>, event: Event) {
+    /// Only what comes, goes or gets another name is news, a write is not. When the system has not told of
+    /// some changes, anything can be another.
+    fn on_report(&self, report: Report) {
+        let event = match report {
+            Report::Changed(event) => event,
+            Report::Missed => return self.joined.report(What::Files),
+        };
         let is_news = matches!(
             event.kind,
             EventKind::Create(_)
@@ -118,53 +115,60 @@ impl News {
         if !is_news {
             return;
         }
-        let mut waiting = self.waiting.lock();
-        let is_first = waiting.is_none();
-        let waits = waiting.get_or_insert_default();
         let is_copies = !event.paths.is_empty()
             && event.paths.iter().all(|it| buffer::disk::is_copy(it));
         if is_copies {
-            let is_made = event.kind.is_create();
-            for path in event.paths {
-                waits.copies.entry(path).or_insert(is_made);
-            }
+            self.copies.add(event.paths, event.kind.is_create());
+            self.joined.report_late(What::Copies);
         } else {
-            waits.has_files = true;
+            self.joined.report(What::Files);
         }
-        if is_first {
-            let news = self.clone();
-            thread::spawn(move || {
-                thread::sleep(JOINED);
-                news.tell();
-            });
+    }
+}
+
+/// The copies that saves make and remove.
+#[derive(Default)]
+struct Copies {
+    /// Those of which nothing was told yet, and whether each has just been made.
+    waiting: Mutex<HashMap<PathBuf, bool>>,
+    /// Those that have outlived their saves, so they are seen.
+    that_stay: Mutex<HashSet<PathBuf>>,
+}
+
+impl Copies {
+    fn add(&self, paths: Vec<PathBuf>, is_made: bool) {
+        let mut waiting = self.waiting.lock();
+        for path in paths {
+            waiting.entry(path).or_insert(is_made);
         }
     }
 
-    fn tell(&self) {
-        let Some(waiting) = self.waiting.lock().take() else {
-            return;
-        };
-        let mut is_changed = waiting.has_files;
-        // One that has come and gone since was never seen. macOS tells of a removal together with the
-        // creation, however long ago that was.
-        let mut stay = self.copies_that_stay.lock();
-        for (path, is_made) in waiting.copies {
+    /// Whether one of those that wait is there now, or was before. One that has come and gone since was
+    /// never seen. macOS tells of a removal together with the creation, however long ago that was.
+    fn are_seen(&self) -> bool {
+        let waiting = std::mem::take(&mut *self.waiting.lock());
+        let mut stay = self.that_stay.lock();
+        let mut are_seen = false;
+        for (path, is_made) in waiting {
             let was_there = stay.remove(&path) || !is_made;
             let is_there = path.exists();
-            is_changed |= was_there || is_there;
+            are_seen |= was_there || is_there;
             if is_there {
                 stay.insert(path);
             }
         }
-        drop(stay);
-        if is_changed {
-            self.changed.send(&self.cwd);
-        }
+        are_seen
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use fs::Event;
+    use futures::channel::mpsc::UnboundedReceiver;
     use notify::event::{CreateKind, DataChange, RemoveKind, RenameMode};
 
     use super::*;
@@ -172,19 +176,31 @@ mod tests {
     const MADE: EventKind = EventKind::Create(CreateKind::File);
     const REMOVED: EventKind = EventKind::Remove(RemoveKind::File);
 
+    /// Longer than anything waits to be told.
+    const ALL: Duration = Duration::from_millis(900);
+
+    fn news() -> (News, UnboundedReceiver<PathBuf>) {
+        let changed = Sender::default();
+        let heard = changed.subscribe();
+        (News::new(Path::new("/a"), changed), heard)
+    }
+
+    fn event(path: &Path, kind: EventKind) -> Report {
+        Report::Changed(Event::new(kind).add_path(path.to_path_buf()))
+    }
+
+    fn count(heard: &mut UnboundedReceiver<PathBuf>) -> usize {
+        thread::sleep(ALL);
+        std::iter::from_fn(|| heard.try_recv().ok()).count()
+    }
+
     /// How many times it is told of the events of `path`, which come together.
     fn told(path: &Path, kinds: &[EventKind]) -> usize {
-        let changed = Sender::default();
-        let mut heard = changed.subscribe();
-        let news = Arc::new(News::new(Path::new("/a"), changed));
+        let (news, mut heard) = news();
         for kind in kinds {
-            news.on_event(Event::new(*kind).add_path(path.to_path_buf()));
+            news.on_report(event(path, *kind));
         }
-        // Once nobody waits to tell more, the last sender is gone with the news.
-        while Arc::strong_count(&news) > 1 {
-            thread::sleep(Duration::from_millis(5));
-        }
-        std::iter::from_fn(|| heard.try_recv().ok()).count()
+        count(&mut heard)
     }
 
     /// Each save makes one and removes it, and the folders are read again when it is told.
@@ -198,6 +214,20 @@ mod tests {
         assert_eq!(told(&copy, &[MADE]), 1, "it stays");
     }
 
+    /// A large file is written for longer than the quiet after a change.
+    #[test]
+    fn a_copy_of_a_long_save_is_not_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let copy = folder.path().join("a.txt.aigent-copy");
+        let (news, mut heard) = news();
+        fs::write(&copy, "alpha").unwrap();
+        news.on_report(event(&copy, MADE));
+        thread::sleep(Duration::from_millis(200));
+        fs::remove_file(&copy).unwrap();
+        news.on_report(event(&copy, REMOVED));
+        assert_eq!(count(&mut heard), 0);
+    }
+
     #[test]
     fn what_comes_together_is_told_once_and_a_write_is_not() {
         let file = Path::new("/a/b.txt");
@@ -208,5 +238,44 @@ mod tests {
         assert_eq!(told(file, &[written]), 0);
         // The folder of git can be shown too.
         assert_eq!(told(Path::new("/a/.git/objects/ab"), &[MADE]), 1);
+    }
+
+    /// Anything can be another after them.
+    #[test]
+    fn changes_that_the_system_has_missed_are_told() {
+        let (news, mut heard) = news();
+        news.on_report(Report::Missed);
+        assert_eq!(count(&mut heard), 1);
+    }
+
+    #[test]
+    fn a_change_is_told_soon_and_a_flood_a_few_times() {
+        let (news, heard) = news();
+        let (sender, told) = mpsc::channel();
+        thread::spawn(move || {
+            let heard = futures::executor::block_on_stream(heard);
+            heard.for_each(|_| sender.send(()).unwrap());
+        });
+        let file = Path::new("/a/b.txt");
+        // It is 50 ms on a computer at rest, and a busy one can be late with some of them.
+        let is_soon = (0..20).any(|_| {
+            let started = Instant::now();
+            news.on_report(event(file, MADE));
+            told.recv().unwrap();
+            started.elapsed() < Duration::from_millis(300)
+        });
+        assert!(is_soon);
+
+        let started = Instant::now();
+        for _ in 0..200 {
+            news.on_report(event(file, MADE));
+            thread::sleep(Duration::from_millis(5));
+        }
+        let halves = started.elapsed().as_millis() / 500;
+        thread::sleep(ALL);
+        drop(news);
+        let most = usize::try_from(halves).unwrap() * 3 + 3;
+        let count = told.iter().count();
+        assert!((1..=most).contains(&count), "it was told {count} times");
     }
 }

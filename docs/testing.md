@@ -12,7 +12,7 @@ Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
 ## Před commitem
 
-Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepouští ručně.
+Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI nad pull requestem.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -20,8 +20,40 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `checks:lint:structure` | pravidla stavby, trvají pár sekund: nečtené exporty, kruhy mezi moduly, závislosti proti směru a kolik crates se znovu přeloží po změně každého crate (`xtask/rebuilds.txt`, číslo smí jen klesat) |
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
-| `checks:lint` | clippy nad celým kódem i testy, tedy i to, že se vše přeloží |
-| `test:changed` | testy crates, které se změnily. Testy toho, co na nich stojí, běží až v `checks:full`. Commit bez kódu netestuje nic |
+
+## Pull request
+
+Každé PR testuje GitHub Actions na Linuxu. Co spadne, opraví Claude, a co projde, se samo sloučí.
+
+```mermaid
+flowchart LR
+  PR[PR] --> P[Plan]
+  P --> T[Lint, Clippy, Window, Parts]
+  T -->|prošlo| M[Sloučení]
+  T -->|spadlo| C[Claude]
+  C -->|commit| P
+  C -->|neví| U[Komentář pro autora]
+```
+
+| Úloha CI | Co kontroluje |
+| --- | --- |
+| Plan | popis PR je plán ve správném tvaru (`.github/scripts/plan.ts`), jinak se nic dalšího nespustí |
+| Lint | `task checks:static`: formát, pravidla stavby, překlepy, závislosti, licence, provázanost |
+| Clippy | clippy nad celým kódem i testy, odkazy v dokumentaci |
+| Window | testy okna (`workbench`) |
+| Parts | testy ostatních crates a příklady v komentářích |
+| CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
+
+- **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka, které není draft.
+- **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy, pustí si spadlé testy a jeho opravu ještě jednou ověří samotné workflow. Commit jde do větve PR a celé CI běží znovu. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
+- **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se v komentáři zeptá. Draft a PR se špatným plánem neopravuje.
+- **Náhodný pád** spustí spadlé joby jednou znovu.
+- **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
+- **Přístupy:** opravu pushuje deploy key (`CI_DEPLOY_KEY`), protože po pushi s `GITHUB_TOKEN` se CI nespustí. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
+- **Cache** přeložených knihoven ukládá jen `main`, každých šest hodin: sloučení z `auto-merge.yml` samo žádné CI nespustí.
+- **Co CI nedělá:** macOS, dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
+- **Čím se Linux liší:** nepřekládá se crate `app`, protože volá Objective-C, a místo `sandbox-exec` se program spustí rovnou. Knihovna Ghostty se překládá ze zdrojů a drží ji cache.
+- **Lokálně:** `gh run view <id> --log-failed` vypíše, proč běh spadl, `task test -- <název>` pustí jeden test, `task test:changed` testy změněných crates.
 
 ## Po větším celku
 
@@ -64,9 +96,7 @@ Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `f
 - **Jen čísla** bez mezí vypíše příklad sám: `cargo run --profile fastdev -p workbench --example terminal`. S mezemi má za `--` argument `--limits .config/speed.toml`.
 - **Nové měření** je volání `Limits::say(jméno, popis, časy)` v příkladu a tabulka `[příklad.jméno]` v souboru mezí. Společný kód je v `crates/window/examples/support/limits.rs`.
 
-Kolik snímků okno nakreslí mezi klávesou a písmenem, hlídá u každého commitu, který mění terminál nebo `workbench`, test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
-
-Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
+Kolik snímků okno nakreslí mezi klávesou a písmenem hlídá v CI test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
 
 ## Okno
 
@@ -96,7 +126,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 - **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`, které složky přidá jako workspaces. Další start nad stejnou domovskou složkou je `open_again`. Test je `async`.
 - **Na odpověď se nečeká.** Volání proxy zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
-- **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
+- **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,1 s: sbírá se, dokud není 50 ms klid, nejdéle půl sekundy.
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 

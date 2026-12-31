@@ -1,9 +1,8 @@
 //! The worktrees of a repository as git has them. libgit2 reads them, the program `git` makes and removes
 //! them, as only it runs the hooks and the filters of the user.
 //!
-//! No thread of a proxy does this: a hook of a checkout can run for minutes, and nothing else is to wait
-//! for it. The calls run where they are called. How git is opened and run is still in `proxy`, until git
-//! leaves it.
+//! The calls run where they are called and wait for nobody: a hook of a checkout can run for minutes, and
+//! nothing else is to wait for it.
 
 use std::ffi::OsStr;
 use std::io;
@@ -11,15 +10,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
+use fs::without_links;
+use git::{Error, WorkspaceRepository, keep_in_trash, run};
 use git2::{
     BranchType, ErrorCode, Oid, Repository, Status, StatusOptions,
     WorktreeLockStatus,
 };
 use process::Environment;
-use proxy::{
-    WorkspaceRepository, git, git_error, keep_in_trash, refused, without_links,
-};
-use rpc::RpcError;
 
 /// More commits are not looked for, so many are not read one by one anyway.
 const COMMITS: usize = 1000;
@@ -79,15 +76,14 @@ pub(crate) struct New<'a> {
 /// # Errors
 ///
 /// Fails when git cannot read the repository.
-pub fn list(folder: &Path) -> Result<Vec<Found>, RpcError> {
-    list_of(folder).map_err(|error| git_error(&error))
+pub fn list(folder: &Path) -> Result<Vec<Found>, Error> {
+    list_of(folder)
+        .map_err(|error| Error::of("The worktrees cannot be read", &error))
 }
 
 fn list_of(folder: &Path) -> Result<Vec<Found>> {
-    let files = match WorkspaceRepository::of(folder) {
-        Ok(files) => files,
-        Err(error) if is_absent(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(error).context("The repository cannot be opened"),
+    let Some(files) = WorkspaceRepository::find(folder)? else {
+        return Ok(Vec::new());
     };
     let own = without_links(&files.root);
     let mut found = Vec::new();
@@ -109,9 +105,8 @@ fn list_of(folder: &Path) -> Result<Vec<Found>> {
     Ok(found)
 }
 
-fn is_absent(error: &anyhow::Error) -> bool {
-    let error = error.downcast_ref::<git2::Error>();
-    error.is_some_and(|error| error.code() == ErrorCode::NotFound)
+fn refused(reason: impl Into<String>) -> anyhow::Error {
+    Error::refused(reason).into()
 }
 
 fn worktree(repo: &Repository, name: &str) -> Result<Found> {
@@ -144,14 +139,15 @@ fn worktree(repo: &Repository, name: &str) -> Result<Found> {
 ///
 /// # Errors
 ///
-/// [`RpcError::REFUSED_BY_GIT`] with what git or a hook has against it, and when the place or the
+/// [`Error::Refused`] with what git or a hook has against it, and when the place or the
 /// branch is taken.
 pub(crate) fn add(
     folder: &Path,
     new: New,
     environment: &Environment,
-) -> Result<(), RpcError> {
-    add_to(folder, new, environment).map_err(|error| git_error(&error))
+) -> Result<(), Error> {
+    add_to(folder, new, environment)
+        .map_err(|error| Error::of("The worktree was not added", &error))
 }
 
 fn add_to(folder: &Path, new: New, environment: &Environment) -> Result<()> {
@@ -188,7 +184,7 @@ fn add_to(folder: &Path, new: New, environment: &Environment) -> Result<()> {
     let [worktree, add] = ["worktree", "add"].map(OsStr::new);
     let (branch, path) = (OsStr::new(new.branch), new.path.as_os_str());
     let made = if is_known {
-        git(&files.root, &[worktree, add, path, branch], environment)
+        run(&files.root, &[worktree, add, path, branch], environment)
     } else {
         let from = match new.from {
             // As an id it cannot be an option of git.
@@ -204,7 +200,7 @@ fn add_to(folder: &Path, new: New, environment: &Environment) -> Result<()> {
             None => "HEAD".to_string(),
         };
         let from = OsStr::new(&from);
-        git(
+        run(
             &files.root,
             &[worktree, add, OsStr::new("-b"), branch, path, from],
             environment,
@@ -220,19 +216,15 @@ fn add_to(folder: &Path, new: New, environment: &Environment) -> Result<()> {
         .any(|it| it.path == path && !it.is_missing);
     if is_there {
         let path = new.path.display();
-        tracing::warn!("the worktree {path} was made, but: {error:#}");
+        tracing::warn!("the worktree {path} was made, but: {error}");
         return Ok(());
     }
-    Err(error)
+    Err(error.into())
 }
 
 fn repository_of(folder: &Path) -> Result<WorkspaceRepository> {
-    WorkspaceRepository::of(folder).map_err(|error| {
-        if is_absent(&error) {
-            refused(format!("{} is in no git repository", folder.display()))
-        } else {
-            error
-        }
+    WorkspaceRepository::find(folder)?.ok_or_else(|| {
+        refused(format!("{} is in no git repository", folder.display()))
     })
 }
 
@@ -254,8 +246,9 @@ fn is_in_remote(repo: &Repository, branch: &str) -> Result<bool> {
 /// # Errors
 ///
 /// Fails when the folder is in no repository or `info/exclude` cannot be written.
-pub(crate) fn ignore(folder: &Path, path: &Path) -> Result<(), RpcError> {
-    ignore_in(folder, path).map_err(|error| git_error(&error))
+pub(crate) fn ignore(folder: &Path, path: &Path) -> Result<(), Error> {
+    ignore_in(folder, path)
+        .map_err(|error| Error::of("The worktree was not added", &error))
 }
 
 fn ignore_in(folder: &Path, path: &Path) -> Result<()> {
@@ -287,12 +280,12 @@ fn ignore_in(folder: &Path, path: &Path) -> Result<()> {
 ///
 /// # Errors
 ///
-/// [`RpcError::REFUSED_BY_GIT`] when the worktree is unknown, locked or has another one in its
+/// [`Error::Refused`] when the worktree is unknown, locked or has another one in its
 /// folder.
-pub(crate) fn loss(folder: &Path, path: &Path) -> Result<Loss, RpcError> {
+pub(crate) fn loss(folder: &Path, path: &Path) -> Result<Loss, Error> {
     loss_of(folder, path)
         .map(|(_, loss)| loss)
-        .map_err(|error| git_error(&error))
+        .map_err(|error| Error::of("The worktree cannot be read", &error))
 }
 
 fn loss_of(folder: &Path, path: &Path) -> Result<(Found, Loss)> {
@@ -416,7 +409,7 @@ fn files_of(path: &Path, loss: &mut Loss) -> Result<()> {
 ///
 /// # Errors
 ///
-/// Those of [`loss`], and [`RpcError::REFUSED_BY_GIT`] when something else than `agreed` would be
+/// Those of [`loss`], and [`Error::Refused`] when something else than `agreed` would be
 /// lost or git refuses it.
 pub(crate) fn remove(
     folder: &Path,
@@ -424,9 +417,9 @@ pub(crate) fn remove(
     agreed: &Loss,
     with_branch: bool,
     environment: &Environment,
-) -> Result<(), RpcError> {
+) -> Result<(), Error> {
     remove_from(folder, path, agreed, with_branch, environment)
-        .map_err(|error| git_error(&error))
+        .map_err(|error| Error::of("The worktree was not removed", &error))
 }
 
 fn remove_from(
@@ -447,7 +440,7 @@ fn remove_from(
         ));
     }
     if !found.is_missing {
-        let files = WorkspaceRepository::of(path)?;
+        let files = repository_of(path)?;
         let ignored = loss.ignored.iter().filter(|it| !it.ends_with('/'));
         let kept = loss.files.iter().map(|(path, _)| path).chain(ignored);
         let kept: Vec<_> = kept.map(PathBuf::from).collect();
@@ -469,13 +462,13 @@ fn remove_from(
     }
     let mut arguments: Vec<_> = arguments.into_iter().map(OsStr::new).collect();
     arguments.push(path.as_os_str());
-    git(&root, &arguments, environment)?;
+    run(&root, &arguments, environment)?;
 
     if let Some(branch) = loss.branch.filter(|_| with_branch) {
         let arguments = ["branch", "--quiet", "-D", "--", &branch].map(OsStr::new);
-        git(&root, &arguments, environment).map_err(|error| {
+        run(&root, &arguments, environment).map_err(|error| {
             refused(format!(
-                "The worktree was removed, but its branch stays: {error:#}"
+                "The worktree was removed, but its branch stays: {error}"
             ))
         })?;
     }

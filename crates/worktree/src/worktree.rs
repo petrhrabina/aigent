@@ -88,8 +88,13 @@ pub struct LostFile {
 /// thread. `main` is the main folder of a workspace.
 pub trait Store: Send + Sync {
     /// [`Store::list`] of the repository that the folder is in has another answer: one was made, removed,
-    /// locked or has another branch, here or by another program.
+    /// locked or has another branch, here or by another program. It is told of the folder of
+    /// [`Self::watch`], and of what was done here.
     fn changed(&self) -> UnboundedReceiver<PathBuf>;
+
+    /// The worktrees of this main folder are in sight from now on, in place of those before. It does not
+    /// wait.
+    fn watch(&self, main: Option<&Path>);
 
     /// Those of all projects, and those in none. A folder in no repository has none.
     ///

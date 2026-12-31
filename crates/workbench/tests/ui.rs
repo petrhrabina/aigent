@@ -102,7 +102,7 @@ fn open_over<B: 'static>(
     cx: &mut TestAppContext,
 ) -> Test<B> {
     let diagnostics = capture.diagnostics.clone();
-    cx.update(gpui_kit::init);
+    cx.update(ui::start_kit);
     cx.update(ui::init);
     cx.update(workbench::init);
     let layout = Layout::load(parts.store.as_ref());

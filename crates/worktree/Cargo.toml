@@ -23,19 +23,17 @@ git         = { workspace = true }
 git2        = { workspace = true }
 gpui-kit    = { workspace = true }
 loadable    = { workspace = true }
+parking_lot = { workspace = true }
 process     = { workspace = true }
 project     = { workspace = true }
-proxy       = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
 rusqlite    = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }
 workspace   = { workspace = true }
 
 [dev-dependencies]
-# The tests of a removal look into a trash of their own.
-paths    = { workspace = true, features = ["test-support"] }
+# Its repositories, and a trash of their own for the tests of a removal.
+git      = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]

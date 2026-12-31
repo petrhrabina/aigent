@@ -4,14 +4,14 @@ use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
 
 use db::Database;
 use events::Sender;
+use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
 use project::ProjectId;
-use root::Roots;
-use rpc::RpcError;
 use workspace::Store as _;
 
 use crate::repository::{self, Found, Head};
@@ -39,32 +39,31 @@ pub struct LocalStore {
     database: Database,
     projects: project::LocalStore,
     workspaces: workspace::LocalStore,
-    roots: Roots,
     environment: Environment,
+    watch: Arc<Watch>,
     changed: Sender<PathBuf>,
     tenants: Arc<Mutex<Vec<Weak<dyn Tenant>>>>,
 }
 
 impl LocalStore {
-    /// Hears from the proxies of `roots` when something has changed. The hooks of repositories run in
+    /// Hears by `watches` when something has changed. The hooks of repositories run in
     /// `environment`.
     #[must_use]
     pub fn new(
         database: Database,
         projects: project::LocalStore,
         workspaces: workspace::LocalStore,
-        roots: Roots,
+        watches: Watches,
         environment: Environment,
     ) -> Self {
         let changed = Sender::default();
-        let sender = changed.clone();
-        roots.listen(move |cwd, _| Watch::new(cwd.to_path_buf(), sender.clone()));
+        let watch = Arc::new(Watch::new(watches, changed.clone()));
         Self {
             database,
             projects,
             workspaces,
-            roots,
             environment,
+            watch,
             changed,
             tenants: Arc::default(),
         }
@@ -145,10 +144,7 @@ impl LocalStore {
         if let Some(inner) = workspaces.find(|it| it.cwd.starts_with(cwd)) {
             return Err(Error::Workspace(inner.name));
         }
-        let known = repository::loss(main, cwd);
-        Ok(known
-            .map(loss)
-            .map_err(told("The worktree cannot be read"))?)
+        Ok(loss(repository::loss(main, cwd)?))
     }
 }
 
@@ -157,13 +153,19 @@ impl Store for LocalStore {
         self.changed.subscribe()
     }
 
+    fn watch(&self, main: Option<&Path>) {
+        self.watch.want(main);
+        let watch = self.watch.clone();
+        thread::spawn(move || watch.settle());
+    }
+
     fn list(&self, main: &Path) -> Result<Vec<Worktree>, Error> {
         // The window says elsewhere that the folder is gone.
         if !main.is_dir() {
             return Ok(Vec::new());
         }
-        let found = repository::list(main);
-        let found = found.map_err(told("The worktrees cannot be read"))?;
+        self.watch.settle_for(main);
+        let found = repository::list(main)?;
         let folders = self.folders(main)?.into_iter();
         let mut projects: HashMap<_, _> =
             folders.map(|it| (it.cwd, it.project)).collect();
@@ -182,10 +184,9 @@ impl Store for LocalStore {
         let main = self.projects.find(&new.project)?.main;
         let path = place_for(&main, new, branch)?;
 
-        let what = "The worktree was not added";
         if new.folder.is_none() {
             // Else each file of it would be a new one of the main folder.
-            repository::ignore(&main, &main.join(PLACE)).map_err(told(what))?;
+            repository::ignore(&main, &main.join(PLACE))?;
         }
         // Before git makes it: the watch of the repository shows it while the hooks still run.
         let known = self.folders(&main)?.into_iter();
@@ -210,7 +211,7 @@ impl Store for LocalStore {
                 Some(folder) => self.set(folder)?,
                 None => self.forget(&path)?,
             }
-            return Err(told(what)(error).into());
+            return Err(error.into());
         }
         // A hook can remove worktrees too.
         self.find(&main, &id_of(&path))
@@ -264,10 +265,8 @@ impl Store for LocalStore {
         for tenant in self.tenants() {
             is_remembered |= tenant.leave(&cwd);
         }
-        self.roots.close(&cwd);
         let agreed = agreed(wanted);
-        repository::remove(main, &cwd, &agreed, with_branch, &self.environment)
-            .map_err(told("The worktree was not removed"))?;
+        repository::remove(main, &cwd, &agreed, with_branch, &self.environment)?;
         // The row is for the threads that ran there.
         if !is_remembered {
             self.forget(&cwd)?;
@@ -296,11 +295,6 @@ fn worktree(found: Found, project: Option<ProjectId>) -> Worktree {
         locked: found.locked,
         cwd: found.path,
     }
-}
-
-/// What git has refused is said in its words, `what` is said of a failure.
-fn told(what: &str) -> impl Fn(RpcError) -> git::Error + '_ {
-    move |error| git::Error::of_answer(what, root::Error::Refused(error))
 }
 
 fn loss(known: repository::Loss) -> Loss {

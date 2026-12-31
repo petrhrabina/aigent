@@ -104,6 +104,7 @@ impl Worktrees {
 
     /// The window shows another workspace now, `None` is none.
     pub fn show(&mut self, main: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.store.watch(main.as_deref());
         self.main = main;
         self.list = Loadable::Loading;
         self.reading = None;

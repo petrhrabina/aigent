@@ -10,11 +10,10 @@ tasks:
     cmd: { task: commit }
 
   commit:
-    desc: 'Před commitem: opraví formát, zkontroluje celý kód a otestuje změněné crates'
+    desc: 'Před commitem: opraví formát a zkontroluje, co jde rychle, nic nepřekládá'
     summary: |
       Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
-      Celý kód zkontroluje clippy, testy pustí jen v crates, které se změnily. Commit bez kódu netestuje nic.
-      Co změna rozbila v testech ostatních crates, najde až checks:full.
+      Clippy a testy pouští CI na GitHubu nad každým PR, viz docs/testing.md.
       Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
     cmds:
       - task: fmt
@@ -22,8 +21,6 @@ tasks:
       - task: :claude_agent:fmt
       - task: :claude_agent:checks:version
       - task: :claude_agent:checks:ts
-      - task: lint
-      - task: :test:changed
 
   full:
     desc: 'Po větším celku: všechny kontroly zdarma i s dlouhými náhodnými testy, opraví, co umí'
@@ -66,6 +63,21 @@ tasks:
       - task: :test:miri
       - task: :test:mutants
         vars: { BASE: '{{.BASE}}' }
+
+  static:
+    desc: 'Kontroly, které nic nepřekládají, pustí všechny, i když některá selže: job Lint na GitHubu'
+    vars:
+      CHECKS: fmt:check lint:structure lint:xtask spell lint:deps lint:coupling lint:licenses
+    cmds:
+      # lint:licenses běží bez sítě a závislosti potřebuje stažené.
+      - cargo fetch --locked --quiet
+      - cmd: |
+          failed=
+          for check in {{.CHECKS}}; do
+            echo "== $check"
+            {{.TASK_EXE}} "checks:$check" || failed="$failed $check"
+          done
+          test -z "$failed" || { echo "Selhalo:$failed" >&2; exit 1; }
 
   check:
     desc: Rychle najde chyby překladu, nic nevyrobí

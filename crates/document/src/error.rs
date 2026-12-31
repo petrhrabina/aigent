@@ -48,6 +48,9 @@ pub enum Error {
         /// Why.
         source: root::Error,
     },
+    /// git cannot compare it.
+    #[error(transparent)]
+    Git(git::Error),
     /// A language has no colours, in words for the user. The text is there all the same.
     #[error("{0}")]
     NoColours(String),
@@ -55,7 +58,11 @@ pub enum Error {
 
 impl diagnostics::Failure for Error {
     fn is_refusal(&self) -> bool {
-        !matches!(self, Self::Unreadable { .. } | Self::Failed { .. })
+        match self {
+            Self::Unreadable { .. } | Self::Failed { .. } => false,
+            Self::Git(error) => error.is_refusal(),
+            _ => true,
+        }
     }
 }
 

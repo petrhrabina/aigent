@@ -68,8 +68,15 @@ impl WindowState {
     /// Tells the parts over which folders the window works, when they are others.
     pub(crate) fn tell_folders(&mut self) {
         let main = self.data.workspace.as_ref().map(|it| it.cwd.clone());
-        let mut folders: Vec<_> = main.into_iter().chain(self.data.cwd()).collect();
-        folders.dedup();
+        // A tab can be of another folder than the tools work over.
+        let of_tab = self.data.active_tab().map(|it| it.cwd.clone());
+        let all = main.into_iter().chain(self.data.cwd()).chain(of_tab);
+        let mut folders = Vec::new();
+        for folder in all {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
         if folders != self.told_folders {
             self.folders.watch(&folders);
             self.told_folders = folders;

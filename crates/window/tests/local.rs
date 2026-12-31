@@ -258,8 +258,8 @@ fn a_worktree_of_a_terminal_comes_and_goes_by_itself() {
     let said = [Said::User("Fix it"), Said::Claude("Fixed")];
     world.stored.store(&theirs, &uuid(1), &said, Duration::ZERO);
     let (test, id) = (world.open(), ThreadId::new(uuid(1)));
-    // The window works over the folder, so it is watched.
-    test.parts.roots().root(&test.main).unwrap();
+    // The workspace is in sight, so it is watched.
+    test.parts.worktrees().watch(Some(&test.main));
     assert_eq!(test.worktrees(), []);
 
     let mut changed = test.parts.worktrees().changed();

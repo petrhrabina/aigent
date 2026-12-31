@@ -45,7 +45,6 @@ worktree     = { workspace = true }
 
 [dev-dependencies]
 process  = { workspace = true }
-root     = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

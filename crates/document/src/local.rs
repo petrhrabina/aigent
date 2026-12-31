@@ -8,7 +8,7 @@ use events::Sender;
 use floem_rope::{Rope, RopeDelta};
 use fs::OpenOptions;
 use futures::channel::mpsc::UnboundedReceiver;
-use git::LineChange;
+use git::{LineChange, LocalRepositories};
 use grammars::{Grammars, NoGrammar};
 use language::{Grammar, Language};
 use lsp::{CopyEnded, LanguageServers, LocalQuestions};
@@ -19,7 +19,6 @@ use rpc::{
     core::CoreNotification,
     disk::{DiskStamp, Overwrite},
     proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
-    source_control as told,
 };
 
 use crate::{
@@ -31,12 +30,14 @@ use crate::{
 pub struct LocalCopies {
     roots: Roots,
     news: Sender<News>,
+    /// `None` compares nothing with the last commit.
+    repositories: Option<Arc<LocalRepositories>>,
     /// Without it only the languages that are compiled in the kit have colours.
     grammars: Option<Arc<Grammars>>,
 }
 
 impl LocalCopies {
-    /// Hears what each proxy says of its open files. It has no grammars.
+    /// Hears what each proxy says of its open files. It has no repositories and no grammars.
     #[must_use]
     pub fn new(roots: Roots) -> Self {
         let news = Sender::default();
@@ -48,7 +49,31 @@ impl LocalCopies {
         Self {
             roots,
             news,
+            repositories: None,
             grammars: None,
+        }
+    }
+
+    /// With the repositories that say which lines the last commit does not have. They have to see the
+    /// texts of the same proxies.
+    #[must_use]
+    pub fn with_repositories(self, repositories: Arc<LocalRepositories>) -> Self {
+        Self {
+            repositories: Some(repositories),
+            ..self
+        }
+    }
+
+    fn copy(&self, root: &Root, path: PathBuf) -> OpenCopy {
+        let cwd = root.cwd().to_path_buf();
+        OpenCopy {
+            _use: root.a_use(),
+            line: root.line(),
+            servers: LocalQuestions::new(root.line(), cwd.clone(), path.clone()),
+            repositories: self.repositories.clone(),
+            id: BufferId::next(),
+            cwd,
+            path,
         }
     }
 
@@ -108,7 +133,10 @@ impl Copies for LocalCopies {
             let path = path.to_string();
             return Err(Error::TooBig { path, why });
         }
-        let opened = self.roots.ask(cwd, |root| opened(root, file));
+        // Before the request: an opening whose answer nobody took is closed all the same.
+        let opened = self
+            .roots
+            .ask(cwd, |root| opened(root, self.copy(root, file)));
         opened.map_err(|error| match error {
             root::Error::Refused(error) if error.code == RpcError::NOT_TEXT => {
                 Error::NotText(path.to_string())
@@ -125,9 +153,9 @@ impl Copies for LocalCopies {
         origin: &DocumentOrigin,
     ) -> Result<Box<dyn DocumentCopy>, Error> {
         let file = cwd.join(path);
-        let copy = self
-            .roots
-            .ask(cwd, |root| opened_again(root, file, text, origin));
+        let copy = self.roots.ask(cwd, |root| {
+            opened_again(root, self.copy(root, file), text, origin)
+        });
         copy.map_err(|error| not_read(path, error))
     }
 
@@ -189,23 +217,14 @@ struct OpenCopy {
     _use: Use,
     line: Line,
     servers: LocalQuestions,
+    repositories: Option<Arc<LocalRepositories>>,
     /// Another opening of the same file has another one.
     id: BufferId,
+    cwd: PathBuf,
     path: PathBuf,
 }
 
 impl OpenCopy {
-    fn new(root: &Root, path: PathBuf) -> Self {
-        let cwd = root.cwd().to_path_buf();
-        Self {
-            _use: root.a_use(),
-            line: root.line(),
-            servers: LocalQuestions::new(root.line(), cwd, path.clone()),
-            id: BufferId::next(),
-            path,
-        }
-    }
-
     fn check(&self) -> Result<(), CopyEnded> {
         if self.line.has_ended() {
             Err(CopyEnded)
@@ -331,28 +350,22 @@ impl DocumentCopy for OpenCopy {
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
         self.check()?;
         let path = self.path.clone();
-        let asked = self.line.ask(ProxyRequest::GitLineChanges { path });
-        let name = self.name();
-        Ok(Box::new(move || match asked.wait() {
-            Ok(ProxyResponse::GitLineChangesResponse { changes }) => {
-                Ok(changes.map(|all| all.into_iter().map(line_change).collect()))
-            }
-            Ok(_) => Err(failed(&name, "compared", root::Error::Unexpected)),
-            Err(error) => Err(failed(&name, "compared", error)),
+        let Some(repositories) = self.repositories.clone() else {
+            return Ok(Box::new(|| Ok(None)));
+        };
+        // The repositories see the text of now only when the proxy has taken all that was written.
+        let taken = self.line.ask(ProxyRequest::TakeChanges {});
+        let (cwd, name) = (self.cwd.clone(), self.name());
+        Ok(Box::new(move || {
+            let taken = taken.wait();
+            taken.map_err(|error| failed(&name, "compared", error))?;
+            let changes = repositories.line_changes(&cwd, &path);
+            changes.map_err(|error| CopyError::Failed(Error::Git(error)))
         }))
     }
 
     fn servers(&self) -> &dyn LanguageServers {
         &self.servers
-    }
-}
-
-/// The same in our types.
-fn line_change(change: told::LineChange) -> LineChange {
-    LineChange {
-        start: change.start,
-        count: change.count,
-        removed: change.removed,
     }
 }
 
@@ -409,12 +422,10 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
         .ok()
 }
 
-fn opened(root: &Root, path: PathBuf) -> Result<OpenedDocument, root::Error> {
-    // Before the request: an opening whose answer nobody took is closed all the same.
-    let copy = OpenCopy::new(root, path.clone());
+fn opened(root: &Root, copy: OpenCopy) -> Result<OpenedDocument, root::Error> {
     let request = ProxyRequest::NewBuffer {
         buffer_id: copy.id,
-        path,
+        path: copy.path.clone(),
     };
     match root.request(request)? {
         ProxyResponse::NewBufferResponse {
@@ -435,14 +446,13 @@ fn opened(root: &Root, path: PathBuf) -> Result<OpenedDocument, root::Error> {
 
 fn opened_again(
     root: &Root,
-    path: PathBuf,
+    copy: OpenCopy,
     text: DocumentText,
     origin: &DocumentOrigin,
 ) -> Result<Box<dyn DocumentCopy>, root::Error> {
-    let copy = OpenCopy::new(root, path.clone());
     root.request(ProxyRequest::ReopenBuffer {
         buffer_id: copy.id,
-        path,
+        path: copy.path.clone(),
         content: text.text,
         rev: text.revision,
         on_disk: stamp_of(origin).unwrap_or(DiskStamp::NoFile),

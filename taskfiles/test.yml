@@ -4,7 +4,7 @@
 version: '3'
 
 vars:
-  NEXTEST: cargo nextest run --cargo-profile checks --workspace
+  NEXTEST: cargo nextest run --cargo-profile checks {{.ALL_CRATES}}
 
 tasks:
   default:
@@ -47,7 +47,7 @@ tasks:
   doc:
     desc: Zkusí příklady kódu v komentářích (cargo test --doc), nextest je neumí
     deps: [':prepare']
-    cmd: cargo test --profile checks --workspace --doc --quiet
+    cmd: cargo test --profile checks {{.ALL_CRATES}} --doc --quiet
 
   property:
     desc: 'Zkouší na tisících náhodných vstupů, co má platit vždy, a najde nejmenší, který to poruší (proptest)'
