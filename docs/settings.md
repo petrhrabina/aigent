@@ -65,10 +65,15 @@ folder = "/Users/jana/code/aigent-plugins"
 
 `plugins.folder` je složka repozitáře s pluginy a jejich seznamem `index.toml`. Když otevřeš soubor v jazyce, pro který
 žádný plugin nemáš, Aigent ho odtud nainstaluje a spustí. Prázdná hodnota nic sama neinstaluje. Platí od dalšího
-otevřeného souboru, změna seznamu od dalšího spuštění.
+otevřeného souboru, stejně jako změna seznamu.
+
+Co je nainstalované a co se nainstalovat dá, ukazuje okno nastavení na stránce Plugins. Tam se plugin instaluje,
+aktualizuje, vypíná, spouští znovu a odebírá.
 
 - Plugin, který jsi vypnul nebo odebral, se sám nevrátí. Vypnuté a odebrané jsou v `plugins/.choice.json`.
 - Plugin, který v seznamu nahrazuje jiný (`replaces`), ten starý odebere. Když to nejde, vypne ho.
+- Sám se plugin neaktualizuje. Tlačítko Update má ten, který má v seznamu jinou verzi nebo při stejné verzi jiný otisk.
+  Otisk nainstalovaného je v jeho složce v `.sha256`, plugin přidaný jinak ho nemá a počítá se jako jiný.
 - Balíček s jiným otiskem, než je v seznamu, se nerozbalí a okno to řekne. Nejčastěji chybí Git LFS (`task setup` v repozitáři).
 - Plugin zkopírovaný do `~/.aigent/plugins` ručně se najde při dalším spuštění.
 - `plugins/.compiled` jsou přeložené programy pluginů. Jde smazat, vyrobí se znovu.

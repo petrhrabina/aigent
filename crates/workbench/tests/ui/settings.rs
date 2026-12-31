@@ -3,7 +3,8 @@
 use std::cell::RefCell;
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{ClipboardItem, OwnedMenuItem};
+use gpui_kit::{ClipboardItem, OwnedMenuItem, SharedString};
+use plugin::{ListSource, PluginState};
 use serde_json::json;
 use window::Notice;
 use workbench::actions::{
@@ -335,5 +336,120 @@ fn commands_of_the_window_do_what_they_say(cx: &mut TestAppContext) {
     let is_quit = matches!(last, Some(OwnedMenuItem::Action { action, .. })
         if action.partial_eq(&Quit));
     assert!(is_quit);
+    test.capture.expect_errors(&[]);
+}
+
+impl Test {
+    /// Opens the page of the plugins as the user does.
+    fn open_plugins(&self, cx: &mut TestAppContext) {
+        self.press("cmd-,", cx);
+        self.click_label("Plugins", cx);
+    }
+
+    fn plugin(&self, name: &str, cx: &TestAppContext) -> PluginState {
+        self.look(cx, |it, cx| {
+            let list = it.plugins().unwrap().read(cx).list().unwrap();
+            let mut all = list.plugins.iter();
+            all.find(|it| it.id.name == name).unwrap().state.clone()
+        })
+    }
+
+    /// The buttons of the plugin that are drawn.
+    fn buttons(&self, name: &str, cx: &mut TestAppContext) -> Vec<&'static str> {
+        let all = [
+            "install", "update", "restart", "turn-off", "turn-on", "remove",
+        ];
+        let is_drawn = |it: &&str| {
+            let id = SharedString::from(format!("{it}-aigent.{name}"));
+            self.count(id, cx) == 1
+        };
+        all.into_iter().filter(is_drawn).collect()
+    }
+
+    fn click_plugin(&self, button: &str, name: &str, cx: &mut TestAppContext) {
+        let id = SharedString::from(format!("{button}-aigent.{name}"));
+        self.click(id, cx);
+    }
+}
+
+#[gpui_kit::test]
+fn each_plugin_has_its_state_and_what_can_be_done(cx: &mut TestAppContext) {
+    let test = open("settings-plugins", 4, cx);
+    test.open_plugins(cx);
+    for (name, buttons) in [
+        ("css", &[][..]),
+        ("json", &["install"]),
+        ("php", &["turn-on", "remove"]),
+        ("rust", &["update", "restart", "turn-off", "remove"]),
+        ("sql", &["restart", "turn-off", "remove"]),
+        ("typescript", &["turn-off", "remove"]),
+    ] {
+        assert_eq!(test.buttons(name, cx), buttons, "{name}");
+    }
+    test.expect_rest(cx);
+
+    test.click_plugin("turn-off", "typescript", cx);
+    assert_eq!(test.plugin("typescript", cx), PluginState::Off);
+    assert_eq!(test.buttons("typescript", cx), ["turn-on", "remove"]);
+    test.click_plugin("turn-on", "typescript", cx);
+    assert_eq!(test.plugin("typescript", cx), PluginState::Sleeping);
+    test.click_plugin("restart", "sql", cx);
+    assert_eq!(test.plugin("sql", cx), PluginState::Running);
+    test.click_plugin("update", "rust", cx);
+    assert_eq!(
+        test.buttons("rust", cx),
+        ["restart", "turn-off", "remove"],
+        "there is no other update"
+    );
+    test.click_plugin("install", "json", cx);
+    assert_eq!(test.plugin("json", cx), PluginState::Sleeping);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_plugin_is_removed_after_a_question(cx: &mut TestAppContext) {
+    let test = open("settings-plugin-removed", 4, cx);
+    test.open_plugins(cx);
+    let remove = |button: &'static str, cx: &mut TestAppContext| {
+        test.click_plugin("remove", "php", cx);
+        assert_eq!(test.plugin("php", cx), PluginState::Off, "it asks first");
+        assert_eq!(test.count_label("Remove the plugin?", cx), 1);
+        test.press(button, cx);
+        assert_eq!(test.count_label("Remove the plugin?", cx), 0);
+    };
+    remove("escape", cx);
+    assert_eq!(test.plugin("php", cx), PluginState::Off);
+    remove("enter", cx);
+    assert_eq!(test.plugin("php", cx), PluginState::NotInstalled);
+    assert_eq!(test.buttons("php", cx), ["install"]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_page_of_plugins_says_why_nothing_can_be_installed(cx: &mut TestAppContext) {
+    let test = open("settings-no-plugins", 4, cx);
+    test.world.plugins().set_source(ListSource::NoFolder);
+    // Nobody tells of it, the page asks when it comes in sight.
+    test.open_plugins(cx);
+    let source = |cx: &TestAppContext| {
+        test.look(cx, |it, cx| {
+            let list = it.plugins().unwrap().read(cx).list().unwrap();
+            list.source.clone()
+        })
+    };
+    assert_eq!(source(cx), ListSource::NoFolder);
+    assert_eq!(test.count("plugins-notice", cx), 1);
+
+    // Another folder is asked for its list once it is in the file.
+    test.world.plugins().set_source(ListSource::Read);
+    test.write_settings("[plugins]\nfolder = \"/plugins\"\n", cx);
+    assert_eq!(source(cx), ListSource::Read);
+    assert_eq!(test.count("plugins-notice", cx), 0);
+    let why = ListSource::Unreadable("index.toml cannot be read".into());
+    test.world.plugins().set_source(why.clone());
+    test.write_settings("[plugins]\nfolder = \"/other\"\n", cx);
+    assert_eq!(source(cx), why);
+    assert_eq!(test.count("plugins-notice", cx), 1);
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

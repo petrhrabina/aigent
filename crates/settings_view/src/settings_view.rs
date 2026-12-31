@@ -2,6 +2,7 @@
 //! `settings`, so a new setting needs nothing here. A change goes to `Preferences`, which writes the file.
 
 mod fields;
+mod plugins;
 
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render,
     SharedString, Styled, Task, Window, assets, div,
 };
+use plugin::Installed;
 use serde_json::Value;
 use settings::{File, SETTINGS};
 use window::{View, WindowState};
@@ -43,6 +45,10 @@ pub struct SettingsView {
     page: Entity<SettingsState>,
     fields: Fields,
     commands: CommandKeys,
+    /// `None` when the window has none.
+    plugins: Option<Entity<Installed>>,
+    /// The folder of plugins that the shown ones were read for, `None` while the settings are not in sight.
+    plugins_of: Option<String>,
     /// The names of the fonts are read when the settings are first shown.
     fonts: Option<Task<()>>,
 }
@@ -50,6 +56,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub fn new(
         state: Entity<WindowState>,
+        plugins: Option<Entity<Installed>>,
         commands: CommandKeys,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -58,10 +65,21 @@ impl SettingsView {
             if this.is_shown(cx) {
                 this.read_fonts(window, cx);
                 this.fields.follow(&this.state, window, cx);
+                this.read_plugins(cx);
                 cx.notify();
+            } else {
+                this.plugins_of = None;
             }
         })
         .detach();
+        if let Some(plugins) = &plugins {
+            cx.observe(plugins, |this, _, cx| {
+                if this.is_shown(cx) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let this = cx.weak_entity();
         let set: Set = Rc::new(move |key, value, cx| {
             let set = this.update(cx, |this, cx| this.set(key, value, cx));
@@ -73,6 +91,8 @@ impl SettingsView {
             page: cx.new(|cx| SettingsState::new(window, cx)),
             fields: Fields::new(set, window, cx),
             state,
+            plugins,
+            plugins_of: None,
             commands,
             fonts: None,
         }
@@ -90,6 +110,20 @@ impl SettingsView {
     ) {
         let preferences = self.state.read(cx).preferences().clone();
         preferences.update(cx, |it, cx| it.set(key, value, cx));
+    }
+
+    /// Reads the plugins again when the settings come in sight, and when the file has another folder for them:
+    /// the list there changes without a word.
+    fn read_plugins(&mut self, cx: &mut Context<Self>) {
+        let Some(plugins) = self.plugins.clone() else {
+            return;
+        };
+        let preferences = self.state.read(cx).preferences().read(cx);
+        let folder = &preferences.configuration().settings.plugins.folder;
+        if self.plugins_of.as_ref() != Some(folder) {
+            self.plugins_of = Some(folder.clone());
+            plugins.update(cx, Installed::look_again);
+        }
     }
 
     /// There are hundreds of them and the system takes its time.
@@ -153,7 +187,7 @@ impl SettingsView {
             ))
     }
 
-    fn pages(&self, window: &Window, cx: &App) -> Vec<SettingPage> {
+    fn pages(&self, window: &Window, cx: &Context<Self>) -> Vec<SettingPage> {
         let settings = self.state.read(cx).settings(cx).clone();
         let values = settings.values();
         let page = |title: &'static str, section: &str, icon: assets::IconName| {
@@ -169,6 +203,8 @@ impl SettingsView {
                 .icon(Icon::new(icon))
                 .group(SettingGroup::new().items(items))
         };
+        let plugins = self.plugins.as_ref();
+        let plugins = plugins.map(|it| plugins::groups(it, cx));
         let keys = (self.commands)(window, cx).into_iter().map(key_item);
         let keys = SettingPage::new("Keys")
             .icon(Icon::new(assets::IconName::Keyboard))
@@ -182,7 +218,8 @@ impl SettingsView {
             page("Terminal", "terminal", assets::IconName::SquareTerminal),
             page("Files", "files", assets::IconName::Folder),
             page("Claude Code", "claude", assets::IconName::MessagesSquare),
-            page("Plugins", "plugins", assets::IconName::Puzzle),
+            page("Plugins", "plugins", assets::IconName::Puzzle)
+                .groups(plugins.unwrap_or_default()),
             keys,
         ]
     }

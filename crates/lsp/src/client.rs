@@ -117,7 +117,7 @@ impl PluginServerHandler for LspClient {
     ) {
         use PluginHandlerNotification::{
             Initialize, InitializeResult, Shutdown, SpawnedPluginFailed,
-            SpawnedPluginLoaded,
+            SpawnedPluginLoaded, Stopped,
         };
         match notification {
             Initialize => {
@@ -129,7 +129,10 @@ impl PluginServerHandler for LspClient {
             Shutdown => {
                 self.shutdown();
             }
-            SpawnedPluginLoaded { .. } | SpawnedPluginFailed { .. } => {}
+            // A server starts no other, and of its own end the reader of its output tells.
+            SpawnedPluginLoaded { .. }
+            | SpawnedPluginFailed { .. }
+            | Stopped { .. } => {}
         }
     }
 

@@ -11,6 +11,7 @@ mod documents;
 mod explorer;
 mod files;
 mod pages;
+mod plugins;
 mod preferences;
 mod projects;
 mod samples;
@@ -54,6 +55,7 @@ use crate::pages::{MockPage, Pages};
 use chat::{Chat, Clock};
 use documents::Documents;
 use files::Files;
+use plugins::Plugins;
 
 pub use samples::{edited_turn, every_item, long_answer, long_conversation};
 
@@ -126,6 +128,7 @@ pub struct FakeWorld {
     files_changed: events::Sender<PathBuf>,
     documents: Documents,
     pages: Pages,
+    plugins: Arc<Plugins>,
     checker: Checker,
     runs_changed: events::Sender<News>,
     preferences: preferences::Written,
@@ -154,7 +157,7 @@ impl FakeWorld {
             workflows: Some(self.clone()),
             threads: Some(self.clone()),
             servers: Some(self.clone()),
-            plugins: None,
+            plugins: Some(self.plugins.clone()),
             documents: Some(self.clone()),
             settings: Some(self.clone()),
         }
@@ -176,6 +179,7 @@ impl FakeWorld {
             files_changed: events::Sender::default(),
             documents: Documents::default(),
             pages: Pages::default(),
+            plugins: Arc::default(),
             checker: Checker::default(),
             runs_changed: events::Sender::default(),
             preferences: preferences::Written::default(),
@@ -217,6 +221,11 @@ impl FakeWorld {
                 self.runs_changed.send(&News::Ended { workspace, run: id });
             }
         }
+    }
+
+    /// The plugins, which only change their states.
+    pub fn plugins(&self) -> &Plugins {
+        &self.plugins
     }
 
     /// Says that something has happened to an open document.

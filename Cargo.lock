@@ -2542,6 +2542,7 @@ dependencies = [
  "loadable",
  "lsp",
  "page",
+ "plugin",
  "project",
  "record",
  "regex",
@@ -4571,7 +4572,6 @@ version = "0.4.6"
 dependencies = [
  "anyhow",
  "reqwest 0.11.27",
- "tracing",
 ]
 
 [[package]]
@@ -9519,6 +9519,8 @@ name = "settings_view"
 version = "0.4.6"
 dependencies = [
  "gpui-kit",
+ "language",
+ "plugin",
  "serde_json",
  "settings",
  "tracing",
@@ -13047,6 +13049,7 @@ dependencies = [
  "page",
  "page_view",
  "paths",
+ "plugin",
  "process",
  "project",
  "project_view",

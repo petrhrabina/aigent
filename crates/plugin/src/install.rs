@@ -18,6 +18,23 @@ use tempfile::TempDir;
 
 use crate::{error::Error, index::Entry, volt::VoltMetadata, wasi::load_volt};
 
+/// The file in the folder of a plugin that says which archive it is from. It moves with the folder, so it
+/// is always of what is there.
+const CHECKSUM: &str = ".sha256";
+
+/// The checksum of the archive that the plugin in the folder is from. `None` for one that came another way.
+pub(crate) fn checksum_of(folder: &Path) -> Option<String> {
+    match fs::read_to_string(folder.join(CHECKSUM)) {
+        Ok(text) => Some(text.trim().to_string()),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(%error, "the checksum of a plugin cannot be read");
+            }
+            None
+        }
+    }
+}
+
 /// A plugin that is whole, but not in its place yet. Dropped, it is gone.
 pub struct FetchedVolt {
     pub id: VoltID,
@@ -46,6 +63,7 @@ impl FetchedVolt {
                 volt.id(),
                 volt.version
             );
+            fs::write(fetched.new_folder().join(CHECKSUM), &hash)?;
             Ok(())
         };
         unpacked().map_err(failed)?;

@@ -26,6 +26,7 @@ language   = { workspace = true }
 loadable   = { workspace = true }
 lsp        = { workspace = true }
 page       = { workspace = true }
+plugin     = { workspace = true }
 project    = { workspace = true }
 record     = { workspace = true }
 search     = { workspace = true }

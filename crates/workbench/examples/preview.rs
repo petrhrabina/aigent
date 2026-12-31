@@ -27,14 +27,15 @@ use conversations::{Said, Stored, uuid};
 use db::Database;
 use diagnostics::Capture;
 use fake_world::FakeWorld;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
-    HeadlessAppContext, Point, TaskExt, WindowBounds, WindowOptions, init,
-    open_window, platform, px, size,
+    HeadlessAppContext, InputEvent as _, MouseDownEvent, MouseUpEvent, Point,
+    TaskExt, WindowBounds, WindowOptions, init, open_window, platform, px, size,
 };
 use lsp::Relation;
 use page::{Page, Scope};
+use plugin::ListSource;
 use record::{Owner, Record};
 use search::Query;
 use serde_json::json;
@@ -105,6 +106,9 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
     ("settings", 0, |state, cx| state.open_settings(cx)),
+    // `show_plugins` opens the page of these.
+    ("plugins", 0, |state, cx| state.open_settings(cx)),
+    ("plugins-no-folder", 0, |state, cx| state.open_settings(cx)),
     // The colours of the editor, of a diff and of a terminal are those of the theme too.
     ("light-settings", 0, |state, cx| {
         state.preferences().clone().update(cx, |it, cx| {
@@ -494,6 +498,28 @@ fn give_items(
         .expect("the window is still open");
         cx.run_until_parked();
     }
+}
+
+/// Clicks on the page of the plugins in the settings.
+fn show_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let position = window.find_by_label("Plugins").bounds().center();
+        let down = MouseDownEvent {
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        let up = MouseUpEvent {
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.dispatch_event(up.to_platform_input(), cx);
+    })
+    .expect("the window is still open");
 }
 
 /// The file that both the user and another program change.
@@ -1110,12 +1136,18 @@ fn main() {
             });
             cx.run_until_parked();
         }
+        if name == "plugins-no-folder" {
+            world.plugins().set_source(ListSource::NoFolder);
+        }
         if name == "changes-refused" {
             world.refuse_next_commit(
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
             );
         }
         cx.update(|cx| state.update(cx, prepare));
+        if name.starts_with("plugins") {
+            show_plugins(&mut cx, window);
+        }
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &world);
         }

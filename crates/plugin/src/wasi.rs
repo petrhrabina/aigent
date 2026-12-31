@@ -73,14 +73,14 @@ impl PluginServerHandler for Plugin {
     ) {
         use PluginHandlerNotification::{
             Initialize, InitializeResult, Shutdown, SpawnedPluginFailed,
-            SpawnedPluginLoaded,
+            SpawnedPluginLoaded, Stopped,
         };
         match notification {
             Initialize => {
                 self.initialize();
             }
             InitializeResult(result) => {
-                self.host.server_capabilities = result.capabilities;
+                self.host.handle_initialized(result.capabilities);
             }
             // It ends with its loop.
             Shutdown => {}
@@ -90,6 +90,7 @@ impl PluginServerHandler for Plugin {
             SpawnedPluginFailed { plugin_id, why } => {
                 self.host.handle_spawned_plugin_failed(plugin_id, &why);
             }
+            Stopped { why } => self.host.handle_stopped(&why),
         }
     }
 
@@ -590,6 +591,8 @@ fn give_messages(
                 ),
                 from: String::new(),
             });
+            let stopped = PluginHandlerNotification::Stopped { why };
+            ends.volt.handle_rpc(PluginServerRpc::Handler(stopped));
             return;
         }
         // So that what it writes later is told from this.

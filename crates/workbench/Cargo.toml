@@ -57,6 +57,7 @@ fake_world  = { workspace = true }
 fs          = { workspace = true }
 grammars    = { workspace = true, features = ["test-support"] }
 paths       = { workspace = true, features = ["test-support"] }
+plugin      = { workspace = true }
 process     = { workspace = true }
 project     = { workspace = true }
 record      = { workspace = true }

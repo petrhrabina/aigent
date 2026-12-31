@@ -21,10 +21,13 @@ use parking_lot::{Mutex, RwLock};
 use crate::{
     choice::Choice,
     error::Error,
-    index::{Entry, Index},
-    install::{CHANGES_PLUGINS, FetchedVolt, installed_folder, remove_installed},
+    index::{Entry, Index, Stamp, stamp_of},
+    install::{
+        CHANGES_PLUGINS, FetchedVolt, checksum_of, installed_folder,
+        remove_installed,
+    },
     messages::{FolderMessage, FolderPlugins},
-    store::{News, Plugin, PluginState, Store},
+    store::{List, ListSource, News, Plugin, PluginState, Store},
     volt::VoltMetadata,
     wasi::{find_all_volts, load_volt},
 };
@@ -70,9 +73,9 @@ struct Known {
     failed: HashMap<VoltID, String>,
     folders: HashMap<u64, Folder>,
     last_folder: u64,
-    /// The languages that were looked for in the list, by the folder with it. It is done once, or a
-    /// failure would be told with each file.
-    asked: HashSet<(Option<PathBuf>, String)>,
+    /// The languages that were looked for in the list, by the folder with it, and which list it was. In one
+    /// list it is done once, or a failure would be told with each file.
+    asked: HashMap<(Option<PathBuf>, String), Option<Stamp>>,
 }
 
 /// A folder whose servers can run.
@@ -126,6 +129,17 @@ impl Known {
             .any(|it| is_for(it, language) && !entry.replaces(&it.id()))
     }
 
+    /// Notes that the language is looked for in this list. Returns whether it is for the first time.
+    fn ask(
+        &mut self,
+        source: Option<PathBuf>,
+        language: &str,
+        list: Option<Stamp>,
+    ) -> bool {
+        let asked = (source, language.to_string());
+        self.asked.insert(asked, list) != Some(list)
+    }
+
     /// Gives the install its number.
     fn begin(&mut self, entry: &Entry) -> u64 {
         self.installs += 1;
@@ -172,6 +186,7 @@ fn shown(id: &VoltID, entry: &Entry, state: PluginState) -> Plugin {
         id: id.clone(),
         name: entry.id().name,
         version: entry.version.clone(),
+        update: None,
         languages: entry.languages.clone(),
         state,
     }
@@ -311,8 +326,8 @@ impl LocalPlugins {
     /// A file in the language was opened. When no plugin is for it, the one of the list is installed.
     pub(crate) fn want(&self, language: &str) {
         let source = self.source();
-        let asked = (source.clone(), language.to_string());
-        if !self.0.known.lock().asked.insert(asked) {
+        let list = source.as_deref().and_then(stamp_of);
+        if !self.0.known.lock().ask(source.clone(), language, list) {
             return;
         }
         let (this, language) = (self.clone(), language.to_string());
@@ -320,10 +335,8 @@ impl LocalPlugins {
             this.read();
             if let Err(error) = this.install_for(&language, source.clone()) {
                 // One list is told once, whatever the languages.
-                let is_told = matches!(error, Error::NoIndex { .. }) && {
-                    let of_list = (source, String::new());
-                    !this.0.known.lock().asked.insert(of_list)
-                };
+                let is_told = matches!(error, Error::NoIndex { .. })
+                    && !this.0.known.lock().ask(source, "", list);
                 if !is_told {
                     this.0.news.send(&News::Failed(error));
                 }
@@ -479,6 +492,16 @@ impl LocalPlugins {
     }
 }
 
+/// The version of the list, when the plugin is not from the archive that the list has now.
+fn update_of(volt: &VoltMetadata, index: &Index) -> Option<String> {
+    let entry = index.entry(&volt.id())?;
+    let is_same = entry.version == volt.version && {
+        let installed = volt.dir.as_deref().and_then(checksum_of);
+        installed.is_some_and(|it| it.eq_ignore_ascii_case(&entry.sha256))
+    };
+    (!is_same).then(|| entry.version.clone())
+}
+
 /// Whether its folder has a plugin.
 fn is_there(volt: &VoltMetadata) -> bool {
     volt.dir.as_ref().is_some_and(|dir| load_volt(dir).is_ok())
@@ -489,39 +512,47 @@ impl Store for LocalPlugins {
         self.0.news.subscribe()
     }
 
-    fn list(&self) -> Vec<Plugin> {
+    fn list(&self) -> List {
         self.read();
-        let index = self.source().and_then(|source| {
-            let index = Index::read(&source);
-            index
-                .inspect_err(|error| {
-                    // The user is told by who installs from it.
-                    tracing::debug!(%error, "nothing can be installed");
-                })
-                .ok()
-        });
-        let known = self.0.known.lock();
-        let installed = known.volts.iter().map(|(id, volt)| Plugin {
-            id: id.clone(),
+        let (index, source) = match self.source().map(|it| Index::read(&it)) {
+            None => (None, ListSource::NoFolder),
+            Some(Ok(index)) => (Some(index), ListSource::Read),
+            Some(Err(error)) => {
+                // The user is told by who installs from it, or by who shows this.
+                tracing::debug!(%error, "nothing can be installed");
+                (None, ListSource::Unreadable(error.to_string()))
+            }
+        };
+        let (volts, installing) = {
+            let known = self.0.known.lock();
+            let volts = known.volts.iter();
+            let volts: Vec<_> = volts
+                .map(|(id, volt)| (volt.clone(), known.state_of(id)))
+                .collect();
+            let coming = known.installing.iter();
+            let coming = coming.filter(|(id, _)| !known.volts.contains_key(id));
+            let coming: Vec<_> = coming
+                .map(|(id, (_, entry))| shown(id, entry, PluginState::Installing))
+                .collect();
+            (volts, coming)
+        };
+        let installed = volts.into_iter().map(|(volt, state)| Plugin {
+            id: volt.id(),
             name: volt.display_name.clone(),
             version: volt.version.clone(),
-            languages: languages_of(volt).to_vec(),
-            state: known.state_of(id),
+            update: index.as_ref().and_then(|index| update_of(&volt, index)),
+            languages: languages_of(&volt).to_vec(),
+            state,
         });
-        let mut all: Vec<_> = installed.collect();
-        for (id, (_, entry)) in &known.installing {
-            if !known.volts.contains_key(id) {
-                all.push(shown(id, entry, PluginState::Installing));
-            }
-        }
+        let mut plugins: Vec<_> = installed.chain(installing).collect();
         for entry in index.iter().flat_map(Index::entries) {
             let id = entry.id();
-            if !all.iter().any(|it| it.id == id) {
-                all.push(shown(&id, entry, PluginState::NotInstalled));
+            if !plugins.iter().any(|it| it.id == id) {
+                plugins.push(shown(&id, entry, PluginState::NotInstalled));
             }
         }
-        all.sort_by_key(|it| (it.name.to_lowercase(), it.id.to_string()));
-        all
+        plugins.sort_by_key(|it| (it.name.to_lowercase(), it.id.to_string()));
+        List { plugins, source }
     }
 
     fn install(&self, id: &VoltID) -> Result<(), Error> {

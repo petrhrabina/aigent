@@ -14,7 +14,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use lsp::{Said, Sayer, ServersOfFolder, ServersRpc, VoltID};
 use paths::Directory;
 use plugin::{
-    Error, LocalPlugins, News, PluginState, Store,
+    Error, ListSource, LocalPlugins, News, Plugin, PluginState, Store,
     catalog::PluginCatalog,
     test_support::{Repository, is_alone, volt, write_volt},
 };
@@ -95,10 +95,18 @@ impl World {
         }
     }
 
+    fn plugin(&self, name: &str) -> Option<Plugin> {
+        let mut all = self.plugins.list().plugins.into_iter();
+        all.find(|it| it.id == id(name))
+    }
+
+    /// The version that the plugin can be updated to.
+    fn update(&self, name: &str) -> Option<String> {
+        self.plugin(name).unwrap().update
+    }
+
     fn state(&self, name: &str) -> Option<PluginState> {
-        let all = self.plugins.list().into_iter();
-        let mut all = all.filter(|it| it.id == id(name));
-        all.next().map(|it| it.state)
+        self.plugin(name).map(|it| it.state)
     }
 
     fn wait_for(&self, name: &str, state: &PluginState) {
@@ -237,6 +245,103 @@ fn a_list_that_cannot_be_read_is_told_once() {
         matches!(&failures[..], [Error::NoIndex { .. }]),
         "{failures:?}"
     );
+}
+
+/// As after `git pull` in the repository.
+#[test]
+fn a_changed_list_holds_from_the_next_opened_file() {
+    if !is_alone("a_changed_list_holds_from_the_next_opened_file") {
+        return;
+    }
+    let mut world = World::new();
+    let folder = world.folder("one");
+    folder.open("a.rs");
+    assert!(world.failures().is_empty());
+    assert_eq!(on_disk(), Vec::<String>::new());
+    world.list.add_volt("rust", &["rust"], "", &volt(""));
+    folder.open("b.rs");
+    world.wait_for("rust", &PluginState::Running);
+
+    // Of a list that is broken now the user hears once again, however many files come.
+    let index = source(world.root.path()).join("index.toml");
+    fs::write(&index, "[[plugin]]\n").unwrap();
+    folder.open("a.toml");
+    folder.open("a.json");
+    let failures = world.failures();
+    assert!(
+        matches!(&failures[..], [Error::NoIndex { .. }]),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn an_update_is_offered_by_the_version_and_by_the_checksum() {
+    if !is_alone("an_update_is_offered_by_the_version_and_by_the_checksum") {
+        return;
+    }
+    let mut world = World::new();
+    let made = |world: &mut World, version: &str, wat: &str| {
+        world.list = Repository::new(&source(world.root.path()));
+        let folder = tempfile::tempdir().unwrap();
+        write_volt(folder.path(), "rust", &["rust"], wat);
+        let about = folder.path().join("volt.toml");
+        let text = fs::read_to_string(&about).unwrap();
+        fs::write(&about, text.replace("0.1.0", version)).unwrap();
+        let archive = plugin::test_support::archive(folder.path());
+        world.list.add("rust", version, &["rust"], "", &archive);
+    };
+    let install = |world: &World| world.plugins.install(&id("rust")).unwrap();
+    made(&mut world, "0.1.0", &volt(""));
+    assert_eq!(world.update("rust"), None, "it is not installed");
+    install(&world);
+    assert_eq!(world.update("rust"), None);
+    world.restart();
+    assert_eq!(world.update("rust"), None, "it is known after a restart");
+
+    // Another build of the same version.
+    made(&mut world, "0.1.0", &volt("(nop)"));
+    assert_eq!(world.update("rust").as_deref(), Some("0.1.0"));
+    // It does not come by itself.
+    let folder = world.folder("one");
+    folder.open("a.rs");
+    world.wait_for("rust", &PluginState::Running);
+    assert!(world.failures().is_empty());
+    assert_eq!(world.update("rust").as_deref(), Some("0.1.0"));
+    install(&world);
+    assert_eq!(world.update("rust"), None);
+
+    made(&mut world, "0.2.0", &volt("(nop)"));
+    assert_eq!(world.update("rust").as_deref(), Some("0.2.0"));
+    install(&world);
+    let plugin = world.plugin("rust").unwrap();
+    assert_eq!((plugin.version.as_str(), plugin.update), ("0.2.0", None));
+
+    // Nobody knows what it is from.
+    world.plugins.remove(&id("rust")).unwrap();
+    let place = Directory::plugins_directory().unwrap().join("test.rust");
+    fs::create_dir(&place).unwrap();
+    write_volt(&place, "rust", &["rust"], &volt(""));
+    made(&mut world, "0.1.0", &volt(""));
+    world.restart();
+    assert_eq!(world.update("rust").as_deref(), Some("0.1.0"));
+}
+
+#[test]
+fn it_is_said_why_there_is_nothing_to_install() {
+    if !is_alone("it_is_said_why_there_is_nothing_to_install") {
+        return;
+    }
+    let world = World::new();
+    let list = world.plugins.list();
+    assert_eq!((list.plugins, list.source), (Vec::new(), ListSource::Read));
+    fs::remove_file(source(world.root.path()).join("index.toml")).unwrap();
+    let source = world.plugins.list().source;
+    let ListSource::Unreadable(why) = &source else {
+        panic!("{source:?}");
+    };
+    assert!(why.contains("index.toml cannot be read"), "{why}");
+    world.plugins.install_from(|| None);
+    assert_eq!(world.plugins.list().source, ListSource::NoFolder);
 }
 
 /// One entry of an archive, by a path that `tar` itself would not write.

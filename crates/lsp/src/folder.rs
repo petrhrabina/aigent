@@ -237,8 +237,8 @@ impl ServersOfFolder {
     /// Does what has happened to the servers, or is to happen with them all.
     pub fn handle_notification(&mut self, notification: ServersNotification) {
         use ServersNotification::{
-            PluginFailed, PluginInitialized, PluginServerLoaded, PluginsWoken,
-            RestartServers, ServerStopped, Shutdown,
+            PluginFailed, PluginInitialized, PluginServerLoaded, PluginServes,
+            PluginsWoken, RestartServers, ServerStopped, Shutdown,
         };
         let Self { running, plugins } = self;
         match notification {
@@ -318,6 +318,7 @@ impl ServersOfFolder {
                     running.ended.insert(server);
                 }
             },
+            PluginServes(id) => plugins.server_started(&id),
             PluginFailed(id, why) => fail(running, plugins.as_mut(), &id, &why),
             RestartServers => {
                 plugins.restart(running);

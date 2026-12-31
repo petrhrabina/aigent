@@ -784,6 +784,24 @@ impl PluginHostHandler {
             resp.send_err(0, message);
         }
     }
+
+    /// The plugin has said what it can do. One that can do something is a server itself, and runs again after
+    /// a failure.
+    pub fn handle_initialized(&mut self, capabilities: ServerCapabilities) {
+        if capabilities != ServerCapabilities::default() {
+            self.catalog_rpc.plugin_serves(self.volt_id.clone());
+        }
+        self.server_capabilities = capabilities;
+    }
+
+    /// The plugin has ended by itself. The servers that it has started go on without it, so it has failed only
+    /// when there are none.
+    pub fn handle_stopped(&self, why: &str) {
+        if self.spawned_lsp.is_empty() {
+            let why = format!("It has stopped: {why}");
+            self.catalog_rpc.plugin_failed(self.volt_id.clone(), why);
+        }
+    }
 }
 
 /// How a server is, as `rust-analyzer` says it.

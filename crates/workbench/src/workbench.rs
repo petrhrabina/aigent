@@ -216,8 +216,10 @@ impl Workbench {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let commands = setup::command_keys;
-        let settings =
-            cx.new(|cx| SettingsView::new(state.clone(), commands, window, cx));
+        let plugins = state.read(cx).plugins().cloned();
+        let settings = cx.new(|cx| {
+            SettingsView::new(state.clone(), plugins, commands, window, cx)
+        });
         let mut this = Self {
             focus,
             sidebar: cx.new(|cx| SidebarPanel::new(state.clone(), window, cx)),

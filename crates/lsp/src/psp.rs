@@ -100,8 +100,17 @@ pub enum PluginHandlerNotification {
     InitializeResult(InitializeResult),
     Shutdown,
 
-    SpawnedPluginLoaded { plugin_id: PluginId },
-    SpawnedPluginFailed { plugin_id: PluginId, why: String },
+    SpawnedPluginLoaded {
+        plugin_id: PluginId,
+    },
+    SpawnedPluginFailed {
+        plugin_id: PluginId,
+        why: String,
+    },
+    /// The program of the plugin has ended by itself, and why.
+    Stopped {
+        why: String,
+    },
 }
 
 #[expect(

@@ -34,7 +34,7 @@ pub trait Plugins: Send {
     /// Does what was asked of it from other threads, after [`ServersRpc::wake_plugins`].
     fn hear(&mut self, running: &mut Running);
 
-    /// A server of the plugin runs, also after a failure.
+    /// A server of the plugin runs, or the plugin that is one itself, also after a failure.
     fn server_started(&mut self, id: &VoltID);
 
     /// The plugin or a server of it could not start, or has ended by itself. Returns whether the user is

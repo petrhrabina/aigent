@@ -3,6 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use lsp::VoltID;
 use serde::Deserialize;
@@ -14,6 +15,18 @@ pub(crate) struct Index {
     folder: PathBuf,
     entries: Vec<Entry>,
 }
+
+/// By what a changed list is told from the one before: the time of the change and the length.
+pub(crate) type Stamp = (SystemTime, u64);
+
+/// The stamp of the list in the folder, `None` when there is none that can be read.
+pub(crate) fn stamp_of(folder: &Path) -> Option<Stamp> {
+    // Why it cannot be read is told by who reads it.
+    let about = fs::metadata(folder.join(NAME)).ok()?;
+    Some((about.modified().ok()?, about.len()))
+}
+
+const NAME: &str = "index.toml";
 
 #[derive(Deserialize)]
 struct File {
@@ -74,7 +87,7 @@ impl Entry {
 impl Index {
     /// Reads the list in the folder.
     pub(crate) fn read(folder: &Path) -> Result<Self, Error> {
-        let path = folder.join("index.toml");
+        let path = folder.join(NAME);
         let read = || {
             let file: File = toml::from_str(&fs::read_to_string(&path)?)?;
             file.plugin.iter().try_for_each(Entry::check)?;

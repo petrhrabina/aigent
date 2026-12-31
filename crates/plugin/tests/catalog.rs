@@ -741,6 +741,54 @@ fn all_can_be_done_with_a_plugin_that_has_stopped() {
     }
 }
 
+/// One that has said that it can do something is a server itself, and nothing goes on without it.
+#[test]
+fn a_plugin_that_is_a_server_has_failed_when_it_stops() {
+    if !is_alone("a_plugin_that_is_a_server_has_failed_when_it_stops") {
+        return;
+    }
+    end_servers_after(Duration::from_millis(50));
+    let dies = |then| {
+        let can = json!({ "hoverProvider": true });
+        volt_able_to(&can, "wasi_snapshot_preview1", 2, &[], then)
+    };
+    let world = World::start_volt(Place::Installed, WITH_RUST, false, |_| {
+        dies("unreachable")
+    });
+    let state = || world.plugins.list().plugins[0].state.clone();
+    let has_failed = || {
+        matches!(state(), PluginState::Failed(why)
+            if why.starts_with("It has stopped: wasm trap"))
+    };
+    // How many times the user is told of it, until nothing comes for two seconds.
+    let told = || {
+        let rest = Duration::from_secs(2);
+        let said = std::iter::from_fn(|| world.sayer.rx().recv_timeout(rest).ok());
+        said.filter(
+            |it| matches!(it, Said::ServerFailed { name, .. } if name == "Volt"),
+        )
+        .count()
+    };
+    world.open(&world.file);
+    World::wait_until("it has failed", has_failed);
+    assert_eq!(told(), 1);
+    // Another file changes nothing while it is not started again.
+    world.open(&world.file.with_file_name("b.rs"));
+    assert_eq!((told(), has_failed()), (0, true));
+
+    // One that runs the next time has not failed any more.
+    let program = world.volt.dir.as_ref().unwrap().join("volt.wat");
+    fs::write(program, dies("")).unwrap();
+    world.servers.did_close_document(1, &world.file);
+    world
+        .servers
+        .did_close_document(1, &world.file.with_file_name("b.rs"));
+    thread::sleep(Duration::from_secs(1));
+    world.open(&world.file);
+    World::wait_until("it runs", || state() == PluginState::Running);
+    assert_eq!(told(), 0);
+}
+
 #[test]
 fn a_plugin_that_does_not_start_is_told() {
     if !is_alone("a_plugin_that_does_not_start_is_told") {
@@ -769,7 +817,7 @@ fn a_plugin_turned_off_before_its_language_comes_does_not_start() {
     }
     let world = World::start(WITH_RUST, false);
     World::wait_until("it is found", || {
-        world.plugins.list()[0].state == PluginState::Sleeping
+        world.plugins.list().plugins[0].state == PluginState::Sleeping
     });
     assert_eq!(world.told_within(1), None);
     world.turn_off();
@@ -1024,6 +1072,8 @@ fn a_language_server_outlives_its_plugin_until_that_is_turned_off() {
         assert_eq!(text, "\"from the server\"");
     }
     assert_eq!(world.running(), ["one", "two"]);
+    let state = world.plugins.list().plugins[0].state.clone();
+    assert_eq!(state, PluginState::Running, "its servers do the work");
     world.turn_off();
     assert!(hover().is_err(), "nothing is there to answer");
     World::wait_until("both are ended", || world.running().is_empty());
@@ -1117,7 +1167,7 @@ fn a_server_that_runs_the_next_time_has_not_failed_any_more() {
     }
     end_servers_after(Duration::from_millis(50));
     let world = starting_two_servers(true, "", without_a_program);
-    let state = || world.plugins.list()[0].state.clone();
+    let state = || world.plugins.list().plugins[0].state.clone();
     World::wait_until("it has failed", || {
         matches!(state(), PluginState::Failed(_))
     });

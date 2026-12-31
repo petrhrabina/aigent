@@ -9,7 +9,7 @@ use lsp::VoltID;
 
 use crate::{
     error::Error,
-    store::{News, Plugin, Store},
+    store::{List, News, Store},
 };
 
 /// What went wrong with the plugins.
@@ -27,7 +27,7 @@ pub enum Event {
 /// The plugins of the whole application. That they are others or in another state is a `notify`.
 pub struct Installed {
     store: Arc<dyn Store>,
-    plugins: Option<Vec<Plugin>>,
+    list: Option<List>,
     reading: Option<Task<()>>,
     /// They have changed since the reading began.
     is_old: bool,
@@ -51,7 +51,7 @@ impl Installed {
         .detach();
         let mut this = Self {
             store,
-            plugins: None,
+            list: None,
             reading: None,
             is_old: false,
         };
@@ -59,10 +59,15 @@ impl Installed {
         this
     }
 
-    /// Those that are installed and those that can be, by their names. `None` before the first reading.
+    /// `None` before the first reading.
     #[must_use]
-    pub fn plugins(&self) -> Option<&[Plugin]> {
-        self.plugins.as_deref()
+    pub fn list(&self) -> Option<&List> {
+        self.list.as_ref()
+    }
+
+    /// Reads them again. Nobody tells of another list to install from, so who shows them asks for it.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.read(cx);
     }
 
     /// Installs the plugin from the folder of the settings, or another version of it.
@@ -141,11 +146,11 @@ impl Installed {
         let store = self.store.clone();
         let reading = cx.background_spawn(async move { store.list() });
         self.reading = Some(cx.spawn(async move |this, cx| {
-            let plugins = reading.await;
+            let list = reading.await;
             let told = this.update(cx, |this, cx| {
                 this.reading = None;
-                if this.plugins.as_ref() != Some(&plugins) {
-                    this.plugins = Some(plugins);
+                if this.list.as_ref() != Some(&list) {
+                    this.list = Some(list);
                     cx.notify();
                 }
                 if std::mem::take(&mut this.is_old) {
@@ -168,7 +173,7 @@ mod tests {
     use gpui_kit::TestAppContext;
 
     use super::*;
-    use crate::store::PluginState;
+    use crate::store::{ListSource, Plugin, PluginState};
 
     /// One plugin, which cannot be removed.
     #[derive(Default)]
@@ -196,19 +201,24 @@ mod tests {
             self.news.subscribe()
         }
 
-        fn list(&self) -> Vec<Plugin> {
+        fn list(&self) -> List {
             let is_off = *self.is_off.lock().unwrap();
-            vec![Plugin {
+            let plugins = vec![Plugin {
                 id: id(),
                 name: "Volt".to_string(),
                 version: "0.1.0".to_string(),
+                update: None,
                 languages: Vec::new(),
                 state: if is_off {
                     PluginState::Off
                 } else {
                     PluginState::Sleeping
                 },
-            }]
+            }];
+            List {
+                plugins,
+                source: ListSource::Read,
+            }
         }
 
         fn install(&self, _: &VoltID) -> Result<(), Error> {
@@ -248,7 +258,7 @@ mod tests {
         });
         let state = |cx: &mut TestAppContext| {
             cx.run_until_parked();
-            cx.read(|cx| installed.read(cx).plugins().unwrap()[0].state.clone())
+            cx.read(|cx| installed.read(cx).list().unwrap().plugins[0].state.clone())
         };
         assert_eq!(state(cx), PluginState::Sleeping);
         installed.update(cx, |it, cx| it.turn_off(&id(), cx));

@@ -23,4 +23,4 @@ pub mod wasi;
 pub use error::Error;
 pub use local::LocalPlugins;
 pub use state::{Event, Installed};
-pub use store::{News, Plugin, PluginState, Store};
+pub use store::{List, ListSource, News, Plugin, PluginState, Store};

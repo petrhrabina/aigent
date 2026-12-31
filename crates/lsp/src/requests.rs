@@ -154,7 +154,9 @@ pub enum ServersNotification {
     PluginInitialized(PluginId),
     /// The process of a language server has ended, by itself or as it was told to.
     ServerStopped(PluginId),
-    /// The plugin of this name or a server of it could not start, and why.
+    /// The plugin of this name is a server itself, and is ready.
+    PluginServes(VoltID),
+    /// The plugin of this name or a server of it could not start or has ended by itself, and why.
     PluginFailed(VoltID, String),
     /// Ends all that runs and starts what the open files need.
     RestartServers,
@@ -1181,7 +1183,17 @@ impl ServersRpc {
         }
     }
 
-    /// Tells that the plugin or a server of it could not start. `why` is a sentence without its full stop.
+    /// Tells that the plugin is a server itself, and is ready.
+    pub(crate) fn plugin_serves(&self, plugin: VoltID) {
+        if self
+            .notify(ServersNotification::PluginServes(plugin))
+            .is_err()
+        {
+            tracing::debug!("a plugin is ready after its folder has ended");
+        }
+    }
+
+    /// Tells that the plugin or a server of it could not start or has ended by itself. `why` is a sentence without its full stop.
     pub fn plugin_failed(&self, plugin: VoltID, why: String) {
         let failed = ServersNotification::PluginFailed(plugin, why);
         if self.notify(failed).is_err() {

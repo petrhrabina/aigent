@@ -14,6 +14,9 @@ pub struct Plugin {
     pub name: String,
     /// The one that is installed, or would be.
     pub version: String,
+    /// The version in the list, when what is installed is another one. It can have the same number and be
+    /// another build of it. [`Store::install`] brings it.
+    pub update: Option<String>,
     /// The languages that it is for.
     pub languages: Vec<String>,
     /// How it is.
@@ -37,6 +40,26 @@ pub enum PluginState {
     Failed(String),
 }
 
+/// All plugins, and whether the list that they are installed from is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct List {
+    /// Those that are installed and those that can be, by their names.
+    pub plugins: Vec<Plugin>,
+    /// How it is with the list.
+    pub source: ListSource,
+}
+
+/// The list that plugins are installed from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListSource {
+    /// It was read.
+    Read,
+    /// The setting `plugins.folder` is empty.
+    NoFolder,
+    /// It cannot be read, and why.
+    Unreadable(String),
+}
+
 /// What has happened to the plugins.
 #[derive(Clone, Debug)]
 pub enum News {
@@ -52,8 +75,8 @@ pub trait Store: Send + Sync {
     /// What happens from now on.
     fn news(&self) -> UnboundedReceiver<News>;
 
-    /// Those that are installed and those that can be, by their names.
-    fn list(&self) -> Vec<Plugin>;
+    /// What is there now. It reads the list that they are installed from each time.
+    fn list(&self) -> List;
 
     /// Installs the plugin from the list. Over one that is installed it is an update, and that one is
     /// there again when it fails.

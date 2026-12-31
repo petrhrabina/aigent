@@ -60,6 +60,7 @@ pub fn fill(world: &FakeWorld) {
             name: name.to_string(),
         });
     }
+    world.plugins().fill();
     aigent(world);
     builders(world);
     phpilot(world);
