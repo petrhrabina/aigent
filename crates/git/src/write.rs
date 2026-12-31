@@ -14,7 +14,6 @@ use std::{
 use anyhow::{Context, Result, bail};
 use git2::{ErrorCode, FileMode, Index, ObjectType, Tree};
 use process::Environment;
-use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
 
 use crate::Error;
 use crate::repository::WorkspaceRepository;
@@ -328,9 +327,16 @@ fn to_trash(folder: &Path) -> Result<()> {
             }
         }
     }
-    let mut trash = trash::TrashContext::new();
+    let trash = trash::TrashContext::new();
     // The other way asks the Finder, which the user has to allow first.
-    trash.set_delete_method(DeleteMethod::NsFileManager);
+    #[cfg(target_os = "macos")]
+    let trash = {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos as _};
+
+        let mut trash = trash;
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+        trash
+    };
     trash
         .delete(folder)
         .context("The files cannot be moved to the trash, nothing was thrown away")

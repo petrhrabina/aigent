@@ -13,10 +13,18 @@ tasks:
   library:
     desc: Stáhne hotovou knihovnu libghostty-vt a ověří její otisk
     summary: |
+      Hotová je jen pro macOS. Na Linuxu, kde běží testy na GitHubu, se přeloží ze zdrojů: potřebuje Zig 0.17.
       Bez ní se workspace nepřeloží, proto ji mají všechny úlohy, které překládají, před sebou (prepare).
-      Stažená hotová knihovna nepotřebuje překladač Zig. Novou verzi je potřeba měnit zároveň
+      Novou verzi je potřeba měnit zároveň
       s libghostty-vt v kořenovém Cargo.toml, její build.rs říká, ke které verzi patří.
     run: once
+    cmds:
+      - task: library:macos
+      - task: library:linux
+
+  library:macos:
+    internal: true
+    platforms: [darwin]
     vars:
       NAME: ghostty-vt-{{.VERSION}}.xcframework.zip
       DOWNLOAD: '{{.FOLDER}}/download'
@@ -34,3 +42,27 @@ tasks:
       - lipo -thin {{if eq ARCH "amd64"}}x86_64{{else}}{{ARCH}}{{end}} -output {{.FOLDER}}/lib/libghostty-vt.a {{.FRAMEWORK}}/libghostty-vt.a
       - mv {{.FRAMEWORK}}/Headers {{.FOLDER}}/include
       - echo {{.SHA256}} > {{.FOLDER}}/version
+
+  library:linux:
+    internal: true
+    platforms: [linux]
+    vars:
+      # Ze stejných zdrojů a se stejnými volbami jako build.rs knihovny libghostty-vt-sys.
+      SOURCE_SHA256: e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
+      NAME: libghostty-vt-{{.VERSION}}
+      SOURCE: '{{.FOLDER}}/source'
+    status:
+      - test "$(cat {{.FOLDER}}/version)" = "{{.SOURCE_SHA256}}"
+    cmds:
+      # Ne v preconditions: ty se ověřují, i když je knihovna hotová a Zig není potřeba.
+      - "command -v zig || { echo 'Chybí Zig 0.17: https://ziglang.org/download' >&2; exit 1; }"
+      - rm -rf {{.FOLDER}}
+      - mkdir -p {{.SOURCE}}
+      - defer: rm -rf {{.SOURCE}}
+      - curl --fail --location --silent --show-error --output {{.SOURCE}}/{{.NAME}}.tar.gz https://release.files.ghostty.org/libghostty-vt/{{.VERSION}}/{{.NAME}}.tar.gz
+      - echo "{{.SOURCE_SHA256}}  {{.SOURCE}}/{{.NAME}}.tar.gz" | sha256sum --check --quiet
+      - tar --extract --gzip --file {{.SOURCE}}/{{.NAME}}.tar.gz --directory {{.SOURCE}}
+      - >-
+        cd {{.SOURCE}}/{{.NAME}} && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline
+        -Demit-xcframework=false -Dapp-runtime=none --prefix "{{.ROOT_DIR}}/{{.FOLDER}}"
+      - echo {{.SOURCE_SHA256}} > {{.FOLDER}}/version

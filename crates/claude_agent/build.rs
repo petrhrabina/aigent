@@ -40,7 +40,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         env::var("CARGO_CFG_TARGET_ARCH")?,
     );
 
-    if (target.0.as_str(), target.1.as_str()) != ("macos", "aarch64") {
+    // The tests on GitHub run on Linux.
+    if !matches!(
+        (target.0.as_str(), target.1.as_str()),
+        ("macos", "aarch64") | ("linux", _)
+    ) {
         println!("cargo::error=claude_agent runs only on macOS with Apple silicon");
         return Ok(());
     }

@@ -107,11 +107,17 @@ fn a_folder_is_a_workspace_only_once() {
     assert_eq!((added.name.as_str(), &added.cwd), ("app", &cwd));
     let link = test.folder.path().join("link");
     fs::symlink(&cwd, &link).unwrap();
+    // The disk of a Mac does not tell letters by their case, that of the tests on GitHub does.
+    let other_case = cwd.with_file_name("APP");
+    let other_case = if other_case.exists() {
+        other_case
+    } else {
+        cwd.clone()
+    };
     for (folder, message) in [
         (cwd.clone(), "is a workspace already"),
         (link, "is a workspace already"),
-        // The disk of a Mac does not tell letters by their case.
-        (cwd.with_file_name("APP"), "is a workspace already"),
+        (other_case, "is a workspace already"),
         (cwd.join("."), "is a workspace already"),
         (cwd.join("a.md"), "is not a folder"),
         (cwd.join("none"), "does not exist"),
