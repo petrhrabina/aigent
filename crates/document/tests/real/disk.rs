@@ -57,7 +57,7 @@ impl Test {
         Self::look(open, cx);
     }
 
-    /// What an event of the proxy leads to.
+    /// What the news of a change lead to.
     fn look(open: &Open, cx: &mut TestAppContext) {
         open.document.update(cx, document::Document::read_disk);
         cx.run_until_parked();
@@ -518,7 +518,7 @@ fn a_line_moves_down_with_a_caret_inside_of_its_break(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-/// The whole way: the system tells the proxy, the proxy the document.
+/// The whole way: the system tells the copies, the copies the document.
 #[gpui_kit::test]
 fn the_document_hears_of_a_change_on_the_disk(cx: &mut TestAppContext) {
     let test = Test::plain("disk-heard", cx);

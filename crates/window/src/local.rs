@@ -34,14 +34,14 @@ pub struct LocalParts {
     workspaces: workspace::LocalStore,
     projects: project::LocalStore,
     worktrees: worktree::LocalStore,
-    /// The watches of files, one of a folder for all parts but the proxies, which have their own.
+    /// The watches of files, one of a folder for all parts.
     watches: Watches,
     repositories: Arc<LocalRepositories>,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
     /// Held here too, as the worktrees tell it only as long as somebody holds it.
     serving: Arc<Serving>,
-    /// The texts of the files that are open in the proxies.
+    /// The texts of the open files.
     open_files: OpenFiles,
     /// `None` offers no threads.
     conversations: Option<Arc<LocalConversations>>,
@@ -96,8 +96,7 @@ impl LocalParts {
         let projects = project::LocalStore::new(database.clone());
         let records = Records::new(database.clone());
         let open_files = OpenFiles::default();
-        let roots =
-            Roots::with_open_files(idle, environment.clone(), open_files.clone());
+        let roots = Roots::new(idle, environment.clone());
         let watches = Watches::new()
             .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(
@@ -301,8 +300,12 @@ impl LocalParts {
     /// is made once.
     #[must_use]
     pub fn parts(&self) -> Parts {
-        let documents = LocalCopies::new(self.roots.clone())
-            .with_repositories(self.repositories.clone());
+        let documents = LocalCopies::new(
+            self.roots.clone(),
+            self.watches.clone(),
+            self.open_files.clone(),
+        )
+        .with_repositories(self.repositories.clone());
         let documents = match self.grammars.clone() {
             Some(grammars) => documents.with_grammars(grammars),
             None => documents,

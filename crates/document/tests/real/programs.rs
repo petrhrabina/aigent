@@ -107,10 +107,11 @@ impl Project {
         }
         Self {
             capture: capture_all_threads(name),
-            copies: LocalCopies::new(Roots::new(
-                root::IDLE,
-                Environment::inherited(),
-            )),
+            copies: LocalCopies::new(
+                Roots::new(root::IDLE, Environment::inherited()),
+                Watches::new().unwrap(),
+                OpenFiles::default(),
+            ),
             cwd: cwd.canonicalize().unwrap(),
             _folder: folder,
         }

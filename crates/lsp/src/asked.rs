@@ -1,11 +1,13 @@
-//! The questions of an open document to the language servers that see it. They go through the queue
-//! of its changes, and each can be given up.
+//! The questions of an open document to the language servers that see it. They wait in the queue of its
+//! changes, and each can be given up.
 
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use futures::channel::oneshot;
 use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse};
+use parking_lot::Mutex;
 use root::Line;
 use rpc::{
     RequestId,
@@ -21,33 +23,60 @@ use crate::{
     TextChange, Utf16Position, told,
 };
 
+/// How far a question is.
+#[derive(Clone, Copy)]
+enum Stage {
+    /// Behind the changes before it, which the servers have not been told of yet.
+    InQueue,
+    Asked(RequestId),
+    /// It is answered, or nobody waits for the answer any more.
+    Done,
+}
+
 /// Tells the servers that nobody waits for the answer any more, unless it came.
 struct Waiting {
     line: Line,
-    id: RequestId,
-    is_answered: bool,
+    stage: Arc<Mutex<Stage>>,
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        if !self.is_answered {
-            self.line.tell(ProxyNotification::LspCancel { id: self.id });
+        let stage = std::mem::replace(&mut *self.stage.lock(), Stage::Done);
+        if let Stage::Asked(id) = stage {
+            self.line.tell(ProxyNotification::LspCancel { id });
         }
     }
 }
 
-/// The questions about the copy of one document that the proxy of its folder has.
+/// Does something once the servers have been told of all the changes before it. It is dropped when the
+/// document has ended.
+type InOrder = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send>;
+
+/// The questions about one document to the servers in the proxy of its folder.
 pub struct LocalQuestions {
     line: Line,
+    in_order: InOrder,
     cwd: PathBuf,
     path: PathBuf,
 }
 
 impl LocalQuestions {
     /// `path` is the whole one of the document, `cwd` the folder of the proxy that `line` leads to.
+    /// `in_order` does what it is given on the thread that tells the servers of the changes, so that
+    /// they answer about the text that the document had when it asked.
     #[must_use]
-    pub fn new(line: Line, cwd: PathBuf, path: PathBuf) -> Self {
-        Self { line, cwd, path }
+    pub fn new(
+        line: Line,
+        cwd: PathBuf,
+        path: PathBuf,
+        in_order: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
+    ) -> Self {
+        Self {
+            line,
+            in_order: Box::new(in_order),
+            cwd,
+            path,
+        }
     }
 
     fn check(&self) -> Result<(), CopyEnded> {
@@ -66,23 +95,33 @@ impl LocalQuestions {
     ) -> Result<Asked<T>, CopyEnded> {
         self.check()?;
         let (sender, answer) = oneshot::channel();
-        let id = self.line.ask_with(request, move |result| {
-            if sender.send(result).is_err() {
-                tracing::trace!("nobody waits for the answer of a language server");
+        let stage = Arc::new(Mutex::new(Stage::InQueue));
+        let (line, asked) = (self.line.clone(), stage.clone());
+        (self.in_order)(Box::new(move || {
+            let mut asked = asked.lock();
+            if matches!(*asked, Stage::Done) {
+                return;
             }
-        });
+            let id = line.ask_with(request, move |result| {
+                if sender.send(result).is_err() {
+                    tracing::trace!(
+                        "nobody waits for the answer of a language server"
+                    );
+                }
+            });
+            *asked = Stage::Asked(id);
+        }));
         let waiting = Waiting {
             line: self.line.clone(),
-            id,
-            is_answered: false,
+            stage,
         };
         Ok(Box::pin(async move {
-            // The whole of it moves here, not only the flag: its drop is what gives the question up.
-            let mut waiting = waiting;
+            // It moves here, as its drop is what gives the question up.
+            let waiting = waiting;
             let answer = answer.await;
-            waiting.is_answered = true;
+            *waiting.stage.lock() = Stage::Done;
             match answer {
-                // The proxy has dropped the question with its end.
+                // The document or the proxy has dropped the question with its end.
                 Err(oneshot::Canceled) => Err(Error::Ended),
                 Ok(Ok(answer)) => {
                     read(answer).ok_or(Error::Failed(root::Error::Unexpected))

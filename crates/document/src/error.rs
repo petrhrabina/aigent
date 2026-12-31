@@ -46,7 +46,7 @@ pub enum Error {
         /// What was not done, in a sentence without its full stop.
         what: String,
         /// Why.
-        source: root::Error,
+        source: Arc<dyn std::error::Error + Send + Sync>,
     },
     /// git cannot compare it.
     #[error(transparent)]
@@ -86,7 +86,7 @@ impl Error {
         }
     }
 
-    /// The proxy of the folder has not done it.
+    /// What runs the language servers of the folder has not started.
     pub(crate) fn of_answer(what: String, error: root::Error) -> Self {
         match error {
             root::Error::Folder { cwd, source }
@@ -98,7 +98,10 @@ impl Error {
                 what: format!("The folder {}", cwd.display()),
                 source,
             },
-            source => Self::Failed { what, source },
+            source => Self::Failed {
+                what,
+                source: Arc::new(source),
+            },
         }
     }
 }

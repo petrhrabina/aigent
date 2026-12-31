@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use buffer::OpenFiles;
 use crossbeam_channel::Sender;
 use parking_lot::{Mutex, RwLock};
 use process::Environment;
@@ -43,7 +42,6 @@ struct Shared {
     listeners: RwLock<Vec<Hears>>,
     idle: Duration,
     environment: Environment,
-    open_files: OpenFiles,
 }
 
 impl Roots {
@@ -51,16 +49,6 @@ impl Roots {
     /// starts get `environment`.
     #[must_use]
     pub fn new(idle: Duration, environment: Environment) -> Self {
-        Self::with_open_files(idle, environment, OpenFiles::default())
-    }
-
-    /// The same, and the proxies keep the texts of the open files in `open_files` for who reads them there.
-    #[must_use]
-    pub fn with_open_files(
-        idle: Duration,
-        environment: Environment,
-        open_files: OpenFiles,
-    ) -> Self {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new(Shared {
             proxies: Mutex::default(),
@@ -69,7 +57,6 @@ impl Roots {
             listeners: RwLock::default(),
             idle,
             environment,
-            open_files,
         });
         let tidied = Arc::downgrade(&shared);
         let tidy = move || tidied.upgrade()?.tidy();
@@ -120,7 +107,6 @@ impl Roots {
                     cwd,
                     LIMIT,
                     self.shared.environment.clone(),
-                    self.shared.open_files.clone(),
                     |line| {
                         let listeners = self.shared.listeners.read();
                         Listeners(listeners.iter().map(|it| it(cwd, line)).collect())
@@ -312,8 +298,9 @@ mod tests {
         }
 
         fn ask(&self, name: &str) -> Result<(), Error> {
-            let request = ProxyRequest::GetOpenFilesContent {};
             let cwd = self.folder.path().join(name);
+            let path = cwd.join("a.rs");
+            let request = ProxyRequest::GetAbilities { path };
             self.roots.ask(&cwd, |root| root.request(request)).map(drop)
         }
     }

@@ -20,7 +20,6 @@ use crate::{
     dap_types::{
         self, DapId, RunDebugConfig, Scope, StackFrame, Stopped, ThreadId, Variable,
     },
-    disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
 };
@@ -33,31 +32,10 @@ pub enum CoreRpc {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FileChanged {
-    Change(String),
-    /// The file has changed to what is no text.
-    Unreadable,
-    Delete,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum CoreNotification {
-    OpenFileChanged {
-        path: PathBuf,
-        content: FileChanged,
-        /// What is on disk now, which `content` was read with.
-        #[serde(default)]
-        on_disk: Option<DiskStamp>,
-    },
     OpenPaths {
         paths: Vec<PathObject>,
-    },
-    /// The proxy has another text of an open file than the app, whose edits it can no longer
-    /// follow. The app sends the whole text.
-    TextNeeded {
-        path: PathBuf,
     },
     /// All that `server` knows about a file, in place of what it has said before. What the others
     /// have said stays: each speaks of the text at the version it names.
@@ -251,19 +229,6 @@ impl CoreRpcHandler {
         }
     }
 
-    pub fn open_file_changed(
-        &self,
-        path: PathBuf,
-        content: FileChanged,
-        on_disk: DiskStamp,
-    ) {
-        self.notification(CoreNotification::OpenFileChanged {
-            path,
-            content,
-            on_disk: Some(on_disk),
-        });
-    }
-
     pub fn volt_installed(&self, volt: VoltMetadata, icon: Option<Vec<u8>>) {
         self.notification(CoreNotification::VoltInstalled { volt, icon });
     }
@@ -289,10 +254,6 @@ impl CoreRpcHandler {
             message,
             target,
         });
-    }
-
-    pub fn text_needed(&self, path: PathBuf) {
-        self.notification(CoreNotification::TextNeeded { path });
     }
 
     pub fn publish_diagnostics(

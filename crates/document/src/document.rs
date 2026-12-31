@@ -28,12 +28,15 @@ mod disk;
 mod documents;
 mod edits;
 mod error;
+mod file;
 mod format;
 mod history;
 mod languages;
 mod limits;
 mod local;
 mod marks;
+mod openings;
+mod queue;
 mod servers;
 
 use std::path::PathBuf;
@@ -70,10 +73,10 @@ pub use limits::TooLarge;
 pub use local::LocalCopies;
 pub use servers::{RenameEnd, Wish};
 
-/// The way to the copy in the proxy.
+/// The way to the copy.
 enum Link {
     Open(Box<dyn DocumentCopy>),
-    /// The proxy has lost it, and another one is being opened.
+    /// It has ended, and another one is being opened.
     Opening {
         _task: Task<()>,
     },
@@ -143,7 +146,7 @@ impl DocumentState {
 impl EventEmitter<DocumentState> for Document {}
 
 impl Document {
-    /// The file as the proxy has opened it. Dropping the document closes it there.
+    /// The file as it was opened. Dropping the document closes its copy.
     pub fn new(
         copies: Arc<dyn Copies>,
         cwd: PathBuf,
@@ -189,7 +192,7 @@ impl Document {
         &self.path
     }
 
-    /// The text that the proxy has been told of. It is that of the editor, without a letter that is
+    /// The text that the copy has been told of. It is that of the editor, without a letter that is
     /// being composed.
     #[must_use]
     pub fn text(&self) -> String {
@@ -431,7 +434,7 @@ impl Document {
         if told.is_ok() && now != revision {
             told = copy.replace(self.history.text().to_string(), now);
         }
-        // Not at once again: a proxy that has fallen over this very text would do so for ever.
+        // Not at once again: what has fallen over this very text would do so for ever.
         self.copy = match told {
             Ok(()) => Link::Open(copy),
             Err(CopyEnded) => Link::Gone,

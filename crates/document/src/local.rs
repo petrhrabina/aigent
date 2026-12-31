@@ -1,34 +1,46 @@
-//! The copies of the open documents that the proxy of each folder has, and the grammars.
+//! The copies of the open documents: each has its text at once, and a thread of its own that saves it.
+//!
+//! ```text
+//!  change ─┬─▶ the text for who reads files and is asked for by `text`, at once
+//!          └─▶ the queue of the file ─▶ its thread ─┬─▶ the language servers
+//!  save, read_disk ─▶ the same queue                └─▶ the disk ─▶ the answer
+//! ```
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
+use buffer::disk::DiskStamp;
+use buffer::{Buffer, BufferId, CannotOpen, OpenFiles, OutOfStep, Text};
 use events::Sender;
 use floem_rope::{Rope, RopeDelta};
-use fs::OpenOptions;
+use fs::{OpenOptions, Watches};
 use futures::channel::mpsc::UnboundedReceiver;
 use git::{LineChange, LocalRepositories};
 use grammars::{Grammars, NoGrammar};
 use language::{Grammar, Language};
 use lsp::{CopyEnded, LanguageServers, LocalQuestions};
-use root::{Line, Listener, Root, Roots, Use};
-use rpc::{
-    RpcError,
-    buffer::BufferId,
-    core::CoreNotification,
-    disk::{DiskStamp, Overwrite},
-    proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
-};
+use parking_lot::Mutex;
+use root::{Line, Roots, Use};
 
+use crate::file::{File, Told};
+use crate::openings::Openings;
+use crate::queue::{Job, NoAnswer, Queue};
 use crate::{
     Answer, Copies, CopyError, DocumentCopy, DocumentEdit, DocumentOrigin,
     DocumentText, Error, FileId, News, OnDisk, OpenedDocument, Saved,
 };
 
-/// The copies in the proxy of each folder.
+/// The copies of the open documents, each with a thread that reads and saves its file.
 pub struct LocalCopies {
+    /// Only for the language servers, which run in the proxy of each folder.
     roots: Roots,
+    openings: Openings,
+    /// The texts for all who read files.
+    open_files: OpenFiles,
+    /// The texts with their numbers, for [`Copies::text`].
+    texts: Mutex<HashMap<FileId, Weak<Mutex<Text>>>>,
     news: Sender<News>,
     /// `None` compares nothing with the last commit.
     repositories: Option<Arc<LocalRepositories>>,
@@ -37,43 +49,28 @@ pub struct LocalCopies {
 }
 
 impl LocalCopies {
-    /// Hears what each proxy says of its open files. It has no repositories and no grammars.
+    /// Hears of the changes of the files by `watches`, and keeps the texts in `open_files` for who has to
+    /// see what is not saved. It has no repositories and no grammars.
     #[must_use]
-    pub fn new(roots: Roots) -> Self {
-        let news = Sender::default();
-        let telling = news.clone();
-        roots.listen(move |cwd, _| Hears {
-            cwd: cwd.to_path_buf(),
-            news: telling.clone(),
-        });
+    pub fn new(roots: Roots, watches: Watches, open_files: OpenFiles) -> Self {
         Self {
             roots,
-            news,
+            openings: Openings::new(watches),
+            open_files,
+            texts: Mutex::default(),
+            news: Sender::default(),
             repositories: None,
             grammars: None,
         }
     }
 
     /// With the repositories that say which lines the last commit does not have. They have to see the
-    /// texts of the same proxies.
+    /// same open files.
     #[must_use]
     pub fn with_repositories(self, repositories: Arc<LocalRepositories>) -> Self {
         Self {
             repositories: Some(repositories),
             ..self
-        }
-    }
-
-    fn copy(&self, root: &Root, path: PathBuf) -> OpenCopy {
-        let cwd = root.cwd().to_path_buf();
-        OpenCopy {
-            _use: root.a_use(),
-            line: root.line(),
-            servers: LocalQuestions::new(root.line(), cwd.clone(), path.clone()),
-            repositories: self.repositories.clone(),
-            id: BufferId::next(),
-            cwd,
-            path,
         }
     }
 
@@ -85,34 +82,100 @@ impl LocalCopies {
             ..self
         }
     }
-}
 
-struct Hears {
-    cwd: PathBuf,
-    news: Sender<News>,
-}
+    /// The way to the language servers of the folder.
+    fn servers_of(&self, cwd: &Path) -> Result<(Line, Use), root::Error> {
+        self.roots.ask(cwd, |root| {
+            let line = root.line();
+            if line.has_ended() {
+                return Err(root::Error::Ended);
+            }
+            Ok((line, root.a_use()))
+        })
+    }
 
-impl Hears {
-    fn file(&self, path: &Path) -> FileId {
-        let inside = path.strip_prefix(&self.cwd).unwrap_or(path);
-        FileId {
-            cwd: self.cwd.clone(),
-            path: inside.to_string_lossy().into_owned(),
+    /// Starts the thread of the file with the buffer that `make` returns. That is called when nobody
+    /// else reads or writes the file, and once its changes are watched.
+    fn start(
+        &self,
+        id: FileId,
+        make: impl FnOnce(BufferId, PathBuf) -> Result<Buffer, Error>,
+    ) -> Result<(OpenCopy, Buffer), Error> {
+        let not_read = |error| {
+            Error::of_answer(format!("The file {} cannot be read", id.path), error)
+        };
+        let path = id.cwd.join(&id.path);
+        let (line, in_use) = self.servers_of(&id.cwd).map_err(not_read)?;
+        let (queue, jobs) = Queue::new();
+        let opening = BufferId::next();
+        let place = self.openings.enter(opening, &path, queue.clone());
+        let place = place.map_err(|error| Error::Failed {
+            what: format!("The file {} cannot be read", id.path),
+            source: Arc::new(error),
+        })?;
+        let watch = self.openings.watch(&id.cwd, &path);
+        let buffer = {
+            let _turn = place.turn();
+            make(opening, path.clone())?
+        };
+
+        let shown = self.open_files.open(&path, buffer.rope.clone());
+        let shown = Arc::new(shown);
+        let text = Text::new(buffer.rope.clone(), buffer.rev);
+        let text = Arc::new(Mutex::new(text));
+        let file = File {
+            id: id.clone(),
+            buffer: buffer.clone(),
+            watch,
+            servers: Told {
+                line: line.clone(),
+                _use: in_use,
+                id: opening.0,
+                path: path.clone(),
+            },
+            news: self.news.clone(),
+            _text: shown.clone(),
+            place,
+        };
+        file.start(jobs)
+            .map_err(|error| Error::of_disk(&id.path, error))?;
+
+        {
+            let mut texts = self.texts.lock();
+            texts.retain(|_, text| text.strong_count() > 0);
+            texts.insert(id.clone(), Arc::downgrade(&text));
         }
+        let asking = queue.clone();
+        let in_order = move |ask| {
+            if asking.send(Job::Do(ask)).is_err() {
+                tracing::debug!("a question to the servers came after the end");
+            }
+        };
+        let servers = LocalQuestions::new(
+            line.clone(),
+            id.cwd.clone(),
+            path.clone(),
+            in_order,
+        );
+        let copy = OpenCopy {
+            line,
+            queue,
+            text,
+            shown,
+            servers,
+            news: self.news.clone(),
+            repositories: self.repositories.clone(),
+            id,
+            path,
+        };
+        Ok((copy, buffer))
     }
 }
 
-impl Listener for Hears {
-    fn hear(&mut self, message: &CoreNotification) {
-        match message {
-            CoreNotification::TextNeeded { path } => {
-                self.news.send(&News::OutOfStep(self.file(path)));
-            }
-            CoreNotification::OpenFileChanged { path, .. } => {
-                self.news.send(&News::FileChanged(self.file(path)));
-            }
-            _ => {}
-        }
+fn file_id(cwd: &Path, path: &str) -> FileId {
+    FileId {
+        cwd: cwd.to_path_buf(),
+        path: path.to_string(),
     }
 }
 
@@ -133,15 +196,19 @@ impl Copies for LocalCopies {
             let path = path.to_string();
             return Err(Error::TooBig { path, why });
         }
-        // Before the request: an opening whose answer nobody took is closed all the same.
-        let opened = self
-            .roots
-            .ask(cwd, |root| opened(root, self.copy(root, file)));
-        opened.map_err(|error| match error {
-            root::Error::Refused(error) if error.code == RpcError::NOT_TEXT => {
-                Error::NotText(path.to_string())
-            }
-            error => not_read(path, error),
+        let read = |id, file| {
+            Buffer::open(id, file).map_err(|error| match error {
+                CannotOpen::NotText(_) => Error::NotText(path.to_string()),
+                CannotOpen::Unreadable(error) => Error::of_disk(path, error),
+            })
+        };
+        let (copy, buffer) = self.start(file_id(cwd, path), read)?;
+        Ok(OpenedDocument {
+            text: buffer.rope.to_string(),
+            revision: buffer.rev,
+            origin: origin_of(&buffer.text_from),
+            is_read_only: is_read_only(&file),
+            copy: Box::new(copy),
         })
     }
 
@@ -152,18 +219,23 @@ impl Copies for LocalCopies {
         text: DocumentText,
         origin: &DocumentOrigin,
     ) -> Result<Box<dyn DocumentCopy>, Error> {
-        let file = cwd.join(path);
-        let copy = self.roots.ask(cwd, |root| {
-            opened_again(root, self.copy(root, file), text, origin)
-        });
-        copy.map_err(|error| not_read(path, error))
+        let from = stamp_of(origin).unwrap_or(DiskStamp::NoFile);
+        let DocumentText { text, revision } = text;
+        let (copy, _) = self.start(file_id(cwd, path), |id, file| {
+            Ok(Buffer::reopened(id, file, &text, revision, from))
+        })?;
+        Ok(Box::new(copy))
     }
 
     fn text(&self, cwd: &Path, path: &str) -> Result<DocumentText, Error> {
-        let file = cwd.join(path);
-        let text = self.roots.ask(cwd, |root| text_of(root, &file));
-        text.map_err(|error| not_read(path, error))?
-            .ok_or_else(|| Error::NotOpen(path.to_string()))
+        let text = self.texts.lock().get(&file_id(cwd, path)).cloned();
+        let text = text.and_then(|it| it.upgrade());
+        let text = text.ok_or_else(|| Error::NotOpen(path.to_string()))?;
+        let text = text.lock();
+        Ok(DocumentText {
+            text: text.rope().to_string(),
+            revision: text.rev(),
+        })
     }
 
     fn grammars(&self, language: &'static Language) -> Result<Vec<Grammar>, Error> {
@@ -196,12 +268,8 @@ impl Copies for LocalCopies {
     }
 }
 
-fn not_read(path: &str, error: root::Error) -> Error {
-    Error::of_answer(format!("The file {path} cannot be read"), error)
-}
-
-/// A larger file is not opened: the text is in the memory of the window and of the proxy, and a search
-/// in it would hold the window up. Those for colours and for edits are in `limits`.
+/// A larger file is not opened: the text is in the memory more than once, and a search in it would hold
+/// the window up. Those for colours and for edits are in `limits`.
 const LARGEST_FILE: u64 = 100 * 1024 * 1024;
 
 /// Why a file of this length is not opened.
@@ -213,18 +281,24 @@ fn too_big(length: u64) -> Option<String> {
     })
 }
 
+/// The way to the thread of an open file. The text is here too, so that who reads files sees each edit
+/// at once, however long a save takes.
 struct OpenCopy {
-    _use: Use,
     line: Line,
+    queue: Queue,
+    text: Arc<Mutex<Text>>,
+    shown: Arc<buffer::OpenFile>,
     servers: LocalQuestions,
+    news: Sender<News>,
     repositories: Option<Arc<LocalRepositories>>,
-    /// Another opening of the same file has another one.
-    id: BufferId,
-    cwd: PathBuf,
+    id: FileId,
     path: PathBuf,
 }
 
 impl OpenCopy {
+    /// The copy ends with the proxy of its folder, though it needs it for nothing but the language
+    /// servers: the document opens it again then, which gives the new ones the whole text. It goes away
+    /// once the servers run without the proxy.
     fn check(&self) -> Result<(), CopyEnded> {
         if self.line.has_ended() {
             Err(CopyEnded)
@@ -233,12 +307,18 @@ impl OpenCopy {
         }
     }
 
-    /// A message that was sent right before the proxy has ended is lost and nobody says so, the next
-    /// one is an error.
-    fn send(&self, message: ProxyNotification) -> Result<(), CopyEnded> {
+    fn send(&self, job: Job) -> Result<(), CopyEnded> {
         self.check()?;
-        self.line.tell(message);
-        Ok(())
+        self.queue.send(job)
+    }
+
+    fn tell(&self, deltas: Vec<RopeDelta>, text: &Text) -> Result<(), CopyEnded> {
+        self.shown.set(text.rope().clone());
+        self.queue.send(Job::Changed {
+            deltas,
+            text: text.rope().clone(),
+            rev: text.rev(),
+        })
     }
 
     fn name(&self) -> String {
@@ -253,6 +333,7 @@ impl DocumentCopy for OpenCopy {
         edits: Vec<DocumentEdit>,
         revision: u64,
     ) -> Result<(), CopyEnded> {
+        self.check()?;
         let deltas = edits.into_iter().map(|edit| {
             RopeDelta::simple_edit(
                 edit.range,
@@ -260,105 +341,101 @@ impl DocumentCopy for OpenCopy {
                 edit.length_before,
             )
         });
-        self.send(ProxyNotification::Update {
-            buffer_id: self.id,
-            path: self.path.clone(),
-            deltas: deltas.collect(),
-            rev: revision,
-        })
+        let deltas: Vec<_> = deltas.collect();
+        let mut text = self.text.lock();
+        if text.update(&deltas, revision).is_ok() {
+            return self.tell(deltas, &text);
+        }
+        // What does not follow the text here must not reach the servers either.
+        if text.falls_out_of_step() {
+            tracing::warn!(
+                "change {revision} of {:?} does not follow change {}, the whole text is asked for",
+                self.path,
+                text.rev()
+            );
+            self.news.send(&News::OutOfStep(self.id.clone()));
+        }
+        Ok(())
     }
 
     fn replace(&self, text: String, revision: u64) -> Result<(), CopyEnded> {
-        self.send(ProxyNotification::SetText {
-            buffer_id: self.id,
-            path: self.path.clone(),
-            text,
-            rev: revision,
-        })
+        self.check()?;
+        let mut own = self.text.lock();
+        let whole = own.replace(&text, revision);
+        self.tell(vec![whole], &own)
     }
 
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded> {
         match stamp_of(origin) {
-            Some(on_disk) => self.send(ProxyNotification::TextComesFrom {
-                path: self.path.clone(),
-                on_disk,
-            }),
+            Some(on_disk) => self.send(Job::ComesFrom(on_disk)),
             None => self.check(),
         }
     }
 
     fn took_disk_text(&self) -> Result<(), CopyEnded> {
-        let path = self.path.clone();
-        self.send(ProxyNotification::TookDiskText { path })
+        self.send(Job::TookDiskText)
     }
 
     fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded> {
         self.check()?;
-        let asked = self.line.ask(ProxyRequest::Save {
-            rev: revision,
-            path: self.path.clone(),
-            // A folder that is gone is made again, the user wants the file to be there.
-            create_parents: true,
-            autosave: false,
-            // What it may write over says `comes_from`.
-            over: Overwrite::Nothing,
-        });
+        let asked = self.queue.ask(|end| Job::Save { rev: revision, end })?;
         let name = self.name();
-        Ok(Box::new(move || match asked.wait() {
-            Ok(ProxyResponse::SaveResponse { on_disk }) => {
-                Ok(Saved::Written(origin_of(on_disk)))
-            }
-            Ok(ProxyResponse::SaveRefused { .. }) => Ok(Saved::Refused),
-            Ok(ProxyResponse::SaveBroken { message, on_disk }) => {
-                let left = origin_of(on_disk);
-                Ok(Saved::Broken { message, left })
-            }
-            Ok(_) => Err(failed(&name, "saved", root::Error::Unexpected)),
-            Err(error) => Err(failed(&name, "saved", error)),
+        Ok(Box::new(move || {
+            let end = asked.wait().map_err(|error| late(&name, "saved", error))?;
+            let (saved, on_disk) = end.map_err(|error| {
+                if error.is::<OutOfStep>() {
+                    return CopyError::OutOfStep;
+                }
+                failed(&name, "saved", Arc::from(error.into_boxed_dyn_error()))
+            })?;
+            Ok(match saved {
+                buffer::Saved::Written => Saved::Written(origin_of(&on_disk)),
+                buffer::Saved::Refused(_) => Saved::Refused,
+                buffer::Saved::Broken(message) => Saved::Broken {
+                    message,
+                    left: origin_of(&on_disk),
+                },
+            })
         }))
     }
 
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
         self.check()?;
-        let path = self.path.clone();
-        let asked = self.line.ask(ProxyRequest::ReadDiskText { path });
+        let asked = self.queue.ask(Job::Read)?;
         let (path, name) = (self.path.clone(), self.name());
-        Ok(Box::new(move || match asked.wait() {
-            Ok(ProxyResponse::DiskText { content, on_disk }) => {
-                let origin = origin_of(Some(on_disk));
-                Ok(match too_big(content.len() as u64) {
-                    Some(reason) => OnDisk::Unreadable { reason, origin },
-                    None => OnDisk::Text {
-                        text: content,
-                        origin,
-                        is_read_only: is_read_only(&path),
-                    },
-                })
-            }
-            Ok(ProxyResponse::DiskNotText { on_disk }) => Ok(OnDisk::Unreadable {
-                reason: "it is not a text file".to_string(),
-                origin: origin_of(Some(on_disk)),
-            }),
-            Err(root::Error::Refused(error)) if error.code == RpcError::NO_FILE => {
-                Ok(OnDisk::NoFile)
-            }
-            Ok(_) => Err(failed(&name, "read", root::Error::Unexpected)),
-            Err(error) => Err(failed(&name, "read", error)),
+        Ok(Box::new(move || {
+            let read = asked.wait().map_err(|error| late(&name, "read", error))?;
+            let read =
+                read.map_err(|error| failed(&name, "read", Arc::new(error)))?;
+            let Some(read) = read else {
+                return Ok(OnDisk::NoFile);
+            };
+            let origin = origin_of(&read.stamp);
+            let unreadable = |reason| OnDisk::Unreadable {
+                reason,
+                origin: origin.clone(),
+            };
+            let Ok(text) = String::from_utf8(read.bytes) else {
+                return Ok(unreadable("it is not a text file".to_string()));
+            };
+            Ok(match too_big(text.len() as u64) {
+                Some(reason) => unreadable(reason),
+                None => OnDisk::Text {
+                    text,
+                    origin,
+                    is_read_only: is_read_only(&path),
+                },
+            })
         }))
     }
 
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
         self.check()?;
-        let path = self.path.clone();
         let Some(repositories) = self.repositories.clone() else {
             return Ok(Box::new(|| Ok(None)));
         };
-        // The repositories see the text of now only when the proxy has taken all that was written.
-        let taken = self.line.ask(ProxyRequest::TakeChanges {});
-        let (cwd, name) = (self.cwd.clone(), self.name());
+        let (cwd, path) = (self.id.cwd.clone(), self.path.clone());
         Ok(Box::new(move || {
-            let taken = taken.wait();
-            taken.map_err(|error| failed(&name, "compared", error))?;
             let changes = repositories.line_changes(&cwd, &path);
             changes.map_err(|error| CopyError::Failed(Error::Git(error)))
         }))
@@ -369,19 +446,17 @@ impl DocumentCopy for OpenCopy {
     }
 }
 
-fn failed(name: &str, what: &str, error: root::Error) -> CopyError {
+type Cause = Arc<dyn std::error::Error + Send + Sync>;
+
+fn failed(name: &str, what: &str, source: Cause) -> CopyError {
+    let what = format!("{name} cannot be {what}: {source}");
+    CopyError::Failed(Error::Failed { what, source })
+}
+
+fn late(name: &str, what: &str, error: NoAnswer) -> CopyError {
     match error {
-        root::Error::Ended => CopyError::Ended,
-        root::Error::Refused(error) if error.code == RpcError::OUT_OF_STEP => {
-            CopyError::OutOfStep
-        }
-        error => {
-            let what = format!("{name} cannot be {what}: {error}");
-            CopyError::Failed(Error::Failed {
-                what,
-                source: error,
-            })
-        }
+        NoAnswer::Ended => CopyError::Ended,
+        NoAnswer::Late => failed(name, what, Arc::new(error)),
     }
 }
 
@@ -396,18 +471,14 @@ fn is_read_only(path: &Path) -> bool {
 
 impl Drop for OpenCopy {
     fn drop(&mut self) {
-        let closed = self.send(ProxyNotification::CloseBuffer {
-            buffer_id: self.id,
-            path: self.path.clone(),
-        });
-        if closed.is_err() {
-            tracing::debug!("a document was closed after its proxy had ended");
+        // Also after the end of the proxy: the thread of the file goes on without it.
+        if self.queue.send(Job::Close).is_err() {
+            tracing::debug!("a document was closed after its thread had ended");
         }
     }
 }
 
-fn origin_of(on_disk: Option<DiskStamp>) -> DocumentOrigin {
-    let on_disk = on_disk.unwrap_or(DiskStamp::NoFile);
+fn origin_of(on_disk: &DiskStamp) -> DocumentOrigin {
     DocumentOrigin::new(serde_json::json!(on_disk).to_string())
 }
 
@@ -420,57 +491,4 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
             tracing::error!(%error, "the origin of a document is not known");
         })
         .ok()
-}
-
-fn opened(root: &Root, copy: OpenCopy) -> Result<OpenedDocument, root::Error> {
-    let request = ProxyRequest::NewBuffer {
-        buffer_id: copy.id,
-        path: copy.path.clone(),
-    };
-    match root.request(request)? {
-        ProxyResponse::NewBufferResponse {
-            content,
-            rev,
-            text_from,
-            ..
-        } => Ok(OpenedDocument {
-            text: content,
-            revision: rev,
-            origin: origin_of(text_from),
-            is_read_only: is_read_only(&copy.path),
-            copy: Box::new(copy),
-        }),
-        _ => Err(root::Error::Unexpected),
-    }
-}
-
-fn opened_again(
-    root: &Root,
-    copy: OpenCopy,
-    text: DocumentText,
-    origin: &DocumentOrigin,
-) -> Result<Box<dyn DocumentCopy>, root::Error> {
-    root.request(ProxyRequest::ReopenBuffer {
-        buffer_id: copy.id,
-        path: copy.path.clone(),
-        content: text.text,
-        rev: text.revision,
-        on_disk: stamp_of(origin).unwrap_or(DiskStamp::NoFile),
-    })?;
-    Ok(Box::new(copy))
-}
-
-/// `None` when the file is not open.
-fn text_of(root: &Root, path: &Path) -> Result<Option<DocumentText>, root::Error> {
-    let answer = root.request(ProxyRequest::GetOpenFilesContent {})?;
-    let ProxyResponse::GetOpenFilesContentResponse { items } = answer else {
-        return Err(root::Error::Unexpected);
-    };
-    let mut items = items.into_iter();
-    let found = items.find(|item| item.uri.to_file_path().as_deref() == Ok(path));
-    Ok(found.map(|item| DocumentText {
-        text: item.text,
-        // The versions of the protocol have a sign, ours begin at zero.
-        revision: item.version.max(0).unsigned_abs().into(),
-    }))
 }

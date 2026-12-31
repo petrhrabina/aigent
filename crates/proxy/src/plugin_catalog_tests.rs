@@ -12,10 +12,9 @@ use process::Environment;
 use lsp_types::request::{Request, Shutdown};
 use paths::Directory;
 use rpc::{
-    buffer::BufferId,
     core::{CoreNotification, CoreRpc, CoreRpcHandler},
     plugin::{PluginId, VoltActivation, VoltMetadata},
-    proxy::{ProxyRequest, ProxyResponse, ProxyRpcHandler},
+    proxy::{ProxyNotification, ProxyRequest, ProxyResponse, ProxyRpcHandler},
 };
 
 use plugin_host::{
@@ -123,9 +122,12 @@ impl Proxy {
 
     /// Opens the file as a document.
     fn open(&self, path: PathBuf) {
-        let buffer_id = BufferId::next();
-        let request = ProxyRequest::NewBuffer { buffer_id, path };
-        self.rpc.request_async(request, |_| {});
+        self.rpc.notification(ProxyNotification::DocumentOpened {
+            id: 1,
+            path,
+            text: "".into(),
+            rev: 0,
+        });
     }
 
     /// The next thing the person is told of the volt, if it comes within `seconds`.

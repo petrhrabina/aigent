@@ -8,15 +8,14 @@ use std::{
 };
 
 use crossbeam_channel::{Receiver, Sender};
-use floem_rope::RopeDelta;
+use floem_rope::{Rope, RopeDelta};
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyItem, CodeAction, CodeActionResponse,
     CodeLens, Command, CompletionItem, CompletionResponse, Diagnostic,
     DocumentHighlight, DocumentSymbolResponse, FoldingRange, FormattingOptions,
     GotoDefinitionResponse, Hover, InlayHint, InlineCompletionResponse,
     InlineCompletionTriggerKind, Location, Position, PrepareRenameResponse, Range,
-    SelectionRange, SignatureHelp, SymbolInformation, TextDocumentItem, TextEdit,
-    WorkspaceEdit,
+    SelectionRange, SignatureHelp, SymbolInformation, TextEdit, WorkspaceEdit,
     request::{GotoImplementationResponse, GotoTypeDefinitionResponse},
 };
 use parking_lot::Mutex;
@@ -25,9 +24,7 @@ use serde::{Deserialize, Serialize};
 use super::plugin::VoltID;
 use crate::{
     RequestId, RpcError,
-    buffer::BufferId,
     dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
-    disk::{DiskStamp, Overwrite},
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
     style::SemanticStyles,
@@ -43,20 +40,6 @@ pub enum ProxyRpc {
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum ProxyRequest {
-    NewBuffer {
-        buffer_id: BufferId,
-        path: PathBuf,
-    },
-    /// Goes on with a document that an earlier proxy had, with the text of the app. The file is not
-    /// read, so it can be gone or hold what is no text.
-    ReopenBuffer {
-        buffer_id: BufferId,
-        path: PathBuf,
-        content: String,
-        rev: u64,
-        /// What the text comes from.
-        on_disk: DiskStamp,
-    },
     CompletionResolve {
         plugin_id: PluginId,
         completion_item: Box<CompletionItem>,
@@ -95,8 +78,6 @@ pub enum ProxyRequest {
         path: PathBuf,
         positions: Vec<Position>,
     },
-    /// Answers once the proxy has taken all changes of the texts that were sent before.
-    TakeChanges {},
     GetReferences {
         path: PathBuf,
         position: Position,
@@ -172,31 +153,6 @@ pub enum ProxyRequest {
         range: Option<Range>,
         options: FormattingOptions,
     },
-    GetOpenFilesContent {},
-    Save {
-        rev: u64,
-        path: PathBuf,
-        /// Whether to create the parent directories if they do not exist.
-        create_parents: bool,
-        /// Whether no user asked for it. It writes no file that another program has deleted, and
-        /// fails with [`RpcError::FILE_DELETED`] then.
-        #[serde(default)]
-        autosave: bool,
-        /// The file is not written over anything else. [`ProxyResponse::SaveRefused`] says what is
-        /// there.
-        #[serde(default)]
-        over: Overwrite,
-    },
-    /// Whether a save could write over what is on disk now. An app that formats as it saves asks
-    /// first, so that a save that is refused leaves the text as it was.
-    CheckSave {
-        path: PathBuf,
-        over: Overwrite,
-    },
-    /// The file's text as it is on disk now.
-    ReadDiskText {
-        path: PathBuf,
-    },
     DapVariable {
         dap_id: DapId,
         reference: usize,
@@ -224,42 +180,37 @@ pub enum ProxyNotification {
         window_id: usize,
         tab_id: usize,
     },
-    OpenFileChanged {
-        path: PathBuf,
-    },
     OpenPaths {
         paths: Vec<PathObject>,
     },
     Shutdown {},
-    /// The edits of one change of an open file, each in the text after the one before it. `rev` is
-    /// greater by one than that of the last change. A proxy that finds that one is missing answers
-    /// with [`CoreNotification::TextNeeded`](crate::core::CoreNotification::TextNeeded).
-    Update {
-        buffer_id: BufferId,
+    // The language servers hear of the open files by these four. They go away once the servers run
+    // without the proxy. `id` is another one for each opening of a file.
+    /// The file is open with this text.
+    DocumentOpened {
+        id: u64,
+        path: PathBuf,
+        text: Rope,
+        rev: u64,
+    },
+    /// The edits of one change, each in the text after the one before it, and the text after all of
+    /// them.
+    DocumentChanged {
+        id: u64,
         path: PathBuf,
         deltas: Vec<RopeDelta>,
+        text: Rope,
         rev: u64,
     },
-    /// The whole text of an open file, in place of what the proxy has.
-    SetText {
-        buffer_id: BufferId,
+    /// The disk has the text that was told last.
+    DocumentSaved {
+        id: u64,
         path: PathBuf,
-        text: String,
-        rev: u64,
     },
     /// Nobody has the file open any more.
-    CloseBuffer {
-        buffer_id: BufferId,
+    DocumentClosed {
+        id: u64,
         path: PathBuf,
-    },
-    /// The text of an open file is the disk's, which another program has written.
-    TookDiskText {
-        path: PathBuf,
-    },
-    /// The text of an open file comes from what `on_disk` stands for.
-    TextComesFrom {
-        path: PathBuf,
-        on_disk: DiskStamp,
     },
     UpdatePluginConfigs {
         configs: HashMap<String, HashMap<String, serde_json::Value>>,
@@ -337,26 +288,10 @@ pub enum ProxyNotification {
     },
 }
 
-/// What a proxy that says nothing of it means.
-fn on_disk() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum ProxyResponse {
-    NewBufferResponse {
-        content: String,
-        /// The number of this text, the first change has a greater one by one.
-        rev: u64,
-        /// Whether there is a file at the path.
-        #[serde(default = "on_disk")]
-        on_disk: bool,
-        /// What `content` comes from.
-        #[serde(default)]
-        text_from: Option<DiskStamp>,
-    },
     CompletionResolveResponse {
         item: Box<CompletionItem>,
     },
@@ -441,9 +376,6 @@ pub enum ProxyResponse {
     Rename {
         edit: WorkspaceEdit,
     },
-    GetOpenFilesContentResponse {
-        items: Vec<TextDocumentItem>,
-    },
     DapVariableResponse {
         variables: Vec<dap_types::Variable>,
     },
@@ -451,28 +383,6 @@ pub enum ProxyResponse {
         scopes: Vec<(dap_types::Scope, Vec<dap_types::Variable>)>,
     },
     Success {},
-    SaveResponse {
-        /// What the save left on disk.
-        #[serde(default)]
-        on_disk: Option<DiskStamp>,
-    },
-    /// Nothing was written: the disk has `on_disk`, which the save cannot write over.
-    SaveRefused {
-        on_disk: DiskStamp,
-    },
-    /// The save failed after it had begun to write, and left `on_disk`.
-    SaveBroken {
-        message: String,
-        on_disk: Option<DiskStamp>,
-    },
-    DiskText {
-        content: String,
-        on_disk: DiskStamp,
-    },
-    /// What is on the disk is no UTF-8 text.
-    DiskNotText {
-        on_disk: DiskStamp,
-    },
     GetDocumentHighlights {
         highlights: Option<Vec<DocumentHighlight>>,
     },
@@ -655,40 +565,6 @@ impl ProxyRpcHandler {
             window_id,
             tab_id,
         });
-    }
-
-    pub fn check_save(
-        &self,
-        path: PathBuf,
-        over: Overwrite,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::CheckSave { path, over }, f);
-    }
-
-    pub fn took_disk_text(&self, path: PathBuf) {
-        self.notification(ProxyNotification::TookDiskText { path });
-    }
-
-    pub fn save(
-        &self,
-        rev: u64,
-        path: PathBuf,
-        create_parents: bool,
-        autosave: bool,
-        over: Overwrite,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(
-            ProxyRequest::Save {
-                rev,
-                path,
-                create_parents,
-                autosave,
-                over,
-            },
-            f,
-        );
     }
 
     pub fn show_call_hierarchy(
@@ -923,7 +799,8 @@ mod tests {
         let waits = Arc::new(());
         let ask = || {
             let waits = waits.clone();
-            let request = ProxyRequest::GetOpenFilesContent {};
+            let path = "/a.rs".into();
+            let request = ProxyRequest::GetAbilities { path };
             rpc.request_async(request, move |_| drop(waits));
         };
         ask();

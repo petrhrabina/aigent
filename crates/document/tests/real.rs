@@ -1,4 +1,4 @@
-//! A document in a window over the real proxy: what the user writes, the thread of the proxy, the
+//! A document in a window over the real copies: what the user writes, the thread of the file, the
 //! files on the disk, and language servers as processes.
 
 #![expect(
@@ -29,8 +29,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use buffer::OpenFiles;
 use diagnostics::{Capture, capture_all_threads};
-use document::{Copies, Document, DocumentCopy, DocumentText, Error, LocalCopies};
+use document::{
+    Copies, Document, DocumentCopy, DocumentEdit, DocumentText, Error, LocalCopies,
+};
+use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::component::input::{self, Backspace, Editor, EditorState, Redo, Undo};
 // Not `gpui_kit::*`: the star would bring the macro `test` of GPUI in place of the usual one.
@@ -97,7 +101,11 @@ impl Test {
         // As the workspaces have it, and the servers say it.
         let cwd = cwd.canonicalize().unwrap();
         let roots = Roots::new(root::IDLE, Environment::inherited());
-        let copies = Arc::new(LocalCopies::new(roots.clone()));
+        let copies = Arc::new(LocalCopies::new(
+            roots.clone(),
+            Watches::new().unwrap(),
+            OpenFiles::default(),
+        ));
         let events = RefCell::new(copies.news());
         let servers = LocalHost::new(roots.clone());
         let news = RefCell::new(servers.news());
@@ -173,12 +181,12 @@ impl Test {
         .unwrap();
     }
 
-    /// What the proxy has as the text now, once it has taken all that was sent.
+    /// What the copy has as the text now.
     fn copy(&self) -> DocumentText {
         self.copies.text(&self.cwd, FILE).unwrap()
     }
 
-    /// Gives the document what the proxy has said since the last time, and returns how many times
+    /// Gives the document what the copies have said since the last time, and returns how many times
     /// the copy was out of step.
     fn hear(&self, open: &Open, cx: &mut TestAppContext) -> usize {
         let mut out_of_step = 0;
@@ -318,7 +326,7 @@ fn a_composed_letter_comes_once_it_is_written(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-/// Far faster than the proxy takes them: nothing waits and nothing is lost.
+/// Far faster than the thread of the file takes them: nothing waits and nothing is lost.
 #[gpui_kit::test]
 fn a_fast_typist_loses_nothing(cx: &mut TestAppContext) {
     let test = Test::plain("document-fast", cx);

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use document::{Answer, DocumentEdit, DocumentOrigin, OnDisk, Saved};
+use document::{Answer, DocumentOrigin, OnDisk, Saved};
 use git::LineChange;
 use gpui_kit::component::input::{
     Backspace, Copy, CopyLineDown, CopyLineUp, Cut, Delete, DeleteLine,

@@ -1,6 +1,6 @@
 [package]
 name         = "document"
-description  = "An open file: its editor, the copy of its text in the backend, and its diagnostics"
+description  = "An open file: its editor, the copy of its text that is saved, and its diagnostics"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -14,8 +14,11 @@ path = "src/document.rs"
 
 [dependencies]
 anyhow   = { workspace = true }
+crossbeam-channel = { workspace = true }
 futures  = { workspace = true }
 gpui-kit = { workspace = true }
+notify   = { workspace = true }
+parking_lot = { workspace = true }
 regex    = { workspace = true }
 similar  = { workspace = true }
 tracing  = { workspace = true }
@@ -25,6 +28,7 @@ percent-encoding = { version = "2.3.1" }
 # As the kit has it. The backend has an older one, whose types are others.
 lsp-types = { version = "0.97.0" }
 
+buffer      = { workspace = true }
 diagnostics = { workspace = true }
 encoding    = { workspace = true }
 events      = { workspace = true }

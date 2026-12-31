@@ -2,4 +2,3 @@
 module-cycle plugin_host lsp
 module-cycle plugin_host psp
 module-cycle plugin_host wasi
-other-system crates/proxy/src/dispatch.rs open_file_reported 1

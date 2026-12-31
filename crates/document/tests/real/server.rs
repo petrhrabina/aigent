@@ -98,6 +98,18 @@ impl Server {
             .collect()
     }
 
+    /// What it was told of the text, in order: the methods without `textDocument/`.
+    fn told(&self) -> Vec<String> {
+        let asked = fs::read_to_string(self.0.join("asked")).unwrap_or_default();
+        let messages = asked.lines().filter_map(|line| {
+            // The last line can be a half of a message.
+            let message = serde_json::from_str::<Value>(line).ok()?;
+            let method = message["method"].as_str()?;
+            Some(method.strip_prefix("textDocument/")?.to_string())
+        });
+        messages.collect()
+    }
+
     /// While it is quiet it follows the text and says nothing.
     fn be_quiet(&self, is_quiet: bool) {
         let quiet = self.0.join("quiet");
@@ -134,7 +146,7 @@ fn the_server() {
                 while folder.join("busy").exists() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                let sync = json!({ "openClose": true, "change": 2 });
+                let sync = json!({ "openClose": true, "change": 2, "save": true });
                 let mut result = json!({ "capabilities": script.capabilities });
                 result["capabilities"]["textDocumentSync"] = sync;
                 let id = &message["id"];
@@ -519,5 +531,45 @@ fn what_a_tool_has_read_from_the_disk_moves_too(cx: &mut TestAppContext) {
     test.wait_for(&open, cx, "all", |cx| {
         underlined(cx) == ["BAD", "OLD", "OLD"]
     });
+    test.capture.expect_errors(&[]);
+}
+
+/// What is written and asked while a save runs waits for its turn, so an answer is about the text that
+/// was there when it was asked for.
+#[gpui_kit::test]
+fn a_server_hears_of_all_in_the_order_it_was_done(cx: &mut TestAppContext) {
+    let test = Test::plain("document-order", cx);
+    let server = Server::install();
+    server.script(&json!({ "hoverProvider": true }), &json!({}));
+    fs::write(test.cwd.join(FILE), "fn main() {}\n").unwrap();
+    let copy = test.copies.open(&test.cwd, FILE).unwrap().copy;
+    let wait_for = |count: usize| {
+        let started = std::time::Instant::now();
+        while server.told().len() < count {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        server.told()
+    };
+    assert_eq!(wait_for(1), ["didOpen"]);
+    let write = |revision: u64| {
+        let edit = DocumentEdit {
+            range: 0..0,
+            text: "/".to_string(),
+            length_before: 11 + usize::try_from(revision).unwrap(),
+        };
+        copy.change(vec![edit], revision).unwrap();
+    };
+    // Nothing of it waits.
+    write(2);
+    let saved = copy.save(2).unwrap();
+    write(3);
+    let asked = copy.servers().hover(lsp::Utf16Position::default()).unwrap();
+    write(4);
+    let changes = ["didOpen", "didChange", "didSave", "didChange", "hover"];
+    assert_eq!(wait_for(6), [&changes[..], &["didChange"]].concat());
+    assert!(matches!(saved(), Ok(document::Saved::Written(_))));
+    assert_eq!(test.on_disk().unwrap(), "/fn main() {}\n");
+    drop(asked);
     test.capture.expect_errors(&[]);
 }

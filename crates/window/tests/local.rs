@@ -462,7 +462,11 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     assert!(look(&other), "another proxy has started");
 
     // An open document needs it.
-    let copies = LocalCopies::new(test.parts.roots().clone());
+    let copies = LocalCopies::new(
+        test.parts.roots().clone(),
+        fs::Watches::new().unwrap(),
+        buffer::OpenFiles::default(),
+    );
     let document = copies.open(&other, "a.txt").unwrap();
     thread::sleep(idle * 5);
     assert!(!look(&other));

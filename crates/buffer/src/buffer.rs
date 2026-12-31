@@ -1,27 +1,39 @@
 pub mod disk;
 mod open_files;
+mod text;
 
 use std::{
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
 };
 
 use anyhow::Result;
-use floem_rope::{RopeDelta, rope::Rope};
+use floem_rope::Rope;
 use fs::File;
-use rpc::{
-    buffer::BufferId,
-    disk::{DiskStamp, Overwrite},
-};
+
+use disk::{DiskStamp, Overwrite};
 
 pub use open_files::{OpenFile, OpenFiles};
+pub use text::Text;
 
-/// An edit that does not follow the text of the buffer: one before it was lost, or it came twice.
-/// The buffer stays as it was and has to be given the whole text.
+/// An edit that does not follow the text: one before it was lost, or it came twice. The text stays as
+/// it was and has to be given whole. Or a save of another text than the buffer has.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("not the right rev")]
 pub struct OutOfStep;
+
+/// Tells one opening of a file from the others, whatever file they are of.
+#[derive(Eq, PartialEq, Hash, Copy, Clone, Debug)]
+pub struct BufferId(pub u64);
+
+impl BufferId {
+    pub fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
 
 /// Why a file cannot be opened.
 #[derive(Debug, thiserror::Error)]
@@ -63,8 +75,6 @@ pub struct Buffer {
     pub text_from: DiskStamp,
     /// Whether another program has deleted the file. The text stays.
     pub deleted: bool,
-    /// Whether an edit was refused since the text was last known to be that of the app.
-    is_out_of_step: bool,
     /// What was on disk before a save that broke off, and what that save has left there.
     kept: Option<(disk::KeptCopy, DiskStamp)>,
 }
@@ -103,7 +113,6 @@ impl Buffer {
             mod_time: None,
             text_from: DiskStamp::NoFile,
             deleted: false,
-            is_out_of_step: false,
             kept: None,
         }
     }
@@ -151,23 +160,6 @@ impl Buffer {
         self.mod_time = get_mod_time(&self.path);
         self.text_from = on_disk;
         self.deleted = false;
-    }
-
-    /// What is on disk, if a save would be refused for it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be read.
-    pub fn check_save(&mut self, over: &Overwrite) -> io::Result<Option<DiskStamp>> {
-        let on_disk = disk::stamp(&self.path)?;
-        if self.can_write_over(&on_disk, over) {
-            return Ok(None);
-        }
-        if !self.is_text_of(&on_disk) {
-            return Ok(Some(on_disk));
-        }
-        self.is_on_disk_as(on_disk);
-        Ok(None)
     }
 
     /// Writes the text to the file, unless something else is there than what the text comes from
@@ -295,64 +287,6 @@ impl Buffer {
 
         Ok(Saved::Written)
     }
-
-    /// Makes the edits of one change, each in the text after the one before it. `rev` is the number
-    /// of the change, by one greater than that of the last one.
-    ///
-    /// # Errors
-    ///
-    /// [`OutOfStep`] when it is not the next change or an edit does not fit the text. The buffer
-    /// stays as it was.
-    pub fn update(
-        &mut self,
-        deltas: &[RopeDelta],
-        rev: u64,
-    ) -> Result<(), OutOfStep> {
-        let mut rope = self.rope.clone();
-        let fits = self.rev + 1 == rev
-            && deltas.iter().all(|delta| {
-                let fits = can_follow(delta, &rope);
-                if fits {
-                    rope = delta.apply(&rope);
-                }
-                fits
-            });
-        if !fits {
-            return Err(OutOfStep);
-        }
-        self.rope = rope;
-        self.rev = rev;
-        Ok(())
-    }
-
-    /// Says that an edit was refused, and returns whether that is news. The edits that come before
-    /// the whole text does are refused too.
-    pub fn falls_out_of_step(&mut self) -> bool {
-        !std::mem::replace(&mut self.is_out_of_step, true)
-    }
-
-    /// Takes the whole text of the app in place of its own.
-    pub fn set_text(&mut self, text: &str, rev: u64) {
-        self.rope = Rope::from(text);
-        self.rev = rev;
-        self.is_out_of_step = false;
-    }
-
-    #[must_use]
-    pub fn get_document(&self) -> String {
-        self.rope.to_string()
-    }
-}
-
-/// Whether the delta was made for a text of this length and cuts no character of it. Applying
-/// another one would panic or make a mess.
-fn can_follow(delta: &RopeDelta, rope: &Rope) -> bool {
-    let (interval, new_len) = delta.summary();
-    let (start, end) = interval.start_end();
-    let base_len = delta.new_document_len() + (end - start) - new_len;
-    base_len == rope.len()
-        && rope.is_codepoint_boundary(start)
-        && rope.is_codepoint_boundary(end)
 }
 
 #[must_use]
@@ -498,14 +432,10 @@ pub fn get_mod_time<P: AsRef<Path>>(path: P) -> Option<SystemTime> {
 mod tests {
     use std::{cell::Cell, path::Path};
 
-    use floem_rope::{Rope, RopeDelta};
-    use rpc::{
-        buffer::BufferId,
-        disk::{DiskStamp, Overwrite},
-    };
+    use floem_rope::Rope;
 
-    use super::{Buffer, CannotOpen, OutOfStep, Saved};
-    use crate::disk;
+    use super::{Buffer, BufferId, CannotOpen, Saved};
+    use crate::disk::{self, DiskStamp, Overwrite};
 
     thread_local! {
         /// Runs once, right after the next save has made its copy.
@@ -534,44 +464,6 @@ mod tests {
         assert!(matches!(ended, Saved::Broken(_)), "{ended:?}");
         assert_eq!(fs::read_to_string(path).unwrap(), "mine");
         buffer
-    }
-
-    /// `text` in place of the bytes `range` of a text of `len` bytes.
-    fn edit(range: std::ops::Range<usize>, text: &str, len: usize) -> RopeDelta {
-        RopeDelta::simple_edit(range, Rope::from(text), len)
-    }
-
-    #[test]
-    fn an_edit_that_does_not_follow_the_text_changes_nothing() {
-        let mut buffer = Buffer::of_text(BufferId::next(), "a.txt".into(), "héllo");
-        assert_eq!(buffer.rev, 1);
-        // Two edits of one change, the second in the text after the first.
-        let both = [edit(0..1, "J", 6), edit(6..6, "!", 6)];
-        assert_eq!(buffer.update(&both, 2), Ok(()));
-        assert_eq!((buffer.get_document().as_str(), buffer.rev), ("Jéllo!", 2));
-
-        let fits = || edit(0..0, "x", 7);
-        for (what, deltas, rev) in [
-            ("a repeated one", vec![fits()], 2),
-            ("one after a lost one", vec![fits()], 4),
-            ("one of a longer text", vec![edit(0..0, "x", 8)], 3),
-            ("one of a shorter text", vec![edit(0..0, "x", 6)], 3),
-            ("a cut character", vec![edit(2..3, "", 7)], 3),
-            ("a wrong second edit", vec![fits(), fits()], 3),
-        ] {
-            assert_eq!(buffer.update(&deltas, rev), Err(OutOfStep), "{what}");
-            assert_eq!(
-                (buffer.get_document().as_str(), buffer.rev),
-                ("Jéllo!", 2),
-                "{what}"
-            );
-        }
-        assert!(buffer.falls_out_of_step());
-        assert!(!buffer.falls_out_of_step(), "it is told once");
-        buffer.set_text("all of it", 9);
-        assert_eq!(buffer.update(&[edit(0..3, "each", 9)], 10), Ok(()));
-        assert_eq!(buffer.get_document(), "each of it");
-        assert!(buffer.falls_out_of_step(), "the next time is news again");
     }
 
     #[test]
@@ -632,24 +524,17 @@ mod tests {
     }
 
     #[test]
-    fn a_check_refuses_what_the_save_would() {
+    fn a_save_that_finds_its_own_text_goes_on_from_it() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         fs::write(&path, "alpha").unwrap();
         let mut buffer = open(&path, "mine");
-        let mut check = |over: &Overwrite| buffer.check_save(over).unwrap();
-        assert_eq!(check(&Overwrite::Nothing), None);
-        fs::write(&path, "theirs").unwrap();
-        let theirs = disk::stamp(&path).unwrap();
-        assert_eq!(check(&Overwrite::Nothing), Some(theirs.clone()));
-        assert_eq!(check(&Overwrite::Only(theirs)), None);
         fs::write(&path, "mine").unwrap();
-        assert_eq!(check(&Overwrite::Nothing), None);
+        assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
         // The disk had the text, so what a formatter makes of it can be written.
         buffer.rope = Rope::from("mine, formatted");
         assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
-        fs::remove_file(&path).unwrap();
-        assert_eq!(buffer.check_save(&Overwrite::Nothing).unwrap(), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine, formatted");
     }
 
     #[test]
@@ -661,14 +546,11 @@ mod tests {
         let mut buffer = Buffer::open(BufferId::next(), path.clone()).unwrap();
         assert!(matches!(buffer.text_from, DiskStamp::Large { .. }));
         for _ in 0..2 {
-            assert_eq!(buffer.check_save(&Overwrite::Nothing).unwrap(), None);
             assert_eq!(save(&mut buffer, &Overwrite::Nothing), Saved::Written);
             assert!(matches!(buffer.text_from, DiskStamp::Large { .. }));
         }
         file.set_len(18 * 1024 * 1024).unwrap();
         let theirs = disk::stamp(&path).unwrap();
-        let checked = buffer.check_save(&Overwrite::Nothing).unwrap();
-        assert_eq!(checked, Some(theirs.clone()));
         let ended = save(&mut buffer, &Overwrite::Nothing);
         assert_eq!(ended, Saved::Refused(theirs.clone()));
         let ended = save(&mut buffer, &Overwrite::Only(theirs));

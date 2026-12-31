@@ -12,7 +12,6 @@ name = "proxy"
 path = "src/proxy.rs"
 
 [dependencies]
-notify  = { workspace = true }
 tracing = { workspace = true }
 
 lsp-types = { workspace = true }
@@ -21,7 +20,6 @@ buffer            = { workspace = true }
 encoding          = { workspace = true }
 floem-editor-core = { workspace = true }
 floem_rope        = { workspace = true }
-fs                = { workspace = true }
 plugin_host       = { workspace = true }
 process           = { workspace = true }
 rpc               = { workspace = true }
@@ -34,6 +32,7 @@ plugin_host = { workspace = true, features = ["test-support"] }
 anyhow            = { workspace = true }
 crossbeam-channel = { workspace = true }
 flate2            = { workspace = true }
+fs                = { workspace = true }
 jsonrpc-lite      = "0.6.0"
 serde_json        = { workspace = true }
 tar               = { workspace = true }

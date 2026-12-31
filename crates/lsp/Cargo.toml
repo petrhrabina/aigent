@@ -21,6 +21,7 @@ fuzzy       = { workspace = true }
 gpui-kit    = { workspace = true }
 loadable    = { workspace = true }
 lsp-types   = { workspace = true }
+parking_lot = { workspace = true }
 root        = { workspace = true }
 rpc         = { workspace = true }
 search      = { workspace = true }

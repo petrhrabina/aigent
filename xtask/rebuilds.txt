@@ -40,7 +40,7 @@ pty 17 app diff_view document_view fake_world git_view lsp_view overview project
 record 20 app diff_view document_view fake_world git_view lsp_view overview page page_view project_view search_view settings_view sidebar terminal_view thread thread_view window workbench workflow workflow_view
 release_channel 22 app diff_view document document_view fake_world git_view lsp lsp_view meta overview plugin_host project_view proxy root search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 root 18 app diff_view document document_view fake_world git_view lsp lsp_view overview project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
-rpc 31 app buffer diff_view document document_view explorer fake_world git git_view lsp lsp_view overview page_view plugin_host project_view proxy root search search_view settings_view sidebar terminal_view thread thread_view transcript ui window workbench workflow workflow_view worktree
+rpc 21 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin_host project_view proxy root search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 search 20 app diff_view document document_view fake_world git_view lsp lsp_view overview page_view project_view search_view settings_view sidebar terminal_view thread_view ui window workbench workflow_view
 search_view 3 app sidebar workbench
 settings 19 app diff_view document_view fake_world git_view lsp_view overview page_view project_view search_view settings_view sidebar terminal_view thread thread_view ui window workbench workflow_view

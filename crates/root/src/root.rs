@@ -1,5 +1,5 @@
 //! The proxies of folders. One runs over each folder that is used, a main one or a worktree: it
-//! has its open files and language servers.
+//! has its language servers.
 //!
 //! ```text
 //! a call ── request ──▶ the thread of the proxy ── answer ──▶ the call, which waits for it
@@ -18,10 +18,10 @@ mod roots;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{io, thread};
 
-use buffer::OpenFiles;
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
 use process::Environment;
 use proxy::dispatch::Dispatcher;
@@ -51,7 +51,7 @@ pub struct Root {
     uses: Use,
 }
 
-/// Held by an open document or a terminal, whose proxy must not end as an idle one.
+/// Held by an open document, whose proxy must not end as an idle one.
 pub type Use = Arc<()>;
 
 /// The way to a proxy. It does not keep it running.
@@ -59,6 +59,8 @@ pub type Use = Arc<()>;
 pub struct Line {
     rpc: ProxyRpcHandler,
     ended: Ended,
+    /// Set as soon as it is told to end, before its thread has.
+    is_told_to_end: Arc<AtomicBool>,
     /// How long an answer may take. A longer one is an error and not a hang.
     limit: Duration,
 }
@@ -73,7 +75,7 @@ impl Line {
     /// Whether nobody would take a message. One sent right before the end is lost all the same.
     #[must_use]
     pub fn has_ended(&self) -> bool {
-        is_closed(&self.ended)
+        self.is_told_to_end.load(Ordering::Acquire) || is_closed(&self.ended)
     }
 
     /// The queue of the proxy takes the messages in the order they come and has no limit, so this
@@ -157,7 +159,6 @@ impl Root {
         cwd: &Path,
         limit: Duration,
         environment: Environment,
-        open_files: OpenFiles,
         listeners: impl FnOnce(&Line) -> Listeners,
     ) -> io::Result<Self> {
         let rpc = ProxyRpcHandler::new();
@@ -172,7 +173,7 @@ impl Root {
         );
         let of_proxy = rpc.clone();
         Self::over(rpc, cwd, limit, listeners, move |core| {
-            Dispatcher::new(core, of_proxy, environment).with_open_files(open_files)
+            Dispatcher::new(core, of_proxy, environment)
         })
     }
 
@@ -191,7 +192,12 @@ impl Root {
             _ended: alive,
         };
         let served = rpc.clone();
-        let line = Line { rpc, ended, limit };
+        let line = Line {
+            rpc,
+            ended,
+            is_told_to_end: Arc::default(),
+            limit,
+        };
 
         let mut listeners = listeners(&line);
         let read = core.clone();
@@ -220,7 +226,7 @@ impl Root {
         self.uses.clone()
     }
 
-    /// Whether a document or a terminal of it is open.
+    /// Whether a document of it is open.
     pub(crate) fn is_used(&self) -> bool {
         Arc::strong_count(&self.uses) > 1
     }
@@ -261,6 +267,7 @@ fn is_closed(end: &Ended) -> bool {
 
 impl Drop for Root {
     fn drop(&mut self) {
+        self.line.is_told_to_end.store(true, Ordering::Release);
         self.line.rpc.shutdown();
     }
 }
@@ -316,7 +323,8 @@ mod tests {
     }
 
     fn ask(root: &Root) -> Result<ProxyResponse, Error> {
-        root.request(ProxyRequest::GetOpenFilesContent {})
+        let path = "/a/b.rs".into();
+        root.request(ProxyRequest::GetAbilities { path })
     }
 
     /// Far more than it takes, so that a call that waited for it is seen.
@@ -353,8 +361,12 @@ mod tests {
     #[test]
     fn both_threads_end_with_the_root_and_the_listeners_with_them() {
         let (root, heard) = root(LONG, |_, _| {});
-        let ended = root.line().ended;
+        let line = root.line();
+        assert!(!line.has_ended());
         drop(root);
+        // Who writes to it right after that knows it at once.
+        assert!(line.has_ended());
+        let ended = line.ended;
         // They are closed when the threads let go of their ends.
         for thread in [ended, heard] {
             let closed = thread.recv_timeout(Duration::from_secs(20));

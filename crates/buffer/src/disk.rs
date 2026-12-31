@@ -8,11 +8,34 @@ use std::{
 };
 
 use fs::{File, Metadata, OpenOptions};
-use rpc::disk::DiskStamp;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Above this a file's time and length stand in for its bytes, so that a save does not read it.
 const LARGE: u64 = 16 * 1024 * 1024;
+
+/// Tells one state of a file from another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiskStamp {
+    NoFile,
+    /// The SHA-256 of the file's bytes, in lower case hexadecimal.
+    Bytes(String),
+    /// Of a file that is too large to be read at each save.
+    Large {
+        len: u64,
+        /// Seconds and nanoseconds since 1970.
+        modified: Option<(u64, u32)>,
+    },
+}
+
+/// What a save can write over, beside what its text comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Overwrite {
+    Anything,
+    Nothing,
+    Only(DiskStamp),
+}
 
 pub struct OnDisk {
     pub bytes: Vec<u8>,
@@ -179,11 +202,8 @@ fn create_beside(path: &Path) -> io::Result<(PathBuf, File)> {
 
 #[cfg(test)]
 mod tests {
-    use rpc::disk::DiskStamp;
+    use super::{DiskStamp, KeptCopy, LARGE, read, stamp};
 
-    use super::{KeptCopy, LARGE, read, stamp};
-
-    /// Sessions store it, so a later Lapce has to come to the same one.
     #[test]
     fn the_stamp_of_a_known_text() {
         let folder = tempfile::tempdir().unwrap();

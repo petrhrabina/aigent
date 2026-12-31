@@ -967,7 +967,7 @@ dependencies = [
  "floem_rope",
  "fs",
  "parking_lot",
- "rpc",
+ "serde",
  "serde_json",
  "sha2 0.10.8",
  "tempfile",
@@ -2093,6 +2093,8 @@ name = "document"
 version = "0.4.6"
 dependencies = [
  "anyhow",
+ "buffer",
+ "crossbeam-channel",
  "diagnostics",
  "encoding",
  "events",
@@ -2107,6 +2109,8 @@ dependencies = [
  "loadable",
  "lsp",
  "lsp-types 0.97.0",
+ "notify 5.2.0",
+ "parking_lot",
  "paths",
  "percent-encoding",
  "plugin_host",
@@ -5647,6 +5651,7 @@ dependencies = [
  "gpui-kit",
  "loadable",
  "lsp-types 0.95.1",
+ "parking_lot",
  "root",
  "rpc",
  "search",
@@ -8037,7 +8042,6 @@ dependencies = [
  "fs",
  "jsonrpc-lite",
  "lsp-types 0.95.1",
- "notify 5.2.0",
  "paths",
  "plugin_host",
  "process",
@@ -8856,7 +8860,6 @@ dependencies = [
 name = "root"
 version = "0.4.6"
 dependencies = [
- "buffer",
  "crossbeam-channel",
  "fs",
  "keeper",
