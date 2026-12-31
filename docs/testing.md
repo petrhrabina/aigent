@@ -28,17 +28,17 @@ Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Bě�
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
-| Lint | formát, pravidla stavby, překlepy, závislosti, licence, provázanost, clippy nad celým kódem i testy, odkazy v dokumentaci |
+| Lint | formát, pravidla stavby, překlepy, závislosti, licence, provázanost, clippy nad celým kódem i testy, odkazy v komentářích |
 | Window | testy okna (`workbench`) |
 | Parts | testy ostatních crates a příklady v komentářích |
 
 - **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
-- **Co CI nedělá:** dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
+- **Co CI nedělá:** dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
 - **Testy změněných crates** pustí ručně `task test:changed`.
 
 ## Po větším celku
 
-`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. V přepisu podle [plan.md](plan.md) běží dvakrát: zhruba v polovině zbývající práce a na konci. Mezi tím se dlouhé náhodné testy nepouští.
+`task checks:full`: všechno, co nic nestojí. Opraví, co umí, a zbytek vypíše. U velkého plánu běží dvakrát: zhruba v polovině a na konci. Mezi tím se dlouhé náhodné testy nepouští.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -163,6 +163,12 @@ Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <
 
 `crates/document/tests/files.rs` zkouší kopie otevřených souborů bez okna: pořadí, dvě otevření jednoho souboru, sledování a pomalé uložení, které hraje roura (`mkfifo`). `crates/document/tests/real.rs` otevře nad nimi editor, jazykové servery běží jako skutečné procesy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `disk.rs` jsou uložení a změny souboru jiným programem. `disk/properties.rs` je hází v náhodném pořadí s úpravami a s koncem serverů a hlídá dvě věci: text uživatele je v editoru, na disku, nebo se ho uživatel sám vzdal, a cizí text nic nepřepíše bez jeho odpovědi. O změně na disku se dokument dozví krokem `Look`, tedy i pozdě. Skutečnou cestu od systému zkouší `the_document_hears_of_a_change_on_the_disk` a testy okna v `real.rs`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
 
+### Pluginy
+
+- **Co je nainstalované, vypnuté a odebrané**, i po restartu, zkouší `crates/plugin/tests/installed.rs` nad vymyšleným repozitářem (`plugin::test_support::Repository`), tedy i instalaci, aktualizaci a odmítnutý archiv.
+- **Život pluginu nad složkou** od prvního souboru po konec serverů zkouší `crates/plugin/tests/catalog.rs`.
+- **Stránku Plugins** zkouší `crates/workbench/tests/ui/settings.rs`.
+
 ## Program v TypeScriptu
 
 Crate `claude_agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho `task claude_agent:build` (potřebuje Bun): napřed pustí typy a testy TypeScriptu. Každá úloha, která překládá workspace, ho spustí před sebou, beze změny to stojí 30 ms. Program, který neodpovídá zdrojům, je chyba překladu.
@@ -170,7 +176,7 @@ Crate `claude_agent` v sobě nese přeložený program v TypeScriptu. Vyrobí ho
 Crate `terminal` potřebuje hotovou knihovnu `libghostty-vt`, tu stáhne `task ghostty:library` do `lib/ghostty-vt`. Obojí spouští úloha `prepare`, kterou má každá úloha překládající workspace mezi `deps`.
 
 - **Bez změny v `claude_agent/` se jeho kontroly přeskočí.** Testy crate běží v `test:unit` s ostatními crates, tedy po každé změně v Rustu. Přidají k nim asi 7 s.
-- **Hranici mezi commitem a sloučením určil čas** (Apple M3, bez překladu): typy pod 1 s a testy TypeScriptu 11 s patří ke commitu. Testy proti sestavenému programu 12 s a pokrytí crate 15 až 22 s patří ke sloučení. Obojí pouští podruhé testy, které před commitem už prošly, jen jinak.
+- **Co běží před commitem, určil čas** (Apple M3, bez překladu): typy pod 1 s a testy TypeScriptu 11 s. Testy proti sestavenému programu 12 s a pokrytí crate 15 až 22 s jsou až v `checks:full`, pouští podruhé testy, které už jednou prošly, jen jinak.
 - **Clauda nahrazuje skript, nebo skutečný Claude Code proti API na localhostu** s falešným klíčem. Na testy tedy musí být Claude Code nainstalovaný, přihlášený ne.
 - **`task claude_agent:phcs` se pouští ručně.** Balíček `@ph/phcs` je v lokálním registru, hooky na něm nestojí.
 - **Placené jsou jen `claude_agent:e2e`, `claude_agent:chat` a `claude_agent:workflow`.** Pouští je uživatel, žádný hook ani agent.

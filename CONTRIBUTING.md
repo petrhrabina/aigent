@@ -6,6 +6,6 @@ A plugin has its own repository, and its bugs belong there.
 
 ## Changes
 
-- Run `task repo:setup` once after cloning. The commit hook then formats the code and runs the tests that the change can break.
+- Run `task repo:setup` once after cloning. The commit hook then formats the code and runs the checks that build nothing. Clippy and the tests run on GitHub after a push to `next`.
 - A branch is merged into `main` locally: `git merge` stops before the commit, and `git commit` finishes it by the same hook.
 - `docs/crates.md` tells which crate a change belongs to.

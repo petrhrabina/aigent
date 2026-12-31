@@ -66,7 +66,7 @@ The code is divided by the parts of the application. The rules are in
 | `terminal_view` | The terminals in the bottom panel: tabs and splits by the dock of the kit, the drawing of a frame with lines, blocks and pictures, the colours for the display, keys, the mouse, the search. | `settings`, `terminal`, `ui`, `window`, `workspace` |
 | `settings_view` | The page of the settings, drawn by the kit from the table in `settings`, the plugins with what can be done with each, and the list of commands with their keys. | `language`, `plugin`, `settings`, `ui`, `window` |
 | `workbench` | The window: its bars, panels and tabs put together, actions, the keys of the kit, the default ones and those of the user, the menu of macOS, the palette, the notifications of macOS. | `diff_view`, `document`, `document_view`, `git`, `git_view`, `language`, `loadable`, `lsp`, `lsp_view`, `overview`, `page`, `page_view`, `project_view`, `search`, `settings`, `settings_view`, `sidebar`, `terminal`, `terminal_view`, `thread`, `thread_view`, `ui`, `window`, `workflow`, `workflow_view`, `workspace`, `worktree` |
-| `app` | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell for which Claude waits, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `db`, `diagnostics`, `document`, `explorer`, `git`, `grammars`, `loadable`, `lsp`, `meta`, `page`, `paths`, `process`, `search`, `settings`, `taskfile`, `terminal`, `thread`, `ui`, `window`, `workbench`, `workflow` |
+| `app` | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell for which Claude waits, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `db`, `diagnostics`, `grammars`, `loadable`, `meta`, `page`, `paths`, `process`, `settings`, `terminal`, `thread`, `ui`, `window`, `workbench` |
 
 `floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
 its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.
@@ -85,7 +85,7 @@ its `lib.rs` says. Some of its dependencies are newer than those of the workspac
 (`thiserror` 2, `zstd` 0.14). It builds only on macOS with Apple silicon, so the whole workspace does
 too. How it works inside: [claude_agent/README.md](../claude_agent/README.md).
 
-Only `thread` and `workflow` read it. `unused-export` still finds nothing in it: its tests and
+Only `transcript`, `thread` and `workflow` read it. `unused-export` still finds nothing in it: its tests and
 examples use its whole API, and they count as readers.
 
 ## The rules
@@ -110,7 +110,8 @@ part that nothing joins to the rest, and that part becomes a crate; the crates t
 application together (`workbench`, `app`) read everything and are no reason to split. What only
 one crate reads lies in that crate. The tool is `cargo xtask`, in `xtask/`.
 
-What a machine can decide fails the commit hook:
+What a machine can decide fails a check. `lint:structure` and `lint:coupling` run in the commit hook, `lint:deps` on
+GitHub after a push:
 
 | Rule | Task | What it says |
 | --- | --- | --- |
@@ -119,6 +120,7 @@ What a machine can decide fails the commit hook:
 | `button-tooltip` | `lint:structure` | A button says what it does when the pointer rests on it. A button is `Button::new`, `DropdownButton::new`, `Toggle::new` and what has `.role(Role::Button)`, its tooltip is `.tooltip…(…)` in the same chain of calls, also in the closure of a `.map(…)` or a `.when(…)`. |
 | `other-system` | `lint:structure` | No `cfg` asks for the system (`target_os`, `target_family`, `unix`, `windows`). Aigent is for macOS; what cannot be built or tested there without a branch is in the baseline. |
 | unused dependency | `lint:deps` | `cargo shear`: a dependency no code uses still makes the crate build again. |
+| coupling | `lint:coupling` | `cargo coupling`: the grade of the modules is no worse than C and no modules are in a circle. |
 | `crate-direction`, `crate-name` | `lint:structure` | See the rules above. |
 | `rebuild-count` | `lint:structure` | A change of a crate builds again no more crates of the workspace than `xtask/rebuilds.txt` says. A higher number fails and names the crates that are new, each with the dependency that has brought it. |
 

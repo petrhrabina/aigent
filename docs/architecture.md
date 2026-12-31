@@ -4,8 +4,8 @@ Kód se dělí podle částí aplikace, ne podle vrstev. Část je to, co uživa
 hledání, terminál, stránky, workflow. Všechno, co část potřebuje, je v jejím crate: typy, pravidla,
 přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, je pod GPL.
 
-Části jsou `workspace`, `project`, `worktree`, `thread`, `workflow`, `page`, `record`, `document`, `lsp`, `git`,
-`explorer`, `search`, `terminal`, `taskfile` a `settings`. Co který crate dělá, je v [crates.md](crates.md).
+Části jsou `workspace`, `project`, `worktree`, `thread`, `workflow`, `page`, `record`, `document`, `lsp`,
+`plugin`, `git`, `explorer`, `search`, `terminal`, `taskfile` a `settings`. Co který crate dělá, je v [crates.md](crates.md).
 
 ## Jedna část
 
@@ -71,7 +71,7 @@ v [Události a příkazy](#události-a-příkazy).
 - **Reakce jedné části na událost druhé** se zapisují jen ve `window` a `workbench`. Části o sobě
   nevědí.
 - **Panel (`*_view`) nezávisí na `window`.** Dostane entitu své části a hodnoty, které potřebuje,
-  a co uživatel udělal, oznámí jako fakt. Rozhodne `workbench`. Je to cíl, zatím ho splňuje `git_view`.
+  a co uživatel udělal, oznámí jako fakt. Rozhodne `workbench`. Je to cíl, zatím ho splňují `git_view` a `page_view`.
   Návrat závislosti odmítne `rebuild-count`.
 
 ```mermaid

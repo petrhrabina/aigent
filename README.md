@@ -7,15 +7,17 @@
 
 <details>
 <summary>Aigent</summary>
-> **Aigent is a fork of [Lapce](https://github.com/lapce/lapce).** The original project is at [github.com/lapce/lapce](https://github.com/lapce/lapce), with its own [documentation](https://docs.lapce.dev), releases and community. The plugins come from [plugins.lapce.dev](https://plugins.lapce.dev).
+> **Aigent is a fork of [Lapce](https://github.com/lapce/lapce).** The original project is at [github.com/lapce/lapce](https://github.com/lapce/lapce), with its own [documentation](https://docs.lapce.dev), releases and community.
 
-Aigent is written in Rust. Its window is being rewritten from [Floem](https://github.com/lapce/floem) to gpui-kit, see the [plan](docs/plan.md). The new window runs over made-up data for now, it does not open your files yet. The editor with the old window is in the git tag `floem-final`.
+Aigent is written in Rust for macOS with Apple silicon. Its window is in gpui-kit. The editor with the old window, which was in [Floem](https://github.com/lapce/floem), is in the git tag `floem-final`.
 </details>
 
-## Features of the backend
-* Language servers over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/): completion, diagnostics and code actions
-* Plugins can be written in programming languages that can compile to the [WASI](https://wasi.dev/) format (C, Rust, [AssemblyScript](https://www.assemblyscript.org/))
-* Files, git, search and terminals of a folder
+## Features
+* Conversations with [Claude Code](https://code.claude.com/docs), each over a workspace, a project or a git worktree
+* Workflows of agents, and pages made of the data that they find out
+* An editor with language servers over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/): completion, diagnostics and code actions
+* Plugins of Lapce, which start the language servers. They run in [WASI](https://wasi.dev/) and are installed from a [folder of yours](docs/settings.md#pluginy)
+* Terminals over the library of [Ghostty](https://ghostty.org/), the changes in git, and the search in files
 
 ## Installation
 

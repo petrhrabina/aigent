@@ -1000,9 +1000,8 @@ Tohle se v tomto plánu nedělá. Backend pro většinu z toho zůstává, takž
 | Editor | code lens, přilepené hlavičky, minimapa, Vim, víc editorů téhož souboru, rozdělení editoru |
 | Diff | přijetí a zahození po hunkách, poznámky k řádkům pro agenta, psaní v diffu |
 | Chat | obrázky, zmínky s našeptáváním, vrácení ke starší zprávě, větvení, kvóta, víc účtů naráz |
-| Terminál | hlášení myši, hledání, odkazy, IME |
 | Git | větve, push, pull, historie, blame |
-| LSP | hierarchie volání, instalace voltů z aplikace, panel pluginů |
+| LSP | hierarchie volání |
 | Stránky | graf, strom, akce, fulltextový index, editor šablon |
 | Workflows | další bricks, podmínky, smyčky, plánování, běh mimo aplikaci |
 | Aplikace | debugger, editor kláves, editor motivu, víc oken, jediná instance, Linux a Windows |

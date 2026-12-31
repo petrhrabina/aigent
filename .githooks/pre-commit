@@ -1,6 +1,6 @@
 #!/bin/sh
-# The only gate: before each commit it formats the code, takes that into the commit, and runs the tests
-# that the commit can break. See `task checks:commit`; all other checks are in `task checks:full`.
+# Before each commit it formats the code, takes that into the commit, and runs the checks that build
+# nothing, see `task checks:commit`. Clippy and the tests run on GitHub after a push to `next`.
 #
 # A merge into main is a commit too: `task repo:setup` makes `git merge` stop before it, so that
 # `git commit` comes here with the merged code.
@@ -19,7 +19,7 @@ trap 'rm -rf "$state"' EXIT
 git diff --name-only >"$state/unstaged"
 git diff >"$state/unstaged.diff"
 
-# The tests make repositories of their own and the checks run git: none of them may be handed
+# The checks run git: none of them may be handed
 # the index, the repository and the author of this commit, which git gives a hook in its environment.
 without_git_env() {
     (
@@ -29,13 +29,12 @@ without_git_env() {
     )
 }
 
-# Before the tests: they build again what the next work needs. In a worktree too, each has its own target/.
+# Also in a worktree, each has its own target/.
 without_git_env sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
 if ! without_git_env sh .githooks/scripts/one-build.sh task checks:commit; then
     cat >&2 <<'END'
-pre-commit: fix all that is above, then run only what has failed until it passes, and commit after that:
-  does not compile   sh .githooks/scripts/one-build.sh cargo check --profile checks -p <crate> --all-targets
-  a test fails       sh .githooks/scripts/one-build.sh cargo nextest run --cargo-profile checks -p <crate> -E 'test(<name>)'
+pre-commit: fix all that is above, then run only the check that has failed until it passes, and commit after that:
+  task checks:lint:structure, task checks:lint:coupling, task claude_agent:checks:ts, …
 END
     exit 1
 fi
