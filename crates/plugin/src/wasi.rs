@@ -439,7 +439,7 @@ pub(crate) fn start_or_tell(
 fn tell_not_started(sayer: &Sayer, name: &str, err: &anyhow::Error) {
     tracing::error!("{name} did not start: {err:?}");
     let message = format!(
-        "{name} did not start: {}. Reload Plugin tries it again.",
+        "{name} did not start: {}. Restart on the page Plugins of the settings tries it again.",
         reason(err)
     );
     sayer.show_error(&format!("Plugin: {name}"), message);
@@ -580,7 +580,7 @@ fn give_messages(
             let message = ShowMessageParams {
                 typ: MessageType::ERROR,
                 message: format!(
-                    "{name} has stopped: {why}. Reload Plugin starts it again."
+                    "{name} has stopped: {why}. Restart on the page Plugins of the settings starts it again."
                 ),
             };
             // After what it has still sent itself.

@@ -1,4 +1,4 @@
-//! The grammars that are not compiled in gpui-kit. They are in one release on the web, which is
+//! The grammars that are not compiled in gpui-kit. A few are compiled here, the others are in one release on the web, which is
 //! downloaded when the first file that needs one of them is opened, and stays in the folder of the
 //! application.
 //!
@@ -38,7 +38,7 @@ const PAUSE: Duration = Duration::from_mins(5);
 /// Why a language has no grammar.
 #[derive(Clone, Debug)]
 pub enum NoGrammar {
-    /// Neither the kit nor the release has one.
+    /// Nobody has one.
     Unknown,
     /// The download has failed. `is_new` when it was this call that has tried it, the others only
     /// learn of it.
@@ -78,8 +78,10 @@ impl Grammars {
         &self,
         language: &'static Language,
     ) -> Result<Vec<Grammar>, NoGrammar> {
-        if !matches!(language.source, Source::Release { .. }) {
-            return Err(NoGrammar::Unknown);
+        match language.source {
+            Source::Release { .. } => {}
+            Source::Compiled => return Ok(vec![compiled(language)?]),
+            Source::Kit(_) | Source::Nowhere => return Err(NoGrammar::Unknown),
         }
         let folder = self.release_folder()?;
         let mut grammars = Vec::new();
@@ -125,6 +127,27 @@ impl Grammars {
             }
         }
     }
+}
+
+/// The grammar that is compiled here. It needs neither the disk nor the network.
+fn compiled(language: &'static Language) -> Result<Grammar, NoGrammar> {
+    let (grammar, highlights) = match language.id {
+        "csv" => (
+            tree_sitter_csv::LANGUAGE_CSV,
+            tree_sitter_csv::HIGHLIGHT_QUERY_CSV,
+        ),
+        "tsv" => (
+            tree_sitter_csv::LANGUAGE_TSV,
+            tree_sitter_csv::HIGHLIGHT_QUERY_TSV,
+        ),
+        _ => return Err(NoGrammar::Unknown),
+    };
+    Ok(Grammar {
+        of: language,
+        language: grammar.into(),
+        highlights: query::coloured(highlights),
+        injections: String::new(),
+    })
 }
 
 /// Loads the languages inside first, so that they are known when the one around them is drawn.

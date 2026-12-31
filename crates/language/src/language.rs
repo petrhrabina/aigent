@@ -32,7 +32,9 @@ pub enum Source {
         library: &'static str,
         queries: &'static str,
     },
-    /// Neither has it, so the language has no colours.
+    /// It is compiled in the crate `grammars`, as neither the kit nor the release has it.
+    Compiled,
+    /// Nobody has it, so the language has no colours.
     Nowhere,
 }
 
@@ -113,12 +115,18 @@ impl Language {
         named.or_else(|| Self::of_extension(&name))
     }
 
+    /// Whether its colours come from the crate `grammars`, after the first file that needs them.
+    #[must_use]
+    pub fn is_loaded(&self) -> bool {
+        matches!(self.source, Source::Release { .. } | Source::Compiled)
+    }
+
     /// The name in the kit. Languages with one grammar compiled there share it.
     #[must_use]
     pub fn kit_name(&self) -> &'static str {
         match self.source {
             Source::Kit(name) => name,
-            Source::Release { .. } | Source::Nowhere => self.id,
+            Source::Release { .. } | Source::Compiled | Source::Nowhere => self.id,
         }
     }
 }
@@ -141,6 +149,8 @@ mod tests {
             ("phpstan.neon", "YAML"),
             ("docs/intro.mdx", "Markdown"),
             ("Cargo.lock", "TOML"),
+            ("prices.csv", "CSV"),
+            ("prices.tsv", "TSV"),
             ("Makefile", "Makefile"),
             ("deploy/Dockerfile", "Dockerfile"),
             ("CMakeLists.txt", "CMake"),

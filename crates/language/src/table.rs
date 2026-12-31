@@ -126,6 +126,7 @@ pub static LANGUAGES: &[Language] = &[
     language("clojure", "Clojure").files(&["build.boot"]).ext(&["clj", "edn", "cljs", "cljc", "cljd", "clj_kondo"]).line(";").spaces(2).quotes("\""), // spellchecker:disable-line
     language("cmake", "CMake").files(&["cmakelists.txt"]).ext(&["cmake"]).line("#").spaces(2).quotes("\""),
     compiled("css", "CSS").ext(&["css"]).block("/*", "*/").spaces(2),
+    language("csv", "CSV").ext(&["csv"]).quotes("\"").from(Source::Compiled),
     language("cue", "CUE").ext(&["cue"]).line("//").tabs(),
     language("d", "D").ext(&["d", "di", "dlang"]).line("//"),
     language("dart", "Dart").ext(&["dart"]).line("//").spaces(2),
@@ -221,6 +222,7 @@ pub static LANGUAGES: &[Language] = &[
     language("systemverilog", "SystemVerilog").ext(&["sv", "svh"]).line("//").spaces(2).quotes("\"").grammar("verilog", "verilog"),
     language("tcl", "Tcl").ext(&["tcl"]).line("#").quotes("\""),
     compiled("toml", "TOML").files(&["cargo.lock", "poetry.lock", "uv.lock"]).ext(&["toml"]).line("#").spaces(2),
+    language("tsv", "TSV").ext(&["tsv"]).tabs().quotes("\"").from(Source::Compiled),
     compiled("typescript", "TypeScript").ext(&["ts", "cts", "mts"]).line("//").spaces(2).quotes("\"'`"),
     compiled("tsx", "TypeScript React").ext(&["tsx"]).line("//").spaces(2).quotes("\"'`"),
     language("typst", "Typst").ext(&["typ"]).line("//").spaces(2).quotes("\"$"),

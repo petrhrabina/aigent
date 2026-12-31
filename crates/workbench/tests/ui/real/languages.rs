@@ -206,6 +206,51 @@ async fn a_file_gets_the_colours_that_had_to_be_downloaded(cx: &mut TestAppConte
     test.capture.expect_errors(&[]);
 }
 
+/// Their grammars are compiled in the application, so they need no network.
+#[gpui_kit::test]
+async fn tables_have_colours_without_a_download(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.csv", "a.tsv"]);
+    let table = "name,price,is new\n\"one, two\",12,true\nthree,0.5,false\n";
+    let texts = [
+        ("csv", "a.csv", table.to_string()),
+        ("tsv", "a.tsv", table.replace(',', "\t")),
+    ];
+    let server = Server::new(Answer::Nobody);
+    let grammars = Grammars::new(
+        paths::Directory::grammars_directory().unwrap(),
+        server.release(),
+    );
+    let world = LocalParts::new(open_store()).with_grammars(grammars);
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("languages-tables"), world, cx);
+    let theme = HighlightTheme::default_dark();
+    for (id, name, text) in texts {
+        write(&cwd, name, &text);
+        test.act(cx, |state, cx| state.open_file(name.into(), cx));
+        test.wait_for(cx, |_, _| document::has_grammar(language(id)))
+            .await;
+        let mut drawn = SyntaxHighlighter::new(id);
+        drawn.update(None, &Rope::from(text.as_str()), None);
+        let styles = drawn.styles(&(0..text.len()), &*theme);
+        for (at, name) in [
+            ("name", "string"),
+            ("two", "string"),
+            ("12", "number"),
+            ("true", "boolean"),
+            ("0.5", "number"),
+        ] {
+            let place = text.find(at).unwrap();
+            let mut styles = styles.iter();
+            let style = styles.find(|(range, _)| range.contains(&place)).unwrap();
+            let colour = theme.style.syntax.style(name).unwrap().color;
+            assert!(colour.is_some());
+            assert_eq!(style.1.color, colour, "{at} in {id}");
+        }
+    }
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 async fn without_a_network_files_open_without_colours_and_it_is_told_once(
     cx: &mut TestAppContext,

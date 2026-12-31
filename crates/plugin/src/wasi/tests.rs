@@ -549,7 +549,12 @@ fn ends_alone(test: &str, end: &str, why: &str) {
     let told = one.told();
     let stopped = format!("Volt has stopped: {why}");
     assert!(told.starts_with(&stopped), "{told}");
-    assert!(told.ends_with(". Reload Plugin starts it again."), "{told}");
+    assert!(
+        told.ends_with(
+            ". Restart on the page Plugins of the settings starts it again."
+        ),
+        "{told}"
+    );
     let send = |started: &Started| {
         let plugin = &started.plugin;
         plugin.server_notification("test/any", Value::Null, None, None, false);
@@ -611,7 +616,7 @@ fn a_panic_is_told_by_the_plugins_own_text() {
     assert_eq!(
         started.told(),
         "Volt has stopped: thread '<unnamed>' panicked at src/main.rs:5:9: no server. \
-         Reload Plugin starts it again."
+         Restart on the page Plugins of the settings starts it again."
     );
 }
 

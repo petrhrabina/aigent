@@ -735,7 +735,7 @@ fn all_can_be_done_with_a_plugin_that_runs() {
 fn all_can_be_done_with_a_plugin_that_has_stopped() {
     if is_alone("all_can_be_done_with_a_plugin_that_has_stopped") {
         let stopped = "Volt has stopped: it exited with code 3. \
-                           Reload Plugin starts it again.";
+                           Restart on the page Plugins of the settings starts it again.";
         let end = "(call $proc_exit (i32.const 3))";
         all_can_be_done(end, ["message 1", stopped]);
     }
@@ -801,7 +801,12 @@ fn a_plugin_that_does_not_start_is_told() {
         let told = world.told();
         assert!(told.starts_with("Volt did not start: "), "{told}");
         assert!(told.contains("lapce::no_such"), "{told}");
-        assert!(told.ends_with(". Reload Plugin tries it again."), "{told}");
+        assert!(
+            told.ends_with(
+                ". Restart on the page Plugins of the settings tries it again."
+            ),
+            "{told}"
+        );
         assert_eq!(world.told_within(1), None, "once");
     };
     starts();

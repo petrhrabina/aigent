@@ -14,6 +14,11 @@ pub(crate) struct Queries {
     pub injections: String,
 }
 
+/// The query with the names of the colours that the kit has.
+pub(crate) fn coloured(query: &str) -> String {
+    with_captures(query, colour)
+}
+
 impl Queries {
     pub fn read(folder: &Path, name: &str) -> io::Result<Self> {
         let highlights = read(folder, name, "highlights.scm")?;
@@ -22,7 +27,7 @@ impl Queries {
             read => read?,
         };
         Ok(Self {
-            highlights: with_captures(&highlights, colour),
+            highlights: coloured(&highlights),
             injections,
         })
     }
@@ -124,6 +129,7 @@ const COLOURS: &[(&str, &str)] = &[
     ("diff.plus", "string"),
     ("exception", "keyword"),
     ("field", "property"),
+    ("float", "number"),
     ("identifier", "variable"),
     ("import", "keyword"),
     ("include", "keyword"),

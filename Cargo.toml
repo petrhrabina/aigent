@@ -112,6 +112,10 @@ zstd        = { version = "0.11.2" }
 # and `task ghostty:library` has the version of the library that belongs to it.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", features = ["png"] }
 
+# The colours of CSV and TSV. Its last release needs an older library of tree-sitter, so this is at a commit until
+# the next one is on crates.io.
+tree-sitter-csv = { git = "https://github.com/tree-sitter-grammars/tree-sitter-csv", rev = "8a3fa76c436c7774b65318ab3471678637169398" }
+
 lsp-types = { version = "0.95.1", features = ["proposed"] }                                                  # not following semver, so should be locked to patch version updates only
 psp-types = { git = "https://github.com/lapce/psp-types", rev = "f7fea28f59e7b2d6faa1034a21679ad49b3524ad" }
 

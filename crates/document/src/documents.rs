@@ -13,7 +13,7 @@ use gpui_kit::{
     AppContext, AsyncApp, Context, Entity, EventEmitter, Subscription, Task,
     WeakEntity,
 };
-use language::{Language, Source};
+use language::Language;
 use loadable::Loadable;
 use lsp::{Definition, Servers, Utf16Position};
 
@@ -448,7 +448,7 @@ impl Documents {
         cx: &mut Context<Self>,
     ) {
         let name = language.kit_name();
-        if !matches!(language.source, Source::Release { .. })
+        if !language.is_loaded()
             || has_grammar(language)
             || self.grammars.contains_key(name)
         {
