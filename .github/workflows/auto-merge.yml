@@ -1,4 +1,4 @@
-# Has GitHub merge each pull request of the owner once `CI` passes.
+# Has GitHub merge each pull request of the owner and of Claude once `CI` passes.
 #
 # `pull_request_target` takes this file from main, so a pull request cannot change it. Its code is
 # not checked out here.
@@ -15,15 +15,20 @@ jobs:
     name: Enable auto-merge
     if: >-
       !github.event.pull_request.draft
-      && github.event.pull_request.user.login == github.repository_owner
+      && contains(fromJSON(format('["{0}", "aigent-claude[bot]"]', github.repository_owner)), github.event.pull_request.user.login)
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
+      # A merge with GITHUB_TOKEN would start no CI on main, which saves the built libraries for others.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - run: gh pr merge "$URL" --auto --squash
         env:
           URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}

@@ -44,13 +44,14 @@ flowchart LR
 | Parts | testy ostatních crates a příklady v komentářích |
 | CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
 
-- **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka, které není draft.
+- **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka nebo Clauda, které není draft.
 - **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy, pustí si spadlé testy a jeho opravu ještě jednou ověří samotné workflow. Commit jde do větve PR a celé CI běží znovu. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
 - **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se v komentáři zeptá. Draft a PR se špatným plánem neopravuje.
 - **Náhodný pád** spustí spadlé joby jednou znovu.
 - **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
-- **Přístupy:** opravu pushuje deploy key (`CI_DEPLOY_KEY`), protože po pushi s `GITHUB_TOKEN` se CI nespustí. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
-- **Cache** přeložených knihoven ukládá jen `main`, každých šest hodin: sloučení z `auto-merge.yml` samo žádné CI nespustí.
+- **Identita:** opravy, komentáře a slučování dělá GitHub App `aigent-claude` (`CI_APP_CLIENT_ID`, `CI_APP_KEY`). S `GITHUB_TOKEN` by se po pushi ani po sloučení žádné CI nespustilo. Workflows měnit nesmí. Lokálně pod ní Claude píše přes `.githooks/scripts/as-claude.sh`, klíč je v Keychainu a tokeny dělá rozšíření `gh extension install Link-/gh-token`.
+- **Claude v CI** běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
+- **Cache** přeložených knihoven ukládá jen `main`, po každém sloučení.
 - **Co CI nedělá:** macOS, dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
 - **Čím se Linux liší:** nepřekládá se crate `app`, protože volá Objective-C, a místo `sandbox-exec` se program spustí rovnou. Knihovna Ghostty se překládá ze zdrojů a drží ji cache.
 - **Lokálně:** `gh run view <id> --log-failed` vypíše, proč běh spadl, `task test -- <název>` pustí jeden test, `task test:changed` testy změněných crates.
