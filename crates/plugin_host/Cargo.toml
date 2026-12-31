@@ -1,6 +1,6 @@
 [package]
 name         = "plugin_host"
-description  = "The plugins of Lapce: their catalog, their WASI runtime, and the language servers and debuggers they start"
+description  = "The plugins of Lapce: their catalog, their WASI runtime, and the language servers they start"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }

@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -17,9 +16,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     RequestId, RpcError,
-    dap_types::{
-        self, DapId, RunDebugConfig, Scope, StackFrame, Stopped, ThreadId, Variable,
-    },
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
 };
@@ -94,27 +90,10 @@ pub enum CoreNotification {
         volt: VoltInfo,
         only_installing: bool,
     },
-    RunInTerminal {
-        config: RunDebugConfig,
-    },
     Log {
         level: LogLevel,
         message: String,
         target: Option<String>,
-    },
-    DapStopped {
-        dap_id: DapId,
-        stopped: Stopped,
-        stack_frames: HashMap<ThreadId, Vec<StackFrame>>,
-        variables: Vec<(Scope, Vec<Variable>)>,
-    },
-    DapContinued {
-        dap_id: DapId,
-    },
-    DapBreakpointsResp {
-        dap_id: DapId,
-        path: PathBuf,
-        breakpoints: Vec<dap_types::Breakpoint>,
     },
 }
 
@@ -244,10 +223,6 @@ impl CoreRpcHandler {
         });
     }
 
-    pub fn run_in_terminal(&self, config: RunDebugConfig) {
-        self.notification(CoreNotification::RunInTerminal { config });
-    }
-
     pub fn log(&self, level: LogLevel, message: String, target: Option<String>) {
         self.notification(CoreNotification::Log {
             level,
@@ -306,38 +281,6 @@ impl CoreRpcHandler {
 
     pub fn cancel(&self, params: CancelParams) {
         self.notification(CoreNotification::LspCancel { params });
-    }
-
-    pub fn dap_stopped(
-        &self,
-        dap_id: DapId,
-        stopped: Stopped,
-        stack_frames: HashMap<ThreadId, Vec<StackFrame>>,
-        variables: Vec<(Scope, Vec<Variable>)>,
-    ) {
-        self.notification(CoreNotification::DapStopped {
-            dap_id,
-            stopped,
-            stack_frames,
-            variables,
-        });
-    }
-
-    pub fn dap_continued(&self, dap_id: DapId) {
-        self.notification(CoreNotification::DapContinued { dap_id });
-    }
-
-    pub fn dap_breakpoints_resp(
-        &self,
-        dap_id: DapId,
-        path: PathBuf,
-        breakpoints: Vec<dap_types::Breakpoint>,
-    ) {
-        self.notification(CoreNotification::DapBreakpointsResp {
-            dap_id,
-            path,
-            breakpoints,
-        });
     }
 }
 

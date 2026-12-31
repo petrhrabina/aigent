@@ -16,6 +16,7 @@ use rpc::{
     plugin::{PluginId, VoltActivation, VoltMetadata},
     proxy::{ProxyNotification, ProxyRequest, ProxyResponse, ProxyRpcHandler},
 };
+use serde_json::{Value, json};
 
 use plugin_host::{
     FetchedVolt, PluginCatalogNotification, PluginCatalogRpcHandler,
@@ -23,7 +24,7 @@ use plugin_host::{
     install_theme,
     psp::{PluginHandlerNotification, PluginServerRpc, PluginServerRpcHandler},
     remove_left_installs,
-    test_support::{is_alone, volt},
+    test_support::{READ, is_alone, volt, volt_able_to},
     uninstall_theme,
     wasi::{load_volt, reason},
 };
@@ -272,6 +273,41 @@ fn a_volt_of_a_language_waits_for_a_document_of_it() {
     assert_eq!(proxy.told_within(2), None);
     proxy.open(proxy.file.clone());
     proxy.wait_started();
+}
+
+/// The file is open before the volt has said that it wants to hear of files.
+#[test]
+fn a_volt_is_told_of_the_file_that_has_started_it() {
+    if !is_alone(
+        "plugin_catalog_tests::a_volt_is_told_of_the_file_that_has_started_it",
+    ) {
+        return;
+    }
+    let proxy = Proxy::start_volt(Place::Installed, WITH_RUST, false, |_| {
+        volt_able_to(
+            &json!({ "textDocumentSync": 1 }),
+            "wasi_snapshot_preview1",
+            // After `initialize` and `initialized`.
+            3,
+            &[(5000, "told")],
+            &format!(
+                "(call $write_file (i32.const 5000) (i32.const 4)
+                   (i32.const {READ}) (global.get $len))
+                 (call $tell (i32.const 5000) (i32.const 4))"
+            ),
+        )
+    });
+    proxy.rpc.notification(ProxyNotification::DocumentOpened {
+        id: 1,
+        path: proxy.file.clone(),
+        text: "fn main() {}".into(),
+        rev: 0,
+    });
+    assert_eq!(proxy.told_within(20).as_deref(), Some("told"));
+    let told = proxy.volt.dir.as_ref().unwrap().join("told");
+    let told: Value = serde_json::from_slice(&fs::read(told).unwrap()).unwrap();
+    assert_eq!(told["method"], "textDocument/didOpen");
+    assert_eq!(told["params"]["textDocument"]["text"], "fn main() {}");
 }
 
 /// Starts a proxy whose workspace has the file `path`, with `.gitignore`, and a volt that is for
@@ -1253,8 +1289,7 @@ fn catalog() -> (PluginCatalog, ProxyRpcHandler) {
         workspace: None,
         plugin_rpc: PluginCatalogRpcHandler::new(core_rpc, Environment::inherited()),
         plugins: HashMap::new(),
-        daps: HashMap::new(),
-        debuggers: HashMap::new(),
+        waiting: HashSet::new(),
         plugin_configurations: HashMap::new(),
         unactivated_volts: HashMap::new(),
         active: HashMap::new(),

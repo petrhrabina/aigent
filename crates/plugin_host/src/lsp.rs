@@ -34,7 +34,7 @@ use super::{
     psp::{
         PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
         PluginServerRpcHandler, ResponseSender, RpcCallback, STOPPED_EARLY,
-        handle_plugin_server_message,
+        handle_plugin_server_message, without_message,
     },
 };
 
@@ -218,9 +218,14 @@ fn write_messages(
     let mut writer = BufWriter::new(stdin);
     for msg in messages {
         let is_last = msg.get_method() == Some(Exit::METHOD);
+        let method = msg.get_method().unwrap_or("an answer").to_string();
         match serde_json::to_string(&msg) {
             Ok(msg) => {
-                tracing::debug!("write to lsp: {}", msg);
+                // The text of a file must not get to the log.
+                tracing::debug!(
+                    "{written_to} is sent {method}, {} bytes",
+                    msg.len()
+                );
                 let msg = format!("Content-Length: {}\r\n\r\n{}", msg.len(), msg);
                 // A server that has stopped takes its input along: that is the
                 // server's failure, which the reading thread reports.
@@ -272,9 +277,6 @@ impl Read {
         loop {
             match read_message(&mut reader) {
                 Ok(message_str) => {
-                    if !message_str.contains("$/progress") {
-                        tracing::debug!("read from lsp: {}", message_str);
-                    }
                     // Its host waits for its end and answers nothing, so who waited for that
                     // would not read that it is let go.
                     if self.server_rpc.stop_was_asked()
@@ -341,7 +343,7 @@ fn log_errors(stderr: ChildStderr, core_rpc: &CoreRpcHandler, volt_id: &VoltID) 
                 }
                 core_rpc.log(
                     rpc::core::LogLevel::Trace,
-                    line.trim_end().to_string(),
+                    without_message(line.trim_end()).into_owned(),
                     Some(format!(
                         "plugin_host::lsp::{}::{}::stderr",
                         volt_id.author, volt_id.name
@@ -523,7 +525,6 @@ impl LspClient {
 
     fn initialize(&mut self) {
         let root_uri = self.workspace.as_deref().and_then(crate::workspace_uri);
-        tracing::debug!("initialization_options {:?}", self.options);
         #[expect(
             deprecated,
             reason = "the struct of the protocol has the old fields and has to be filled whole"
@@ -568,6 +569,7 @@ impl LspClient {
                 self.is_ready = true;
                 self.host.server_capabilities = result.capabilities;
                 self.host.tell_abilities();
+                self.server_rpc.set_initialized();
                 self.server_rpc.server_notification(
                     Initialized::METHOD,
                     InitializedParams {},

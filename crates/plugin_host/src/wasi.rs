@@ -43,6 +43,7 @@ use super::{
     psp::{
         PluginHandlerNotification, PluginHostHandler, PluginServerHandler,
         PluginServerRpc, ResponseSender, RpcCallback, handle_plugin_server_message,
+        without_message,
     },
     volt_icon,
 };
@@ -148,6 +149,7 @@ impl Plugin {
         let configurations = self.configurations.as_ref().map(unflatten_map);
         let root_uri = workspace.and_then(|p| crate::workspace_uri(&p));
         let server_rpc = self.host.server_rpc.clone();
+        let catalog_rpc = self.host.catalog_rpc.clone();
         self.host.server_rpc.server_request_async(
             Initialize::METHOD,
             #[expect(deprecated, reason = "the struct of the protocol has the old fields and has to be filled whole")]
@@ -184,6 +186,9 @@ impl Plugin {
                             None,
                             false,
                         );
+                        // Before the word of it, so that the catalog misses it at no time.
+                        server_rpc.set_initialized();
+                        catalog_rpc.plugin_initialized(server_rpc.plugin_id);
                     }
                     Err(err) => {
                         tracing::warn!(
@@ -761,7 +766,8 @@ pub(crate) fn start_volt(
     let log_stderr = move || {
         let msg = String::from_utf8_lossy(&stderr.read_all()).into_owned();
         if !msg.is_empty() {
-            tracing_log::log::log!(target: &log_target, tracing_log::log::Level::Debug, "{msg}");
+            let said = without_message(&msg);
+            tracing_log::log::log!(target: &log_target, tracing_log::log::Level::Debug, "{said}");
         }
         msg
     };

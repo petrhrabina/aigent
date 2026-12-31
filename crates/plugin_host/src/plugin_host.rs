@@ -1,6 +1,5 @@
 mod abilities;
 pub mod catalog;
-pub(crate) mod dap;
 mod document_change;
 mod given;
 pub mod lsp;
@@ -80,7 +79,6 @@ use process::Environment;
 use rpc::{
     RequestId, RpcError,
     core::CoreRpcHandler,
-    dap_types::{self, DapId, RunDebugConfig, SourceBreakpoint, ThreadId},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
     proxy::Abilities,
     style::LineStyle,
@@ -92,7 +90,6 @@ use tempfile::TempDir;
 
 use self::{
     catalog::PluginCatalog,
-    dap::DapRpcHandler,
     document_change::DocumentChange,
     given::Given,
     psp::{CloneableCallback, PluginServerRpcHandler, RpcCallback},
@@ -136,21 +133,6 @@ pub enum PluginCatalogRpc {
         text: Rope,
         f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
     },
-    DapVariable {
-        dap_id: DapId,
-        reference: usize,
-        f: Box<dyn RpcCallback<Vec<dap_types::Variable>, RpcError>>,
-    },
-    DapGetScopes {
-        dap_id: DapId,
-        frame_id: usize,
-        f: Box<
-            dyn RpcCallback<
-                    Vec<(dap_types::Scope, Vec<dap_types::Variable>)>,
-                    RpcError,
-                >,
-        >,
-    },
     DidOpenTextDocument {
         document: TextDocumentItem,
     },
@@ -173,6 +155,8 @@ pub enum PluginCatalogNotification {
     UpdatePluginConfigs(HashMap<String, HashMap<String, serde_json::Value>>),
     UnactivatedVolts(Vec<VoltMetadata>),
     PluginServerLoaded(PluginServerRpcHandler),
+    /// A plugin has said what it can do. This can come before the plugin itself does.
+    PluginInitialized(PluginId),
     /// The process of a language server has ended, by itself or as it was told to.
     ServerStopped(PluginId),
     /// Ends all that runs and starts what the open files need.
@@ -188,56 +172,6 @@ pub enum PluginCatalogNotification {
     EnableVolt(VoltInfo),
     ReloadVolt(VoltMetadata),
     RemoveVolt(VoltMetadata),
-    DapLoaded(DapRpcHandler),
-    DapDisconnected(DapId),
-    DapStart {
-        config: RunDebugConfig,
-        breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
-    },
-    DapProcessId {
-        dap_id: DapId,
-        process_id: Option<u32>,
-    },
-    DapContinue {
-        dap_id: DapId,
-        thread_id: ThreadId,
-    },
-    DapStepOver {
-        dap_id: DapId,
-        thread_id: ThreadId,
-    },
-    DapStepInto {
-        dap_id: DapId,
-        thread_id: ThreadId,
-    },
-    DapStepOut {
-        dap_id: DapId,
-        thread_id: ThreadId,
-    },
-    DapPause {
-        dap_id: DapId,
-        thread_id: ThreadId,
-    },
-    DapStop {
-        dap_id: DapId,
-    },
-    DapDisconnect {
-        dap_id: DapId,
-    },
-    DapRestart {
-        dap_id: DapId,
-        breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
-    },
-    DapSetBreakpoints {
-        dap_id: DapId,
-        path: PathBuf,
-        breakpoints: Vec<SourceBreakpoint>,
-    },
-    RegisterDebuggerType {
-        debugger_type: String,
-        program: String,
-        args: Option<Vec<String>>,
-    },
     Shutdown,
 }
 
@@ -450,20 +384,6 @@ impl PluginCatalogRpcHandler {
                 }
                 PluginCatalogRpc::DidChangeTextDocument(change) => {
                     plugin.handle_did_change_text_document(change);
-                }
-                PluginCatalogRpc::DapVariable {
-                    dap_id,
-                    reference,
-                    f,
-                } => {
-                    plugin.dap_variable(dap_id, reference, f);
-                }
-                PluginCatalogRpc::DapGetScopes {
-                    dap_id,
-                    frame_id,
-                    f,
-                } => {
-                    plugin.dap_get_scopes(dap_id, frame_id, f);
                 }
                 PluginCatalogRpc::Shutdown => {
                     return;
@@ -1577,6 +1497,15 @@ impl PluginCatalogRpcHandler {
         ))
     }
 
+    /// Tells the catalog that the plugin has said what it can do.
+    pub(crate) fn plugin_initialized(&self, plugin: PluginId) {
+        let initialized = PluginCatalogNotification::PluginInitialized(plugin);
+        if let Err(err) = self.catalog_notification(initialized) {
+            // The catalog has ended, as it does when Lapce closes.
+            tracing::debug!("a plugin has started after the catalog ended: {err:#}");
+        }
+    }
+
     pub(crate) fn server_stopped(&self, server: PluginId) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::ServerStopped(server))
     }
@@ -1647,206 +1576,6 @@ impl PluginCatalogRpcHandler {
     /// Fails when the loop of the plugins has ended.
     pub fn enable_volt(&self, volt: VoltInfo) -> Result<()> {
         self.catalog_notification(PluginCatalogNotification::EnableVolt(volt))
-    }
-
-    pub(crate) fn dap_loaded(&self, dap_rpc: DapRpcHandler) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapLoaded(dap_rpc))
-    }
-
-    /// Starts a debugger.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_start(
-        &self,
-        config: RunDebugConfig,
-        breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
-    ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapStart {
-            config,
-            breakpoints,
-        })
-    }
-
-    /// Tells the debugger which process runs in the terminal it has asked for.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_process_id(
-        &self,
-        dap_id: DapId,
-        process_id: Option<u32>,
-    ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapProcessId {
-            dap_id,
-            process_id,
-        })
-    }
-
-    /// Lets the debugged thread go on.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_continue(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapContinue {
-            dap_id,
-            thread_id,
-        })
-    }
-
-    /// Stops the debugged thread where it is.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_pause(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapPause {
-            dap_id,
-            thread_id,
-        })
-    }
-
-    /// Goes to the next line of the function.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_step_over(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapStepOver {
-            dap_id,
-            thread_id,
-        })
-    }
-
-    /// Goes into the call on the line.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_step_into(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapStepInto {
-            dap_id,
-            thread_id,
-        })
-    }
-
-    /// Goes on to the end of the function.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_step_out(&self, dap_id: DapId, thread_id: ThreadId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapStepOut {
-            dap_id,
-            thread_id,
-        })
-    }
-
-    /// Ends the debugged program.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_stop(&self, dap_id: DapId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapStop { dap_id })
-    }
-
-    /// Ends the debugger.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_disconnect(&self, dap_id: DapId) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapDisconnect {
-            dap_id,
-        })
-    }
-
-    /// Starts the debugged program anew.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_restart(
-        &self,
-        dap_id: DapId,
-        breakpoints: HashMap<PathBuf, Vec<SourceBreakpoint>>,
-    ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapRestart {
-            dap_id,
-            breakpoints,
-        })
-    }
-
-    /// Gives the file these breakpoints in place of those before.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub fn dap_set_breakpoints(
-        &self,
-        dap_id: DapId,
-        path: PathBuf,
-        breakpoints: Vec<SourceBreakpoint>,
-    ) -> Result<()> {
-        self.catalog_notification(PluginCatalogNotification::DapSetBreakpoints {
-            dap_id,
-            path,
-            breakpoints,
-        })
-    }
-
-    pub fn dap_variable(
-        &self,
-        dap_id: DapId,
-        reference: usize,
-        f: impl FnOnce(Result<Vec<dap_types::Variable>, RpcError>) + Send + 'static,
-    ) {
-        if let Err(err) = self.plugin_tx.send(PluginCatalogRpc::DapVariable {
-            dap_id,
-            reference,
-            f: Box::new(f),
-        }) {
-            tracing::error!("{:?}", err);
-        }
-    }
-
-    pub fn dap_get_scopes(
-        &self,
-        dap_id: DapId,
-        frame_id: usize,
-        f: impl FnOnce(
-            Result<Vec<(dap_types::Scope, Vec<dap_types::Variable>)>, RpcError>,
-        ) + Send
-        + 'static,
-    ) {
-        if let Err(err) = self.plugin_tx.send(PluginCatalogRpc::DapGetScopes {
-            dap_id,
-            frame_id,
-            f: Box::new(f),
-        }) {
-            tracing::error!("{:?}", err);
-        }
-    }
-
-    pub(crate) fn register_debugger_type(
-        &self,
-        debugger_type: String,
-        program: String,
-        args: Option<Vec<String>>,
-    ) {
-        if let Err(err) = self.catalog_notification(
-            PluginCatalogNotification::RegisterDebuggerType {
-                debugger_type,
-                program,
-                args,
-            },
-        ) {
-            tracing::error!("{:?}", err);
-        }
     }
 }
 

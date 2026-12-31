@@ -290,12 +290,14 @@ impl Started {
             PluginCatalogRpcHandler::new(core_rpc.clone(), Environment::inherited());
         start_volt(None, None, &catalog, &meta).unwrap();
         let to_catalog = catalog.plugin_rx.lock().take().unwrap();
-        let Ok(PluginCatalogRpc::Handler(
-            PluginCatalogNotification::PluginServerLoaded(plugin),
-        )) = to_catalog.recv()
-        else {
-            panic!("the catalog is told of the volt");
-        };
+        // That it is initialized can come before it.
+        let plugin = to_catalog.iter().find_map(|told| match told {
+            PluginCatalogRpc::Handler(
+                PluginCatalogNotification::PluginServerLoaded(plugin),
+            ) => Some(plugin),
+            _ => None,
+        });
+        let plugin = plugin.expect("the catalog is told of the volt");
         Self { core_rpc, plugin }
     }
 

@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use process::Environment;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Has the servers of the proxies that start from now on end so long after their last file was closed.
 pub fn end_servers_after(rest: Duration) {
@@ -112,14 +112,25 @@ pub fn is_alone(test: &str) -> bool {
 /// `$write_file` for a file of its folder.
 #[must_use]
 pub fn volt_that(wasi: &str, at: u32, texts: &[(u32, &str)], then: &str) -> String {
+    volt_able_to(&json!({}), wasi, at, texts, then)
+}
+
+/// The same for a volt that is a server itself, which says that it can do `capabilities`.
+#[must_use]
+pub fn volt_able_to(
+    capabilities: &Value,
+    wasi: &str,
+    at: u32,
+    texts: &[(u32, &str)],
+    then: &str,
+) -> String {
     let quoted = |text: &str| text.replace('"', "\\\"");
     let texts = texts.iter().map(|(place, text)| {
         format!("  (data (i32.const {place}) \"{}\")\n", quoted(text))
     });
     let texts = texts.collect::<Vec<_>>().concat();
-    let answer =
-        json!({ "jsonrpc": "2.0", "id": 0, "result": { "capabilities": {} } })
-            .to_string();
+    let result = json!({ "capabilities": capabilities });
+    let answer = json!({ "jsonrpc": "2.0", "id": 0, "result": result }).to_string();
     let before = r#"{"jsonrpc":"2.0","method":"window/showMessage","params":{"type":3,"message":""#;
     let after = "\"}}";
     format!(
@@ -213,4 +224,5 @@ pub fn volt_that(wasi: &str, at: u32, texts: &[(u32, &str)], then: &str) -> Stri
     )
 }
 
-pub(crate) const READ: u32 = 1 << 20;
+/// Where a volt of [`volt_that`] has the message that it was given.
+pub const READ: u32 = 1 << 20;

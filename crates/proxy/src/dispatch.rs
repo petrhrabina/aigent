@@ -45,9 +45,7 @@ impl ProxyHandler for Dispatcher {
     )]
     fn handle_notification(&mut self, rpc: ProxyNotification) {
         use ProxyNotification::{
-            DapContinue, DapDisconnect, DapPause, DapProcessId, DapRestart,
-            DapSetBreakpoints, DapStart, DapStepInto, DapStepOut, DapStepOver,
-            DapStop, DisableVolt, DocumentChanged, DocumentClosed, DocumentOpened,
+            DisableVolt, DocumentChanged, DocumentClosed, DocumentOpened,
             DocumentSaved, EditApplied, EnableVolt, Initialize, InstallVolt,
             LspCancel, OpenPaths, ReloadVolt, RemoveVolt, RestartServers, Shutdown,
             UpdatePluginConfigs,
@@ -122,75 +120,6 @@ impl ProxyHandler for Dispatcher {
                     tracing::error!("{:?}", err);
                 }
             }
-            DapStart {
-                config,
-                breakpoints,
-            } => {
-                if let Err(err) = self.catalog_rpc.dap_start(config, breakpoints) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapProcessId { dap_id, process_id } => {
-                if let Err(err) = self.catalog_rpc.dap_process_id(dap_id, process_id)
-                {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapContinue { dap_id, thread_id } => {
-                if let Err(err) = self.catalog_rpc.dap_continue(dap_id, thread_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapPause { dap_id, thread_id } => {
-                if let Err(err) = self.catalog_rpc.dap_pause(dap_id, thread_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapStepOver { dap_id, thread_id } => {
-                if let Err(err) = self.catalog_rpc.dap_step_over(dap_id, thread_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapStepInto { dap_id, thread_id } => {
-                if let Err(err) = self.catalog_rpc.dap_step_into(dap_id, thread_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapStepOut { dap_id, thread_id } => {
-                if let Err(err) = self.catalog_rpc.dap_step_out(dap_id, thread_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapStop { dap_id } => {
-                if let Err(err) = self.catalog_rpc.dap_stop(dap_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapDisconnect { dap_id } => {
-                if let Err(err) = self.catalog_rpc.dap_disconnect(dap_id) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapRestart {
-                dap_id,
-                breakpoints,
-            } => {
-                if let Err(err) = self.catalog_rpc.dap_restart(dap_id, breakpoints) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapSetBreakpoints {
-                dap_id,
-                path,
-                breakpoints,
-            } => {
-                if let Err(err) =
-                    self.catalog_rpc
-                        .dap_set_breakpoints(dap_id, path, breakpoints)
-                {
-                    tracing::error!("{:?}", err);
-                }
-            }
             RestartServers {} => {
                 if let Err(err) = self.catalog_rpc.restart_servers() {
                     tracing::error!("{:?}", err);
@@ -236,8 +165,8 @@ impl ProxyHandler for Dispatcher {
     fn handle_request(&mut self, id: RequestId, rpc: ProxyRequest) {
         use ProxyRequest::{
             CallHierarchyIncoming, CodeActionResolve, CompletionResolve,
-            DapGetScopes, DapVariable, ExecuteCommand, GetAbilities, GetCodeActions,
-            GetCodeLens, GetCodeLensResolve, GetCompletions, GetDefinition,
+            ExecuteCommand, GetAbilities, GetCodeActions, GetCodeLens,
+            GetCodeLensResolve, GetCompletions, GetDefinition,
             GetDocumentFormatting, GetDocumentHighlights, GetDocumentSymbols,
             GetHover, GetInlayHints, GetInlineCompletions, GetReferences,
             GetSelectionRange, GetSemanticTokens, GetSignature, GetTypeDefinition,
@@ -625,30 +554,6 @@ impl ProxyHandler for Dispatcher {
                         proxy_rpc.handle_response(id, result);
                     },
                 );
-            }
-            DapVariable { dap_id, reference } => {
-                let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc
-                    .dap_variable(dap_id, reference, move |result| {
-                        proxy_rpc.handle_response(
-                            id,
-                            result.map(|resp| ProxyResponse::DapVariableResponse {
-                                variables: resp,
-                            }),
-                        );
-                    });
-            }
-            DapGetScopes { dap_id, frame_id } => {
-                let proxy_rpc = self.proxy_rpc.clone();
-                self.catalog_rpc
-                    .dap_get_scopes(dap_id, frame_id, move |result| {
-                        proxy_rpc.handle_response(
-                            id,
-                            result.map(|resp| ProxyResponse::DapGetScopesResponse {
-                                scopes: resp,
-                            }),
-                        );
-                    });
             }
             GetCodeLens { path } => {
                 let proxy_rpc = self.proxy_rpc.clone();

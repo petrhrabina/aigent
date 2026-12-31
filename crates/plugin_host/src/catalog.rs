@@ -12,15 +12,14 @@ use std::{
 
 use floem_rope::Rope;
 use lsp_types::{
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, MessageType,
-    SemanticTokens, ShowMessageParams, TextDocumentIdentifier, TextDocumentItem,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, SemanticTokens,
+    TextDocumentIdentifier, TextDocumentItem,
     notification::{DidCloseTextDocument, DidOpenTextDocument},
 };
 use paths::Directory;
 use psp_types::Notification;
 use rpc::{
     RequestId, RpcError,
-    dap_types::{self, DapId, DapServer, SetBreakpointsResponse},
     plugin::{PluginId, VoltID, VoltInfo, VoltMetadata},
     proxy::Abilities,
     style::LineStyle,
@@ -29,7 +28,6 @@ use serde_json::Value;
 
 use super::{
     PluginCatalogNotification, PluginCatalogRpcHandler, abilities,
-    dap::{DapClient, DapRpcHandler, DebuggerData},
     document_change::DocumentChange,
     psp::{
         CloneableCallback, PluginServerRpc, PluginServerRpcHandler, ResponseHandler,
@@ -49,8 +47,8 @@ pub struct PluginCatalog {
     pub workspace: Option<PathBuf>,
     pub plugin_rpc: PluginCatalogRpcHandler,
     pub plugins: HashMap<PluginId, PluginServerRpcHandler>,
-    pub daps: HashMap<DapId, DapRpcHandler>,
-    pub debuggers: HashMap<String, DebuggerData>,
+    /// Those of them that have not said yet what they can do. Until then they are told of no file.
+    pub waiting: HashSet<PluginId>,
     pub plugin_configurations: HashMap<String, HashMap<String, serde_json::Value>>,
     pub unactivated_volts: HashMap<VoltID, VoltMetadata>,
     /// The volts that were started and not ended since. One can have failed.
@@ -111,8 +109,7 @@ impl PluginCatalog {
             plugin_rpc: plugin_rpc.clone(),
             plugin_configurations,
             plugins: HashMap::new(),
-            daps: HashMap::new(),
-            debuggers: HashMap::new(),
+            waiting: HashSet::new(),
             unactivated_volts: HashMap::new(),
             active: HashMap::new(),
             idle: HashMap::new(),
@@ -335,6 +332,7 @@ impl PluginCatalog {
 
     fn end(&mut self, plugin: &PluginServerRpcHandler) {
         self.ended.insert(plugin.plugin_id);
+        self.waiting.remove(&plugin.plugin_id);
         plugin.shutdown();
         self.plugin_rpc.given.lock().take_back(plugin.plugin_id);
         self.plugin_rpc.core_rpc.servers_changed();
@@ -352,7 +350,7 @@ impl PluginCatalog {
         self.active.insert(meta.id(), meta.clone());
         let workspace = self.workspace.clone();
         let configurations = self.plugin_configurations.get(&meta.name).cloned();
-        tracing::debug!("{:?} {:?}", meta.id(), configurations);
+        tracing::debug!("{} starts", meta.id());
         let plugin_rpc = self.plugin_rpc.clone();
         thread::spawn(move || {
             start_or_tell(workspace, configurations, &plugin_rpc, &meta);
@@ -472,6 +470,37 @@ impl PluginCatalog {
             })
     }
 
+    /// The plugins and servers that are told of the files. Another one is given all that is open once
+    /// it has said what it can do.
+    fn told_of_files(&self) -> impl Iterator<Item = &PluginServerRpcHandler> {
+        let plugins = self.plugins.values();
+        plugins.filter(|it| !self.waiting.contains(&it.plugin_id))
+    }
+
+    /// The texts are those the queue has come to. The proxy can be further, and the changes in
+    /// between would come to this server once more.
+    fn tell_open_files(&self, plugin: &PluginServerRpcHandler) {
+        for (path, open) in &self.open_files {
+            let Some(uri) = crate::file_uri(path) else {
+                continue;
+            };
+            plugin.server_notification(
+                DidOpenTextDocument::METHOD,
+                DidOpenTextDocumentParams {
+                    text_document: TextDocumentItem {
+                        uri,
+                        language_id: open.language_id.clone(),
+                        version: open.version,
+                        text: open.text.to_string(),
+                    },
+                },
+                Some(open.language_id.clone()),
+                Some(path.clone()),
+                true,
+            );
+        }
+    }
+
     pub(crate) fn handle_did_open_text_document(
         &mut self,
         document: &TextDocumentItem,
@@ -499,7 +528,7 @@ impl PluginCatalog {
         self.tell_without_plugin(&document.language_id);
 
         let path = document.uri.to_file_path().ok();
-        for plugin in self.plugins.values() {
+        for plugin in self.told_of_files() {
             plugin.server_notification(
                 DidOpenTextDocument::METHOD,
                 DidOpenTextDocumentParams {
@@ -521,7 +550,7 @@ impl PluginCatalog {
         if let Some(path) = &path {
             self.open_files.remove(path);
         }
-        for plugin in self.plugins.values() {
+        for plugin in self.told_of_files() {
             plugin.server_notification(
                 DidCloseTextDocument::METHOD,
                 DidCloseTextDocumentParams {
@@ -542,7 +571,7 @@ impl PluginCatalog {
         text_document: &TextDocumentIdentifier,
         text: &Rope,
     ) {
-        for plugin in self.plugins.values() {
+        for plugin in self.told_of_files() {
             plugin.handle_rpc(PluginServerRpc::DidSaveTextDocument {
                 language_id: language_id.to_string(),
                 path: path.to_path_buf(),
@@ -562,7 +591,7 @@ impl PluginCatalog {
             open.text = change.after.clone();
         }
         let change = Arc::new(change);
-        for plugin in self.plugins.values() {
+        for plugin in self.told_of_files() {
             plugin
                 .handle_rpc(PluginServerRpc::DidChangeTextDocument(change.clone()));
         }
@@ -589,117 +618,16 @@ impl PluginCatalog {
         }
     }
 
-    pub fn dap_variable(
-        &self,
-        dap_id: DapId,
-        reference: usize,
-        f: Box<dyn RpcCallback<Vec<dap_types::Variable>, RpcError>>,
-    ) {
-        if let Some(dap) = self.daps.get(&dap_id) {
-            dap.variables_async(
-                reference,
-                |result: Result<dap_types::VariablesResponse, RpcError>| {
-                    f.call(result.map(|resp| resp.variables));
-                },
-            );
-        } else {
-            f.call(Err(RpcError {
-                code: 0,
-                message: "plugin doesn't exist".to_string(),
-            }));
-        }
-    }
-
-    pub fn dap_get_scopes(
-        &self,
-        dap_id: DapId,
-        frame_id: usize,
-        f: Box<
-            dyn RpcCallback<
-                    Vec<(dap_types::Scope, Vec<dap_types::Variable>)>,
-                    RpcError,
-                >,
-        >,
-    ) {
-        if let Some(dap) = self.daps.get(&dap_id) {
-            let local_dap = dap.clone();
-            dap.scopes_async(
-                frame_id,
-                move |result: Result<dap_types::ScopesResponse, RpcError>| {
-                    match result {
-                        Ok(resp) => {
-                            let scopes = resp.scopes.clone();
-                            if let Some(scope) = resp.scopes.first() {
-                                let scope = scope.to_owned();
-                                thread::spawn(move || {
-                                    local_dap.variables_async(
-                                        scope.variables_reference,
-                                        move |result: Result<
-                                            dap_types::VariablesResponse,
-                                            RpcError,
-                                        >| {
-                                            if let Err(err) = &result {
-                                                tracing::warn!(
-                                                    "the dap server gave no \
-                                                     variables of a scope: {err:?}"
-                                                );
-                                            }
-                                            let resp: Vec<(
-                                                dap_types::Scope,
-                                                Vec<dap_types::Variable>,
-                                            )> = scopes
-                                                .iter()
-                                                .enumerate()
-                                                .map(|(index, s)| {
-                                                    (
-                                                        s.clone(),
-                                                        if index == 0 {
-                                                            result
-                                                                .as_ref()
-                                                                .map_or_default(|resp| {
-                                                                    resp.variables
-                                                                        .clone()
-                                                                })
-                                                        } else {
-                                                            Vec::new()
-                                                        },
-                                                    )
-                                                })
-                                                .collect();
-                                            f.call(Ok(resp));
-                                        },
-                                    );
-                                });
-                            } else {
-                                f.call(Ok(Vec::new()));
-                            }
-                        }
-                        Err(e) => {
-                            f.call(Err(e));
-                        }
-                    }
-                },
-            );
-        } else {
-            f.call(Err(RpcError {
-                code: 0,
-                message: "plugin doesn't exist".to_string(),
-            }));
-        }
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each message, and all it does is to pass it on"
     )]
     pub fn handle_notification(&mut self, notification: PluginCatalogNotification) {
         use PluginCatalogNotification::{
-            DapContinue, DapDisconnect, DapDisconnected, DapLoaded, DapPause,
-            DapProcessId, DapRestart, DapSetBreakpoints, DapStart, DapStepInto,
-            DapStepOut, DapStepOver, DapStop, EnableVolt, InstallDropped,
-            InstallVolt, PluginServerLoaded, RegisterDebuggerType, ReloadVolt,
-            RemoveVolt, RestartServers, ServerStopped, Shutdown, StopVolt,
-            UnactivatedVolts, UpdatePluginConfigs, VoltFetched, VoltInPlace,
+            EnableVolt, InstallDropped, InstallVolt, PluginInitialized,
+            PluginServerLoaded, ReloadVolt, RemoveVolt, RestartServers,
+            ServerStopped, Shutdown, StopVolt, UnactivatedVolts,
+            UpdatePluginConfigs, VoltFetched, VoltInPlace,
         };
         match notification {
             UnactivatedVolts(volts) => {
@@ -722,7 +650,7 @@ impl PluginCatalog {
                 self.check_unactivated_volts();
             }
             UpdatePluginConfigs(configs) => {
-                tracing::debug!("UpdatePluginConfigs {:?}", configs);
+                tracing::debug!("the settings of {} plugins", configs.len());
                 self.plugin_configurations = configs;
             }
             PluginServerLoaded(plugin) => {
@@ -754,26 +682,10 @@ impl PluginCatalog {
                     self.end_plugins(&plugin.volt_id, Some(plugin.plugin_id));
                 }
 
-                // The texts are those the queue has come to. The proxy can be further, and the changes in
-                // between would come to this server once more.
-                for (path, open) in &self.open_files {
-                    let Some(uri) = crate::file_uri(path) else {
-                        continue;
-                    };
-                    plugin.server_notification(
-                        DidOpenTextDocument::METHOD,
-                        DidOpenTextDocumentParams {
-                            text_document: TextDocumentItem {
-                                uri,
-                                language_id: open.language_id.clone(),
-                                version: open.version,
-                                text: open.text.to_string(),
-                            },
-                        },
-                        Some(open.language_id.clone()),
-                        Some(path.clone()),
-                        true,
-                    );
+                if plugin.is_initialized() {
+                    self.tell_open_files(&plugin);
+                } else {
+                    self.waiting.insert(plugin.plugin_id);
                 }
 
                 let plugin_id = plugin.plugin_id;
@@ -789,6 +701,14 @@ impl PluginCatalog {
                     plugin.handle_rpc(PluginServerRpc::Handler(
                         PluginHandlerNotification::SpawnedPluginLoaded { plugin_id },
                     ));
+                }
+            }
+            PluginInitialized(plugin) => {
+                // One that was not waited for is told of the files when it comes, or has been.
+                if self.waiting.remove(&plugin)
+                    && let Some(plugin) = self.plugins.get(&plugin)
+                {
+                    self.tell_open_files(plugin);
                 }
             }
             ServerStopped(server) => match self.plugins.remove(&server) {
@@ -945,187 +865,6 @@ impl PluginCatalog {
                     }
                 });
             }
-            DapLoaded(dap_rpc) => {
-                self.daps.insert(dap_rpc.dap_id, dap_rpc);
-            }
-            DapDisconnected(dap_id) => {
-                self.daps.remove(&dap_id);
-            }
-            DapStart {
-                config,
-                breakpoints,
-            } => {
-                let workspace = self.workspace.clone();
-                let plugin_rpc = self.plugin_rpc.clone();
-                if let Some(debugger) = config
-                    .ty
-                    .as_ref()
-                    .and_then(|ty| self.debuggers.get(ty).cloned())
-                {
-                    thread::spawn(move || {
-                        match DapClient::start(
-                            DapServer {
-                                program: debugger.program,
-                                args: debugger.args.unwrap_or_default(),
-                                cwd: workspace,
-                            },
-                            config.clone(),
-                            breakpoints,
-                            plugin_rpc.clone(),
-                        ) {
-                            Ok(dap_rpc) => {
-                                if let Err(err) =
-                                    plugin_rpc.dap_loaded(dap_rpc.clone())
-                                {
-                                    // The catalog has ended, as it does when Lapce
-                                    // closes.
-                                    tracing::debug!(
-                                        "a debug adapter started after the plugin \
-                                         catalog ended: {err:#}"
-                                    );
-                                }
-
-                                if let Err(err) = dap_rpc.launch(&config) {
-                                    tracing::error!(
-                                        "the debug adapter did not launch {:?}: \
-                                         {err:#}",
-                                        config.program
-                                    );
-                                }
-                            }
-                            Err(err) => {
-                                tracing::error!(
-                                    "the debug adapter for {:?} did not start: \
-                                     {err:#}",
-                                    config.program
-                                );
-                            }
-                        }
-                    });
-                } else {
-                    self.plugin_rpc.core_rpc.show_message(
-                        "debug fail".to_owned(),
-                        ShowMessageParams {
-                            typ: MessageType::ERROR,
-                            message: "Debugger not found. Please install the appropriate plugin.".to_owned(),
-                        },
-                    );
-                }
-            }
-            DapProcessId { dap_id, process_id } => {
-                if let Some(dap) = self.daps.get(&dap_id)
-                    && let Err(err) = dap.terminal_process_tx.send(process_id)
-                {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            DapContinue { dap_id, thread_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    let plugin_rpc = self.plugin_rpc.clone();
-                    thread::spawn(move || match dap.continue_thread(thread_id) {
-                        Ok(_) => plugin_rpc.core_rpc.dap_continued(dap_id),
-                        Err(err) => tracing::warn!(
-                            "the debug adapter did not continue the thread \
-                                 {thread_id}: {err:#}"
-                        ),
-                    });
-                }
-            }
-            DapPause { dap_id, thread_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    thread::spawn(move || {
-                        if let Err(err) = dap.pause_thread(thread_id) {
-                            tracing::warn!(
-                                "the debug adapter did not pause the thread \
-                                 {thread_id}: {err:#}"
-                            );
-                        }
-                    });
-                }
-            }
-            DapStepOver { dap_id, thread_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    dap.next(thread_id);
-                }
-            }
-            DapStepInto { dap_id, thread_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    dap.step_in(thread_id);
-                }
-            }
-            DapStepOut { dap_id, thread_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    dap.step_out(thread_id);
-                }
-            }
-            DapStop { dap_id } => {
-                if let Some(dap) = self.daps.get(&dap_id) {
-                    dap.stop();
-                }
-            }
-            DapDisconnect { dap_id } => {
-                if let Some(dap) = self.daps.get(&dap_id).cloned() {
-                    thread::spawn(move || {
-                        if let Err(err) = dap.disconnect() {
-                            tracing::warn!(
-                                "the debug adapter did not disconnect: {err:#}"
-                            );
-                        }
-                    });
-                }
-            }
-            DapRestart {
-                dap_id,
-                breakpoints,
-            } => {
-                if let Some(dap) = self.daps.get(&dap_id) {
-                    dap.restart(breakpoints);
-                }
-            }
-            DapSetBreakpoints {
-                dap_id,
-                path,
-                breakpoints,
-            } => {
-                if let Some(dap) = self.daps.get(&dap_id) {
-                    let core_rpc = self.plugin_rpc.core_rpc.clone();
-                    dap.set_breakpoints_async(
-                        path.clone(),
-                        breakpoints,
-                        move |result: Result<SetBreakpointsResponse, RpcError>| {
-                            match result {
-                                Ok(resp) => {
-                                    core_rpc.dap_breakpoints_resp(
-                                        dap_id,
-                                        path,
-                                        resp.breakpoints.unwrap_or_default(),
-                                    );
-                                }
-                                Err(err) => {
-                                    tracing::warn!(
-                                        "the debug adapter did not set the \
-                                         breakpoints: {err:?}"
-                                    );
-                                }
-                            }
-                        },
-                    );
-                }
-            }
-            RegisterDebuggerType {
-                debugger_type,
-                program,
-                args,
-            } => {
-                self.debuggers.insert(
-                    debugger_type.clone(),
-                    DebuggerData {
-                        debugger_type,
-                        program,
-                        args,
-                    },
-                );
-            }
             Shutdown => {
                 for (_, plugin) in std::mem::take(&mut self.plugins) {
                     self.end(&plugin);
@@ -1144,66 +883,131 @@ mod tests {
 
     use super::*;
 
-    /// Told of each change after that, it has the text of the editor. The proxy, which is ahead of
-    /// the queue of the catalog, would give a later text and the change would come twice.
-    #[test]
-    fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
-        let core_rpc = CoreRpcHandler::new();
-        let folder = tempfile::tempdir().unwrap();
-        paths::Directory::set_home(folder.path()).unwrap();
-        let mut catalog = PluginCatalog::new(
-            None,
-            Vec::new(),
-            Vec::new(),
-            HashMap::new(),
-            PluginCatalogRpcHandler::new(core_rpc, Environment::inherited()),
-        );
-        let uri = Url::parse("file:///a.rs").unwrap();
-        let change = |version: i32, before: &str, after: &str| {
+    /// A catalog without volts, that a test gives its messages itself.
+    struct Told {
+        catalog: PluginCatalog,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Told {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            paths::Directory::set_home(folder.path()).unwrap();
+            let rpc = PluginCatalogRpcHandler::new(
+                CoreRpcHandler::new(),
+                Environment::inherited(),
+            );
+            let none = Vec::new;
+            let catalog =
+                PluginCatalog::new(None, none(), Vec::new(), HashMap::new(), rpc);
+            Self {
+                catalog,
+                _folder: folder,
+            }
+        }
+
+        fn uri() -> Url {
+            Url::parse("file:///a.rs").unwrap()
+        }
+
+        fn open(&mut self, text: &str) {
+            self.catalog
+                .handle_did_open_text_document(&TextDocumentItem {
+                    uri: Self::uri(),
+                    language_id: "rust".into(),
+                    version: 1,
+                    text: text.into(),
+                });
+        }
+
+        /// Writes at the end of the text.
+        fn change(&mut self, version: i32, before: &str, after: &str) {
             let added = Rope::from(&after[before.len()..]);
             let delta = RopeDelta::simple_edit(before.len().., added, before.len());
             let document =
-                VersionedTextDocumentIdentifier::new(uri.clone(), version);
+                VersionedTextDocumentIdentifier::new(Self::uri(), version);
             let (before, after) = (Rope::from(before), Rope::from(after));
-            DocumentChange::new("rust".into(), document, vec![delta], before, after)
-        };
-        catalog.handle_did_open_text_document(&TextDocumentItem {
-            uri: uri.clone(),
-            language_id: "rust".into(),
-            version: 1,
-            text: "a".into(),
-        });
-        catalog.handle_did_change_text_document(change(2, "a", "ab"));
+            let change = DocumentChange::new(
+                "rust".into(),
+                document,
+                vec![delta],
+                before,
+                after,
+            );
+            self.catalog.handle_did_change_text_document(change);
+        }
 
+        fn tell(&mut self, notification: PluginCatalogNotification) {
+            self.catalog.handle_notification(notification);
+        }
+    }
+
+    /// A plugin that has not said yet what it can do.
+    fn server() -> PluginServerRpcHandler {
         let volt = VoltID {
             author: "test".into(),
             name: "volt".into(),
         };
-        let (io_tx, _io_rx) = crossbeam_channel::unbounded();
-        let server = PluginServerRpcHandler::new(volt, None, None, io_tx);
-        let loaded = PluginCatalogNotification::PluginServerLoaded(server.clone());
-        catalog.handle_notification(loaded);
-        catalog.handle_did_change_text_document(change(3, "ab", "abc"));
+        let (io_tx, _) = crossbeam_channel::unbounded();
+        PluginServerRpcHandler::new(volt, None, None, io_tx)
+    }
 
-        let told: Vec<_> = server
-            .queued()
-            .into_iter()
-            .filter_map(|rpc| match rpc {
-                PluginServerRpc::ServerNotification { params, .. } => {
-                    let params = serde_json::to_value(params).unwrap();
-                    let document = &params["textDocument"];
-                    let (version, text) = (&document["version"], &document["text"]);
-                    Some(format!("open {version} {text}"))
-                }
-                PluginServerRpc::DidChangeTextDocument(change) => {
-                    let part = &change.parts()[0];
-                    let version = change.document.version;
-                    Some(format!("change {version} {:?}", part.text))
-                }
-                // Every server is asked to initialize first.
-                _ => None,
-            })
-            .collect();
-        assert_eq!(told, [r#"open 2 "ab""#, r#"change 3 "c""#]);
+    /// What the server was told of the files since the last time.
+    fn told(server: &PluginServerRpcHandler) -> Vec<String> {
+        let queued = server.queued().into_iter();
+        let told = queued.filter_map(|rpc| match rpc {
+            PluginServerRpc::ServerNotification { params, .. } => {
+                let params = serde_json::to_value(params).unwrap();
+                let document = &params["textDocument"];
+                let (version, text) = (&document["version"], &document["text"]);
+                Some(format!("open {version} {text}"))
+            }
+            PluginServerRpc::DidChangeTextDocument(change) => {
+                let part = &change.parts()[0];
+                let version = change.document.version;
+                Some(format!("change {version} {:?}", part.text))
+            }
+            // Every server is asked to initialize first.
+            _ => None,
+        });
+        told.collect()
+    }
+
+    /// Told of each change after that, it has the text of the editor. The proxy, which is ahead of
+    /// the queue of the catalog, would give a later text and the change would come twice.
+    #[test]
+    fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
+        let mut catalog = Told::new();
+        catalog.open("a");
+        catalog.change(2, "a", "ab");
+        let server = server();
+        server.set_initialized();
+        catalog.tell(PluginCatalogNotification::PluginServerLoaded(
+            server.clone(),
+        ));
+        catalog.change(3, "ab", "abc");
+        assert_eq!(told(&server), [r#"open 2 "ab""#, r#"change 3 "c""#]);
+    }
+
+    /// Before that nobody knows whether it wants to hear of them, and it would not.
+    #[test]
+    fn a_plugin_is_told_of_the_files_once_it_has_said_what_it_can_do() {
+        let mut catalog = Told::new();
+        catalog.open("a");
+        let server = server();
+        catalog.tell(PluginCatalogNotification::PluginServerLoaded(
+            server.clone(),
+        ));
+        catalog.change(2, "a", "ab");
+        assert_eq!(told(&server), Vec::<String>::new());
+        server.set_initialized();
+        let initialized =
+            || PluginCatalogNotification::PluginInitialized(server.plugin_id);
+        catalog.tell(initialized());
+        catalog.change(3, "ab", "abc");
+        assert_eq!(told(&server), [r#"open 2 "ab""#, r#"change 3 "c""#]);
+        // The word of it can come after the catalog has seen it.
+        catalog.tell(initialized());
+        assert_eq!(told(&server), Vec::<String>::new());
     }
 }

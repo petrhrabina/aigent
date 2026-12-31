@@ -49,10 +49,9 @@ use lsp_types::{
 use parking_lot::Mutex;
 use psp_types::{
     ExecuteProcess, ExecuteProcessParams, ExecuteProcessResult,
-    RegisterDebuggerType, RegisterDebuggerTypeParams, Request, SendLspNotification,
-    SendLspNotificationParams, SendLspRequest, SendLspRequestParams,
-    SendLspRequestResult, StartLspServer, StartLspServerParams,
-    StartLspServerResult,
+    RegisterDebuggerType, Request, SendLspNotification, SendLspNotificationParams,
+    SendLspRequest, SendLspRequestParams, SendLspRequestResult, StartLspServer,
+    StartLspServerParams, StartLspServerResult,
 };
 use rpc::{
     RequestId, RpcError,
@@ -213,6 +212,8 @@ pub struct PluginServerRpcHandler {
     let_go: (Sender<()>, Receiver<()>),
     id: Arc<AtomicI64>,
     server_pending: Arc<Mutex<HashMap<Id, PendingRequest>>>,
+    /// Set once the plugin or server has said what it can do. Before that it cannot be told of files.
+    initialized: Arc<AtomicBool>,
     /// The files that a language server is for and what it can be asked for, set once it runs.
     serves: Arc<OnceLock<(Arc<Vec<DocumentFilter>>, Abilities)>>,
 }
@@ -220,6 +221,8 @@ pub struct PluginServerRpcHandler {
 /// A request that the plugin or server has not answered yet.
 struct PendingRequest {
     asked_by: Option<RequestId>,
+    method: String,
+    sent: Instant,
     handler: ResponseHandler<Value, RpcError>,
 }
 
@@ -321,6 +324,7 @@ impl PluginServerRpcHandler {
             let_go: crossbeam_channel::bounded(1),
             id: Arc::new(AtomicI64::new(0)),
             server_pending: Arc::new(Mutex::new(HashMap::new())),
+            initialized: Arc::new(AtomicBool::new(false)),
             serves: Arc::new(OnceLock::new()),
         };
 
@@ -343,8 +347,13 @@ impl PluginServerRpcHandler {
         handler: ResponseHandler<Value, RpcError>,
     ) {
         {
-            let mut pending = self.server_pending.lock();
-            pending.insert(id.clone(), PendingRequest { asked_by, handler });
+            let request = PendingRequest {
+                asked_by,
+                method: method.to_string(),
+                sent: Instant::now(),
+                handler,
+            };
+            self.server_pending.lock().insert(id.clone(), request);
         }
         let msg = JsonRpc::request_with_params(id, method, params);
         self.send_server_rpc(msg);
@@ -383,6 +392,14 @@ impl PluginServerRpcHandler {
             self.send_server_notification(Cancel::METHOD, Params::from(params));
             handler.invoke(Err(RpcError::cancelled()));
         }
+    }
+
+    pub(crate) fn set_initialized(&self) {
+        self.initialized.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_initialized(&self) -> bool {
+        self.initialized.load(Ordering::SeqCst)
     }
 
     /// Says what the server is for. Once, before the catalog has it.
@@ -567,8 +584,15 @@ impl PluginServerRpcHandler {
         &self,
         id: &Id,
         result: Result<Value, RpcError>,
+        size: usize,
     ) {
         if let Some(pending) = { self.server_pending.lock().remove(id) } {
+            tracing::debug!(
+                "{} answered {} in {} ms, {size} bytes",
+                self.volt_id,
+                pending.method,
+                pending.sent.elapsed().as_millis()
+            );
             pending.handler.invoke(result);
         } else {
             // Whoever asked was given an error when the I/O ended, or nobody asked.
@@ -720,7 +744,16 @@ pub(crate) fn handle_plugin_server_message(
     message: &str,
     from: &str,
 ) -> Option<JsonRpc> {
-    match JsonRpc::parse(message) {
+    // Only this much of it: the text of a file must not get to the log.
+    let size = message.len();
+    let parsed = JsonRpc::parse(message);
+    if let Ok(value) = &parsed
+        && let Some(method) = value.get_method()
+        && method != Progress::METHOD
+    {
+        tracing::debug!("{from} sent {method}, {size} bytes");
+    }
+    match parsed {
         Ok(value @ JsonRpc::Request(_)) => {
             let (tx, rx) = crossbeam_channel::bounded(1);
             let id = value.get_id().expect("a request has an id");
@@ -764,7 +797,7 @@ pub(crate) fn handle_plugin_server_message(
         Ok(value @ JsonRpc::Success(_)) => {
             let result = value.get_result().expect("a success has a result").clone();
             let id = value.get_id().expect("a success has an id");
-            server_rpc.handle_server_response(&id, Ok(result));
+            server_rpc.handle_server_response(&id, Ok(result), size);
             None
         }
         Ok(value @ JsonRpc::Error(_)) => {
@@ -773,18 +806,38 @@ pub(crate) fn handle_plugin_server_message(
                 &value.get_id().expect("an error has an id"),
                 Err(RpcError {
                     code: error.code,
-                    message: error.message.clone(),
+                    message: without_message(&error.message).into_owned(),
                 }),
+                size,
             );
             None
         }
         Err(err) => {
             tracing::warn!(
-                "a message of {from} is not JSON-RPC and is dropped: {err:#}: \
-                 {message}"
+                "a message of {from} with {size} bytes is not JSON-RPC and is \
+                 dropped: {err:#}"
             );
             None
         }
+    }
+}
+
+/// What a server says of itself, for the log. Some write the message that they were given into it,
+/// and that can hold the text of a file: then only its size is left.
+pub(crate) fn without_message(text: &str) -> Cow<'_, str> {
+    // Quoted they are names of a message, alone they can be a part of a sentence or of a method.
+    const PARTS: [&str; 3] = ["jsonrpc", "textDocument", "contentChanges"];
+    let has_message = PARTS.iter().any(|part| {
+        text.match_indices(part).any(|(at, _)| {
+            let after = &text[at + part.len()..];
+            after.starts_with('"') || after.starts_with("\\\"")
+        })
+    });
+    if has_message {
+        let size = text.len();
+        Cow::Owned(format!("(a text of {size} bytes with a message in it)"))
+    } else {
+        Cow::Borrowed(text)
     }
 }
 
@@ -832,7 +885,7 @@ pub struct PluginHostHandler {
     pub(crate) workspace: Option<PathBuf>,
     document_selector: Arc<Vec<DocumentFilter>>,
     core_rpc: CoreRpcHandler,
-    catalog_rpc: PluginCatalogRpcHandler,
+    pub(crate) catalog_rpc: PluginCatalogRpcHandler,
     pub server_rpc: PluginServerRpcHandler,
     pub server_capabilities: ServerCapabilities,
     server_registrations: ServerRegistrations,
@@ -1227,16 +1280,8 @@ impl PluginHostHandler {
                     stderr: Some(output.stderr),
                 });
             }
-            RegisterDebuggerType::METHOD => {
-                let params: RegisterDebuggerTypeParams =
-                    serde_json::from_value(serde_json::to_value(params)?)?;
-                self.catalog_rpc.register_debugger_type(
-                    params.debugger_type,
-                    params.program,
-                    params.args,
-                );
-                resp.send_null();
-            }
+            // Aigent has no debugger. A plugin that gives a language server too must not end on that.
+            RegisterDebuggerType::METHOD => resp.send_null(),
             StartLspServer::METHOD => {
                 let params: StartLspServerParams =
                     serde_json::from_value(serde_json::to_value(params)?)?;
@@ -1357,8 +1402,9 @@ impl PluginHostHandler {
                 self.catalog_rpc.core_rpc.show_message(title, message);
             }
             LogMessage::METHOD => {
-                let message: LogMessageParams =
+                let mut message: LogMessageParams =
                     serde_json::from_value(serde_json::to_value(params)?)?;
+                message.message = without_message(&message.message).into_owned();
                 self.catalog_rpc.core_rpc.log_message(
                     message,
                     format!(
@@ -1649,7 +1695,7 @@ mod tests {
     use super::{
         DocumentChange, PathBuf, PluginHandlerNotification, PluginHostHandler,
         PluginServerHandler, PluginServerRpcHandler, ResponseSender, RpcCallback,
-        RpcError, handle_plugin_server_message,
+        RpcError, handle_plugin_server_message, without_message,
     };
     use crate::PluginCatalogRpcHandler;
 
@@ -1795,6 +1841,29 @@ mod tests {
         host.mainloop(&mut handler);
         let answer = answer.recv_timeout(BOUND).expect("the request ends");
         assert!(matches!(answer, Ok(None)), "{answer:?}");
+    }
+
+    #[test]
+    fn a_message_in_the_words_of_a_server_is_left_out() {
+        for text in [
+            "textDocument/hover failed",
+            "missing field `textDocument`",
+            "it has read 12 files",
+        ] {
+            assert_eq!(without_message(text), text);
+        }
+        for text in [
+            r#"got {"jsonrpc":"2.0","method":"exit"}"#,
+            r#"wrong: {"textDocument":{"text":"secret"}}"#,
+            r#"wrong: "{\"contentChanges\":[{\"text\":\"secret\"}]}""#,
+        ] {
+            let said = without_message(text);
+            let size = text.len();
+            assert_eq!(
+                said,
+                format!("(a text of {size} bytes with a message in it)")
+            );
+        }
     }
 
     /// The files are the server's own by the protocol, when it names none.

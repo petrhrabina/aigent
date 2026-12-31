@@ -1,6 +1,5 @@
 pub mod core;
 pub(crate) mod counter;
-pub mod dap_types;
 pub mod file;
 mod parse;
 pub mod plugin;

@@ -504,7 +504,9 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Když systém přizná, že změny ztratil** (`Report::Missed`), čte se všechno znovu: strom, stav gitu, worktrees i otevřené soubory.
 - **Přepnutí větve, založení repozitáře a adresa souboru na serveru se nepřenesly**, nic je nevolalo.
 - **Terminál nahradí Ghostty** (schválil uživatel 30. 12. 2026) a řídí ho jen nastavení Aigentu, ne config Ghostty.
-- **Ladění (DAP) se nepřenáší.** V okně nemá žádné ovládání a nic ho nevolá.
+- **Ladění (DAP) zaniklo** i s typy v `rpc`. V okně nemělo žádné ovládání a nic ho nevolalo. Plugin, který chce debugger zaregistrovat (`host/registerDebuggerType`), dostane prázdnou odpověď, aby na tom neskončil i jeho jazykový server.
+- **Plugin se o souborech dozví, až když řekne, co umí** (`PluginInitialized`). Do té doby ho katalog drží mezi čekajícími a pak mu pošle otevřené soubory s textem, který mají v tu chvíli. Dřív mu `didOpen` souboru, který ho spustil, přišel moc brzy a zahodil se. Zamítnuto: přidat plugin do katalogu až po odpovědi na `initialize`. Plugin v ní může čekat na svůj server a o jeho startu mu říká právě katalog.
+- **Zprávy pro servery a od nich nejsou v logu celé**, jen metoda, velikost a u odpovědi doba, protože je v nich text souborů. Co server píše sám o sobě, zůstává. Když je v tom zpráva protokolu, zapíše se jen velikost.
 - **Rychlost před změnou**, kopie Aigentu o 4 353 souborech, `folder_speed` z crate `window`, počítač zároveň pracoval (zátěž 15). Dvě měření se lišila do 5 %, proto je tu jedno:
 
   | Co | Medián | 95 % |

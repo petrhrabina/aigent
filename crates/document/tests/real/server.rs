@@ -81,7 +81,7 @@ impl Server {
     /// What it says that it can do, and its answers by the methods. An answer is the result, or one of
     /// `$never`, `$late` with one that it sends after the question was given up, `$die`, and `$edit`
     /// with an edit that it asks for first. To the others it answers `null`. `$progress` is a list of
-    /// what it says of a work of its own once it runs.
+    /// what it says of a work of its own once it runs. With `$says` it logs each message that it is given.
     pub(crate) fn script(&self, capabilities: &Value, answers: &Value) {
         let script = json!({ "capabilities": capabilities, "answers": answers });
         fs::write(self.0.join("script"), script.to_string()).unwrap();
@@ -222,6 +222,16 @@ impl Script {
     }
 
     fn act(&mut self, message: &Value, output: &mut impl Write) {
+        if !self.answers["$says"].is_null() {
+            // As those do that log what they were given.
+            for text in ["it has read all", &format!("it was given {message}")] {
+                let params = json!({ "type": 4, "message": text });
+                let method = "window/logMessage";
+                let said =
+                    json!({ "jsonrpc": "2.0", "method": method, "params": params });
+                write(output, &said);
+            }
+        }
         // One write, so that a reader never sees two halves in turn.
         let line = format!("{message}\n");
         self.asked.write_all(line.as_bytes()).unwrap();
@@ -572,4 +582,45 @@ fn a_server_hears_of_all_in_the_order_it_was_done(cx: &mut TestAppContext) {
     assert_eq!(test.on_disk().unwrap(), "/fn main() {}\n");
     drop(asked);
     test.capture.expect_errors(&[]);
+}
+
+/// The log is what a user sends when something is wrong, so it has only what kind of a message it was.
+#[gpui_kit::test]
+fn the_log_has_the_messages_without_what_is_in_them(cx: &mut TestAppContext) {
+    let test = Test::plain("document-log", cx);
+    let server = Server::install();
+    let hover = json!({ "contents": "secret of the server" });
+    server.script(
+        &json!({ "hoverProvider": true }),
+        &json!({ "textDocument/hover": hover, "$says": true }),
+    );
+    fs::write(test.cwd.join(FILE), "secret of the file\n").unwrap();
+    let copy = test.copies.open(&test.cwd, FILE).unwrap().copy;
+    let started = std::time::Instant::now();
+    while server.told().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let edit = DocumentEdit {
+        range: 0..0,
+        text: "secret of the user".to_string(),
+        length_before: 19,
+    };
+    copy.change(vec![edit], 2).unwrap();
+    let answer = copy.servers().hover(lsp::Utf16Position::default()).unwrap();
+    assert!(futures::executor::block_on(answer).unwrap().is_some());
+
+    let run = test.capture.diagnostics.run_file().to_path_buf();
+    let log = fs::read_to_string(&run).unwrap();
+    let secrets: Vec<_> = log.lines().filter(|it| it.contains("secret")).collect();
+    assert_eq!(secrets, Vec::<&str>::new());
+    for method in ["didOpen", "didChange", "hover"] {
+        assert!(log.contains(&format!("textDocument/{method}")), "{method}");
+    }
+    let answered = log
+        .lines()
+        .filter(|it| it.contains("answered textDocument/hover"));
+    assert_eq!(answered.count(), 1, "how long it took");
+    // What it says itself stays, but for a message that is in it.
+    assert!(log.contains("it has read all"));
 }
