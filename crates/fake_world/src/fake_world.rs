@@ -7,15 +7,20 @@
 mod chat;
 mod code;
 mod conversation;
+mod copies;
 mod documents;
 mod explorer;
 mod files;
+mod host;
 mod pages;
 mod plugins;
 mod preferences;
 mod projects;
+mod repositories;
 mod samples;
+mod searcher;
 mod servers;
+mod shells;
 mod simulation;
 mod source;
 mod tasks;
@@ -31,23 +36,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use document::{
-    Copies, CopyError, DocumentCopy, DocumentOrigin, DocumentText, FileId,
-    OpenedDocument, Saved,
-};
-use futures::channel::mpsc::UnboundedReceiver;
-use git::{Change, ChangeKind, Changed, Patch, Repositories, Status};
-use language::{Grammar, Language};
+use document::{CopyError, FileId, Saved};
 use page::Scope;
 use project::{Project, ProjectId};
 use record::Rows;
-use search::{Found, Id, Query, Searcher};
+use search::Found;
 use serde_json::Value;
 use simulation::Simulation;
-use terminal::{FakeShell, Opened, Shells, Start};
-use thread::{Profile, ProfileId, Thread, ThreadId, ThreadStatus};
+use terminal::FakeShell;
+use thread::{Profile, Thread, ThreadId};
 use window::{Folders, Layout, Parts, Store};
-use workflow::{Checker, News, Run, RunId, State};
+use workflow::{Checker, News, RunId};
 use workspace::{Workspace, WorkspaceId};
 use worktree::{Worktree, WorktreeId};
 
@@ -208,21 +207,6 @@ impl FakeWorld {
         self.tell_runs();
     }
 
-    /// Tells of the runs that go on, and once of the end of each.
-    fn tell_runs(&self) {
-        let mut data = self.data();
-        for run in data.runs.iter_mut().filter(|run| !run.is_end_told) {
-            run.is_end_told = self.state(run) != State::Running;
-            let (workspace, id) = (run.workspace.clone(), run.id.clone());
-            self.runs_changed.send(&News::Run {
-                workspace: workspace.clone(),
-            });
-            if run.is_end_told {
-                self.runs_changed.send(&News::Ended { workspace, run: id });
-            }
-        }
-    }
-
     /// The plugins, which only change their states.
     pub fn plugins(&self) -> &Plugins {
         &self.plugins
@@ -231,11 +215,6 @@ impl FakeWorld {
     /// Says that something has happened to an open document.
     pub fn send_documents(&self, news: &document::News) {
         self.copies_say.send(news);
-    }
-
-    /// Has a language server say something by itself.
-    pub fn send_servers(&self, news: &lsp::News) {
-        self.servers_say.send(news);
     }
 
     /// Writes the template of a page as another program does, such as `prices.mdx`. `None` removes it.
@@ -302,11 +281,6 @@ impl FakeWorld {
         }));
     }
 
-    /// Makes the next commit fail, as a hook of the repository can.
-    pub fn refuse_next_commit(&self, refusal: &str) {
-        self.data().next_commit = Some(git::Error::refused(refusal));
-    }
-
     /// The text of a file that was opened or written.
     pub fn file_on_disk(&self, cwd: &Path, path: &str) -> Option<String> {
         self.documents.on_disk(cwd, path)
@@ -317,30 +291,9 @@ impl FakeWorld {
         self.documents.end_next_save(end);
     }
 
-    fn has_folder(&self, cwd: &Path) -> Result<(), git::Error> {
-        let known = self.answer().check_folder(cwd);
-        known.map_err(|_| git::Error::NoFolder(cwd.to_path_buf()))
-    }
-
-    /// Says that a search has found something.
-    pub fn send_found(&self, found: &Found) {
-        self.found.send(found);
-    }
-
     /// Says that files came or went in the folder.
     pub fn send_files(&self, cwd: &PathBuf) {
         self.files_changed.send(cwd);
-    }
-
-    /// Says that something is another in git.
-    pub fn send_git(&self, changed: &Changed) {
-        self.documents.changed.send(changed);
-    }
-
-    fn git_changed(&self, cwd: &Path) {
-        let cwd = cwd.to_path_buf();
-        self.send_git(&Changed::Status(cwd.clone()));
-        self.send_git(&Changed::Patches(cwd));
     }
 
     /// A panic in one call must not break all the others.
@@ -384,30 +337,6 @@ impl FakeWorld {
         self.data().workspaces.push((workspace, simulations));
     }
 
-    pub(crate) fn add_project(
-        &self,
-        workspace: &WorkspaceId,
-        name: &str,
-        description: &str,
-    ) -> ProjectId {
-        let mut data = self.data();
-        let main = data.workspace(workspace).map(|(it, _)| it.cwd.clone());
-        let main =
-            main.unwrap_or_else(|error| panic!("the project {name}: {error}"));
-        let project = Project {
-            id: ProjectId::new(data.new_id("project")),
-            main,
-            name: name.to_string(),
-            description: description.to_string(),
-            archived: false,
-        };
-        let id = project.id.clone();
-        data.projects.push(project);
-        drop(data);
-        self.set_pages(Scope::Project(id.clone()), Vec::new());
-        id
-    }
-
     fn add_profile(&self, profile: Profile) {
         self.data().profiles.push(profile);
     }
@@ -442,186 +371,9 @@ impl FakeWorld {
             .push((cwd.to_path_buf(), diagnostics));
     }
 
-    /// The folders whose language servers the user has started again.
-    pub fn restarts(&self) -> Vec<PathBuf> {
-        self.data().restarts.clone()
-    }
-
     /// From now on the language server never answers how a text is to be formatted.
     pub fn never_format(&self) {
         self.documents.never_format();
-    }
-
-    /// The terminals in the order they were opened, the closed ones too.
-    pub fn terminals(&self) -> Vec<FakeShell> {
-        self.data().terminals.clone()
-    }
-
-    fn archive_project_of_world(&self, project: &ProjectId) {
-        for known in &mut self.data().projects {
-            known.archived |= known.id == *project;
-        }
-    }
-
-    /// Returns the folder of a worktree, threads belong to it by that.
-    fn add_worktree_of_world(
-        &self,
-        project: &ProjectId,
-        branch: &str,
-        missing: bool,
-    ) -> String {
-        let mut data = self.data();
-        let main = data
-            .project(project)
-            .map(|project| project.main.display().to_string());
-        let main =
-            main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
-        let cwd = format!("{main}/.claude/worktrees/{branch}");
-        data.branches
-            .insert(PathBuf::from(&cwd), branch.to_string());
-        let id = WorktreeId::new(data.new_id("worktree"));
-        data.worktrees.push(Worktree {
-            id,
-            project: Some(project.clone()),
-            name: branch.to_string(),
-            branch: branch.to_string(),
-            cwd: cwd.clone().into(),
-            missing,
-            locked: None,
-        });
-        cwd
-    }
-
-    /// As one that was made in a terminal: nobody has put it in a project.
-    fn take_from_project(&self, cwd: &str) {
-        for worktree in &mut self.data().worktrees {
-            if worktree.cwd == Path::new(cwd) {
-                worktree.project = None;
-            }
-        }
-    }
-
-    /// Locks the worktree over the folder, as Claude Code does while its agent works there.
-    pub fn lock_worktree(&self, cwd: &Path, reason: &str) {
-        for worktree in &mut self.data().worktrees {
-            if worktree.cwd == cwd {
-                worktree.locked = Some(reason.to_string());
-            }
-        }
-        self.worktrees_changed.send(&cwd.to_path_buf());
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
-    fn add_thread(
-        &self,
-        workspace: &WorkspaceId,
-        profile: &str,
-        cwd: &str,
-        project: Option<&ProjectId>,
-        title: &str,
-        status: ThreadStatus,
-        age: Duration,
-        archived: bool,
-    ) {
-        let modified = SystemTime::now() - age;
-        let chat = Chat::seeded(title, status, modified, self.now());
-        let mut data = self.data();
-        let thread = Thread {
-            id: ThreadId::new(data.new_id("thread")),
-            profile: ProfileId::new(profile),
-            title: title.to_string(),
-            cwd: cwd.into(),
-            project: project.cloned(),
-            status,
-            created: modified,
-            modified,
-            archived,
-            unread: false,
-        };
-        data.chats.insert(thread.id.clone(), chat);
-        data.threads.push((workspace.clone(), thread));
-    }
-
-    fn damage_thread(&self, workspace: &WorkspaceId, file: &str) {
-        self.data()
-            .damaged_threads
-            .insert(workspace.clone(), file.to_string());
-    }
-
-    fn fail_threads_once(&self, workspace: &WorkspaceId) {
-        self.data().failing_threads.insert(workspace.clone());
-    }
-
-    fn add_run(
-        &self,
-        workflow: &str,
-        project: &ProjectId,
-        cwd: Option<&str>,
-        age: Duration,
-        stopped_after: Option<Duration>,
-        archived: bool,
-    ) {
-        let started = self.now().saturating_sub(age);
-        let mut data = self.data();
-        let workspace = data
-            .project(project)
-            .and_then(|project| data.workspace_over(&project.main))
-            .map(|(workspace, _)| workspace.id.clone());
-        let (Ok(workspace), Some(simulation)) =
-            (workspace, Simulation::find(workflow))
-        else {
-            panic!(
-                "the mock world has a run of the unknown {workflow} or {project}"
-            );
-        };
-        let worktree = data
-            .worktrees
-            .iter()
-            .find(|worktree| cwd.is_some_and(|cwd| worktree.cwd == Path::new(cwd)))
-            .map(|worktree| worktree.id.clone());
-        let mut run = RunRecord {
-            id: RunId::new(data.new_id("run")),
-            simulation,
-            workspace,
-            project: project.clone(),
-            worktree,
-            started,
-            stopped_after,
-            archived,
-            input: None,
-            is_end_told: false,
-        };
-        run.is_end_told = self.state(&run) != State::Running;
-        data.runs.push(run);
-    }
-
-    fn snapshot(&self, record: &RunRecord) -> Run {
-        let elapsed = self.now().saturating_sub(record.started);
-        let snapshot = record.simulation.snapshot(elapsed, record.stopped_after);
-        Run {
-            id: record.id.clone(),
-            workflow: record.simulation.workflow.clone(),
-            project: record.project.clone(),
-            worktree: record.worktree.clone(),
-            started: SystemTime::now() - elapsed,
-            elapsed: snapshot.elapsed,
-            expected: Some(snapshot.expected),
-            state: snapshot.state,
-            input: None,
-            steps: snapshot.steps,
-            archived: record.archived,
-        }
-    }
-
-    fn state(&self, record: &RunRecord) -> State {
-        let elapsed = self.now().saturating_sub(record.started);
-        record
-            .simulation
-            .snapshot(elapsed, record.stopped_after)
-            .state
     }
 }
 
@@ -701,139 +453,6 @@ impl Data {
     }
 }
 
-/// Its shells run nothing, see [`FakeShell`].
-impl Shells for FakeWorld {
-    fn open(&self, start: &Start) -> Result<Opened, terminal::Error> {
-        let mut data = self.answer();
-        if data.check_folder(&start.cwd).is_err() {
-            return Err(terminal::Error::NoFolder(start.cwd.clone()));
-        }
-        let branch = data.branch(&start.cwd);
-        let status = git_status(&branch, &self.documents.changes(&start.cwd));
-        let (shell, opened) = FakeShell::open(start, branch, status);
-        data.terminals.push(shell);
-        Ok(opened)
-    }
-}
-
-/// Over the texts in `Documents`, nothing is on the disk.
-impl Repositories for FakeWorld {
-    fn changed(&self) -> UnboundedReceiver<Changed> {
-        self.documents.changed.subscribe()
-    }
-
-    fn status(&self, cwd: &Path) -> Result<Status, git::Error> {
-        self.has_folder(cwd)?;
-        Ok(Status {
-            branch: Some(self.data().branch(cwd)),
-            changes: self.documents.changes(cwd),
-            ..Status::default()
-        })
-    }
-
-    fn diff(&self, cwd: &Path, path: Option<&str>) -> Result<Patch, git::Error> {
-        self.has_folder(cwd)?;
-        Ok(self.documents.patch(cwd, path))
-    }
-
-    fn set_staged(
-        &self,
-        cwd: &Path,
-        paths: &[String],
-        is_staged: bool,
-    ) -> Result<(), git::Error> {
-        self.has_folder(cwd)?;
-        self.documents.stage(cwd, paths, is_staged)?;
-        self.git_changed(cwd);
-        Ok(())
-    }
-
-    fn commit(&self, cwd: &Path, message: &str) -> Result<(), git::Error> {
-        if message.trim().is_empty() {
-            return Err(git::Error::refused("A commit needs a message"));
-        }
-        self.has_folder(cwd)?;
-        if let Some(refusal) = self.data().next_commit.take() {
-            return Err(refusal);
-        }
-        self.documents.commit(cwd)?;
-        self.git_changed(cwd);
-        Ok(())
-    }
-
-    fn throw_away(&self, cwd: &Path, paths: &[String]) -> Result<(), git::Error> {
-        self.has_folder(cwd)?;
-        self.documents.throw_away(cwd, paths)?;
-        for path in paths {
-            self.file_changed(cwd, path);
-        }
-        self.git_changed(cwd);
-        Ok(())
-    }
-}
-
-/// Each search is at its end once it was started.
-impl Searcher for FakeWorld {
-    fn found(&self) -> UnboundedReceiver<Found> {
-        self.found.subscribe()
-    }
-
-    fn paths(
-        &self,
-        cwd: &Path,
-        _: &[String],
-    ) -> Result<loadable::Listing<String, search::Error>, search::Error> {
-        let data = self.answer();
-        let files = data.files_in(cwd);
-        let files = files.map_err(|_| search::Error::NoFolder(cwd.to_path_buf()))?;
-        let paths = files.paths().map(str::to_string);
-        Ok(paths.collect::<Vec<_>>().into())
-    }
-
-    fn start(
-        &self,
-        cwd: &Path,
-        query: &Query,
-        _: &[String],
-        search: Id,
-    ) -> Result<(), search::Error> {
-        let data = self.answer();
-        let files = data.files_in(cwd);
-        let files = files.map_err(|_| search::Error::NoFolder(cwd.to_path_buf()))?;
-        let (files, end) = files.search_text(query);
-        self.found.send(&Found {
-            search,
-            files,
-            end: Some(end),
-        });
-        Ok(())
-    }
-
-    fn stop(&self, _: &Path, _: Id) {}
-}
-
-/// What `git status` prints in a terminal.
-fn git_status(branch: &str, changes: &[Change]) -> String {
-    let mut text = format!("On branch {branch}\r\n");
-    if changes.is_empty() {
-        text += "nothing to commit, working tree clean\r\n";
-    }
-    for change in changes {
-        let color = if change.is_staged() { 32 } else { 31 };
-        let word = match change.kind {
-            ChangeKind::Modified => "modified:   ",
-            ChangeKind::Added if change.is_staged() => "new file:   ",
-            ChangeKind::Added => "untracked:  ",
-            ChangeKind::Deleted => "deleted:    ",
-            ChangeKind::Renamed => "renamed:    ",
-            ChangeKind::Conflicted => "both modified:   ",
-        };
-        let path = &change.path;
-        text = format!("{text}        \x1b[{color}m{word}{path}\x1b[0m\r\n");
-    }
-    text
-}
-
 /// The layout is there until the end of the process.
 impl Store for FakeWorld {
     fn layout(&self) -> Result<Option<Layout>, window::Error> {
@@ -854,71 +473,4 @@ impl Folders for FakeWorld {
     fn forget(&self, _: &Path) {}
 
     fn end(&self) {}
-}
-
-impl Copies for FakeWorld {
-    fn news(&self) -> UnboundedReceiver<document::News> {
-        self.copies_say.subscribe()
-    }
-
-    fn open(
-        &self,
-        cwd: &Path,
-        path: &str,
-    ) -> Result<OpenedDocument, document::Error> {
-        let data = self.answer();
-        // A file that a test has written need not be one that the world knows.
-        let text = match self.documents.on_disk(cwd, path) {
-            Some(text) => text,
-            None => data.text(cwd, path)?,
-        };
-        // The server starts with the first file and looks at the whole project. It says it all again
-        // with each next one.
-        if let Some((_, all)) = code::main_folder(&data.diagnostics, cwd)
-            && documents::serves(path)
-        {
-            for told in code::of_files(cwd, all) {
-                self.send_servers(&lsp::News::Diagnostics(told));
-            }
-        }
-        let say = self.copies_say.clone();
-        self.documents.open(cwd, path, text, say)
-    }
-
-    fn reopen(
-        &self,
-        cwd: &Path,
-        path: &str,
-        text: DocumentText,
-        origin: &DocumentOrigin,
-    ) -> Result<Box<dyn DocumentCopy>, document::Error> {
-        let say = self.copies_say.clone();
-        Ok(self.documents.reopen(cwd, path, text, origin, say))
-    }
-
-    fn text(&self, cwd: &Path, path: &str) -> Result<DocumentText, document::Error> {
-        let text = self.documents.text(cwd, path);
-        text.ok_or_else(|| document::Error::NotOpen(path.to_string()))
-    }
-
-    /// The languages that are compiled in the kit have their colours without it.
-    fn grammars(
-        &self,
-        _: &'static Language,
-    ) -> Result<Vec<Grammar>, document::Error> {
-        Ok(Vec::new())
-    }
-}
-
-impl lsp::Host for FakeWorld {
-    fn news(&self) -> UnboundedReceiver<lsp::News> {
-        self.servers_say.subscribe()
-    }
-
-    fn restart(&self, cwd: &Path) {
-        self.data().restarts.push(cwd.to_path_buf());
-    }
-
-    /// It runs no commands, so it asks for no edits either.
-    fn answer_edit(&self, _: &Path, _: u64, _: Option<String>) {}
 }

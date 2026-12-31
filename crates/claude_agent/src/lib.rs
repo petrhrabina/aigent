@@ -34,9 +34,11 @@
 mod claude;
 mod conversations;
 mod dropped;
+mod event;
 mod info;
 mod message;
 mod options;
+mod outgoing;
 mod program;
 mod questions;
 mod schema;
@@ -47,6 +49,7 @@ mod tool;
 
 pub use claude::{Claude, Settings};
 pub use conversations::{Conversation, Conversations, Fork, Page, Position};
+pub use event::{Event, Events};
 pub use info::{
     About, Account, Agent, Command, ContextUsage, Limits, McpServer, Model,
     ModelWindow, Rewind, TaskOutput, Window,
@@ -57,7 +60,7 @@ pub use message::{
 };
 pub use options::{Effort, Options, PermissionMode, SettingSource, SystemPrompt};
 pub use questions::{Elicitation, Permission};
-pub use session::{Event, Events, Priority, Session};
+pub use session::{Priority, Session};
 pub use task::Answer;
 pub use tool::Tool;
 

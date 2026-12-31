@@ -24,6 +24,56 @@ fn refused(reason: impl Into<String>) -> Error {
     git::Error::refused(reason).into()
 }
 
+impl FakeWorld {
+    /// Returns the folder of a worktree, threads belong to it by that.
+    pub(crate) fn add_worktree_of_world(
+        &self,
+        project: &ProjectId,
+        branch: &str,
+        missing: bool,
+    ) -> String {
+        let mut data = self.data();
+        let main = data
+            .project(project)
+            .map(|project| project.main.display().to_string());
+        let main =
+            main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
+        let cwd = format!("{main}/.claude/worktrees/{branch}");
+        data.branches
+            .insert(PathBuf::from(&cwd), branch.to_string());
+        let id = WorktreeId::new(data.new_id("worktree"));
+        data.worktrees.push(Worktree {
+            id,
+            project: Some(project.clone()),
+            name: branch.to_string(),
+            branch: branch.to_string(),
+            cwd: cwd.clone().into(),
+            missing,
+            locked: None,
+        });
+        cwd
+    }
+
+    /// As one that was made in a terminal: nobody has put it in a project.
+    pub(crate) fn take_from_project(&self, cwd: &str) {
+        for worktree in &mut self.data().worktrees {
+            if worktree.cwd == Path::new(cwd) {
+                worktree.project = None;
+            }
+        }
+    }
+
+    /// Locks the worktree over the folder, as Claude Code does while its agent works there.
+    pub fn lock_worktree(&self, cwd: &Path, reason: &str) {
+        for worktree in &mut self.data().worktrees {
+            if worktree.cwd == cwd {
+                worktree.locked = Some(reason.to_string());
+            }
+        }
+        self.worktrees_changed.send(&cwd.to_path_buf());
+    }
+}
+
 impl Store for FakeWorld {
     fn changed(&self) -> UnboundedReceiver<PathBuf> {
         self.worktrees_changed.subscribe()

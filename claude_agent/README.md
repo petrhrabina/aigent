@@ -16,7 +16,7 @@ Stejné API stačí na panel agenta (dlouhý rozhovor s povoleními) i na workfl
 
 ## Co patří do TypeScriptu a co do Rustu
 
-TypeScript je dočasný. Až vyjde Claude Agent SDK pro Rust, zahodí se `src/` a z crate `sidecar.rs`, `program.rs` a `build.rs`. Veřejné API zůstane, takže se aplikace nezmění. Proto v něm nic nesmí připomínat sidecar ani jména funkcí z TypeScriptu.
+TypeScript je dočasný. Až vyjde Claude Agent SDK pro Rust, zahodí se `src/` a z crate `sidecar.rs`, `outgoing.rs`, `program.rs` a `build.rs`. Veřejné API zůstane, takže se aplikace nezmění. Proto v něm nic nesmí připomínat sidecar ani jména funkcí z TypeScriptu.
 
 - **TypeScript:** spuštění a řízení rozhovoru přes SDK, předání zpráv a voleb beze změny, dotaz na povolení, nástroje aplikace jako MCP server.
 - **Crate:** typy, spuštění programů, stav rozhovorů, provedení nástrojů, kroky workflow.
@@ -30,7 +30,9 @@ Nová funkce začíná otázkou, jestli ji spolehlivě zvládne Rust. Když ano,
 crates/claude_agent/   # crate, kterou používá aplikace
 ├── src/
 │   ├── claude.rs         # Claude: start a otevření rozhovoru
-│   ├── session.rs        # Session, události a úprava zprávy
+│   ├── session.rs        # Session a úprava zprávy
+│   ├── event.rs          # události rozhovoru
+│   ├── outgoing.rs       # co jde procesu s SDK a odpovědi na jeho otázky
 │   ├── questions.rs      # povolení a formuláře MCP serverů
 │   ├── info.rs           # modely, limity, kontext a výstup úloh
 │   ├── conversations.rs  # uložené rozhovory

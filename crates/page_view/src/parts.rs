@@ -1,5 +1,8 @@
 //! The parts of a page: what is drawn for each of its blocks.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui_kit::component::{
     IconName, Sizable, StyledExt,
     alert::Alert,
@@ -10,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Div, Empty, Entity, InteractiveElement,
+    AnyElement, App, AppContext, Div, Empty, Entity, InteractiveElement,
     IntoElement, ParentElement, Styled, TestSupportExt, Window, div,
 };
 use page::{Block, Problem};
@@ -18,10 +21,21 @@ use record::{Cell, Rows};
 use ui::{code, markdown, message};
 
 use crate::{
-    LinkClicked, PageView,
     rows::{one_line, rest},
     table::TableView,
 };
+
+/// The kit draws texts on more threads.
+type OnLink = Arc<dyn Fn(&str, &mut App) + Send + Sync>;
+type OnDetails = Rc<dyn Fn(&[usize], &mut App)>;
+
+/// Who hears of the clicks in the parts.
+pub(crate) struct Clicks {
+    /// On a link in a text, with what it leads to.
+    pub link: OnLink,
+    /// On the title of details, with their path for [`Parts::toggle`].
+    pub details: OnDetails,
+}
 
 #[derive(Default)]
 pub(crate) struct Parts {
@@ -66,7 +80,7 @@ impl Parts {
         &mut self,
         blocks: &[Block],
         window: &mut Window,
-        cx: &mut Context<PageView>,
+        cx: &mut App,
     ) -> bool {
         let is_same = self.parts.len() == blocks.len()
             && self
@@ -116,12 +130,21 @@ impl Parts {
         true
     }
 
-    pub(crate) fn draw(&self, cx: &Context<PageView>) -> Vec<AnyElement> {
-        self.draw_in(&[], cx)
+    /// Opens the details at the path, or closes them. Says whether they are still there.
+    pub(crate) fn toggle(&mut self, path: &[usize]) -> bool {
+        let Some(Kind::Details { is_open, .. }) = self.find(path) else {
+            return false;
+        };
+        *is_open = !*is_open;
+        true
+    }
+
+    pub(crate) fn draw(&self, clicks: &Clicks, cx: &App) -> Vec<AnyElement> {
+        self.draw_in(&[], clicks, cx)
     }
 
     /// `path` are the ids of the parts around, from the outer one.
-    fn draw_in(&self, path: &[usize], cx: &Context<PageView>) -> Vec<AnyElement> {
+    fn draw_in(&self, path: &[usize], clicks: &Clicks, cx: &App) -> Vec<AnyElement> {
         self.parts
             .iter()
             .map(|part| {
@@ -132,7 +155,7 @@ impl Parts {
                     .id(("page-part", part.id))
                     .test_support()
                     .w_full()
-                    .child(part.kind.draw(&path, cx))
+                    .child(part.kind.draw(&path, clicks, cx))
                     .into_any_element()
             })
             .collect()
@@ -152,8 +175,8 @@ impl Parts {
 }
 
 impl Kind {
-    fn new(block: &Block, window: &mut Window, cx: &mut Context<PageView>) -> Self {
-        let mut inside = |blocks: &[Block], cx: &mut Context<PageView>| {
+    fn new(block: &Block, window: &mut Window, cx: &mut App) -> Self {
+        let mut inside = |blocks: &[Block], cx: &mut App| {
             let mut parts = Parts::default();
             parts.update(blocks, window, cx);
             parts
@@ -222,12 +245,7 @@ impl Kind {
     }
 
     /// Only for a block that it [`can_become`](Self::can_become).
-    fn become_block(
-        &mut self,
-        block: &Block,
-        window: &mut Window,
-        cx: &mut Context<PageView>,
-    ) {
+    fn become_block(&mut self, block: &Block, window: &mut Window, cx: &mut App) {
         match (self, block) {
             (Self::Text { text, state }, Block::Text(new)) => {
                 text.clone_from(new);
@@ -242,20 +260,16 @@ impl Kind {
         }
     }
 
-    fn draw(&self, path: &[usize], cx: &Context<PageView>) -> AnyElement {
+    fn draw(&self, path: &[usize], clicks: &Clicks, cx: &App) -> AnyElement {
         let id = path.last().copied().unwrap_or_default();
         match self {
             // Data are escaped, and a template has no HTML either.
             Self::Text { state, .. } => {
-                let view = cx.weak_entity();
+                let clicked = clicks.link.clone();
                 markdown(state)
                     .on_link_click(move |link, event, _, cx| {
-                        if event.is_right_click() {
-                            return;
-                        }
-                        let link = LinkClicked(link.to_string());
-                        if let Err(error) = view.update(cx, |_, cx| cx.emit(link)) {
-                            tracing::debug!(%error, "the page of a link is gone");
+                        if !event.is_right_click() {
+                            clicked(link, cx);
                         }
                     })
                     .into_any_element()
@@ -264,15 +278,15 @@ impl Kind {
                 .w_full()
                 .gap_3()
                 .child(div().text_lg().font_semibold().child(title.clone()))
-                .children(parts.draw_in(path, cx))
+                .children(parts.draw_in(path, clicks, cx))
                 .into_any_element(),
             Self::Details {
                 title,
                 is_open,
                 parts,
-            } => details(id, title, *is_open, path.to_owned(), cx)
+            } => details(id, title, *is_open, path.to_owned(), clicks)
                 .when(*is_open, |this| {
-                    let inside = parts.draw_in(path, cx);
+                    let inside = parts.draw_in(path, clicks, cx);
                     this.child(v_flex().w_full().gap_3().pl_6().children(inside))
                 })
                 .into_any_element(),
@@ -292,13 +306,14 @@ fn details(
     title: &str,
     is_open: bool,
     path: Vec<usize>,
-    cx: &Context<PageView>,
+    clicks: &Clicks,
 ) -> Div {
     let (icon, tip) = if is_open {
         (IconName::ChevronDown, "Hide what is inside")
     } else {
         (IconName::ChevronRight, "Show what is inside")
     };
+    let clicked = clicks.details.clone();
     v_flex().w_full().items_start().gap_2().child(
         Button::new(("page-details", id))
             .ghost()
@@ -306,12 +321,7 @@ fn details(
             .icon(icon)
             .label(title.to_string())
             .tooltip(tip)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if let Some(Kind::Details { is_open, .. }) = view.parts.find(&path) {
-                    *is_open = !*is_open;
-                    cx.notify();
-                }
-            })),
+            .on_click(move |_, _, cx| clicked(&path, cx)),
     )
 }
 

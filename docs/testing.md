@@ -18,7 +18,7 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 | --- | --- |
 | `checks:fmt`, `claude_agent:fmt` | formát, rovnou ho opraví |
 | `checks:lint:structure` | pravidla stavby, trvají pár sekund: nečtené exporty, kruhy mezi moduly, závislosti proti směru a kolik crates se znovu přeloží po změně každého crate (`xtask/rebuilds.txt`, číslo smí jen klesat) |
-| `checks:lint:coupling` | provázanost modulů: známka a počet kruhů nesmí být horší než dnes, trvá pár sekund |
+| `checks:lint:coupling` | provázanost modulů: známka nesmí být horší než dnes a kruh nesmí být žádný, trvá pár sekund |
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 
@@ -44,7 +44,7 @@ Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Bě�
 | --- | --- |
 | `checks:fmt`, `checks:lint:fix` | formát a podezřelý kód, obojí rovnou opraví. Pravidla z `[workspace.lints]` v kořenovém `Cargo.toml` jsou chyby a úlohu shodí: celá skupina `pedantic`, `unwrap` mimo testy, zahozený `Result`, výjimka bez důvodu, zbytečná kopie, `dbg!` a `todo!` |
 | `checks:lint:structure` | nečtené exporty, kruhy mezi moduly, závislosti na vyšší vrstvě, větve podle systému a kolik crates se znovu přeloží po změně každého crate: číslo v `xtask/rebuilds.txt` smí jen klesat |
-| `checks:lint:coupling` | provázanost modulů: známka a počet kruhů nesmí být horší než dnes. Co opravit první, řekne `cargo coupling --hotspots .` |
+| `checks:lint:coupling` | provázanost modulů: známka nesmí být horší než dnes a kruh nesmí být žádný. Co opravit první, řekne `cargo coupling --hotspots .` |
 | `checks:spell` | překlepy |
 | `checks:lint:deps` | nepoužité závislosti |
 | `checks:lint:licenses` | licence a zdroje závislostí a že GPUI i tracing jsou v programu jen jednou, bez sítě |

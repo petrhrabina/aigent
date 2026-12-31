@@ -20,30 +20,13 @@ use serde::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    About, ContextUsage, Effort, Elicitation, Error, Limits, McpServer, Message,
-    Options, Page, Permission, PermissionMode, Result, Rewind, TaskOutput, Tool,
+    About, ContextUsage, Effort, Error, Limits, McpServer, Message, Options, Page,
+    PermissionMode, Result, Rewind, TaskOutput, Tool,
     conversations::{Conversations, Fork},
     dropped,
+    event::Events,
     sidecar::{Feed, Sidecar, lock},
 };
-
-/// What happens in a session. It is a `Stream`, which ends after [`Event::Closed`].
-pub type Events = UnboundedReceiver<Event>;
-
-/// What happens in a session.
-#[derive(Debug)]
-pub enum Event {
-    /// Claude said something, used a tool or ended a turn.
-    Message(Message),
-    /// Claude waits for a decision.
-    Permission(Permission),
-    /// An MCP server asks the user for something, with [`asks_input`](Options::asks_input).
-    Elicitation(Elicitation),
-    /// The question with this id is not needed any more, for example after an interruption.
-    Withdrawn(u64),
-    /// The conversation is over, with an error when it was not closed on purpose.
-    Closed(Option<String>),
-}
 
 /// A method of the SDK and its arguments.
 type Change = (&'static str, Value);
@@ -136,7 +119,7 @@ impl Session {
     /// What Claude does now is stopped, also in the background. Files stay as they are, call
     /// [`rewind_files`](Self::rewind_files) before to return them too. The session and its events
     /// go on, with the same model, mode and settings. Rules from
-    /// [`Permission::allow_always`] that were only for this session are asked for again.
+    /// [`Permission::allow_always`](crate::Permission::allow_always) that were only for this session are asked for again.
     ///
     /// The conversation keeps its id, with two exceptions. When the message is the first one, a new
     /// conversation begins. When it is from before a compaction, the conversation goes on in a copy.
@@ -678,10 +661,13 @@ fn next_id() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use futures::StreamExt;
+    use process::Environment;
 
     use super::*;
-    use crate::sidecar::tests::script;
+    use crate::{Event, program, sidecar::tests::script};
 
     /// Opens a session over a sidecar in shell and sends a message with the id `m`.
     async fn sent(then: &str) -> (Session, Events) {
@@ -787,5 +773,51 @@ mod tests {
             sender.send(()).unwrap();
         });
         pause.await.unwrap();
+    }
+
+    #[test]
+    fn files_of_a_project_do_not_change_the_sidecar() {
+        let project = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude_agent/src/testing.ts");
+
+        fs::write(project.path().join(".env"), "FROM_PROJECT=yes").unwrap();
+        fs::write(
+            project.path().join("bunfig.toml"),
+            "preload = [\"./missing.ts\"]",
+        )
+        .unwrap();
+
+        let mut command =
+            Environment::inherited().command(program::sidecar().unwrap());
+
+        command.current_dir(project.path());
+
+        let mut options = Options {
+            cwd: Some(elsewhere.path().to_owned()),
+            setting_sources: Some(vec![]),
+            ..Options::default()
+        };
+
+        options
+            .other
+            .insert("pathToClaudeCodeExecutable".to_owned(), json!(stand_in));
+
+        block_on(async {
+            let sidecar = Sidecar::start(command).await.unwrap();
+            let (session, mut events, _) =
+                Session::open(sidecar, options).await.unwrap();
+
+            session.send("env FROM_PROJECT").await.unwrap();
+
+            let Some(Event::Message(Message::Assistant(answer))) =
+                events.next().await
+            else {
+                panic!("no answer")
+            };
+
+            assert_eq!(answer.text(), "undefined");
+        });
     }
 }

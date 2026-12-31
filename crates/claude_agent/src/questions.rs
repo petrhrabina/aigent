@@ -5,7 +5,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::sidecar::Reply;
+use crate::outgoing::Reply;
 
 /// A question whether Claude may use a tool. Dropped without an answer, it is a no.
 #[derive(Deserialize)]

@@ -1,5 +1,5 @@
 //! The process with the SDK and JSON-RPC over its pipes. Nothing here is public: once there is an
-//! SDK for Rust, this file and `program.rs` go away and applications do not notice.
+//! SDK for Rust, this file, `outgoing.rs` and `program.rs` go away and applications do not notice.
 
 use std::{
     collections::HashMap,
@@ -8,7 +8,7 @@ use std::{
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver},
     },
     thread,
 };
@@ -19,6 +19,7 @@ use serde_json::{Value, json, value::RawValue};
 
 use crate::{
     Elicitation, Error, Event, Message, Permission, Result, dropped,
+    outgoing::{Outgoing, Reply},
     program::VERSION,
     tool::{Handler, Tool},
 };
@@ -30,7 +31,7 @@ const PROTOCOL_VERSION: u32 = 1;
 pub(crate) struct Sidecar(Arc<Inner>);
 
 struct Inner {
-    outgoing: Sender<Vec<u8>>,
+    outgoing: Outgoing,
     state: Mutex<State>,
 }
 
@@ -188,7 +189,7 @@ impl Sidecar {
         let stdout = child.stdout.take().ok_or(Error::Ended)?;
         let (outgoing, lines) = mpsc::channel();
         let sidecar = Self(Arc::new(Inner {
-            outgoing,
+            outgoing: Outgoing::new(outgoing),
             state: Mutex::default(),
         }));
         let inner = Arc::downgrade(&sidecar.0);
@@ -247,15 +248,9 @@ impl Sidecar {
         }
 
         // Sent under the lock, so requests go out in the order of their ids.
-        self.send(json!({ "id": id, "method": method, "params": params }))
-    }
-
-    pub(crate) fn respond(&self, id: u64, result: &Value) {
-        // When the sidecar is gone, nobody waits for the answer.
-        dropped::failed(
-            self.send(json!({ "id": id, "result": result })),
-            "an answer to the sidecar was not sent",
-        );
+        self.0
+            .outgoing
+            .send(json!({ "id": id, "method": method, "params": params }))
     }
 
     pub(crate) fn listen(&self, session: &str, feed: Arc<Feed>, tools: &[Tool]) {
@@ -275,15 +270,6 @@ impl Sidecar {
 
         // Only now, without the lock: a tool may own another session, which takes the lock too.
         drop(listener);
-    }
-
-    fn send(&self, mut message: Value) -> Result<()> {
-        message["jsonrpc"] = "2.0".into();
-
-        let mut line = serde_json::to_vec(&message)?;
-
-        line.push(b'\n');
-        self.0.outgoing.send(line).map_err(|_| Error::Ended)
     }
 
     fn receive(&self, line: &[u8]) -> serde_json::Result<()> {
@@ -320,7 +306,9 @@ impl Sidecar {
 
                 self.emit(
                     session,
-                    Event::Permission(permission.asked(Reply::new(self, id))),
+                    Event::Permission(
+                        permission.asked(Reply::new(&self.0.outgoing, id)),
+                    ),
                 );
             }
             (Some("session/elicitation"), Some(id)) => {
@@ -331,7 +319,9 @@ impl Sidecar {
 
                 self.emit(
                     session,
-                    Event::Elicitation(elicitation.asked(Reply::new(self, id))),
+                    Event::Elicitation(
+                        elicitation.asked(Reply::new(&self.0.outgoing, id)),
+                    ),
                 );
             }
             (Some("session/tool"), Some(id)) => {
@@ -346,7 +336,7 @@ impl Sidecar {
                 let error = json!({ "code": -32601, "message": format!("Unknown method: {method}") });
 
                 dropped::failed(
-                    self.send(json!({ "id": id, "error": error })),
+                    self.0.outgoing.send(json!({ "id": id, "error": error })),
                     "an answer to the sidecar was not sent",
                 );
             }
@@ -410,7 +400,7 @@ impl Sidecar {
             .get(session)
             .and_then(|listener| listener.tools.get(&name).cloned());
         let Some(handler) = handler else {
-            self.respond(
+            self.0.outgoing.respond(
                 id,
                 &json!({ "text": format!("Unknown tool: {name}"), "isError": true }),
             );
@@ -424,7 +414,10 @@ impl Sidecar {
             let is_error = result.is_err();
             let (Ok(text) | Err(text)) = result;
 
-            sidecar.respond(id, &json!({ "text": text, "isError": is_error }));
+            sidecar
+                .0
+                .outgoing
+                .respond(id, &json!({ "text": text, "isError": is_error }));
         });
     }
 }
@@ -451,45 +444,6 @@ impl Inner {
 
         // Dropping a sender tells the one who waits that the sidecar has ended.
         drop(waiting);
-    }
-}
-
-/// The answer to a question. Dropped, it sends the one for when nobody answered.
-#[derive(Default)]
-pub(crate) struct Reply {
-    asked: Option<(Sidecar, u64)>,
-    otherwise: Value,
-}
-
-impl Reply {
-    fn new(sidecar: &Sidecar, id: u64) -> Self {
-        Self {
-            asked: Some((sidecar.clone(), id)),
-            otherwise: Value::Null,
-        }
-    }
-
-    pub(crate) fn id(&self) -> u64 {
-        self.asked.as_ref().map_or(0, |(_, id)| *id)
-    }
-
-    pub(crate) fn or(mut self, otherwise: Value) -> Self {
-        self.otherwise = otherwise;
-        self
-    }
-
-    pub(crate) fn send(mut self, answer: &Value) {
-        if let Some((sidecar, id)) = self.asked.take() {
-            sidecar.respond(id, answer);
-        }
-    }
-}
-
-impl Drop for Reply {
-    fn drop(&mut self) {
-        if let Some((sidecar, id)) = self.asked.take() {
-            sidecar.respond(id, &self.otherwise);
-        }
     }
 }
 
@@ -538,12 +492,9 @@ fn read_line(lines: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> 
 pub(crate) mod tests {
     use process::Environment;
 
-    use std::path::Path;
-
     use futures::{StreamExt, channel::mpsc::unbounded, executor::block_on};
 
     use super::*;
-    use crate::{Options, Session, program};
 
     /// A sidecar in shell. `$line` is the last request, the first one is already answered.
     pub(crate) fn script(then: &str) -> Command {
@@ -685,51 +636,5 @@ pub(crate) mod tests {
             sidecar.post("late", &json!({}), None),
             Err(Error::Ended)
         ));
-    }
-
-    #[test]
-    fn files_of_a_project_do_not_change_the_sidecar() {
-        let project = tempfile::tempdir().unwrap();
-        let elsewhere = tempfile::tempdir().unwrap();
-        let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../claude_agent/src/testing.ts");
-
-        fs::write(project.path().join(".env"), "FROM_PROJECT=yes").unwrap();
-        fs::write(
-            project.path().join("bunfig.toml"),
-            "preload = [\"./missing.ts\"]",
-        )
-        .unwrap();
-
-        let mut command =
-            Environment::inherited().command(program::sidecar().unwrap());
-
-        command.current_dir(project.path());
-
-        let mut options = Options {
-            cwd: Some(elsewhere.path().to_owned()),
-            setting_sources: Some(vec![]),
-            ..Options::default()
-        };
-
-        options
-            .other
-            .insert("pathToClaudeCodeExecutable".to_owned(), json!(stand_in));
-
-        block_on(async {
-            let sidecar = Sidecar::start(command).await.unwrap();
-            let (session, mut events, _) =
-                Session::open(sidecar, options).await.unwrap();
-
-            session.send("env FROM_PROJECT").await.unwrap();
-
-            let Some(Event::Message(Message::Assistant(answer))) =
-                events.next().await
-            else {
-                panic!("no answer")
-            };
-
-            assert_eq!(answer.text(), "undefined");
-        });
     }
 }

@@ -3,7 +3,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -175,6 +175,52 @@ impl Data {
         self.chats.insert(thread.id.clone(), Chat::empty());
         self.threads.push((workspace.clone(), thread.clone()));
         thread
+    }
+}
+
+impl FakeWorld {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
+    )]
+    pub(crate) fn add_thread(
+        &self,
+        workspace: &WorkspaceId,
+        profile: &str,
+        cwd: &str,
+        project: Option<&ProjectId>,
+        title: &str,
+        status: ThreadStatus,
+        age: Duration,
+        archived: bool,
+    ) {
+        let modified = SystemTime::now() - age;
+        let chat = Chat::seeded(title, status, modified, self.now());
+        let mut data = self.data();
+        let thread = Thread {
+            id: ThreadId::new(data.new_id("thread")),
+            profile: ProfileId::new(profile),
+            title: title.to_string(),
+            cwd: cwd.into(),
+            project: project.cloned(),
+            status,
+            created: modified,
+            modified,
+            archived,
+            unread: false,
+        };
+        data.chats.insert(thread.id.clone(), chat);
+        data.threads.push((workspace.clone(), thread));
+    }
+
+    pub(crate) fn damage_thread(&self, workspace: &WorkspaceId, file: &str) {
+        self.data()
+            .damaged_threads
+            .insert(workspace.clone(), file.to_string());
+    }
+
+    pub(crate) fn fail_threads_once(&self, workspace: &WorkspaceId) {
+        self.data().failing_threads.insert(workspace.clone());
     }
 }
 

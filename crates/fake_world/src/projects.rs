@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use futures::channel::mpsc::UnboundedReceiver;
+use page::Scope;
 use project::{Error, Project, ProjectId, Store, checked_name};
+use workspace::WorkspaceId;
 
 use crate::{Data, FakeWorld};
 
@@ -26,6 +28,38 @@ fn refuse_taken(
         return Err(Error::Taken(name.to_string()));
     }
     Ok(())
+}
+
+impl FakeWorld {
+    pub(crate) fn add_project(
+        &self,
+        workspace: &WorkspaceId,
+        name: &str,
+        description: &str,
+    ) -> ProjectId {
+        let mut data = self.data();
+        let main = data.workspace(workspace).map(|(it, _)| it.cwd.clone());
+        let main =
+            main.unwrap_or_else(|error| panic!("the project {name}: {error}"));
+        let project = Project {
+            id: ProjectId::new(data.new_id("project")),
+            main,
+            name: name.to_string(),
+            description: description.to_string(),
+            archived: false,
+        };
+        let id = project.id.clone();
+        data.projects.push(project);
+        drop(data);
+        self.set_pages(Scope::Project(id.clone()), Vec::new());
+        id
+    }
+
+    pub(crate) fn archive_project_of_world(&self, project: &ProjectId) {
+        for known in &mut self.data().projects {
+            known.archived |= known.id == *project;
+        }
+    }
 }
 
 impl Store for FakeWorld {

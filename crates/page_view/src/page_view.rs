@@ -5,6 +5,9 @@ mod parts;
 mod rows;
 mod table;
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui_kit::component::{StyledExt, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -15,7 +18,7 @@ use gpui_kit::{
 use page::Content;
 use ui::message;
 
-use crate::parts::Parts;
+use crate::parts::{Clicks, Parts};
 
 /// The page that was shown last, until then an empty one.
 #[derive(Default)]
@@ -48,6 +51,28 @@ impl PageView {
             cx.notify();
         }
     }
+
+    fn clicks(cx: &Context<Self>) -> Clicks {
+        let (links, details) = (cx.weak_entity(), cx.weak_entity());
+        Clicks {
+            link: Arc::new(move |link, cx| {
+                let link = LinkClicked(link.to_string());
+                if let Err(error) = links.update(cx, |_, cx| cx.emit(link)) {
+                    tracing::debug!(%error, "the page of a link is gone");
+                }
+            }),
+            details: Rc::new(move |path, cx| {
+                let toggled = details.update(cx, |this, cx| {
+                    if this.parts.toggle(path) {
+                        cx.notify();
+                    }
+                });
+                if let Err(error) = toggled {
+                    tracing::debug!(%error, "the page of the details is gone");
+                }
+            }),
+        }
+    }
 }
 
 impl Render for PageView {
@@ -74,7 +99,7 @@ impl Render for PageView {
                     .when(is_empty, |this| {
                         this.child(message("There is nothing to show.", cx))
                     })
-                    .children(self.parts.draw(cx)),
+                    .children(self.parts.draw(&Self::clicks(cx), cx)),
             )
     }
 }

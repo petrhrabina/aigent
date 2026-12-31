@@ -2,9 +2,11 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use loadable::Listing;
+use project::ProjectId;
 use record::{Owner, SchemaInfo};
 use serde_json::Value;
 use workflow::{
@@ -23,6 +25,92 @@ const ANSWER: &str = r#"{
   "labels": ["bug", "orders"],
   "title": "The total is wrong"
 }"#;
+
+impl FakeWorld {
+    pub(crate) fn add_run(
+        &self,
+        workflow: &str,
+        project: &ProjectId,
+        cwd: Option<&str>,
+        age: Duration,
+        stopped_after: Option<Duration>,
+        archived: bool,
+    ) {
+        let started = self.now().saturating_sub(age);
+        let mut data = self.data();
+        let workspace = data
+            .project(project)
+            .and_then(|project| data.workspace_over(&project.main))
+            .map(|(workspace, _)| workspace.id.clone());
+        let (Ok(workspace), Some(simulation)) =
+            (workspace, Simulation::find(workflow))
+        else {
+            panic!(
+                "the mock world has a run of the unknown {workflow} or {project}"
+            );
+        };
+        let worktree = data
+            .worktrees
+            .iter()
+            .find(|worktree| cwd.is_some_and(|cwd| worktree.cwd == Path::new(cwd)))
+            .map(|worktree| worktree.id.clone());
+        let mut run = RunRecord {
+            id: RunId::new(data.new_id("run")),
+            simulation,
+            workspace,
+            project: project.clone(),
+            worktree,
+            started,
+            stopped_after,
+            archived,
+            input: None,
+            is_end_told: false,
+        };
+        run.is_end_told = self.state(&run) != State::Running;
+        data.runs.push(run);
+    }
+
+    pub(crate) fn snapshot(&self, record: &RunRecord) -> Run {
+        let elapsed = self.now().saturating_sub(record.started);
+        let snapshot = record.simulation.snapshot(elapsed, record.stopped_after);
+        Run {
+            id: record.id.clone(),
+            workflow: record.simulation.workflow.clone(),
+            project: record.project.clone(),
+            worktree: record.worktree.clone(),
+            started: SystemTime::now() - elapsed,
+            elapsed: snapshot.elapsed,
+            expected: Some(snapshot.expected),
+            state: snapshot.state,
+            input: None,
+            steps: snapshot.steps,
+            archived: record.archived,
+        }
+    }
+
+    pub(crate) fn state(&self, record: &RunRecord) -> State {
+        let elapsed = self.now().saturating_sub(record.started);
+        record
+            .simulation
+            .snapshot(elapsed, record.stopped_after)
+            .state
+    }
+
+    /// Tells of the runs that go on, and once of the end of each.
+    pub(crate) fn tell_runs(&self) {
+        let mut data = self.data();
+        for run in data.runs.iter_mut().filter(|run| !run.is_end_told) {
+            run.is_end_told = self.state(run) != State::Running;
+            let (workspace, id) = (run.workspace.clone(), run.id.clone());
+            self.runs_changed.send(&News::Run {
+                workspace: workspace.clone(),
+            });
+            if run.is_end_told {
+                self.runs_changed.send(&News::Ended { workspace, run: id });
+            }
+        }
+    }
+}
 
 fn index_of(data: &Data, id: &WorkspaceId) -> Result<usize, Error> {
     let mut workspaces = data.workspaces.iter();

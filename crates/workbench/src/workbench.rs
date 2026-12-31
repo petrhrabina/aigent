@@ -15,6 +15,7 @@ mod place;
 mod question;
 mod setup;
 mod status_bar;
+mod terminals;
 mod thread_panel;
 mod title_bar;
 
@@ -26,7 +27,7 @@ use diff_view::DiffView;
 use document_view::DocumentView;
 use gpui_kit::base::cached_unless_a11y;
 use gpui_kit::component::{
-    ActiveTheme, Placement, Theme, WindowExt,
+    ActiveTheme, Theme, WindowExt,
     command::CommandState,
     dialog::DialogId,
     h_flex,
@@ -46,15 +47,7 @@ use overview::Overview;
 use project_view::ProjectView;
 use settings_view::SettingsView;
 use sidebar::SidebarPanel;
-use terminal_view::{
-    Act, ClearTerminal, CloseTerminal, DeleteToLineEnd, DeleteToLineStart,
-    DeleteWordLeft, DeleteWordRight, FindNext, FindPrevious, LineEnd, LineStart,
-    NewTerminal, NextPrompt, NextTerminal, PreviousPrompt, PreviousTerminal,
-    ResizeTerminalDown, ResizeTerminalLeft, ResizeTerminalRight, ResizeTerminalUp,
-    SearchSelection, SearchTerminal, SelectAll, SplitTerminalDown,
-    SplitTerminalLeft, SplitTerminalRight, SplitTerminalUp, TerminalPanels,
-    WordLeft, WordRight, ZoomTerminal,
-};
+use terminal_view::TerminalPanels;
 use thread::ThreadId;
 use thread_view::ThreadView;
 use window::{
@@ -588,106 +581,6 @@ impl Workbench {
             },
             cx,
         )
-    }
-
-    /// Handles an action of the terminals, which know where the user is among them.
-    fn on_terminals<A: Action + Default>(
-        &self,
-        root: Div,
-        run: fn(&mut TerminalPanels, &mut Window, &mut Context<TerminalPanels>),
-        cx: &Context<Self>,
-    ) -> Div {
-        let act =
-            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                this.terminals
-                    .clone()
-                    .update(cx, |it, cx| run(it, window, cx));
-            };
-        self.on::<A>(root, act, cx)
-    }
-
-    fn with_terminal_actions(&self, root: Div, cx: &Context<Self>) -> Div {
-        // An action that only calls a method of the panel.
-        macro_rules! panel_action {
-            ($root:expr, $action:ty, |$it:ident, $window:ident, $cx:ident| $call:expr) => {
-                self.on_terminals::<$action>($root, |$it, $window, $cx| $call, cx)
-            };
-        }
-        let root = panel_action!(root, NewTerminal, |it, window, cx| it
-            .open(None, window, cx));
-        let root = panel_action!(root, SplitTerminalLeft, |it, window, cx| it.open(
-            Some(Placement::Left),
-            window,
-            cx
-        ));
-        let root = panel_action!(root, SplitTerminalRight, |it, window, cx| it
-            .open(Some(Placement::Right), window, cx));
-        let root = panel_action!(root, SplitTerminalUp, |it, window, cx| it.open(
-            Some(Placement::Top),
-            window,
-            cx
-        ));
-        let root = panel_action!(root, SplitTerminalDown, |it, window, cx| it.open(
-            Some(Placement::Bottom),
-            window,
-            cx
-        ));
-        let root = panel_action!(root, ResizeTerminalLeft, |it, window, cx| it
-            .resize(Placement::Left, window, cx));
-        let root = panel_action!(root, ResizeTerminalRight, |it, window, cx| it
-            .resize(Placement::Right, window, cx));
-        let root = panel_action!(root, ResizeTerminalUp, |it, window, cx| it
-            .resize(Placement::Top, window, cx));
-        let root = panel_action!(root, ResizeTerminalDown, |it, window, cx| it
-            .resize(Placement::Bottom, window, cx));
-        let root =
-            panel_action!(root, ZoomTerminal, |it, window, cx| it.zoom(window, cx));
-        let root = panel_action!(root, NextTerminal, |it, window, cx| it
-            .step(true, window, cx));
-        let root = panel_action!(root, PreviousTerminal, |it, window, cx| it
-            .step(false, window, cx));
-        let root = self.with_acts_in_terminal(root, cx);
-        self.on::<CloseTerminal>(
-            root,
-            |this, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    if let Some(terminal) = state.selected_terminal(cx) {
-                        state.close_terminal(terminal, cx);
-                    }
-                });
-            },
-            cx,
-        )
-    }
-
-    /// Handles what is done in the terminal the user is in. The texts are what the line editor of a shell
-    /// knows, by word with option and to the end of the line with command as in each text field of macOS.
-    fn with_acts_in_terminal(&self, root: Div, cx: &Context<Self>) -> Div {
-        macro_rules! act {
-            ($root:expr, $action:ty, $act:expr) => {
-                self.on_terminals::<$action>(
-                    $root,
-                    |it, window, cx| it.act($act, window, cx),
-                    cx,
-                )
-            };
-        }
-        let root = act!(root, PreviousPrompt, Act::GoToPrompt(-1));
-        let root = act!(root, NextPrompt, Act::GoToPrompt(1));
-        let root = act!(root, SearchTerminal, Act::Search);
-        let root = act!(root, SearchSelection, Act::SearchSelection);
-        let root = act!(root, FindNext, Act::Find(true));
-        let root = act!(root, FindPrevious, Act::Find(false));
-        let root = act!(root, ClearTerminal, Act::Clear);
-        let root = act!(root, SelectAll, Act::SelectAll);
-        let root = act!(root, WordLeft, Act::Write(b"\x1bb"));
-        let root = act!(root, WordRight, Act::Write(b"\x1bf"));
-        let root = act!(root, LineStart, Act::Write(b"\x01"));
-        let root = act!(root, LineEnd, Act::Write(b"\x05"));
-        let root = act!(root, DeleteWordLeft, Act::Write(b"\x1b\x7f"));
-        let root = act!(root, DeleteWordRight, Act::Write(b"\x1bd"));
-        let root = act!(root, DeleteToLineStart, Act::Write(b"\x15"));
-        act!(root, DeleteToLineEnd, Act::Write(b"\x0b"))
     }
 
     /// What is selected in the editor, when it has the focus. Not more lines, a search goes by one.
