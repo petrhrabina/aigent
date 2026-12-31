@@ -255,8 +255,8 @@ impl Surface {
             // The tab of a hidden one is drawn too, but no new output is seen by it.
             TerminalEvent::ScreenChanged if !self.is_shown => {}
             TerminalEvent::ScreenChanged => self.show(window, cx),
-            // The tab says it.
-            TerminalEvent::Ended => {}
+            // The tab says it, and a file opens in the window.
+            TerminalEvent::Ended | TerminalEvent::PathClicked { .. } => {}
             TerminalEvent::BellRang => {
                 let is_here = self.focus.is_focused(window);
                 if !is_here || !window.is_window_active() {

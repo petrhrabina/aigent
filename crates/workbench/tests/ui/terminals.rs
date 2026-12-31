@@ -950,6 +950,71 @@ async fn a_real_shell_runs_and_comes_back_in_its_folder(cx: &mut TestAppContext)
     test.capture.expect_errors(&[]);
 }
 
+#[gpui_kit::test]
+async fn a_path_that_a_program_has_written_opens_at_its_line(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &[]);
+    fs::create_dir(cwd.join("src")).unwrap();
+    fs::write(cwd.join("src/main.rs"), "one\ntwo\nthree\n").unwrap();
+    let elsewhere = disk.folder("elsewhere", &["b.txt"]).join("b.txt");
+    let elsewhere = fs::canonicalize(elsewhere).unwrap();
+    let (programs, environment) = shell(&disk, "");
+    // Relative to the folder where the shell is, and in the second line one out of the workspace.
+    let say = format!(
+        "printf '\\033[2J\\033[Hmain.rs:3:2 wrong\\n%s:1\\n' {}",
+        elsewhere.display()
+    );
+    let home = std::path::Path::new(&programs.task).parent().unwrap();
+    fs::write(home.join("say"), say).unwrap();
+    let world = LocalParts::in_environment(open_store(), environment)
+        .with_programs(programs);
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("terminal-path"), world, cx);
+    test.run(ToggleBottom, cx);
+    wait_for_text(&test, "ready>", cx).await;
+    test.type_line("cd src; sh $HOME/say", cx);
+    wait_for_text(&test, "main.rs:3:2 wrong", cx).await;
+    wait_for_text(&test, "ready>", cx).await;
+
+    let click = |line: f32, modifiers: Modifiers, cx: &mut TestAppContext| {
+        cx.update_window(test.window, |_, window, cx| {
+            let options = gpui_kit::test::ClickOptions::new()
+                .with_offset(point(px(20.), px(10. + 18. * line)))
+                .with_modifiers(modifiers);
+            window.click_with_options(SCREEN, options, cx);
+        })
+        .unwrap();
+        test.draw(cx);
+        test.read(cx, |state| {
+            let tab = state.active_tab();
+            tab.map(|it| (it.cwd.clone(), it.path.clone()))
+        })
+    };
+    assert_eq!(click(0., Modifiers::default(), cx), None);
+    let app = fs::canonicalize(&cwd).unwrap();
+    let main = Some((app.clone(), "src/main.rs".to_string()));
+    assert_eq!(click(0., Modifiers::command(), cx), main);
+    let caret = test.look(cx, |state, cx| {
+        let file = state.active_file(cx).unwrap();
+        file.document.ready().unwrap().read(cx).caret(cx)
+    });
+    assert_eq!(caret, Some((3, 2)));
+    let outside = Some((app, elsewhere.display().to_string()));
+    assert_eq!(click(1., Modifiers::command(), cx), outside);
+    let is_open = test.look(cx, |state, cx| {
+        state.active_file(cx).unwrap().document.ready().is_some()
+    });
+    assert!(is_open);
+
+    // The arrow back returns to where the user was.
+    test.act(cx, window::WindowState::go_back);
+    let path = test.read(cx, |state| state.active_tab().unwrap().path.clone());
+    assert_eq!(path, "src/main.rs");
+    test.capture.expect_errors(&[]);
+}
+
 pub(super) async fn wait_for_text(
     test: &Test<LocalParts>,
     content: &str,

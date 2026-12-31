@@ -34,6 +34,9 @@ impl WindowState {
                 }
             }
             Event::Moved => this.keep_layout(cx),
+            Event::PathClicked { path, line, column } => {
+                this.open_path(path, *line, *column, cx);
+            }
         })
         .detach();
     }

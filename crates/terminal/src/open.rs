@@ -62,6 +62,15 @@ pub enum TerminalEvent {
     PasteHeld(String),
     /// The user has clicked on the link to this address.
     LinkClicked(String),
+    /// The user has clicked on the path of a file that is on the disk.
+    PathClicked {
+        /// The whole one.
+        path: PathBuf,
+        /// The line that was written with it, from one.
+        line: Option<usize>,
+        /// The column that was written with it, from one.
+        column: Option<usize>,
+    },
     /// The selected text was made the one that is looked for.
     SelectionSearched(String),
 }
@@ -127,6 +136,7 @@ impl Terminal {
             size: self.size.unwrap_or(SIZE),
             // So that the end of the program is up to the entity.
             process: Arc::downgrade(&process),
+            folder: self.folder.clone(),
             output,
             commands,
             events,
@@ -174,6 +184,11 @@ impl Terminal {
             Event::LinkClicked(address) => {
                 cx.emit(TerminalEvent::LinkClicked(address));
             }
+            Event::PathClicked(place) => cx.emit(TerminalEvent::PathClicked {
+                path: place.path,
+                line: place.line,
+                column: place.column,
+            }),
             Event::SelectionSearched(text) => {
                 cx.emit(TerminalEvent::SelectionSearched(text));
             }
