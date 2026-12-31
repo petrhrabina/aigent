@@ -63,6 +63,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: cargo-nextest
+      # Some tests talk to the real Claude Code, over a made-up API. It is not signed in.
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+        if: matrix.name == 'Parts'
       - run: task test -- --no-fail-fast --status-level fail --final-status-level fail -E "$TESTS"
         env:
           TESTS: ${{ matrix.tests }}
