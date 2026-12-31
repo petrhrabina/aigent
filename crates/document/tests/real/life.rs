@@ -140,8 +140,11 @@ fn a_server_that_starts_after_the_folder_was_closed_gets_the_whole_text(
     });
 
     test.write(&open, "// ", cx);
+    // The document can still have the abilities of the one that has ended, so they say nothing.
+    test.wait_for(&open, cx, "another server", |_| {
+        server.asked("initialize").len() == 2
+    });
     test.wait_for_hovers(&open, cx);
-    assert_eq!(server.asked("initialize").len(), 2);
     test.wait_for(&open, cx, "text", |_| {
         server
             .seen()
