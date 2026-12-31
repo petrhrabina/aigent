@@ -118,7 +118,7 @@ impl Workbench {
             }
             _ => return,
         };
-        let is_there = super::is_bottom_seen(self.state.read(cx))
+        let is_there = self.state.read(cx).is_bottom_seen(cx)
             && self.terminals.read(cx).is_user_in(id, window, cx);
         if is_there || text.is_empty() {
             return;

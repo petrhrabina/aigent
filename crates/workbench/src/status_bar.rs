@@ -55,7 +55,7 @@ impl Workbench {
             .ghost()
             .xsmall()
             .icon(IconName::PanelBottom)
-            .selected(data.is_bottom_open)
+            .selected(data.is_bottom_seen(cx))
             .tooltip("Terminal")
             .on_click(|_, window, cx| {
                 window.dispatch_action(Box::new(ToggleBottom), cx);

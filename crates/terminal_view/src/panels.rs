@@ -303,7 +303,7 @@ impl TerminalPanels {
         }
 
         let state = self.state.read(cx);
-        let is_open = state.is_bottom_open && state.offers_terminals();
+        let is_open = state.is_bottom_seen(cx);
         let shown = state
             .workspace
             .as_ref()

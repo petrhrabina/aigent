@@ -1208,3 +1208,31 @@ pub(super) async fn wait_for_text(
     }
     panic!("{content:?} is not in {:?}", test.screen(cx));
 }
+
+/// The panel would be empty, without a word or a button.
+#[gpui_kit::test]
+fn a_workspace_without_a_terminal_has_no_bottom_panel(cx: &mut TestAppContext) {
+    let test = open("terminal-none", 4, cx);
+    let go_to = |index: usize, cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| {
+            let workspace = state.workspaces(cx).items()[index].clone();
+            state.select_workspace(workspace, cx);
+        });
+    };
+    let seen =
+        |cx: &mut TestAppContext| test.read_with(cx, WindowState::is_bottom_seen);
+    test.run(ToggleBottom, cx);
+    assert!(seen(cx));
+    assert_eq!(test.world.terminals().len(), 1);
+    go_to(3, cx);
+    assert!(!seen(cx));
+    // It comes back with the workspace that has it.
+    go_to(4, cx);
+    assert!(seen(cx));
+    go_to(3, cx);
+    // The first press opens it, with a shell.
+    test.run(ToggleBottom, cx);
+    assert!(seen(cx));
+    assert_eq!(test.world.terminals().len(), 2);
+    test.capture.expect_errors(&[]);
+}

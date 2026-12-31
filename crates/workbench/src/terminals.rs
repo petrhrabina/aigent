@@ -170,7 +170,7 @@ pub(crate) fn is_offered(
         return Some(state.offers_terminals());
     }
     is_of_terminal(action)
-        .then(|| state.is_bottom_open && state.selected_terminal(cx).is_some())
+        .then(|| state.is_bottom_seen(cx) && state.selected_terminal(cx).is_some())
 }
 
 /// Whether it does something with the terminal the user is in.

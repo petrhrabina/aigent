@@ -55,6 +55,20 @@ impl WindowState {
         self.terminals.is_some() && self.data.workspace.is_some()
     }
 
+    /// Whether the bottom panel is drawn. A workspace that has no terminal has nothing to show in it, and
+    /// the panel comes back with one that has.
+    #[must_use]
+    pub fn is_bottom_seen(&self, cx: &App) -> bool {
+        let terminals = self.terminals.as_ref().map(|it| it.read(cx));
+        self.data.is_bottom_open
+            && terminals.zip(self.data.workspace.as_ref()).is_some_and(
+                |(terminals, workspace)| {
+                    terminals.of(&workspace.id).next().is_some()
+                        || terminals.saved(&workspace.id).is_some()
+                },
+            )
+    }
+
     /// The terminal of the shown workspace the user was in last.
     #[must_use]
     pub fn selected_terminal(&self, cx: &App) -> Option<Id> {
@@ -64,16 +78,9 @@ impl WindowState {
 
     /// Shows or hides the bottom panel. The first opening makes a terminal.
     pub fn toggle_bottom(&mut self, cx: &mut Context<Self>) {
-        self.data.is_bottom_open = !self.data.is_bottom_open;
+        self.data.is_bottom_open = !self.is_bottom_seen(cx);
         self.note("toggle bottom panel", self.data.is_bottom_open);
-        let is_empty = self.terminals.as_ref().is_some_and(|terminals| {
-            let terminals = terminals.read(cx);
-            self.data.workspace.as_ref().is_some_and(|it| {
-                terminals.of(&it.id).next().is_none()
-                    && terminals.saved(&it.id).is_none()
-            })
-        });
-        if self.data.is_bottom_open && is_empty {
+        if self.data.is_bottom_open && !self.is_bottom_seen(cx) {
             self.start_terminal(None, None, cx);
         }
         self.changed(cx);

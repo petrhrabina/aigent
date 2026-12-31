@@ -171,7 +171,7 @@ impl Workbench {
             }
             // The keys of the window hold only with the focus in what is drawn. It is not looked at in
             // `render`, which would then be repeated with each output of a hidden terminal.
-            if !is_bottom_seen(this.state.read(cx))
+            if !this.state.read(cx).is_bottom_seen(cx)
                 && this.terminals.read(cx).has_focus(window, cx)
             {
                 this.focus.focus(window, cx);
@@ -531,7 +531,7 @@ impl Workbench {
             root,
             |this, window, cx| {
                 this.state.update(cx, window::WindowState::toggle_bottom);
-                if this.state.read(cx).is_bottom_open {
+                if this.state.read(cx).is_bottom_seen(cx) {
                     let terminals = this.terminals.clone();
                     terminals.update(cx, |it, cx| it.focus(window, cx));
                 }
@@ -645,11 +645,6 @@ impl Workbench {
     }
 }
 
-/// Whether the panel with the terminals is drawn.
-fn is_bottom_seen(state: &WindowState) -> bool {
-    state.is_bottom_open && state.offers_terminals()
-}
-
 fn notification(notice: &Notice) -> Notification {
     let message = notice.message.clone();
     let notification = match notice.level {
@@ -672,7 +667,7 @@ impl Render for Workbench {
         }
         self.reveal_thread_tab(cx);
         let state = self.state.read(cx);
-        let is_bottom_seen = is_bottom_seen(state);
+        let is_bottom_seen = state.is_bottom_seen(cx);
         let is_thread_open = state.is_thread_open;
         let sizes = state.panel_sizes;
         let bottom_height = sizes.bottom_height.map_or(BOTTOM_HEIGHT, px);
