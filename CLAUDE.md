@@ -15,7 +15,7 @@
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Hlídá to `task checks:lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
-- Kód hlídá jediný hook, před commitem: `task checks:commit` opraví formát a otestuje, co mohla změna rozbít. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Kód hlídá jediný hook, před commitem: `task checks:commit` opraví formát, celý kód zkontroluje clippy a otestuje změněné crates. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Změna crate nesmí znovu překládat víc crates než dřív: počty jsou v `xtask/rebuilds.txt` a smí jen klesat. Hlídá to `task checks:lint:structure`, řádek nového crate přidá `task checks:lint:structure:fix`.
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
@@ -59,7 +59,7 @@
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - Malou změnu commitni rovnou do `main`, větší nebo souběžná práce patří do větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
-- Před commitem hook opraví formát a pustí testy změněných crates a všeho, co na nich stojí. Ručně před commitem nic nepouštěj. Když neprojde, oprav všechno, co vypsal, a pouštěj jen to, co spadlo (překlad jedné crate, jeden test). Commit zkus znovu, až to projde. Trvá i minuty, pusť ho na pozadí nebo s limitem 10 minut.
+- Před commitem hook opraví formát, pustí clippy nad celým kódem a testy změněných crates. Testy toho, co na nich stojí, běží až v `checks:full`. Ručně před commitem nic nepouštěj. Když neprojde, oprav všechno, co vypsal, a pouštěj jen to, co spadlo (překlad jedné crate, jeden test). Commit zkus znovu, až to projde. Trvá i minuty, pusť ho na pozadí nebo s limitem 10 minut.
 - Hotovou větev sluč v hlavní složce: `git merge <větev>` se zastaví před commitem, dokončí ho `git commit`, a tím projde stejným hookem. Naráz smí běžet jen jedno sloučení.
 - Když sloučení neprojde a příčina je ve větvi, vrať ho `git merge --abort`, oprav ji tam a sluč znovu.
 - Hooky nikdy nepřeskakuj přes `--no-verify`.

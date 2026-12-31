@@ -10,10 +10,11 @@ tasks:
     cmd: { task: commit }
 
   commit:
-    desc: 'Před commitem: opraví formát a otestuje, co mohla změna rozbít'
+    desc: 'Před commitem: opraví formát, zkontroluje celý kód a otestuje změněné crates'
     summary: |
       Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
-      Testuje crates, které se změnily, a všechno, co na nich stojí. Commit bez kódu netestuje nic.
+      Celý kód zkontroluje clippy, testy pustí jen v crates, které se změnily. Commit bez kódu netestuje nic.
+      Co změna rozbila v testech ostatních crates, najde až checks:full.
       Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
     cmds:
       - task: fmt
@@ -21,6 +22,7 @@ tasks:
       - task: :claude_agent:fmt
       - task: :claude_agent:checks:version
       - task: :claude_agent:checks:ts
+      - task: lint
       - task: :test:changed
 
   full:

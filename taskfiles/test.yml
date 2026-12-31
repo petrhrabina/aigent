@@ -39,7 +39,7 @@ tasks:
     cmd: '{{.NEXTEST}}'
 
   changed:
-    desc: 'Testy crates, které se od posledního commitu změnily, a všeho, co na nich stojí'
+    desc: 'Testy crates, které se od posledního commitu změnily'
     deps: [':prepare']
     preconditions: *nextest
     cmd: sh .githooks/scripts/test-changed.sh

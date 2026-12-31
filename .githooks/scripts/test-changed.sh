@@ -1,31 +1,28 @@
 #!/bin/sh
-# Tests what a commit can break: the crates that it changes and all that stand on them. A commit
-# without code tests nothing. All tests and examples are compiled, so a crate that no longer
-# compiles is found too.
+# The tests of the crates that a commit changes. What stands on them is not tested here: that it still
+# compiles says clippy before this, and all tests run in `task checks:full`.
 #
 # It looks at the files of the folder against the last commit, not at the index. In a merge those
 # are all changes of the merged branch.
 set -eu
 
 changed=$(git diff --name-only HEAD && git ls-files --others --exclude-standard)
+crates=$(printf '%s\n' "$changed" | grep -v '\.md$' | sed -nE 's#^crates/([^/]+)/.*#\1#p' | sort -u)
 is_changed() { printf '%s\n' "$changed" | grep -qE "$1"; }
+# These are compiled into a crate, or its tests read them.
+if is_changed '^(defaults|extra)/'; then crates="$crates settings workbench"; fi
+# How soon a letter is seen after a key is tested over the whole window.
+if is_changed '^crates/(terminal|terminal_view|pty)/'; then crates="$crates workbench"; fi
+if is_changed '^claude_agent/(src/|package\.json$|bun\.lock$)'; then crates="$crates claude_agent"; fi
 
-filter=
-if ! is_changed '^(Cargo\.(toml|lock)$|\.cargo/|\.config/nextest\.toml$|defaults/|extra/|icons/)'; then
-    crates=$(printf '%s\n' "$changed" | grep -v '\.md$' | sed -nE 's#^crates/([^/]+)/.*#\1#p' | sort -u)
-    for name in $crates; do
-        filter="$filter + rdeps(=$name)"
-    done
-    if is_changed '^claude_agent/(src/|package\.json$|bun\.lock$)'; then
-        filter="$filter + rdeps(=claude_agent)"
-    fi
-    if [ -z "$filter" ]; then
-        echo "test-changed: no code has changed, no tests" >&2
-        exit 0
-    fi
+set --
+for name in $crates; do
+    # One that the commit deletes has no tests.
+    if [ -f "crates/$name/Cargo.toml" ]; then set -- "$@" --package "$name"; fi
+done
+if [ $# -eq 0 ]; then
+    echo "test-changed: no code has changed, no tests" >&2
+    exit 0
 fi
-
-set -- cargo nextest run --cargo-profile checks --workspace \
+exec cargo nextest run --cargo-profile checks "$@" --no-tests pass \
     --status-level fail --final-status-level fail --show-progress none
-[ -z "$filter" ] || set -- "$@" -E "${filter# + }" --no-tests pass
-exec "$@"
