@@ -1,0 +1,286 @@
+# When CI of a pull request fails, Claude repairs it and the repair is pushed to its branch. That
+# starts CI again, and so on until it passes and auto-merge.yml merges it. It ends sooner when Claude
+# is not sure what the author wants, or after LIMIT repairs with no commit of the author among them.
+#
+# `workflow_run` takes this file from main, so a pull request cannot change it. Claude never has a
+# token that can write: that of its application is made only after it has ended.
+name: Claude fixes CI
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+concurrency:
+  group: claude-fix-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: never
+  RUSTC_WRAPPER: ''
+  LIMIT: 5
+  BOT: aigent-claude[bot]
+  GH_REPO: ${{ github.repository }}
+  RUN: ${{ github.event.workflow_run.id }}
+  HEAD: ${{ github.event.workflow_run.head_sha }}
+  BRANCH: ${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  look:
+    name: Decide
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.look.outputs.number }}
+      state: ${{ steps.look.outputs.state }}
+      attempt: ${{ steps.look.outputs.attempt }}
+      jobs: ${{ steps.look.outputs.jobs }}
+    steps:
+      # state: `repair`, `limit`, or nothing when there is nothing to do.
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          stop() { echo "$1"; exit 0; }
+          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+
+          pull=$(gh api "repos/$GH_REPO/pulls/$NUMBER")
+          is() { test "$(jq -r "$1" <<< "$pull")" = "$2"; }
+          is .state open || stop 'The pull request is closed.'
+          is .draft false || stop 'The pull request is a draft.'
+          is .user.login "$OWNER" || is .user.login "$BOT" || stop 'The pull request is not by the owner.'
+          is .head.sha "$HEAD" || stop 'There is a newer commit, its own CI decides.'
+
+          failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name')
+          ! grep -qx Plan <<< "$failed" || stop 'The plan is for its author to repair.'
+          failed=$(grep -vx CI <<< "$failed" || true)
+          test -n "$failed" || stop 'No job has failed.'
+          echo "jobs=$(paste -sd ' ' <<< "$failed")" >> "$GITHUB_OUTPUT"
+
+          # Repairs since the last other commit. The author does not tell them, Claude works on the
+          # computer of the owner too. A merge of main counts for neither.
+          repairs=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/commits" \
+            --jq '.[] | select(.parents | length == 1) | .commit.message | test("\nCI-Run: [0-9]+$")' |
+            awk '$1 == "true" { n++; next } { n = 0 } END { print n + 0 }')
+          echo "attempt=$((repairs + 1))" >> "$GITHUB_OUTPUT"
+          if test "$repairs" -ge "$LIMIT"; then state=limit; else state=repair; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+  repair:
+    name: Repair
+    needs: look
+    if: needs.look.outputs.state == 'repair'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      NUMBER: ${{ needs.look.outputs.number }}
+      JOBS: ${{ needs.look.outputs.jobs }}
+      CONTEXT: /tmp/claude-fix
+    outputs:
+      result: ${{ steps.claude.outputs.structured_output }}
+      cost: ${{ steps.cost.outputs.cost }}
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # CI has tested the branch together with main.
+      - name: Merge main
+        run: |
+          git config --global user.name CI
+          git config --global user.email ci@example.invalid
+          echo "MAIN=$(git rev-parse origin/main)" >> "$GITHUB_ENV"
+          git merge --no-edit origin/main
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest,cargo-shear,cargo-deny,cargo-coupling,typos
+          cache: test
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - name: Gather what has failed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$CONTEXT/artifacts"
+          gh pr view "$NUMBER" --json body --jq .body > "$CONTEXT/plan.md"
+          git diff "$MAIN" HEAD > "$CONTEXT/change.diff"
+          tr ' ' '\n' <<< "$JOBS" > "$CONTEXT/failed.txt"
+          gh run view "$RUN" --log-failed > "$CONTEXT/failed.log"
+          # There are none when only the checks failed.
+          gh run download "$RUN" --pattern 'junit-*' --dir "$CONTEXT/artifacts" || echo 'No test has been named.'
+          # What the setup has changed for GitHub is a commit of its own, it does not belong to the repair.
+          git add --all
+          git commit --quiet --allow-empty --message 'ci: setup'
+          echo "BASE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Prepare the question
+        id: ask
+        shell: bash
+        run: |
+          {
+            echo 'schema<<END_OF_SCHEMA'
+            git show origin/main:.github/claude-fix.schema.json | jq -c .
+            echo END_OF_SCHEMA
+            echo 'prompt<<END_OF_PROMPT'
+            git show origin/main:.github/claude-fix.md
+            echo
+            echo "The folder with the context: $CONTEXT"
+            echo "The jobs that failed: $JOBS"
+            echo END_OF_PROMPT
+          } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        id: claude
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # The action refuses a bot it does not know, and the second round can count as started by the
+          # one that has pushed. Who may start this at all was decided above.
+          allowed_bots: ${{ env.BOT }}
+          prompt: ${{ steps.ask.outputs.prompt }}
+          # Without Agent: the hooks of the project prepare a worktree for each, of no use here.
+          claude_args: >-
+            --model opus
+            --max-turns 200
+            --add-dir /tmp/claude-fix
+            --allowedTools Bash Read Edit Write Glob Grep
+            --disallowedTools Agent WebFetch WebSearch
+            --json-schema '${{ steps.ask.outputs.schema }}'
+      - name: Read the cost
+        id: cost
+        if: always() && steps.claude.outputs.execution_file
+        env:
+          FILE: ${{ steps.claude.outputs.execution_file }}
+        run: echo "cost=$(jq -r '[.[] | select(.type == "result") | .total_cost_usd] | last // empty' "$FILE")" >> "$GITHUB_OUTPUT"
+      - name: Take the repair and run what has failed
+        id: patch
+        if: fromJSON(steps.claude.outputs.structured_output || '{}').verdict == 'fixed'
+        shell: bash
+        run: |
+          git add --all
+          git diff --cached --binary "$BASE" > "$CONTEXT/repair.patch"
+          test -s "$CONTEXT/repair.patch" || { echo 'Claude says it is fixed and has changed nothing.' >&2; exit 1; }
+          if git diff --cached --name-only "$BASE" | grep '^\.github/'; then
+            echo 'A repair may not change CI.' >&2
+            exit 1
+          fi
+          # The script of main: that of the branch could say anything.
+          mkdir "$CONTEXT/main"
+          git archive origin/main .github/scripts | tar --extract --directory "$CONTEXT/main"
+          # shellcheck disable=SC2086
+          sh "$CONTEXT/main/.github/scripts/verify.sh" "$CONTEXT/artifacts" $JOBS
+          cargo fmt --all --check
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: steps.patch.outputs.ready
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-contents: write
+      - name: Push the repair
+        id: push
+        if: steps.patch.outputs.ready
+        shell: bash
+        env:
+          # A push with GITHUB_TOKEN would start no CI.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          git config user.name "$BOT"
+          git config user.email "$(gh api "users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          git reset --quiet --hard "$HEAD"
+          git merge --no-edit "$MAIN"
+          git apply --index "$CONTEXT/repair.patch"
+          # The job above counts the repairs by the last line.
+          jq -r '.summary + "\n\n" + .cause + "\n\nCI-Run: " + env.RUN' <<< "$RESULT" | git commit --file -
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
+          if git push "$remote" "HEAD:refs/heads/$BRANCH"; then
+            echo 'pushed=true' >> "$GITHUB_OUTPUT"
+          elif test "$(git ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)" != "$HEAD"; then
+            echo 'The author has pushed in the meantime, CI of that commit decides.'
+            echo 'pushed=late' >> "$GITHUB_OUTPUT"
+          else
+            exit 1
+          fi
+
+  tell:
+    name: Tell the author
+    needs: [look, repair]
+    # Not after a cancel: a newer run of CI has its own.
+    if: ${{ !cancelled() && needs.look.outputs.state && needs.repair.outputs.pushed != 'late' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-pull-requests: write
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RERUN_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.look.outputs.number }}
+          STATE: ${{ needs.look.outputs.state }}
+          ATTEMPT: ${{ needs.look.outputs.attempt }}
+          JOBS: ${{ needs.look.outputs.jobs }}
+          RESULT: ${{ needs.repair.outputs.result || '{}' }}
+          PUSHED: ${{ needs.repair.outputs.pushed }}
+          COST: ${{ needs.repair.outputs.cost }}
+          OWNER: ${{ github.repository_owner }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_URL: ${{ github.event.workflow_run.html_url }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          get() { jq -r "$1 // empty" <<< "$RESULT"; }
+          verdict=$(get .verdict)
+
+          if test "$STATE" = limit; then
+            title="@$OWNER Claude to po $LIMIT opravách vzdal. Další pokus začne po tvém commitu."
+          elif test "$PUSHED" = true; then
+            title="Claude opravil CI, pokus $ATTEMPT z $LIMIT."
+          elif test "$verdict" = flaky && test "$CI_ATTEMPT" = 1; then
+            title='Test spadl náhodně, spadlé joby běží znovu.'
+            GH_TOKEN=$RERUN_TOKEN gh run rerun "$RUN" --failed
+          elif test "$verdict" = flaky; then
+            title="@$OWNER Test padá náhodně i podruhé, oprava je na tobě."
+          elif test "$verdict" = rejected; then
+            title="@$OWNER Claude opravu zamítl, potřebuje rozhodnutí."
+          else
+            title="@$OWNER Oprava se nepovedla: Claude nedoběhl, nebo jeho oprava neprošla kontrolou. Důvod je v [běhu]($URL)."
+          fi
+
+          {
+            printf '**%s**\n\n' "$title"
+            question=$(get .question)
+            test -z "$question" || printf '%s\n\n' "$question"
+            cause=$(get .cause)
+            test -z "$cause" || printf '%s\n\n' "$cause"
+            tests=$(jq -r '(.changed_tests // [])[] | "- \(.test), podle plánu: \(.plan)"' <<< "$RESULT")
+            test -z "$tests" || printf 'Změněné testy:\n\n%s\n\n' "$tests"
+            printf 'Spadlo: %s ([CI](%s), [Claude](%s))' "$JOBS" "$CI_URL" "$URL"
+            test -z "$COST" || LC_ALL=C printf ', cena podle ceníku API $%.2f' "$COST"
+          } > comment.md
+          gh pr comment "$NUMBER" --body-file comment.md

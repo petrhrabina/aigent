@@ -59,9 +59,10 @@
 
 - Pracuje se ve větvi `next`. Po každém dílčím celku commit a push, testuje CI (`.github/workflows/ci.yml`). Repozitář je veřejný: nic soukromého do něj nepatří.
 - Při každém pushi se podívej, jestli předchozí běh CI nespadl (`gh run list --branch next`). Když ano, oprav to hned: lokálně pusť jen testy, které spadly, a pushni opravu.
-- **Agenti používají jen účet `aigent-claude[bot]`, nikdy uživatelův.** Commit, push i zápis přes `gh` proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …`, `… git push …` a `… gh pr create …`. Bez něj je hook `only-as-claude.ts` odmítne, čtení povolí. Do `main` přímo pushuje jen uživatel, agent tam smí jen přes PR. Komentář piš, jen když o něj uživatel řekne.
+- **Agenti používají jen účet `aigent-claude[bot]`, nikdy uživatelův.** Commit, push i zápis přes `gh` proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …`, `… git push …` a `… gh pr create …`. Bez něj je hook `only-as-claude.ts` odmítne, čtení povolí. Do `main` pushuje jen uživatel. Komentář piš, jen když o něj uživatel řekne.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
-- `main` se posune na `next`, až když je CI zelené a uživatel to chce.
+- `next` je trvalá pracovní větev, `main` je poslední vyzkoušená verze. Uživatel ji posune na `next`, když je CI zelené a aplikaci si vyzkoušel: `git push origin next:main`. Tlačítko na GitHubu nepoužívej, squash i rebase vytvoří commity znovu a větve se rozejdou.
+- PR agentů míří do `next`, nikdy do `main`. Co se přesto dostane jen do `main`, hned se sloučí i do `next`.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
 - Lokálně pouštěj jen clippy nad crates, které měníš, a vybrané testy podle jména. Celé sady testů patří CI.
 - Hotovou větev sluč v hlavní složce: `git merge <větev>` se zastaví před commitem, dokončí ho `git commit`, a tím projde stejným hookem. Naráz smí běžet jen jedno sloučení.
