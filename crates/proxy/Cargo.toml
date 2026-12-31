@@ -12,14 +12,8 @@ name = "proxy"
 path = "src/proxy.rs"
 
 [dependencies]
-anyhow            = { workspace = true }
-crossbeam-channel = { workspace = true }
-git2              = { workspace = true }
-notify            = { workspace = true }
-parking_lot       = { workspace = true }
-serde_json        = { workspace = true }
-tempfile          = { workspace = true }
-tracing           = { workspace = true }
+notify  = { workspace = true }
+tracing = { workspace = true }
 
 lsp-types = { workspace = true }
 
@@ -27,26 +21,23 @@ buffer            = { workspace = true }
 encoding          = { workspace = true }
 floem-editor-core = { workspace = true }
 floem_rope        = { workspace = true }
-paths             = { workspace = true }
+fs                = { workspace = true }
 plugin_host       = { workspace = true }
+process           = { workspace = true }
 rpc               = { workspace = true }
-
-# deleting files
-trash = "3.0.6"
-
-fs      = { workspace = true }
-process = { workspace = true }
 
 [dev-dependencies]
 # The tests of the catalog run on the dispatcher, so they are here.
 paths       = { workspace = true, features = ["test-support"] }
 plugin_host = { workspace = true, features = ["test-support"] }
 
-flate2       = { workspace = true }
-jsonrpc-lite = "0.6.0"
-tar          = { workspace = true }
-# The tests of what the dispatcher logs read the events.
-tracing-subscriber = { workspace = true }
+anyhow            = { workspace = true }
+crossbeam-channel = { workspace = true }
+flate2            = { workspace = true }
+jsonrpc-lite      = "0.6.0"
+serde_json        = { workspace = true }
+tar               = { workspace = true }
+tempfile          = { workspace = true }
 
 [lints]
 workspace = true

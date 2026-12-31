@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use db::Database;
+use git::LocalRepositories;
 use root::Roots;
+use worktree::Tenant;
 
 use crate::{Error, Layout};
 
@@ -73,16 +75,36 @@ pub trait Folders: Send + Sync {
     fn end(&self);
 }
 
-impl Folders for Roots {
+/// What works in the folders by itself: the proxies with their language servers, and the watch of git.
+pub(crate) struct Serving {
+    pub roots: Roots,
+    pub repositories: Arc<LocalRepositories>,
+}
+
+impl Folders for Serving {
     fn watch(&self, folders: &[PathBuf]) {
-        self.show(folders);
+        self.roots.show(folders);
+        self.repositories.watch_only(folders);
     }
 
     fn forget(&self, folder: &Path) {
-        self.close(folder);
+        self.roots.close(folder);
+        self.repositories.close(folder);
     }
 
     fn end(&self) {
-        Self::end(self, TO_END);
+        self.roots.end(TO_END);
+    }
+}
+
+/// Nobody is asked before it leaves: it has nothing that would be lost.
+impl Tenant for Serving {
+    fn objection(&self, _: &Path) -> Option<String> {
+        None
+    }
+
+    fn leave(&self, cwd: &Path) -> bool {
+        self.forget(cwd);
+        false
     }
 }

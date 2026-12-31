@@ -48,7 +48,6 @@ page     = { workspace = true }
 paths    = { workspace = true }
 process  = { workspace = true, features = ["test-support"] }
 record   = { workspace = true }
-root     = { workspace = true }
 tempfile = { workspace = true }
 workflow = { workspace = true }
 

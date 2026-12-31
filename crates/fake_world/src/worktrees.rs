@@ -29,6 +29,9 @@ impl Store for FakeWorld {
         self.worktrees_changed.subscribe()
     }
 
+    /// It tells of all its folders.
+    fn watch(&self, _: Option<&Path>) {}
+
     fn list(&self, main: &Path) -> Result<Vec<Worktree>, Error> {
         let data = self.answer();
         let worktrees = data.worktrees.iter();

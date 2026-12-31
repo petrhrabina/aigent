@@ -79,12 +79,6 @@ impl Roots {
         Self { shared, keeper }
     }
 
-    /// What the programs get that start over these folders.
-    #[must_use]
-    pub fn environment(&self) -> &Environment {
-        &self.shared.environment
-    }
-
     /// Has each proxy that starts from now on listened to. `listener` is called before the first
     /// question to it, and must not call back here.
     pub fn listen<L: Listener + 'static>(

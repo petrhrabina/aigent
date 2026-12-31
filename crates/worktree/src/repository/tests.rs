@@ -3,111 +3,11 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+use git::Error;
+use git::support::{commit_all, in_trash, own_trash, refusal, repository};
 use process::Environment;
-use rpc::RpcError;
 
 use super::{Found, Head, Loss, New, add, ignore, list, loss, remove};
-
-/// A repository with one commit of `files`, each with its name as its text.
-fn repository(files: &[&str]) -> (tempfile::TempDir, git2::Repository) {
-    // The settings of who runs the tests are not to count.
-    static ALONE: std::sync::Once = std::sync::Once::new();
-    ALONE.call_once(|| {
-        use git2::ConfigLevel::{Global, ProgramData, System, XDG};
-        for level in [ProgramData, System, XDG, Global] {
-            #[expect(unsafe_code, reason = "git2 has only this unsafe call for where it looks for the settings, as libgit2 keeps the answer for the whole process. The test has a process of its own")]
-            // SAFETY: a test comes here before it opens a repository, which reads them.
-            unsafe { git2::opts::set_search_path(level, "") }.unwrap();
-        }
-        for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
-            #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
-            // SAFETY: as above, and nextest gives each test a process of its own.
-            unsafe { std::env::set_var(name, "/dev/null") };
-        }
-        for who in ["AUTHOR", "COMMITTER"] {
-            for name in ["NAME", "EMAIL", "DATE"] {
-                #[expect(unsafe_code, clippy::disallowed_methods, reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own")]
-                // SAFETY: as above. git gives these to a hook, and the checks run from one.
-                unsafe { std::env::remove_var(format!("GIT_{who}_{name}")) };
-            }
-        }
-    });
-    let folder = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(folder.path()).unwrap();
-    let mut config = repo.config().unwrap();
-    config.set_bool("core.autocrlf", false).unwrap();
-    config.set_str("user.name", "Fixture").unwrap();
-    config
-        .set_str("user.email", "fixture@example.invalid")
-        .unwrap();
-    let mut index = repo.index().unwrap();
-    for name in files {
-        let path = folder.path().join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, name).unwrap();
-        index.add_path(Path::new(name)).unwrap();
-    }
-    index.write().unwrap();
-    let tree = index.write_tree().unwrap();
-    let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
-    repo.commit(
-        Some("HEAD"),
-        &signature,
-        &signature,
-        "Files",
-        &repo.find_tree(tree).unwrap(),
-        &[],
-    )
-    .unwrap();
-    (folder, repo)
-}
-
-/// Commits all that is in the folder.
-fn commit_all(repo: &git2::Repository) {
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
-    index.update_all(["*"], None).unwrap();
-    let all = git2::IndexAddOption::DEFAULT;
-    index.add_all(["*"], all, None).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
-    let head = repo.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let parents: Vec<_> = head.iter().collect();
-    repo.commit(Some("HEAD"), &who, &who, "All", &tree, &parents)
-        .unwrap();
-}
-
-/// Gives the test its own home folder and with it a trash.
-fn own_trash() -> (tempfile::TempDir, PathBuf) {
-    let home = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(home.path()).unwrap();
-    let trash = home.path().join("trash");
-    (home, trash)
-}
-
-/// The files in the trash with their texts, by the number of the throwing away.
-fn in_trash(trash: &Path) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    let mut folders = vec![trash.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() && !path.is_symlink() {
-                folders.push(path);
-                continue;
-            }
-            let name = path.strip_prefix(trash).unwrap().display().to_string();
-            let text = match fs::read_link(&path) {
-                Ok(target) => format!("-> {}", target.display()),
-                Err(_) => fs::read_to_string(&path).unwrap(),
-            };
-            found.push((name, text));
-        }
-    }
-    found.sort();
-    found
-}
 
 /// A repository with one commit and a place for worktrees next to it.
 struct World {
@@ -167,12 +67,6 @@ fn git(folder: &Path, arguments: &[&str]) -> String {
         .unwrap();
     assert!(output.status.success(), "{arguments:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
-}
-
-fn refusal<T: std::fmt::Debug>(result: Result<T, RpcError>) -> String {
-    let error = result.unwrap_err();
-    assert_eq!(error.code, RpcError::REFUSED_BY_GIT, "{}", error.message);
-    error.message
 }
 
 fn found(path: &Path, branch: &str) -> Found {
@@ -511,7 +405,7 @@ fn the_record_of_a_worktree_without_its_folder_can_go() {
     assert!(refusal(loss_again(&world, &path)).contains("knows nothing"));
 }
 
-fn loss_again(world: &World, path: &Path) -> Result<Loss, RpcError> {
+fn loss_again(world: &World, path: &Path) -> Result<Loss, Error> {
     loss(&world.main, path)
 }
 

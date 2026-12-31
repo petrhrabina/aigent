@@ -30,7 +30,6 @@ use crate::{
     disk::{DiskStamp, Overwrite},
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    source_control::{LineChange, Patch},
     style::SemanticStyles,
 };
 
@@ -96,31 +95,8 @@ pub enum ProxyRequest {
         path: PathBuf,
         positions: Vec<Position>,
     },
-    /// The patch between the last commit and the files, `None` is all that are changed. The text of
-    /// an open file goes before the disk.
-    GitPatch {
-        path: Option<PathBuf>,
-    },
-    /// The lines of an open file that the last commit has not so.
-    GitLineChanges {
-        path: PathBuf,
-    },
-    /// Puts the files into git's index as they are on the disk, or takes them back out of it.
-    GitStage {
-        paths: Vec<PathBuf>,
-        is_staged: bool,
-    },
-    /// Commits git's index. It answers once the hooks of the repository have ended.
-    GitCommit {
-        message: String,
-    },
-    /// Brings the files back to the last commit, what they are now goes to the trash.
-    GitThrowAway {
-        paths: Vec<PathBuf>,
-    },
-    GitGetRemoteFileUrl {
-        file: PathBuf,
-    },
+    /// Answers once the proxy has taken all changes of the texts that were sent before.
+    TakeChanges {},
     GetReferences {
         path: PathBuf,
         position: Position,
@@ -303,10 +279,6 @@ pub enum ProxyNotification {
     EnableVolt {
         volt: VoltInfo,
     },
-    GitCheckout {
-        reference: String,
-    },
-    GitInit {},
     /// Nobody waits for the answer to this request any more, so the servers need not go on with it.
     /// The request ends with an error, unless it was answered before.
     LspCancel {
@@ -374,16 +346,6 @@ fn on_disk() -> bool {
 #[serde(rename_all = "snake_case")]
 #[serde(tag = "method", content = "params")]
 pub enum ProxyResponse {
-    GitGetRemoteFileUrl {
-        file_url: String,
-    },
-    GitPatchResponse {
-        patch: Patch,
-    },
-    /// `None` where git does not know of the file: it is in no repository, or ignored.
-    GitLineChangesResponse {
-        changes: Option<Vec<LineChange>>,
-    },
     NewBufferResponse {
         content: String,
         /// The number of this text, the first change has a greater one by one.
@@ -649,14 +611,6 @@ impl ProxyRpcHandler {
         }
     }
 
-    pub fn git_init(&self) {
-        self.notification(ProxyNotification::GitInit {});
-    }
-
-    pub fn git_checkout(&self, reference: String) {
-        self.notification(ProxyNotification::GitCheckout { reference });
-    }
-
     pub fn install_volt(&self, volt: VoltInfo) {
         self.notification(ProxyNotification::InstallVolt { volt });
     }
@@ -823,14 +777,6 @@ impl ProxyRpcHandler {
         f: impl ProxyCallback + 'static,
     ) {
         self.request_async(ProxyRequest::GetDocumentSymbols { path }, f);
-    }
-
-    pub fn git_get_remote_file_url(
-        &self,
-        file: PathBuf,
-        f: impl ProxyCallback + 'static,
-    ) {
-        self.request_async(ProxyRequest::GitGetRemoteFileUrl { file }, f);
     }
 
     pub fn get_inline_completions(

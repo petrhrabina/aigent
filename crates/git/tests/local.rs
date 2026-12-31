@@ -11,17 +11,19 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use git::{ChangeKind, Changed, Error, LocalRepositories, Repositories};
+use buffer::OpenFiles;
+use floem_rope::Rope;
+use fs::Watches;
+use git::support::{commit_all, repository};
+use git::{ChangeKind, Changed, Error, LineChange, LocalRepositories, Repositories};
 use process::Environment;
-use root::Roots;
-use rpc::proxy::ProxyRequest;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(20);
 
 struct Test {
     folder: tempfile::TempDir,
-    roots: Roots,
+    open_files: OpenFiles,
     git: LocalRepositories,
     changed: mpsc::Receiver<Changed>,
 }
@@ -30,12 +32,11 @@ fn start() -> Test {
     start_with(Environment::inherited())
 }
 
-/// With a home folder of its own, which there can be once in a process: nextest gives each test one.
 fn start_with(environment: Environment) -> Test {
     let folder = tempfile::tempdir().unwrap();
-    paths::Directory::set_home(&folder.path().join("home")).unwrap();
-    let roots = Roots::new(root::IDLE, environment);
-    let git = LocalRepositories::new(roots.clone());
+    let open_files = OpenFiles::default();
+    let watches = Watches::new().unwrap();
+    let git = LocalRepositories::new(watches, open_files.clone(), environment);
     let (sender, changed) = mpsc::channel();
     let heard = git.changed();
     // The stream has no wait with a limit, the channel has.
@@ -48,7 +49,7 @@ fn start_with(environment: Environment) -> Test {
     });
     Test {
         folder,
-        roots,
+        open_files,
         git,
         changed,
     }
@@ -74,10 +75,9 @@ impl Test {
         {}
     }
 
-    /// The proxy watches the files once it has answered.
-    fn watch(&self, cwd: &Path) {
-        let request = ProxyRequest::GetOpenFilesContent {};
-        self.roots.ask(cwd, |root| root.request(request)).unwrap();
+    /// Until nothing more is told: the system can tell late of how the folders were made.
+    fn wait_for_rest(&self) {
+        while self.changed.recv_timeout(Duration::from_secs(1)).is_ok() {}
     }
 
     fn changes(&self, cwd: &Path) -> Vec<(String, ChangeKind)> {
@@ -92,19 +92,6 @@ fn init(cwd: &Path) -> git2::Repository {
     git2::Repository::init_opts(cwd, &options).unwrap()
 }
 
-/// Commits the files that are in the folder.
-fn commit_all(repository: &git2::Repository) {
-    let mut index = repository.index().unwrap();
-    let all = git2::IndexAddOption::DEFAULT;
-    index.add_all(["*"], all, None).unwrap();
-    index.write().unwrap();
-    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
-    let who = git2::Signature::now("Test", "test@example.invalid").unwrap();
-    repository
-        .commit(Some("HEAD"), &who, &who, "first", &tree, &[])
-        .unwrap();
-}
-
 #[test]
 fn changes_on_the_disk_are_told_and_then_known() {
     let test = start();
@@ -114,17 +101,17 @@ fn changes_on_the_disk_are_told_and_then_known() {
     assert_eq!(status.branch.as_deref(), Some("main"));
     assert_eq!(status.changes, []);
     let changed = Changed::Status(cwd.clone());
-    // The first state is told too.
-    test.wait_for(&changed);
-    // The proxy watches the files once it has answered.
-    test.watch(&cwd);
-
     fs::write(cwd.join("a.md"), "another").unwrap();
     test.wait_for(&changed);
     assert_eq!(
         test.changes(&cwd),
         [("a.md".to_string(), ChangeKind::Modified)]
     );
+    // The text is another, and the list is the same.
+    test.wait_for_rest();
+    fs::write(cwd.join("a.md"), "and another").unwrap();
+    let told = test.changed.recv_timeout(LIMIT).unwrap();
+    assert_eq!(told, Changed::Patches(cwd));
 }
 
 #[test]
@@ -199,8 +186,6 @@ fn a_folder_without_a_repository_has_no_branch_until_one_is_made() {
     let cwd = test.folder("app", &["a.md"]);
     let status = test.git.status(&cwd).unwrap();
     assert_eq!((status.branch, status.changes.len()), (None, 0));
-    test.watch(&cwd);
-
     commit_all(&init(&cwd));
     test.wait_for(&Changed::Status(cwd.clone()));
     let status = test.git.status(&cwd).unwrap();
@@ -208,16 +193,85 @@ fn a_folder_without_a_repository_has_no_branch_until_one_is_made() {
 }
 
 #[test]
-fn a_closed_folder_starts_anew_with_its_next_use() {
+fn a_folder_that_nobody_uses_is_not_looked_at_until_it_is_asked_for() {
+    let test = start();
+    let used = test.folder("used", &["a.md"]);
+    let left = test.folder("left", &["a.md"]);
+    let closed = test.folder("closed", &["a.md"]);
+    let folders = [&used, &left, &closed];
+    for cwd in folders {
+        commit_all(&init(cwd));
+        test.git.status(cwd).unwrap();
+    }
+    test.wait_for_rest();
+    test.git.close(&closed);
+    test.git.watch_only(std::slice::from_ref(&used));
+    // The watch of the other one ends on another thread.
+    thread::sleep(Duration::from_secs(1));
+    for cwd in folders {
+        fs::write(cwd.join("a.md"), "another").unwrap();
+    }
+    test.wait_for(&Changed::Patches(used.clone()));
+    let mut told = Vec::new();
+    while let Ok(event) = test.changed.recv_timeout(Duration::from_secs(1)) {
+        told.push(event);
+    }
+    let of_used = [
+        Changed::Status(used.clone()),
+        Changed::Patches(used.clone()),
+    ];
+    assert!(told.iter().all(|it| of_used.contains(it)), "{told:?}");
+    for cwd in folders {
+        assert_eq!(test.changes(cwd).len(), 1, "{cwd:?}");
+    }
+}
+
+#[test]
+fn what_is_written_and_not_saved_is_compared() {
     let test = start();
     let cwd = test.folder("app", &["a.md"]);
+    fs::create_dir(cwd.join("sub")).unwrap();
+    fs::write(cwd.join("sub/b.md"), "sub/b.md").unwrap();
     commit_all(&init(&cwd));
-    // Each proxy tells the first state of git it finds.
-    for _ in 0..2 {
-        test.git.status(&cwd).unwrap();
-        test.wait_for(&Changed::Status(cwd.clone()));
-        test.roots.close(&cwd);
+    // The window works over a part of the repository, by a link.
+    let link = test.folder.path().join("link");
+    fs::symlink(&cwd, &link).unwrap();
+    let sub = link.join("sub");
+    for (opened, asked) in [
+        (sub.join("b.md"), "b.md"),
+        (sub.join("../a.md"), "../a.md"),
+        (link.join("a.md"), "../a.md"),
+    ] {
+        let _open = test.open_files.open(&opened, Rope::from("written\n"));
+        let patch = test.git.diff(&sub, Some(asked)).unwrap();
+        assert!(patch.text.contains("+written"), "{asked}: {}", patch.text);
+        assert_eq!(patch.files[0].path, asked);
+        let changes = test.git.line_changes(&sub, &sub.join(asked)).unwrap();
+        let change = LineChange {
+            start: 0,
+            count: 1,
+            removed: 1,
+        };
+        assert_eq!(changes, Some(vec![change]), "{asked}");
     }
+    let changes = test.git.line_changes(&sub, &sub.join("b.md")).unwrap();
+    assert_eq!(changes, Some(vec![]), "it is as it was committed");
+    let elsewhere = test.folder("elsewhere", &["a.md"]);
+    let path = elsewhere.join("a.md");
+    assert_eq!(test.git.line_changes(&elsewhere, &path).unwrap(), None);
+}
+
+#[test]
+fn a_file_that_is_looked_at_is_heard_of_also_above_the_folder() {
+    let (held, _repository) = repository(&["a.txt", "sub/a.txt"]);
+    let test = start();
+    let sub = held.path().join("sub");
+    test.git.diff(&sub, Some("../a.txt")).unwrap();
+    test.wait_for_rest();
+    fs::write(held.path().join("a.txt"), "another").unwrap();
+    test.wait_for(&Changed::Status(sub.clone()));
+    let expected = [("../a.txt".to_string(), ChangeKind::Modified)];
+    assert_eq!(test.changes(&sub), expected);
 }
 
 #[test]
@@ -227,6 +281,8 @@ fn a_folder_that_is_gone_and_a_commit_without_a_message_are_told() {
     let error = test.git.status(&gone).unwrap_err();
     assert!(matches!(error, Error::NoFolder(cwd) if cwd == gone));
     let cwd = test.folder("app", &["a.md"]);
+    let error = test.git.commit(&gone, "First").unwrap_err();
+    assert!(matches!(error, Error::NoFolder(_)));
     let error = test.git.commit(&cwd, " \n").unwrap_err();
     assert_eq!(error.to_string(), "A commit needs a message");
 }

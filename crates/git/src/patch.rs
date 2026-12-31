@@ -6,21 +6,22 @@
 //! to the repository.
 
 use std::{
-    collections::HashMap,
     io::{self, Write as _},
     os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
+use buffer::OpenFiles;
 use floem_rope::Rope;
 use git2::{
     Diff, DiffFindOptions, DiffOptions, ErrorCode, FileMode, Index, IndexEntry,
     IndexTime, Oid, Repository, Tree,
 };
-use rpc::source_control::{FileDiff, LeftOut, LineChange, Patch, PatchFile};
 
-use crate::git::WorkspaceRepository;
+use crate::read::FileDiff;
+use crate::repository::WorkspaceRepository;
+use crate::{LeftOut, LineChange, Patch, PatchFile};
 
 const MB: usize = 1024 * 1024;
 
@@ -37,9 +38,6 @@ const LONGEST: usize = 10 * MB;
 /// The lines around a change where the whole file is too much.
 const FEW: u32 = 3;
 
-/// The texts of the open files by their paths, without `..`.
-pub(crate) type Open = HashMap<PathBuf, Rope>;
-
 /// One side of a file, as a tree of git has it.
 type Side = (Oid, FileMode);
 
@@ -47,12 +45,12 @@ type Side = (Oid, FileMode);
 type Reason = String;
 
 /// The patch of the file at `only`, or of all in `known`. A file that is not in `known` is compared
-/// too: it can be open with a text that was not saved.
+/// too: it can be open with a text that was not saved. The paths in the patch are from `workspace`.
 pub(crate) fn patch(
     workspace: &Path,
     known: &[FileDiff],
     only: Option<&Path>,
-    open: &Open,
+    open: &OpenFiles,
 ) -> Result<Patch> {
     let files = WorkspaceRepository::of(workspace)?;
     let comparison = Comparison::new(&files)?;
@@ -61,16 +59,21 @@ pub(crate) fn patch(
         Some(path) => vec![changed(known, path)],
     };
 
+    // For a reader a name that is no text is only one more thing to show.
+    let from = |path: &Path| {
+        path_from(workspace, path)
+            .unwrap_or_else(|| path.to_string_lossy().into_owned())
+    };
     let mut answer = Patch::default();
     let (mut before, mut after) = (Index::new()?, Index::new()?);
     for diff in &wanted {
-        match comparison.sides(diff, open)? {
+        match comparison.sides(diff, open.text(diff.path()).as_ref())? {
             Ok(Sides { old, new }) => {
                 put(&mut before, old)?;
                 put(&mut after, new)?;
             }
             Err(reason) => answer.left_out.push(LeftOut {
-                path: diff.path().clone(),
+                path: from(diff.path()),
                 reason,
             }),
         }
@@ -91,7 +94,7 @@ pub(crate) fn patch(
         let delta = whole.get_delta(index).context("A change is gone")?;
         let path = delta.new_file().path().or(delta.old_file().path());
         let name = path.context("A change has no path")?;
-        let path = files.path_of(name);
+        let path = from(&files.path_of(name));
         match text {
             Some(text) if answer.text.len() + text.len() <= LONGEST => {
                 answer.text.push_str(&text);
@@ -109,26 +112,23 @@ pub(crate) fn patch(
     Ok(answer)
 }
 
-/// The lines of `text`, the open file at `path`, that the last commit does not have so. `None` where
-/// git does not know of the file. A file that the commit does not have has none: it is all new, and
-/// a mark at every line would say nothing.
+/// The lines of the file at `path` that the last commit does not have so, in `text` when it is open and
+/// else on the disk. `None` where git does not know of the file. A file that the commit does not have has
+/// none: it is all new, and a mark at every line would say nothing.
 pub(crate) fn line_changes(
     workspace: &Path,
     known: &[FileDiff],
     path: &Path,
-    text: Rope,
+    text: Option<&Rope>,
 ) -> Result<Option<Vec<LineChange>>> {
-    let files = match WorkspaceRepository::of(workspace) {
-        Ok(files) => files,
-        Err(error) if is_absent(&error) => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(files) = WorkspaceRepository::find(workspace)? else {
+        return Ok(None);
     };
     let Ok(in_git) = files.path_in_git(path) else {
         return Ok(None);
     };
     let comparison = Comparison::new(&files)?;
-    let sides =
-        comparison.sides(&changed(known, path), &[(path.into(), text)].into())?;
+    let sides = comparison.sides(&changed(known, path), text)?;
     let Ok(Sides {
         old: Some(old),
         new: Some(new),
@@ -168,12 +168,19 @@ fn changed(known: &[FileDiff], path: &Path) -> FileDiff {
         .unwrap_or_else(|| FileDiff::Modified(path.to_path_buf()))
 }
 
-/// Whether the error says only that there is no repository, no commit or no such file in it.
-fn is_absent(error: &anyhow::Error) -> bool {
-    let error = error.downcast_ref::<git2::Error>();
-    error.is_some_and(|error| {
-        matches!(error.code(), ErrorCode::NotFound | ErrorCode::UnbornBranch)
-    })
+/// The path of a file from `cwd`. A repository can begin above `cwd`, so that can lead through
+/// `..`. `None` for a name that is no text.
+pub(crate) fn path_from(cwd: &Path, path: &Path) -> Option<String> {
+    let relative = cwd
+        .ancestors()
+        .enumerate()
+        .find_map(|(up, above)| {
+            let rest = path.strip_prefix(above).ok()?;
+            let ups = std::iter::repeat_n("..", up);
+            Some(ups.collect::<PathBuf>().join(rest))
+        })
+        .unwrap_or_else(|| path.to_path_buf());
+    Some(relative.to_str()?.to_string())
 }
 
 /// The two sides of one file, with its path on each. The path is another one after a rename.
@@ -216,12 +223,12 @@ impl<'a> Comparison<'a> {
     fn sides(
         &self,
         diff: &FileDiff,
-        open: &Open,
+        text: Option<&Rope>,
     ) -> Result<std::result::Result<Sides, Reason>> {
         let path = self.files.path_in_git(diff.path())?;
-        let old_path = match diff {
-            FileDiff::Renamed { old, .. } => self.files.path_in_git(old)?,
-            _ => path.clone(),
+        let old_path = match diff.old_path() {
+            Some(old) => self.files.path_in_git(old)?,
+            None => path.clone(),
         };
         let old = self.committed(&old_path)?;
         if let Some((id, FileMode::Blob | FileMode::BlobExecutable)) = old {
@@ -230,7 +237,7 @@ impl<'a> Comparison<'a> {
                 return Ok(Err(reason));
             }
         }
-        let new = match self.present(&path, diff.path(), open.get(diff.path()))? {
+        let new = match self.present(&path, diff.path(), text)? {
             Ok(new) => new,
             Err(reason) => return Ok(Err(reason)),
         };

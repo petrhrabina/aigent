@@ -7,7 +7,6 @@ pub mod file;
 mod parse;
 pub mod plugin;
 pub mod proxy;
-pub mod source_control;
 pub mod style;
 
 pub use parse::{Call, RequestId, RpcObject};
@@ -31,9 +30,6 @@ impl RpcError {
 
     /// The code of a read of a file that is not there.
     pub const NO_FILE: i64 = 4;
-
-    /// git has run and refused it, `message` is what it has said.
-    pub const REFUSED_BY_GIT: i64 = 5;
 
     /// The error of a request that nobody is there to answer any more.
     pub const HAS_STOPPED: &str = "the plugin or language server has stopped";

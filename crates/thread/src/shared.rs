@@ -541,8 +541,7 @@ impl Shared {
             // Only a worktree that is still there goes before the word of the user.
             Some(placed) => {
                 let now = repository::list(&main.cwd).map_err(|error| {
-                    let cause = io::Error::other(error.message);
-                    Error::NoWorktrees(Arc::new(cause))
+                    Error::NoWorktrees(Arc::new(io::Error::other(error)))
                 })?;
                 if now.iter().any(|it| it.path == cwd) {
                     of_folder
