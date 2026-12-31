@@ -4,10 +4,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use db::Database;
+use fs::Watches;
 use page::{Folders, LocalPages};
 use process::Environment;
 use record::Records;
-use root::Roots;
 use thread::{ClaudeSettings, LocalConversations, Setup};
 
 pub struct Home {
@@ -43,7 +43,7 @@ impl Home {
             database.clone(),
             projects.clone(),
             workspaces.clone(),
-            Roots::new(root::IDLE, environment.clone()),
+            Watches::new().unwrap(),
             environment.clone(),
         );
         let talks = LocalConversations::open(Setup {

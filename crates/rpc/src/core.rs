@@ -23,7 +23,6 @@ use crate::{
     disk::DiskStamp,
     file::PathObject,
     plugin::{PluginId, VoltInfo, VoltMetadata},
-    source_control::DiffInfo,
 };
 
 pub enum CoreRpc {
@@ -55,8 +54,6 @@ pub enum CoreNotification {
     OpenPaths {
         paths: Vec<PathObject>,
     },
-    /// Files came, went or got another name.
-    WorkspaceFileChange,
     /// The proxy has another text of an open file than the app, whose edits it can no longer
     /// follow. The app sends the whole text.
     TextNeeded {
@@ -119,12 +116,6 @@ pub enum CoreNotification {
         volt: VoltInfo,
         only_installing: bool,
     },
-    DiffInfo {
-        diff: DiffInfo,
-    },
-    /// A file or git's index was written, so what git says of the text of a file can be another also
-    /// where `DiffInfo` is the same.
-    PatchesChanged {},
     RunInTerminal {
         config: RunDebugConfig,
     },
@@ -258,18 +249,6 @@ impl CoreRpcHandler {
         {
             tracing::error!("{:?}", err);
         }
-    }
-
-    pub fn workspace_file_change(&self) {
-        self.notification(CoreNotification::WorkspaceFileChange);
-    }
-
-    pub fn diff_info(&self, diff: DiffInfo) {
-        self.notification(CoreNotification::DiffInfo { diff });
-    }
-
-    pub fn patches_changed(&self) {
-        self.notification(CoreNotification::PatchesChanged {});
     }
 
     pub fn open_file_changed(

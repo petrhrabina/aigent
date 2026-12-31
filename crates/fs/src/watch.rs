@@ -667,8 +667,12 @@ mod tests {
         let (done, is_done) = mpsc::channel();
         let dropped = own.clone();
         let subscription = watches.subscribe(&folder, Depth::All, move |_| {
-            drop(dropped.lock().take());
-            done.send(()).unwrap();
+            // The system can tell of how the folder was made before the subscription is there.
+            let subscription = dropped.lock().take();
+            if subscription.is_some() {
+                drop(subscription);
+                done.send(()).unwrap();
+            }
         });
         *own.lock() = Some(subscription.unwrap());
         crate::write(&file, "another").unwrap();

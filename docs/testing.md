@@ -108,7 +108,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 - **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`, které složky přidá jako workspaces. Další start nad stejnou domovskou složkou je `open_again`. Test je `async`.
 - **Na odpověď se nečeká.** Volání proxy zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
-- **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,5 s, tolik ji proxy sbírá, proto jich do jednoho testu nedávej víc, než je potřeba.
+- **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,1 s: sbírá se, dokud není 50 ms klid, nejdéle půl sekundy.
 - **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 

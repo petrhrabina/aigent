@@ -24,6 +24,7 @@ use terminal::{LocalShells, Programs};
 use thread::{ClaudeSettings, LocalConversations};
 use workflow::LocalEngine;
 
+use crate::store::Serving;
 use crate::{Error, LocalStore, Parts};
 
 /// The real parts of the window, which stand on one database and one set of proxies.
@@ -33,8 +34,13 @@ pub struct LocalParts {
     workspaces: workspace::LocalStore,
     projects: project::LocalStore,
     worktrees: worktree::LocalStore,
+    /// The watches of files, one of a folder for all parts but the proxies, which have their own.
+    watches: Watches,
+    repositories: Arc<LocalRepositories>,
     /// The proxy of each folder that is used, a main folder or a worktree.
     roots: Roots,
+    /// Held here too, as the worktrees tell it only as long as somebody holds it.
+    serving: Arc<Serving>,
     /// The texts of the files that are open in the proxies.
     open_files: OpenFiles,
     /// `None` offers no threads.
@@ -56,18 +62,30 @@ pub struct LocalParts {
 impl LocalParts {
     /// Starts nothing yet, the proxy of a folder starts with the first call for it. It has no threads:
     /// they are those of the person, so only [`Self::with_claude`] adds them.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn new(database: Database) -> Self {
         Self::in_environment(database, Environment::inherited())
     }
 
     /// With the environment for the programs of the user, such as the hooks of git and Claude Code.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn in_environment(database: Database, environment: Environment) -> Self {
         Self::build(database, root::IDLE, environment)
     }
 
     /// Ends the proxy of a folder this long after nobody has needed it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn with_idle_folders(database: Database, idle: Duration) -> Self {
         Self::build(database, idle, Environment::inherited())
@@ -80,20 +98,36 @@ impl LocalParts {
         let open_files = OpenFiles::default();
         let roots =
             Roots::with_open_files(idle, environment.clone(), open_files.clone());
+        let watches = Watches::new()
+            .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(
             database.clone(),
             projects.clone(),
             workspaces.clone(),
-            roots.clone(),
+            watches.clone(),
             environment.clone(),
         );
+        let repositories = Arc::new(LocalRepositories::new(
+            watches.clone(),
+            open_files.clone(),
+            environment.clone(),
+        ));
+        let serving = Arc::new(Serving {
+            roots: roots.clone(),
+            repositories: repositories.clone(),
+        });
+        let tenant: Weak<Serving> = Arc::downgrade(&serving);
+        worktrees.let_to(tenant);
         Self {
             database,
             records,
             workspaces,
             projects,
             worktrees,
+            watches,
+            repositories,
             roots,
+            serving,
             open_files,
             conversations: None,
             workflows: None,
@@ -265,16 +299,10 @@ impl LocalParts {
 
     /// All of them for a window. Each call would make others of those that nobody has asked for before, so it
     /// is made once.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn parts(&self) -> Parts {
-        let watches = Watches::new()
-            .expect("the system lets the files of a folder be watched");
-        let roots = || self.roots.clone();
-        let documents = LocalCopies::new(roots());
+        let documents = LocalCopies::new(self.roots.clone())
+            .with_repositories(self.repositories.clone());
         let documents = match self.grammars.clone() {
             Some(grammars) => documents.with_grammars(grammars),
             None => documents,
@@ -284,19 +312,19 @@ impl LocalParts {
             .map(|programs| LocalShells::new(self.environment.clone(), programs));
         Parts {
             store: Arc::new(LocalStore::new(self.database.clone())),
-            folders: Arc::new(roots()),
+            folders: self.serving.clone(),
             workspaces: Arc::new(self.workspaces.clone()),
             projects: Arc::new(self.projects.clone()),
             worktrees: Arc::new(self.worktrees.clone()),
             shells: shells.map(|it| Arc::new(it) as _),
-            repositories: Some(Arc::new(LocalRepositories::new(roots()))),
+            repositories: Some(self.repositories.clone()),
             searcher: Some(Arc::new(LocalSearcher::new(self.open_files.clone()))),
             tasks: self.tasks.clone().map(|it| it as _),
-            files: Some(Arc::new(LocalFiles::new(watches))),
+            files: Some(Arc::new(LocalFiles::new(self.watches.clone()))),
             pages: self.pages.clone().map(|it| it as _),
             workflows: self.workflows.clone().map(|it| it as _),
             threads: self.conversations.clone().map(|it| it as _),
-            servers: Some(Arc::new(LocalHost::new(roots()))),
+            servers: Some(Arc::new(LocalHost::new(self.roots.clone()))),
             documents: Some(Arc::new(documents)),
             settings: self.settings.clone(),
         }

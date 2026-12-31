@@ -9,11 +9,11 @@ use std::{
 
 use claude_agent::{Claude, Message, Settings};
 use db::Database;
+use fs::Watches;
 use futures::executor::block_on;
 use process::Environment;
 use project::{ProjectId, Store as _};
 use record::{Owner, Records};
-use root::Roots;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use workflow::{
@@ -120,7 +120,7 @@ impl World {
                 self.database.clone(),
                 self.projects(),
                 workspace::LocalStore::new(self.database.clone()),
-                Roots::new(root::IDLE, environment.clone()),
+                Watches::new().unwrap(),
                 environment,
             ),
             folders: Folders {

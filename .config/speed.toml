@@ -86,7 +86,7 @@ median = 5.0
 [folder.search_end]
 median = 60.0
 
-# Od zápisu nového souboru po chvíli, kdy o něm ví stav gitu. Změny na disku se půl sekundy sbírají.
-# Naměřeno 560 ms.
+# Od zápisu nového souboru po chvíli, kdy o něm ví stav gitu. Změny na disku se sbírají, dokud není 50 ms
+# klid. Naměřeno 114 ms, i při zátěži 140.
 [folder.git_new_file]
-median = 1100.0
+median = 250.0

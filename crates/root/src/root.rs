@@ -1,5 +1,5 @@
 //! The proxies of folders. One runs over each folder that is used, a main one or a worktree: it
-//! has its files, git, search, language servers and terminals.
+//! has its open files and language servers.
 //!
 //! ```text
 //! a call ── request ──▶ the thread of the proxy ── answer ──▶ the call, which waits for it
@@ -40,9 +40,6 @@ pub use error::Error;
 pub use messages::Listener;
 pub use roots::{IDLE, Roots};
 
-/// No hook runs for longer.
-const DAY: Duration = Duration::from_hours(24);
-
 /// Closed when the thread that holds the other end has ended, whatever the way.
 type Ended = Receiver<Infallible>;
 
@@ -68,8 +65,8 @@ pub struct Line {
 
 impl Line {
     /// Whether both lead to the same run of a proxy. A folder can have another one later.
-    #[must_use]
-    pub fn is_same(&self, other: &Self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
         self.ended.same_channel(&other.ended)
     }
 
@@ -247,23 +244,6 @@ impl Root {
     /// Those of [`Asked::wait`].
     pub fn request(&self, request: ProxyRequest) -> Result<ProxyResponse, Error> {
         self.line.ask(request).wait()
-    }
-
-    /// As [`Self::request`], for what ends when the hooks of a repository do, and those can run for
-    /// minutes.
-    ///
-    /// # Errors
-    ///
-    /// Those of [`Asked::wait`].
-    pub fn request_long(
-        &self,
-        request: ProxyRequest,
-    ) -> Result<ProxyResponse, Error> {
-        let line = Line {
-            limit: DAY,
-            ..self.line()
-        };
-        line.ask(request).wait()
     }
 }
 

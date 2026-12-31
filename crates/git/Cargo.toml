@@ -13,28 +13,41 @@ name = "git"
 path = "src/git.rs"
 
 [dependencies]
-crossbeam-channel = { workspace = true }
-futures           = { workspace = true }
-git2              = { workspace = true }
-gpui-kit          = { workspace = true }
-parking_lot       = { workspace = true }
-serde_json        = { workspace = true }
-thiserror         = { workspace = true }
-tracing           = { workspace = true }
+anyhow      = { workspace = true }
+futures     = { workspace = true }
+git2        = { workspace = true }
+gpui-kit    = { workspace = true }
+notify      = { workspace = true }
+parking_lot = { workspace = true }
+serde_json  = { workspace = true }
+tempfile    = { workspace = true }
+thiserror   = { workspace = true }
+tracing     = { workspace = true }
 
+# What is thrown away goes there first.
+trash = "3.0.6"
+
+buffer      = { workspace = true }
 diagnostics = { workspace = true }
 events      = { workspace = true }
+floem_rope  = { workspace = true }
+fs          = { workspace = true }
 loadable    = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
+paths       = { workspace = true }
+process     = { workspace = true }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile = { workspace = true }
+# The tests of what is logged read the events.
+tracing-subscriber = { workspace = true }
 
-fs      = { workspace = true }
+git     = { workspace = true, features = ["test-support"] }
 paths   = { workspace = true, features = ["test-support"] }
-process = { workspace = true }
+process = { workspace = true, features = ["test-support"] }
+
+[features]
+# `support`: repositories and a trash for the tests.
+test-support = ["paths/test-support"]
 
 [lints]
 workspace = true

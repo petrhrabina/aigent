@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 /// The open files with their texts of now. A copy has the same ones.
 ///
 /// Who has a file open tells its text by an [`OpenFile`], who reads files asks for [`Self::text`] before
-/// the disk.
+/// the disk. A path with `..` in it is the same one as without.
 #[derive(Clone, Default)]
 pub struct OpenFiles(Arc<Mutex<Shared>>);
 
@@ -25,17 +25,18 @@ struct Shared {
 impl OpenFiles {
     /// The file is open with this text until what is returned is dropped.
     pub fn open(&self, path: &Path, text: Rope) -> OpenFile {
+        let path = fs::plain(path);
         let mut shared = self.0.lock();
         shared.last += 1;
         let id = shared.last;
         shared
             .texts
-            .entry(path.to_path_buf())
+            .entry(path.clone())
             .or_default()
             .push((id, text));
         OpenFile {
             files: self.clone(),
-            path: path.to_path_buf(),
+            path,
             id,
         }
     }
@@ -44,8 +45,9 @@ impl OpenFiles {
     /// text that was told last.
     #[must_use]
     pub fn text(&self, path: &Path) -> Option<Rope> {
+        let path = fs::plain(path);
         let shared = self.0.lock();
-        let (_, text) = shared.texts.get(path)?.last()?;
+        let (_, text) = shared.texts.get(&path)?.last()?;
         Some(text.clone())
     }
 }
@@ -105,7 +107,7 @@ mod tests {
         assert_eq!(text().as_deref(), Some("two"));
 
         // The same file by way of another folder.
-        let second = files.open(path, Rope::from("other"));
+        let second = files.open(Path::new("/a/c/../b.txt"), Rope::from("other"));
         assert_eq!(text().as_deref(), Some("other"));
         first.set(Rope::from("three"));
         assert_eq!(text().as_deref(), Some("three"));

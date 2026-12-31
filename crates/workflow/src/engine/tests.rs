@@ -81,7 +81,7 @@ fn engine_over(
             database.clone(),
             project::LocalStore::new(database.clone()),
             workspace::LocalStore::new(database.clone()),
-            root::Roots::new(root::IDLE, environment.clone()),
+            fs::Watches::new().unwrap(),
             environment,
         ),
         folders: Folders {
