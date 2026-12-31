@@ -668,7 +668,7 @@ impl Data {
     fn text(&self, cwd: &Path, path: &str) -> Result<String, document::Error> {
         let files = self.files_in(cwd);
         let files =
-            files.map_err(|_| document::Error::NoFolder(cwd.to_path_buf()))?;
+            files.map_err(|_| document::Error::NotFound(path.to_string()))?;
         files.text(path)
     }
 
@@ -882,8 +882,6 @@ impl Copies for FakeWorld {
         text: DocumentText,
         origin: &DocumentOrigin,
     ) -> Result<Box<dyn DocumentCopy>, document::Error> {
-        let known = self.answer().check_folder(cwd);
-        known.map_err(|_| document::Error::NoFolder(cwd.to_path_buf()))?;
         let say = self.copies_say.clone();
         Ok(self.documents.reopen(cwd, path, text, origin, say))
     }

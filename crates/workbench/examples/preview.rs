@@ -1175,7 +1175,7 @@ fn main() {
     let disk = tempfile::tempdir().expect("a temporary folder can be made");
     paths::Directory::set_home(&disk.path().join("home"))
         .expect("nothing has asked for the home folder yet");
-    // The proxy tells of its folder from its own threads.
+    // The parts tell of the folder from their own threads.
     cx.allow_parking();
     for (name, kind, prepare) in REAL.iter().copied() {
         if !name.contains(&wanted) {

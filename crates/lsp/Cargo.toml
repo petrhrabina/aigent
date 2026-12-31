@@ -23,19 +23,19 @@ events            = { workspace = true }
 explorer          = { workspace = true }
 floem-editor-core = { workspace = true }
 floem_rope        = { workspace = true }
+fs                = { workspace = true }
 futures           = { workspace = true }
 fuzzy             = { workspace = true }
 globset           = { workspace = true }
 gpui-kit          = { workspace = true }
 jsonrpc-lite      = "0.6.0"
+keeper            = { workspace = true }
 loadable          = { workspace = true }
 lsp-types         = { workspace = true }
 meta              = { workspace = true }
 parking_lot       = { workspace = true }
 process           = { workspace = true }
 psp-types         = { workspace = true }
-root              = { workspace = true }
-rpc               = { workspace = true }
 search            = { workspace = true }
 serde             = { workspace = true }
 serde_json        = { workspace = true }

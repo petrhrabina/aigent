@@ -12,17 +12,16 @@ use std::{
     },
 };
 
+use crate::{
+    answers::{Abilities, Coloured},
+    ids::{PluginId, RequestId, VoltID},
+    refusal::RpcError,
+};
 use floem_rope::Rope;
 use lsp_types::{
     DidOpenTextDocumentParams, SemanticTokens, TextDocumentIdentifier,
     TextDocumentItem,
     notification::{DidOpenTextDocument, Notification},
-};
-use rpc::{
-    RequestId, RpcError,
-    plugin::{PluginId, VoltID},
-    proxy::Abilities,
-    style::LineStyle,
 };
 use serde_json::Value;
 
@@ -38,6 +37,8 @@ use crate::{
 
 /// An open document as the servers have been told of it. One that starts later is given this.
 pub(crate) struct OpenFile {
+    /// A later opening of the same file has another one, and nothing of the earlier one is for it.
+    pub(crate) id: u64,
     pub(crate) language_id: String,
     pub(crate) version: i32,
     pub(crate) text: Rope,
@@ -131,7 +132,7 @@ impl Running {
 
                 // make a direct callback with an "error"
                 f(
-                    rpc::plugin::PluginId(0),
+                    PluginId(0),
                     Err(RpcError {
                         code: 0,
                         message: RpcError::NO_PLUGIN.to_string(),
@@ -229,7 +230,7 @@ impl Running {
         self.waiting.remove(&plugin.plugin_id);
         plugin.shutdown();
         self.rpc.take_back(plugin.plugin_id);
-        self.rpc.core_rpc.servers_changed();
+        self.rpc.sayer.servers_changed();
     }
 
     /// The plugins and servers that are told of the files. Another one is given all that is open once
@@ -241,7 +242,7 @@ impl Running {
         plugins.filter(|it| !self.waiting.contains(&it.plugin_id))
     }
 
-    /// The texts are those the queue has come to. The proxy can be further, and the changes in
+    /// The texts are those the queue has come to. The documents can be further, and the changes in
     /// between would come to this server once more.
     pub(crate) fn tell_open_files(&self, plugin: &PluginServerRpcHandler) {
         for (path, open) in &self.open_files {
@@ -265,13 +266,22 @@ impl Running {
         }
     }
 
+    /// Whether the file is open with this number, and not only by a later opening.
+    fn is_open(&self, id: u64, path: &Path) -> bool {
+        self.open_files.get(path).is_some_and(|it| it.id == id)
+    }
+
     pub(crate) fn handle_did_save_text_document(
         &mut self,
+        id: u64,
         language_id: &str,
         path: &Path,
         text_document: &TextDocumentIdentifier,
         text: &Rope,
     ) {
+        if !self.is_open(id, path) {
+            return;
+        }
         for plugin in self.told_of_files() {
             plugin.handle_rpc(PluginServerRpc::DidSaveTextDocument {
                 language_id: language_id.to_string(),
@@ -284,13 +294,16 @@ impl Running {
 
     pub(crate) fn handle_did_change_text_document(
         &mut self,
+        id: u64,
         change: DocumentChange,
     ) {
         let path = change.document.uri.to_file_path().ok();
-        if let Some(open) = path.and_then(|path| self.open_files.get_mut(&path)) {
-            open.version = change.document.version;
-            open.text = change.after.clone();
-        }
+        let open = path.and_then(|path| self.open_files.get_mut(&path));
+        let Some(open) = open.filter(|it| it.id == id) else {
+            return;
+        };
+        open.version = change.document.version;
+        open.text = change.after.clone();
         let change = Arc::new(change);
         for plugin in self.told_of_files() {
             plugin
@@ -303,7 +316,7 @@ impl Running {
         plugin_id: PluginId,
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     ) {
         if let Some(plugin) = self.plugins.get(&plugin_id) {
             plugin.handle_rpc(PluginServerRpc::FormatSemanticTokens {

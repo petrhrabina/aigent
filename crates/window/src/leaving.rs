@@ -400,7 +400,8 @@ impl WindowState {
             }
             Leaving::RemovedWorktree(ref removed) => {
                 let removed = removed.clone();
-                // All of its tabs and terminals: what is open there would start its proxy again.
+                // All of its tabs and terminals: what is open there would start its language
+                // servers again.
                 self.close_given_up(&leaving, cx);
                 let closed = self.closed_by(&leaving).into_iter().cloned();
                 for tab in closed.collect::<Vec<_>>() {

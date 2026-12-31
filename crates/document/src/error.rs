@@ -1,6 +1,5 @@
 use std::error::Error as _;
 use std::io;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Why something cannot be done with a file.
@@ -9,9 +8,6 @@ pub enum Error {
     /// There is no such file, by its path.
     #[error("The file {0} does not exist")]
     NotFound(String),
-    /// The folder that it would be in is gone.
-    #[error("The folder {} does not exist", .0.display())]
-    NoFolder(PathBuf),
     /// It is a folder, a device or a pipe.
     #[error("{0} is not a file")]
     NotFile(String),
@@ -82,25 +78,6 @@ impl Error {
             _ => Self::Unreadable {
                 what: format!("The file {path}"),
                 source: error.into(),
-            },
-        }
-    }
-
-    /// What runs the language servers of the folder has not started.
-    pub(crate) fn of_answer(what: String, error: root::Error) -> Self {
-        match error {
-            root::Error::Folder { cwd, source }
-                if source.kind() == io::ErrorKind::NotFound =>
-            {
-                Self::NoFolder(cwd)
-            }
-            root::Error::Folder { cwd, source } => Self::Unreadable {
-                what: format!("The folder {}", cwd.display()),
-                source,
-            },
-            source => Self::Failed {
-                what,
-                source: Arc::new(source),
             },
         }
     }

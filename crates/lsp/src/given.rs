@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 
+use crate::{ids::PluginId, said::Sayer};
 use lsp_types::{
     ProgressParams, ProgressParamsValue, ProgressToken, PublishDiagnosticsParams,
     Url, WorkDoneProgress, WorkDoneProgressEnd,
 };
-use rpc::{core::CoreRpcHandler, plugin::PluginId};
 
 /// What plugins and their servers have given that stays until they take it back, kept apart for
 /// each, so that one that ends takes its own along.
 pub(crate) struct Given {
-    core_rpc: CoreRpcHandler,
+    sayer: Sayer,
     /// The files that each has diagnostics of.
     diagnostics: HashSet<(PluginId, Url)>,
     progress: HashSet<(PluginId, ProgressToken)>,
@@ -17,9 +17,9 @@ pub(crate) struct Given {
 }
 
 impl Given {
-    pub(crate) fn new(core_rpc: CoreRpcHandler) -> Self {
+    pub(crate) fn new(sayer: Sayer) -> Self {
         Self {
-            core_rpc,
+            sayer,
             diagnostics: HashSet::new(),
             progress: HashSet::new(),
             ended: HashSet::new(),
@@ -41,7 +41,7 @@ impl Given {
         } else {
             self.diagnostics.insert(file)
         };
-        self.core_rpc.publish_diagnostics(plugin, diagnostics);
+        self.sayer.publish_diagnostics(plugin, diagnostics);
     }
 
     pub(crate) fn progress(&mut self, plugin: PluginId, progress: ProgressParams) {
@@ -55,7 +55,7 @@ impl Given {
             WorkDoneProgress::Report(_) => false,
             WorkDoneProgress::End(_) => self.progress.remove(&key),
         };
-        self.core_rpc.work_done_progress(plugin, progress);
+        self.sayer.work_done_progress(plugin, progress);
     }
 
     /// Takes back all that `plugin` has given, and takes nothing more from it.
@@ -67,12 +67,12 @@ impl Given {
             let end = WorkDoneProgress::End(WorkDoneProgressEnd { message: None });
             let value = ProgressParamsValue::WorkDone(end);
             let progress = ProgressParams { token, value };
-            self.core_rpc.work_done_progress(plugin, progress);
+            self.sayer.work_done_progress(plugin, progress);
         }
         let files = self.diagnostics.extract_if(|(of, _)| *of == plugin);
         for (_, uri) in files {
             let none = PublishDiagnosticsParams::new(uri, Vec::new(), None);
-            self.core_rpc.publish_diagnostics(plugin, none);
+            self.sayer.publish_diagnostics(plugin, none);
         }
     }
 }
@@ -83,13 +83,13 @@ mod tests {
         Diagnostic, ProgressParamsValue, ProgressToken, PublishDiagnosticsParams,
         Range, Url, WorkDoneProgress,
     };
-    use rpc::{
-        core::{CoreNotification, CoreRpc, CoreRpcHandler},
-        plugin::PluginId,
-    };
     use serde_json::json;
 
     use super::Given;
+    use crate::{
+        ids::PluginId,
+        said::{Said, Sayer},
+    };
 
     const ONE: PluginId = PluginId(1);
     const TWO: PluginId = PluginId(2);
@@ -106,26 +106,23 @@ mod tests {
     }
 
     /// The files told of since the last time, each with its server and the errors of that.
-    fn told(core_rpc: &CoreRpcHandler) -> Vec<(PluginId, String, Vec<String>)> {
-        let mut told: Vec<_> = core_rpc
+    fn told(sayer: &Sayer) -> Vec<(PluginId, String, Vec<String>)> {
+        let mut told: Vec<_> = sayer
             .rx()
             .try_iter()
-            .filter_map(|rpc| match rpc {
-                CoreRpc::Notification(notification) => match *notification {
-                    CoreNotification::PublishDiagnostics {
+            .filter_map(|said| match said {
+                Said::DiagnosticsPublished {
+                    server,
+                    diagnostics,
+                } => {
+                    let file = diagnostics.uri.path_segments()?.next_back()?;
+                    let errors = diagnostics.diagnostics.iter();
+                    Some((
                         server,
-                        diagnostics,
-                    } => {
-                        let file = diagnostics.uri.path_segments()?.next_back()?;
-                        let errors = diagnostics.diagnostics.iter();
-                        Some((
-                            server,
-                            file.to_string(),
-                            errors.map(|error| error.message.clone()).collect(),
-                        ))
-                    }
-                    _ => None,
-                },
+                        file.to_string(),
+                        errors.map(|error| error.message.clone()).collect(),
+                    ))
+                }
                 _ => None,
             })
             .collect();
@@ -145,47 +142,47 @@ mod tests {
     /// Each list speaks of the text at a version of its own, so they cannot be put together here.
     #[test]
     fn the_list_of_each_server_is_told_as_its_own() {
-        let core_rpc = CoreRpcHandler::new();
-        let mut given = Given::new(core_rpc.clone());
+        let sayer = Sayer::new();
+        let mut given = Given::new(sayer.clone());
         publish(&mut given, ONE, "a.rs", &["type", "borrow"]);
         publish(&mut given, TWO, "a.rs", &["spelling"]);
         assert_eq!(
-            told(&core_rpc),
+            told(&sayer),
             [
                 file(ONE, "a.rs", &["type", "borrow"]),
                 file(TWO, "a.rs", &["spelling"]),
             ]
         );
         publish(&mut given, ONE, "a.rs", &[]);
-        assert_eq!(told(&core_rpc), [file(ONE, "a.rs", &[])]);
+        assert_eq!(told(&sayer), [file(ONE, "a.rs", &[])]);
     }
 
     #[test]
     fn one_that_ends_takes_its_own_along_and_gives_no_more() {
-        let core_rpc = CoreRpcHandler::new();
-        let mut given = Given::new(core_rpc.clone());
+        let sayer = Sayer::new();
+        let mut given = Given::new(sayer.clone());
         publish(&mut given, ONE, "a.rs", &["type"]);
         publish(&mut given, TWO, "a.rs", &["spelling"]);
         publish(&mut given, ONE, "b.rs", &["type"]);
         publish(&mut given, TWO, "c.rs", &["spelling"]);
-        told(&core_rpc);
+        told(&sayer);
         given.take_back(ONE);
         assert_eq!(
-            told(&core_rpc),
+            told(&sayer),
             [file(ONE, "a.rs", &[]), file(ONE, "b.rs", &[])],
             "what the other one knows stays"
         );
         // What was on its way when it ended.
         publish(&mut given, ONE, "a.rs", &["type"]);
-        assert_eq!(told(&core_rpc), []);
+        assert_eq!(told(&sayer), []);
         given.take_back(ONE);
-        assert_eq!(told(&core_rpc), [], "once");
+        assert_eq!(told(&sayer), [], "once");
     }
 
     #[test]
     fn what_one_that_ends_was_at_is_done() {
-        let core_rpc = CoreRpcHandler::new();
-        let mut given = Given::new(core_rpc.clone());
+        let sayer = Sayer::new();
+        let mut given = Given::new(sayer.clone());
         let begin = |given: &mut Given, plugin, token: &str| {
             let value = json!({ "kind": "begin", "title": "Indexing" });
             let progress = json!({ "token": token, "value": value });
@@ -193,18 +190,15 @@ mod tests {
         };
         // Each token, and whether it has begun.
         let told = || -> Vec<(ProgressToken, bool)> {
-            let of = |rpc| match rpc {
-                CoreRpc::Notification(notification) => match *notification {
-                    CoreNotification::WorkDoneProgress { progress, .. } => {
-                        let ProgressParamsValue::WorkDone(value) = progress.value;
-                        let begins = matches!(value, WorkDoneProgress::Begin(_));
-                        Some((progress.token, begins))
-                    }
-                    _ => None,
-                },
+            let of = |said| match said {
+                Said::WorkProgressed { progress, .. } => {
+                    let ProgressParamsValue::WorkDone(value) = progress.value;
+                    let begins = matches!(value, WorkDoneProgress::Begin(_));
+                    Some((progress.token, begins))
+                }
                 _ => None,
             };
-            core_rpc.rx().try_iter().filter_map(of).collect()
+            sayer.rx().try_iter().filter_map(of).collect()
         };
         let token = |token: &str| ProgressToken::String(token.to_string());
         begin(&mut given, ONE, "one");

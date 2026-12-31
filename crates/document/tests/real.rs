@@ -20,10 +20,9 @@ mod questions;
 #[path = "real/server.rs"]
 mod server;
 
-use lsp::{Host, LocalHost, LocalServes, News};
+use lsp::{Host, LocalHost, News, ServedFolders};
 use plugin::LocalPlugins;
 use process::Environment;
-use root::Roots;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -69,17 +68,17 @@ fn open_window(shown: &Entity<Shown>, cx: &mut TestAppContext) -> AnyWindowHandl
     *cx.windows().last().unwrap()
 }
 
-/// The language servers that the installed plugins give.
-fn serves() -> Arc<LocalServes> {
+/// The folders with the language servers that the installed plugins give.
+fn folders() -> ServedFolders {
     let plugins = Arc::new(LocalPlugins::default());
-    Arc::new(LocalServes::new(Environment::inherited(), plugins))
+    ServedFolders::new(lsp::IDLE, Environment::inherited(), plugins)
 }
 
 struct Test {
     _folder: tempfile::TempDir,
     cwd: PathBuf,
     capture: Capture,
-    roots: Roots,
+    folders: ServedFolders,
     copies: Arc<LocalCopies>,
     events: RefCell<UnboundedReceiver<document::News>>,
     servers: LocalHost,
@@ -107,14 +106,14 @@ impl Test {
         fs::create_dir(&cwd).unwrap();
         // As the workspaces have it, and the servers say it.
         let cwd = cwd.canonicalize().unwrap();
-        let roots = Roots::new(root::IDLE, serves());
+        let folders = folders();
         let copies = Arc::new(LocalCopies::new(
-            roots.clone(),
+            folders.clone(),
             Watches::new().unwrap(),
             OpenFiles::default(),
         ));
         let events = RefCell::new(copies.news());
-        let servers = LocalHost::new(roots.clone());
+        let servers = LocalHost::new(folders.clone());
         let news = RefCell::new(servers.news());
 
         cx.executor().allow_parking();
@@ -125,7 +124,7 @@ impl Test {
             window: Cell::new(open_window(&shown, cx)),
             _folder: folder,
             cwd,
-            roots,
+            folders,
             copies,
             events,
             servers,
@@ -353,23 +352,18 @@ fn a_fast_typist_loses_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn after_the_proxy_has_ended_the_copy_is_made_again(cx: &mut TestAppContext) {
+fn the_text_goes_on_after_the_servers_have_ended(cx: &mut TestAppContext) {
     let test = Test::new("document-ended", cx);
     let open = test.open("one", cx);
     test.write(&open, "1 ", cx);
     test.assert_same(&open, cx);
-    // Another program has written since, and the proxy ends.
-    fs::write(test.cwd.join(FILE), "theirs").unwrap();
-    test.roots.close(&test.cwd);
-    // Its thread needs a while to end, until then what is sent is lost without a word.
+    let before = test.copy().revision;
+    test.folders.close(&test.cwd);
     test.write(&open, "2 ", cx);
-    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(test.copy().text, "1 2 one");
+    // It is the same copy, which has only heard of one more change.
+    assert_eq!(test.copy().revision, before + 1);
     test.write(&open, "3 ", cx);
-    // Written while it is opened again.
-    test.write(&open, "4 ", cx);
-    cx.run_until_parked();
-    assert_eq!(test.copy().text, "1 2 3 4 one");
-    test.write(&open, "5 ", cx);
     test.assert_same(&open, cx);
     test.capture.expect_errors(&[]);
 }

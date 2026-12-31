@@ -109,8 +109,7 @@ jeho zjištění počká až volání `command`. Prostředí Aigentu se za běhu
 
 Výjimku mají jen skripty sestavení (`build.rs`), nejsou součást aplikace.
 
-Z kódu Lapce zbývají `rpc` a `root`, rozpustí je další plán. Jazykové servery jsou v `lsp`, pluginy, které je
-spouští, v `plugin`.
+Z kódu Lapce zbývají jazykové servery v `lsp` a pluginy, které je spouští, v `plugin`.
 
 ## Co se ze Zedu nebere
 

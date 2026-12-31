@@ -40,8 +40,6 @@ grammars    = { workspace = true }
 language    = { workspace = true }
 loadable    = { workspace = true }
 lsp         = { workspace = true }
-root        = { workspace = true }
-rpc         = { workspace = true }
 serde_json  = { workspace = true }
 thiserror   = { workspace = true }
 

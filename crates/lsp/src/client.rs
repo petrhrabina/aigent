@@ -9,6 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{
+    answers::Coloured,
+    ids::{PluginId, VoltID},
+    refusal::RpcError,
+    said::Sayer,
+};
 use anyhow::{Context as _, Result, anyhow};
 use crossbeam_channel::{Receiver, Sender, select};
 use floem_rope::Rope;
@@ -22,12 +28,6 @@ use lsp_types::{
 };
 use parking_lot::{Condvar, Mutex};
 use process::Environment;
-use rpc::{
-    RpcError,
-    core::CoreRpcHandler,
-    plugin::{PluginId, VoltID},
-    style::LineStyle,
-};
 use serde_json::Value;
 
 use crate::{
@@ -177,7 +177,7 @@ impl PluginServerHandler for LspClient {
         &self,
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     ) {
         self.host.format_semantic_tokens(&tokens, &text, f);
     }
@@ -307,11 +307,11 @@ impl Read {
                 Err(err) => {
                     // A server that Lapce asked to stop has stopped as it should.
                     let level = if self.server_rpc.stop_was_asked() {
-                        rpc::core::LogLevel::Info
+                        crate::said::LogLevel::Info
                     } else {
-                        rpc::core::LogLevel::Error
+                        crate::said::LogLevel::Error
                     };
-                    self.catalog_rpc.core_rpc.log(
+                    self.catalog_rpc.sayer.log(
                         level,
                         format!("lsp server {} stopped! ({err:#})", self.server),
                         Some(format!(
@@ -334,7 +334,7 @@ impl Read {
 }
 
 /// Logs what the server writes to its standard error until its end.
-fn log_errors(stderr: ChildStderr, core_rpc: &CoreRpcHandler, volt_id: &VoltID) {
+fn log_errors(stderr: ChildStderr, sayer: &Sayer, volt_id: &VoltID) {
     let mut reader = Box::new(BufReader::new(stderr));
     loop {
         let mut line = String::new();
@@ -343,8 +343,8 @@ fn log_errors(stderr: ChildStderr, core_rpc: &CoreRpcHandler, volt_id: &VoltID) 
                 if n == 0 {
                     return;
                 }
-                core_rpc.log(
-                    rpc::core::LogLevel::Trace,
+                sayer.log(
+                    crate::said::LogLevel::Trace,
                     without_message(line.trim_end()).into_owned(),
                     Some(format!(
                         "lsp::client::{}::{}::stderr",
@@ -441,9 +441,9 @@ impl LspClient {
         };
         thread::spawn(move || read.messages(stdout));
 
-        let core_rpc = plugin_rpc.core_rpc.clone();
+        let sayer = plugin_rpc.sayer.clone();
         let volt_id_closure = volt_id.clone();
-        thread::spawn(move || log_errors(stderr, &core_rpc, &volt_id_closure));
+        thread::spawn(move || log_errors(stderr, &sayer, &volt_id_closure));
 
         let host = PluginHostHandler::new(
             workspace.clone(),
@@ -451,7 +451,7 @@ impl LspClient {
             volt_id,
             volt_display_name,
             document_selector,
-            plugin_rpc.core_rpc.clone(),
+            plugin_rpc.sayer.clone(),
             server_rpc.clone(),
             plugin_rpc.clone(),
         );

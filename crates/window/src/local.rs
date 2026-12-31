@@ -12,13 +12,12 @@ use explorer::LocalFiles;
 use fs::Watches;
 use git::LocalRepositories;
 use grammars::Grammars;
-use lsp::{LocalHost, LocalServes};
+use lsp::{LocalHost, ServedFolders};
 use page::LocalPages;
 use paths::Directory;
 use plugin::LocalPlugins;
 use process::Environment;
 use record::Records;
-use root::Roots;
 use search::LocalSearcher;
 use taskfile::LocalTasks;
 use terminal::{LocalShells, Programs};
@@ -28,7 +27,7 @@ use workflow::LocalEngine;
 use crate::store::Serving;
 use crate::{Error, LocalStore, Parts};
 
-/// The real parts of the window, which stand on one database and one set of proxies.
+/// The real parts of the window, which stand on one database and one set of served folders.
 pub struct LocalParts {
     database: Database,
     records: Records,
@@ -38,8 +37,8 @@ pub struct LocalParts {
     /// The watches of files, one of a folder for all parts.
     watches: Watches,
     repositories: Arc<LocalRepositories>,
-    /// The proxy of each folder that is used, a main folder or a worktree.
-    roots: Roots,
+    /// The language servers of each folder that is used, a main folder or a worktree.
+    folders: ServedFolders,
     /// Held here too, as the worktrees tell it only as long as somebody holds it.
     serving: Arc<Serving>,
     /// The texts of the open files.
@@ -61,8 +60,8 @@ pub struct LocalParts {
 }
 
 impl LocalParts {
-    /// Starts nothing yet, the proxy of a folder starts with the first call for it. It has no threads:
-    /// they are those of the person, so only [`Self::with_claude`] adds them.
+    /// Starts nothing yet, the language servers of a folder start with its first open document. It has
+    /// no threads: they are those of the person, so only [`Self::with_claude`] adds them.
     ///
     /// # Panics
     ///
@@ -79,10 +78,10 @@ impl LocalParts {
     /// Panics when the system does not let files be watched.
     #[must_use]
     pub fn in_environment(database: Database, environment: Environment) -> Self {
-        Self::build(database, root::IDLE, environment)
+        Self::build(database, lsp::IDLE, environment)
     }
 
-    /// Ends the proxy of a folder this long after nobody has needed it.
+    /// Ends the language servers of a folder this long after nobody has needed them.
     ///
     /// # Panics
     ///
@@ -98,8 +97,7 @@ impl LocalParts {
         let records = Records::new(database.clone());
         let open_files = OpenFiles::default();
         let plugins = Arc::new(LocalPlugins::default());
-        let serves = LocalServes::new(environment.clone(), plugins);
-        let roots = Roots::new(idle, Arc::new(serves));
+        let folders = ServedFolders::new(idle, environment.clone(), plugins);
         let watches = Watches::new()
             .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(
@@ -115,7 +113,7 @@ impl LocalParts {
             environment.clone(),
         ));
         let serving = Arc::new(Serving {
-            roots: roots.clone(),
+            folders: folders.clone(),
             repositories: repositories.clone(),
         });
         let tenant: Weak<Serving> = Arc::downgrade(&serving);
@@ -128,7 +126,7 @@ impl LocalParts {
             worktrees,
             watches,
             repositories,
-            roots,
+            folders,
             serving,
             open_files,
             conversations: None,
@@ -201,10 +199,10 @@ impl LocalParts {
         &self.worktrees
     }
 
-    /// The proxies of the folders, for who works over them too.
+    /// The language servers of the folders, for who works over them too.
     #[must_use]
-    pub fn roots(&self) -> &Roots {
-        &self.roots
+    pub fn folders(&self) -> &ServedFolders {
+        &self.folders
     }
 
     /// Offers the pages too, before [`Self::with_claude`], which can read them. When there are none, those that Aigent brings are written to the folder, once.
@@ -304,7 +302,7 @@ impl LocalParts {
     #[must_use]
     pub fn parts(&self) -> Parts {
         let documents = LocalCopies::new(
-            self.roots.clone(),
+            self.folders.clone(),
             self.watches.clone(),
             self.open_files.clone(),
         )
@@ -330,7 +328,7 @@ impl LocalParts {
             pages: self.pages.clone().map(|it| it as _),
             workflows: self.workflows.clone().map(|it| it as _),
             threads: self.conversations.clone().map(|it| it as _),
-            servers: Some(Arc::new(LocalHost::new(self.roots.clone()))),
+            servers: Some(Arc::new(LocalHost::new(self.folders.clone()))),
             documents: Some(Arc::new(documents)),
             settings: self.settings.clone(),
         }

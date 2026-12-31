@@ -21,7 +21,8 @@ const FOLDER: &str = "AIGENT_TEST_SERVER";
 pub(crate) struct Server(PathBuf);
 
 impl Server {
-    /// Installs a volt for Rust that starts the server. It has to be there before the proxy.
+    /// Installs a volt for Rust that starts the server. It has to be there before the first
+    /// file is open.
     pub(crate) fn install() -> Self {
         let folder = paths::Directory::plugins_directory().unwrap().join("volt");
         fs::create_dir(&folder).unwrap();

@@ -48,8 +48,6 @@ project_view    = { path = "crates/project_view" }
 pty             = { path = "crates/pty" }
 record          = { path = "crates/record" }
 release_channel = { path = "crates/release_channel" }
-root            = { path = "crates/root" }
-rpc             = { path = "crates/rpc" }
 search          = { path = "crates/search" }
 search_view     = { path = "crates/search_view" }
 settings        = { path = "crates/settings" }

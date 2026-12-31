@@ -14,7 +14,7 @@ use floem_editor_core::buffer::rope_text::{RopeText, RopeTextRef};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, Params};
 use lsp_types::{
-    ApplyWorkspaceEditParams, CancelParams, CodeActionProviderCapability,
+    ApplyWorkspaceEditParams, CodeActionProviderCapability,
     DidChangeTextDocumentParams, DidSaveTextDocumentParams, DocumentSelector,
     FoldingRangeProviderCapability, HoverProviderCapability,
     ImplementationProviderCapability, LogMessageParams, MessageType, OneOf,
@@ -48,19 +48,17 @@ use psp_types::{
     SendLspRequest, SendLspRequestParams, SendLspRequestResult, StartLspServer,
     StartLspServerParams, StartLspServerResult,
 };
-use rpc::{
-    RpcError,
-    core::{CoreRpcHandler, ServerStatusParams},
-    plugin::{PluginId, VoltID},
-    style::{LineStyle, Style},
-};
 
 use crate::{
     abilities::abilities,
+    answers::Coloured,
     document_change::DocumentChange,
     filter::{DocumentFilter, is_for},
+    ids::{PluginId, VoltID},
     psp::{PluginServerRpcHandler, ResponseSender, RpcCallback, without_message},
+    refusal::RpcError,
     requests::{ServerToStart, ServersRpc},
+    said::{LogLevel, Sayer},
 };
 struct SaveRegistration {
     include_text: bool,
@@ -82,7 +80,7 @@ pub struct PluginHostHandler {
     pwd: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     document_selector: Arc<Vec<DocumentFilter>>,
-    core_rpc: CoreRpcHandler,
+    sayer: Sayer,
     pub catalog_rpc: ServersRpc,
     pub server_rpc: PluginServerRpcHandler,
     pub server_capabilities: ServerCapabilities,
@@ -107,7 +105,7 @@ impl PluginHostHandler {
         volt_id: VoltID,
         volt_display_name: String,
         document_selector: &DocumentSelector,
-        core_rpc: CoreRpcHandler,
+        sayer: Sayer,
         server_rpc: PluginServerRpcHandler,
         catalog_rpc: ServersRpc,
     ) -> Self {
@@ -121,7 +119,7 @@ impl PluginHostHandler {
             volt_id,
             volt_display_name,
             document_selector: Arc::new(document_selector),
-            core_rpc,
+            sayer,
             catalog_rpc,
             server_rpc,
             server_capabilities: ServerCapabilities::default(),
@@ -454,7 +452,7 @@ impl PluginHostHandler {
             }
             SemanticTokensRefresh::METHOD | InlayHintRefreshRequest::METHOD => {
                 resp.send_null();
-                self.core_rpc.ask_servers_again();
+                self.sayer.ask_servers_again();
             }
             RegisterCapability::METHOD => {
                 let params: RegistrationParams =
@@ -565,8 +563,8 @@ impl PluginHostHandler {
         match method {
             // TODO: remove this after the next release and once we convert all the existing plugins to use the request.
             StartLspServer::METHOD => {
-                self.core_rpc.log(
-                    rpc::core::LogLevel::Warn,
+                self.sayer.log(
+                    LogLevel::Warn,
                     format!(
                         "[{}] Usage of startLspServer as a notification is deprecated.",
                         self.volt_display_name
@@ -597,13 +595,13 @@ impl PluginHostHandler {
                 let message: ShowMessageParams =
                     serde_json::from_value(serde_json::to_value(params)?)?;
                 let title = format!("Plugin: {}", self.volt_display_name);
-                self.catalog_rpc.core_rpc.show_message(title, message);
+                self.catalog_rpc.sayer.show_message(title, message);
             }
             LogMessage::METHOD => {
                 let mut message: LogMessageParams =
                     serde_json::from_value(serde_json::to_value(params)?)?;
                 message.message = without_message(&message.message).into_owned();
-                self.catalog_rpc.core_rpc.log_message(
+                self.catalog_rpc.sayer.log_message(
                     message,
                     format!(
                         "lsp::psp::{}::{}::LogMessage",
@@ -612,9 +610,7 @@ impl PluginHostHandler {
                 );
             }
             Cancel::METHOD => {
-                let params: CancelParams =
-                    serde_json::from_value(serde_json::to_value(params)?)?;
-                self.catalog_rpc.core_rpc.cancel(params);
+                // Nothing that a server asks for here takes so long that it could be given up.
             }
             "experimental/serverStatus" => {
                 let param: ServerStatusParams =
@@ -622,7 +618,7 @@ impl PluginHostHandler {
                 if !param.is_ok()
                     && let Some(msg) = &param.message
                 {
-                    self.core_rpc.show_message(
+                    self.sayer.show_message(
                         from,
                         ShowMessageParams {
                             typ: if param.is_warning() {
@@ -634,11 +630,10 @@ impl PluginHostHandler {
                         },
                     );
                 }
-                self.catalog_rpc.core_rpc.server_status(param);
             }
             _ => {
-                self.core_rpc.log(
-                    rpc::core::LogLevel::Warn,
+                self.sayer.log(
+                    LogLevel::Warn,
                     format!("host notification {method} not handled"),
                     Some(format!(
                         "lsp::psp::{}::{}::{method}",
@@ -715,7 +710,7 @@ impl PluginHostHandler {
         &self,
         tokens: &SemanticTokens,
         text: &Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     ) {
         let result = format_semantic_styles(
             text,
@@ -782,12 +777,29 @@ impl PluginHostHandler {
         };
         let message = format!("{} could not be started: {why}", info.program);
         let title = format!("Plugin: {}", self.volt_display_name);
-        self.core_rpc.show_error(&title, message.clone());
-        self.core_rpc
+        self.sayer.show_error(&title, message.clone());
+        self.sayer
             .server_failed(self.volt_display_name.clone(), message.clone());
         if let Some(resp) = info.resp {
             resp.send_err(0, message);
         }
+    }
+}
+
+/// How a server is, as `rust-analyzer` says it.
+#[derive(serde::Deserialize)]
+struct ServerStatusParams {
+    health: String,
+    message: Option<String>,
+}
+
+impl ServerStatusParams {
+    fn is_ok(&self) -> bool {
+        self.health.as_str() == "ok"
+    }
+
+    fn is_warning(&self) -> bool {
+        self.health.as_str() == "warning"
     }
 }
 
@@ -802,7 +814,7 @@ fn format_semantic_styles(
     text: &Rope,
     semantic_tokens_provider: Option<&SemanticTokensServerCapabilities>,
     tokens: &SemanticTokens,
-) -> Option<Vec<LineStyle>> {
+) -> Option<Vec<Coloured>> {
     let semantic_tokens_provider = semantic_tokens_provider?;
     let semantic_legends = semantic_tokens_legend(semantic_tokens_provider);
 
@@ -833,13 +845,8 @@ fn format_semantic_styles(
         };
         let kind = kind.as_str().to_string();
         last_start = start;
-        highlights.push(LineStyle {
-            start,
-            end,
-            style: Style {
-                fg_color: Some(kind),
-            },
-        });
+        let range = start..end;
+        highlights.push(Coloured { range, kind });
     }
 
     Some(highlights)
@@ -871,8 +878,8 @@ fn is_on<T>(ability: Option<&OneOf<bool, T>>) -> bool {
 mod tests {
     use std::path::Path;
 
+    use crate::{ids::VoltID, said::Sayer};
     use process::Environment;
-    use rpc::{core::CoreRpcHandler, plugin::VoltID};
     use serde_json::{Value, json};
 
     use super::{PluginHostHandler, PluginServerRpcHandler, ServersRpc};
@@ -884,7 +891,7 @@ mod tests {
             author: "test".to_string(),
             name: "volt".to_string(),
         };
-        let core_rpc = CoreRpcHandler::new();
+        let sayer = Sayer::new();
         let (io_tx, _) = crossbeam_channel::unbounded();
         let mut host = PluginHostHandler::new(
             None,
@@ -896,9 +903,9 @@ mod tests {
                 scheme: None,
                 pattern: Some("**/*.txt".to_string()),
             }],
-            core_rpc.clone(),
+            sayer.clone(),
             PluginServerRpcHandler::new(volt(), None, None, io_tx),
-            ServersRpc::new(core_rpc, Environment::inherited()),
+            ServersRpc::new(sayer, Environment::inherited()),
         );
         let register = |host: &mut PluginHostHandler, selector: Value| {
             let options =

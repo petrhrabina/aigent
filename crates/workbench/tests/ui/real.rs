@@ -1,7 +1,7 @@
-//! The window over the real world: a folder on the disk, threads of the proxy and the watch of
+//! The window over the real world: a folder on the disk, threads of the parts and the watch of
 //! files by the system.
 //!
-//! An answer needs no waiting: the call blocks the thread of the test until the proxy has given it,
+//! An answer needs no waiting: the call blocks the thread of the test until the part has given it,
 //! so it is there after `draw`. Only what the world says by itself has to be waited for, by
 //! [`Test::wait_for`].
 

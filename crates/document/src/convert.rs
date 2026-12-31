@@ -1,4 +1,4 @@
-//! What the servers say, in the types that the editor of the kit takes. The proxy and the kit have
+//! What the servers say, in the types that the editor of the kit takes. The servers and the kit have
 //! two versions of the types of the protocol, and only this file knows those of the kit.
 //!
 //! A server counts a column in units of UTF-16, the kit in characters. A place inside of the document

@@ -4,132 +4,145 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use encoding::rope_text_pos::RopeTextPosition;
+use floem_editor_core::buffer::rope_text::RopeTextRef;
+use floem_rope::Rope;
 use futures::channel::oneshot;
-use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse};
+use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse, Position};
 use parking_lot::Mutex;
-use root::Line;
-use rpc::{
-    RequestId,
-    plugin::PluginId,
-    proxy::{ProxyNotification, ProxyRequest, ProxyResponse},
-};
 use serde::de::DeserializeOwned;
 
 use crate::{
     Abilities, ActionSteps, Asked, CodeAction, CodeDiagnostic, Coloured,
     Completions, CopyEnded, Definition, Error, FilesEdit, Highlight, Hint, Hover,
-    Indent, LanguageServers, Relation, RenameTarget, ServerItem, Signatures, Symbol,
-    TextChange, Utf16Position, told,
+    Indent, LanguageServers, PluginId, Relation, RenameTarget, RpcError, ServerItem,
+    Signatures, Symbol, TextChange, Utf16Position, ids::RequestId,
+    requests::ServersRpc, told,
 };
 
 /// How far a question is.
-#[derive(Clone, Copy)]
 enum Stage {
     /// Behind the changes before it, which the servers have not been told of yet.
     InQueue,
-    Asked(RequestId),
+    Asked(ServersRpc, RequestId),
     /// It is answered, or nobody waits for the answer any more.
     Done,
 }
 
 /// Tells the servers that nobody waits for the answer any more, unless it came.
-struct Waiting {
-    line: Line,
-    stage: Arc<Mutex<Stage>>,
-}
+struct Waiting(Arc<Mutex<Stage>>);
 
 impl Drop for Waiting {
     fn drop(&mut self) {
-        let stage = std::mem::replace(&mut *self.stage.lock(), Stage::Done);
-        if let Stage::Asked(id) = stage {
-            self.line.tell(ProxyNotification::LspCancel { id });
+        let stage = std::mem::replace(&mut *self.0.lock(), Stage::Done);
+        if let Stage::Asked(servers, id) = stage {
+            servers.cancel(id);
         }
     }
 }
 
-/// Does something once the servers have been told of all the changes before it. It is dropped when the
-/// document has ended.
-type InOrder = Box<dyn Fn(Box<dyn FnOnce() + Send>) + Send>;
+type Answered<T> = Result<T, RpcError>;
 
-/// The questions about one document to the servers in the proxy of its folder.
+/// Takes the answer. Only the first one counts, and without any the question ends as the servers do.
+struct Reply<T>(Arc<Mutex<Option<oneshot::Sender<Answered<T>>>>>);
+
+impl<T> Clone for Reply<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> Reply<T> {
+    fn end(self, answer: Answered<T>) {
+        let sender = self.0.lock().take();
+        if sender.is_some_and(|it| it.send(answer).is_err()) {
+            tracing::trace!("nobody waits for the answer of a language server");
+        }
+    }
+}
+
+/// One question about a document, on its way in the queue of its changes.
+/// [`ToldDocument::ask`](crate::ToldDocument::ask) asks it.
+pub struct Question(Box<Ask>);
+
+/// Asks the servers, `None` when the folder has none, about the text.
+type Ask = dyn FnOnce(Option<&ServersRpc>, &Rope) + Send;
+
+impl Question {
+    pub(crate) fn ask(self, servers: Option<&ServersRpc>, text: &Rope) {
+        (self.0)(servers, text);
+    }
+}
+
+/// Puts a question behind the changes before it. It is dropped when the document has ended.
+type InOrder = Box<dyn Fn(Question) -> Result<(), CopyEnded> + Send>;
+
+/// The questions about one document to the servers of its folder.
 pub struct LocalQuestions {
-    line: Line,
     in_order: InOrder,
     cwd: PathBuf,
     path: PathBuf,
 }
 
 impl LocalQuestions {
-    /// `path` is the whole one of the document, `cwd` the folder of the proxy that `line` leads to.
-    /// `in_order` does what it is given on the thread that tells the servers of the changes, so that
-    /// they answer about the text that the document had when it asked.
+    /// `path` is the whole one of the document, `cwd` its folder. `in_order` gives each question to the
+    /// [`ToldDocument`](crate::ToldDocument) after the changes before it, so that the servers answer
+    /// about the text that the document had when it asked.
     #[must_use]
     pub fn new(
-        line: Line,
         cwd: PathBuf,
         path: PathBuf,
-        in_order: impl Fn(Box<dyn FnOnce() + Send>) + Send + 'static,
+        in_order: impl Fn(Question) -> Result<(), CopyEnded> + Send + 'static,
     ) -> Self {
         Self {
-            line,
             in_order: Box::new(in_order),
             cwd,
             path,
         }
     }
 
-    fn check(&self) -> Result<(), CopyEnded> {
-        if self.line.has_ended() {
-            Err(CopyEnded)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Asks the servers. `read` takes the answer apart, `None` when it is one to another question.
-    fn ask_servers<T: Default + Send + 'static>(
+    /// Has the servers asked by `ask`, and `read` turns their answer into ours.
+    fn ask_servers<R: Send + 'static, T: Default + Send + 'static>(
         &self,
-        request: ProxyRequest,
-        read: impl FnOnce(ProxyResponse) -> Option<T> + Send + 'static,
+        ask: impl FnOnce(&ServersRpc, &Rope, Reply<R>) + Send + 'static,
+        read: impl FnOnce(R) -> T + Send + 'static,
     ) -> Result<Asked<T>, CopyEnded> {
-        self.check()?;
+        static LAST: AtomicU64 = AtomicU64::new(0);
         let (sender, answer) = oneshot::channel();
+        let reply = Reply(Arc::new(Mutex::new(Some(sender))));
         let stage = Arc::new(Mutex::new(Stage::InQueue));
-        let (line, asked) = (self.line.clone(), stage.clone());
-        (self.in_order)(Box::new(move || {
-            let mut asked = asked.lock();
-            if matches!(*asked, Stage::Done) {
+        let waiting = Waiting(stage.clone());
+        (self.in_order)(Question(Box::new(move |servers, text| {
+            // Held until it is asked, so that it cannot be given up before that.
+            let mut stage = stage.lock();
+            if matches!(*stage, Stage::Done) {
                 return;
             }
-            let id = line.ask_with(request, move |result| {
-                if sender.send(result).is_err() {
-                    tracing::trace!(
-                        "nobody waits for the answer of a language server"
-                    );
-                }
-            });
-            *asked = Stage::Asked(id);
-        }));
-        let waiting = Waiting {
-            line: self.line.clone(),
-            stage,
-        };
+            let Some(servers) = servers else {
+                return reply.end(Err(RpcError {
+                    code: 0,
+                    message: RpcError::HAS_STOPPED.to_string(),
+                }));
+            };
+            let id = LAST.fetch_add(1, Ordering::Relaxed);
+            *stage = Stage::Asked(servers.clone(), id);
+            ask(&servers.for_request(id), text, reply);
+        })))?;
         Ok(Box::pin(async move {
             // It moves here, as its drop is what gives the question up.
             let waiting = waiting;
             let answer = answer.await;
-            *waiting.stage.lock() = Stage::Done;
+            *waiting.0.lock() = Stage::Done;
             match answer {
-                // The document or the proxy has dropped the question with its end.
+                // The document or the servers have dropped the question with their end.
                 Err(oneshot::Canceled) => Err(Error::Ended),
-                Ok(Ok(answer)) => {
-                    read(answer).ok_or(Error::Failed(root::Error::Unexpected))
-                }
+                Ok(Ok(answer)) => Ok(read(answer)),
                 Ok(Err(error)) if error.is_outdated() => Err(Error::OutOfStep),
                 // No server is for the file, or it has nothing to say.
                 Ok(Err(error)) if error.is_expected() => Ok(T::default()),
-                Ok(Err(error)) => Err(Error::Failed(root::Error::Refused(error))),
+                Ok(Err(error)) => Err(Error::Failed(error)),
             }
         }))
     }
@@ -152,13 +165,10 @@ impl LanguageServers for LocalQuestions {
     fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded> {
         let path = self.path.clone();
         self.ask_servers(
-            ProxyRequest::GetAbilities { path },
-            |answer| match answer {
-                ProxyResponse::GetAbilitiesResponse { abilities } => {
-                    Some(told::abilities(abilities))
-                }
-                _ => None,
+            move |servers, _, reply| {
+                servers.abilities(&path, move |it| reply.end(it));
             },
+            |it| it,
         )
     }
 
@@ -167,68 +177,59 @@ impl LanguageServers for LocalQuestions {
         at: Utf16Position,
         typed: Option<String>,
     ) -> Result<Asked<Completions>, CopyEnded> {
-        let request = ProxyRequest::GetCompletions {
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-            typed,
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetCompletionsResponse { plugin_id, resp } => {
-                Some(told::completions(plugin_id, resp))
-            }
-            _ => None,
-        })
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.completion(&path, at, typed, move |server, it| {
+                    reply.end(it.map(|it| (server, it)));
+                });
+            },
+            |(server, it)| told::completions(server, it),
+        )
     }
 
     fn resolve_completion(
         &self,
         item: &ServerItem,
     ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
-        let completion_item = match Self::item(item) {
-            Ok(item) => Box::new(item),
+        let server = PluginId(item.server);
+        let item: lsp_types::CompletionItem = match Self::item(item) {
+            Ok(item) => item,
             Err(error) => return Ok(wrong(error)),
         };
-        let request = ProxyRequest::CompletionResolve {
-            plugin_id: PluginId(item.server),
-            completion_item,
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::CompletionResolveResponse { item } => {
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.completion_resolve(server, item, move |it| reply.end(it));
+            },
+            |item| {
                 let edits = item.additional_text_edits.unwrap_or_default();
-                Some(edits.into_iter().map(told::change).collect())
-            }
-            _ => None,
-        })
+                edits.into_iter().map(told::change).collect()
+            },
+        )
     }
 
     fn hover(&self, at: Utf16Position) -> Result<Asked<Option<Hover>>, CopyEnded> {
-        let request = ProxyRequest::GetHover {
-            request_id: 0,
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::HoverResponse { hover, .. } => Some(told::hover(hover)),
-            _ => None,
-        })
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.hover(&path, at, move |_, it| reply.end(it));
+            },
+            told::hover,
+        )
     }
 
     fn definitions(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
-        let request = ProxyRequest::GetDefinition {
-            request_id: 0,
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-        };
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
         let cwd = self.cwd.clone();
-        self.ask_servers(request, move |answer| match answer {
-            ProxyResponse::GetDefinitionResponse { definition, .. } => {
-                Some(told::definitions(&cwd, definition))
-            }
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.get_definition(&path, at, move |_, it| reply.end(it));
+            },
+            move |it| told::definitions(&cwd, it),
+        )
     }
 
     fn signatures(
@@ -236,34 +237,30 @@ impl LanguageServers for LocalQuestions {
         at: Utf16Position,
         typed: Option<String>,
     ) -> Result<Asked<Option<Signatures>>, CopyEnded> {
-        let request = ProxyRequest::GetSignature {
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-            typed,
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetSignatureResponse { help } => {
-                Some(told::signatures(help))
-            }
-            _ => None,
-        })
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.signature_help(&path, at, typed, move |_, it| reply.end(it));
+            },
+            told::signatures,
+        )
     }
 
     fn highlights(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Vec<Highlight>>, CopyEnded> {
-        let request = ProxyRequest::GetDocumentHighlights {
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetDocumentHighlights { highlights } => {
-                let all = highlights.unwrap_or_default().into_iter();
-                Some(all.map(|it| told::highlight(&it)).collect())
-            }
-            _ => None,
-        })
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers
+                    .get_document_highlights(&path, at, move |_, it| reply.end(it));
+            },
+            |it| {
+                let all = it.unwrap_or_default().into_iter();
+                all.map(|it| told::highlight(&it)).collect()
+            },
+        )
     }
 
     fn actions(
@@ -282,18 +279,22 @@ impl LanguageServers for LocalQuestions {
             diagnostic.range = told::range_to_lsp(about.range);
             Some(diagnostic)
         });
-        let request = ProxyRequest::GetCodeActions {
-            path: self.path.clone(),
-            range: told::range_to_lsp(range),
-            diagnostics: diagnostics.collect(),
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetCodeActionsResponse { plugin_id, resp } => {
-                let all = resp.into_iter();
-                Some(all.filter_map(|it| told::action(plugin_id, it)).collect())
-            }
-            _ => None,
-        })
+        let diagnostics = diagnostics.collect();
+        let (path, range) = (self.path.clone(), told::range_to_lsp(range));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.get_code_actions(
+                    &path,
+                    range,
+                    diagnostics,
+                    move |server, it| reply.end(it.map(|it| (server, it))),
+                );
+            },
+            |(server, all)| {
+                let all = all.into_iter();
+                all.filter_map(|it| told::action(server, it)).collect()
+            },
+        )
     }
 
     fn resolve_action(
@@ -316,46 +317,43 @@ impl LanguageServers for LocalQuestions {
         if action.edit.is_some() || action.data.is_none() {
             return done(told::steps(&cwd, server, action.edit, action.command));
         }
-        let request = ProxyRequest::CodeActionResolve {
-            plugin_id: server,
-            action_item: Box::new(action),
-        };
-        let asked = self.ask_servers(request, move |answer| match answer {
-            ProxyResponse::CodeActionResolveResponse { item } => {
-                Some(Some(told::steps(&cwd, server, item.edit, item.command)))
-            }
-            _ => None,
-        })?;
+        let asked = self.ask_servers(
+            move |servers, _, reply| {
+                servers.action_resolve(action, server, move |it| reply.end(it));
+            },
+            move |it| Some(told::steps(&cwd, server, it.edit, it.command)),
+        )?;
         Ok(Box::pin(async move {
             asked.await?.unwrap_or_else(|| Ok(ActionSteps::default()))
         }))
     }
 
     fn run_command(&self, command: &ServerItem) -> Result<Asked<()>, CopyEnded> {
-        let plugin_id = PluginId(command.server);
+        let server = PluginId(command.server);
         let command = match Self::item(command) {
             Ok(command) => command,
             Err(error) => return Ok(wrong(error)),
         };
-        let request = ProxyRequest::ExecuteCommand { plugin_id, command };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::Success {} => Some(()),
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.execute_command(server, command, move |it| reply.end(it));
+            },
+            // What a command returns is for who knows what it does.
+            |_| (),
+        )
     }
 
     fn prepare_rename(
         &self,
         at: Utf16Position,
     ) -> Result<Asked<Option<RenameTarget>>, CopyEnded> {
-        let request = ProxyRequest::PrepareRename {
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-        };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::PrepareRename { resp } => Some(told::rename_target(resp)),
-            _ => None,
-        })
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.prepare_rename(&path, at, move |_, it| reply.end(it));
+            },
+            told::rename_target,
+        )
     }
 
     fn rename(
@@ -363,18 +361,14 @@ impl LanguageServers for LocalQuestions {
         at: Utf16Position,
         new_name: &str,
     ) -> Result<Asked<FilesEdit>, CopyEnded> {
-        let request = ProxyRequest::Rename {
-            path: self.path.clone(),
-            position: told::to_lsp(at),
-            new_name: new_name.to_string(),
-        };
-        let cwd = self.cwd.clone();
-        let asked = self.ask_servers(request, move |answer| match answer {
-            ProxyResponse::Rename { edit } => {
-                Some(Some(told::files_edit(&cwd, edit)))
-            }
-            _ => None,
-        })?;
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
+        let (cwd, new_name) = (self.cwd.clone(), new_name.to_string());
+        let asked = self.ask_servers(
+            move |servers, _, reply| {
+                servers.rename(&path, at, new_name, move |_, it| reply.end(it));
+            },
+            move |it| Some(told::files_edit(&cwd, it)),
+        )?;
         Ok(Box::pin(async move {
             asked.await?.unwrap_or_else(|| Ok(FilesEdit::default()))
         }))
@@ -385,55 +379,51 @@ impl LanguageServers for LocalQuestions {
         relation: Relation,
         at: Utf16Position,
     ) -> Result<Asked<Vec<Definition>>, CopyEnded> {
-        let (path, position) = (self.path.clone(), told::to_lsp(at));
-        let request = match relation {
-            Relation::References => ProxyRequest::GetReferences { path, position },
-            Relation::Implementations => {
-                ProxyRequest::GotoImplementation { path, position }
-            }
-            Relation::Types => ProxyRequest::GetTypeDefinition {
-                request_id: 0,
-                path,
-                position,
-            },
-        };
+        use GotoDefinitionResponse::Array;
+        let (path, at) = (self.path.clone(), told::to_lsp(at));
         let cwd = self.cwd.clone();
-        self.ask_servers(request, move |answer| {
-            let places = match answer {
-                ProxyResponse::GetReferencesResponse { references } => {
-                    GotoDefinitionResponse::Array(references)
+        self.ask_servers(
+            move |servers, _, reply| match relation {
+                Relation::References => {
+                    servers.get_references(&path, at, move |_, it| {
+                        reply.end(it.map(Array));
+                    });
                 }
-                ProxyResponse::GotoImplementationResponse { resp, .. } => {
-                    resp.unwrap_or(GotoDefinitionResponse::Array(Vec::new()))
+                Relation::Implementations => {
+                    servers.go_to_implementation(&path, at, move |_, it| {
+                        let places = |it: Option<_>| it.unwrap_or(Array(Vec::new()));
+                        reply.end(it.map(places));
+                    });
                 }
-                ProxyResponse::GetTypeDefinition { definition, .. } => definition,
-                _ => return None,
-            };
-            Some(told::definitions(&cwd, places))
-        })
+                Relation::Types => {
+                    servers
+                        .get_type_definition(&path, at, move |_, it| reply.end(it));
+                }
+            },
+            move |places| told::definitions(&cwd, places),
+        )
     }
 
     fn symbols(&self) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
         let path = self.path.clone();
-        let request = ProxyRequest::GetDocumentSymbols { path };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetDocumentSymbols { resp } => Some(told::symbols(resp)),
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.get_document_symbols(&path, move |_, it| reply.end(it));
+            },
+            told::symbols,
+        )
     }
 
     fn find_symbols(&self, query: &str) -> Result<Asked<Vec<Symbol>>, CopyEnded> {
-        let request = ProxyRequest::GetWorkspaceSymbols {
-            path: self.path.clone(),
-            query: query.to_string(),
-        };
+        let (path, query) = (self.path.clone(), query.to_string());
         let cwd = self.cwd.clone();
-        self.ask_servers(request, move |answer| match answer {
-            ProxyResponse::GetWorkspaceSymbols { symbols } => {
-                Some(told::found_symbols(&cwd, symbols))
-            }
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers
+                    .get_workspace_symbols(&path, query, move |_, it| reply.end(it));
+            },
+            move |it| told::found_symbols(&cwd, it),
+        )
     }
 
     fn format(
@@ -441,48 +431,54 @@ impl LanguageServers for LocalQuestions {
         range: Option<Range<Utf16Position>>,
         indent: Indent,
     ) -> Result<Asked<Vec<TextChange>>, CopyEnded> {
-        let request = ProxyRequest::GetDocumentFormatting {
-            path: self.path.clone(),
-            range: range.map(told::range_to_lsp),
-            options: FormattingOptions {
-                tab_size: indent.width,
-                insert_spaces: !indent.is_by_tabs,
-                ..FormattingOptions::default()
-            },
+        let path = self.path.clone();
+        let range = range.map(told::range_to_lsp);
+        let options = FormattingOptions {
+            tab_size: indent.width,
+            insert_spaces: !indent.is_by_tabs,
+            ..FormattingOptions::default()
         };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetDocumentFormatting { edits } => {
-                Some(edits.into_iter().map(told::change).collect())
-            }
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, _, reply| {
+                servers.get_document_formatting(
+                    &path,
+                    range,
+                    options,
+                    move |_, it| {
+                        reply.end(it);
+                    },
+                );
+            },
+            |edits| edits.into_iter().map(told::change).collect(),
+        )
     }
 
     fn hints(&self) -> Result<Asked<Vec<Hint>>, CopyEnded> {
         let path = self.path.clone();
-        self.ask_servers(ProxyRequest::GetInlayHints { path }, |answer| match answer
-        {
-            ProxyResponse::GetInlayHints { hints } => {
-                Some(hints.into_iter().map(told::hint).collect())
-            }
-            _ => None,
-        })
+        self.ask_servers(
+            move |servers, text, reply| {
+                let end = RopeTextRef::new(text).offset_to_position(text.len());
+                let whole = lsp_types::Range::new(Position::new(0, 0), end);
+                servers.get_inlay_hints(&path, whole, move |_, it| reply.end(it));
+            },
+            |hints: Vec<_>| hints.into_iter().map(told::hint).collect(),
+        )
     }
 
     fn colours(&self) -> Result<Asked<Vec<Coloured>>, CopyEnded> {
         let path = self.path.clone();
-        let request = ProxyRequest::GetSemanticTokens { path };
-        self.ask_servers(request, |answer| match answer {
-            ProxyResponse::GetSemanticTokens { styles } => {
-                let all = styles.styles.into_iter();
-                let coloured = all.filter_map(|it| {
-                    let kind = it.style.fg_color?;
-                    let range = it.start..it.end;
-                    Some(Coloured { range, kind })
+        self.ask_servers(
+            move |servers, text, reply| {
+                let (text, asked) = (text.clone(), servers.clone());
+                servers.get_semantic_tokens(&path, move |server, it| match it {
+                    Ok(tokens) => {
+                        let end = Box::new(move |it| reply.end(it));
+                        asked.format_semantic_tokens(server, tokens, text, end);
+                    }
+                    Err(error) => reply.end(Err(error)),
                 });
-                Some(coloured.collect())
-            }
-            _ => None,
-        })
+            },
+            |it| it,
+        )
     }
 }

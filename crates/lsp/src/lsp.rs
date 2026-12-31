@@ -3,8 +3,9 @@
 //!
 //! [`Servers`] is what the window sees of them in the folder that its tools work over, [`Symbols`] what the
 //! palette looks for and [`Places`] the list of where a name is used. The questions about one document are
-//! [`LanguageServers`], and who has the document asks them. What runs the servers is a [`Host`], which is
-//! [`LocalHost`] in the application.
+//! [`LanguageServers`], and who has the document asks them. What the servers say by themselves comes from a
+//! [`Host`], which is [`LocalHost`] in the application. They run by [`ServedFolders`], and a
+//! [`ToldDocument`] keeps them told of its text.
 
 #![deny(missing_docs)]
 
@@ -13,18 +14,20 @@ mod answers;
 mod asked;
 mod client;
 mod diagnostic;
-mod dispatch;
 mod document_change;
 mod error;
 mod filter;
 mod folder;
+mod folders;
 mod given;
 #[expect(
     missing_docs,
     reason = "it is the protocol of Lapce, whose names are those of the messages"
 )]
 pub mod host;
+mod ids;
 mod known;
+mod listeners;
 mod local;
 mod markdown;
 mod place;
@@ -36,12 +39,15 @@ mod plugins;
 )]
 pub mod psp;
 mod questions;
+mod refusal;
 mod requests;
+mod run;
 mod running;
+mod said;
 mod servers;
-mod serving;
 mod symbols;
 mod told;
+mod told_document;
 
 use std::path::{Path, PathBuf};
 
@@ -53,25 +59,29 @@ pub use answers::{
     ParameterLabel, Relation, RenameTarget, ServerItem, Signature, Signatures,
     Symbol, TextChange,
 };
-pub use asked::LocalQuestions;
+pub use asked::{LocalQuestions, Question};
 pub use client::wait_for_servers;
 pub use diagnostic::{CodeDiagnostic, FileDiagnostics, Severity};
 pub use document_change::DocumentChange;
-pub use error::{CopyEnded, Error};
+pub use error::{CopyEnded, Error, NotServed};
 pub use folder::ServersOfFolder;
+pub use folders::{IDLE, ServedFolders};
+pub use ids::{PluginId, VoltID};
 pub use known::{CodeProblem, CodeProblems, FileProblems};
 pub use local::LocalHost;
 pub use place::{Utf16Position, in_line};
 pub use places::{Found, Places};
 pub use plugins::{PluginSource, Plugins};
 pub use questions::{Asked, LanguageServers};
+pub use refusal::RpcError;
 pub use requests::{
     ServersNotification, ServersRpc, client_capabilities, workspace_uri,
 };
 pub use running::Running;
+pub use said::{LogLevel, Said, Sayer};
 pub use servers::{Event, Servers};
-pub use serving::LocalServes;
 pub use symbols::{Source, Symbols, SymbolsOf};
+pub use told_document::ToldDocument;
 
 /// Runs the language servers of each folder. They start with the first open document that they are for. The
 /// calls do not wait for the servers.

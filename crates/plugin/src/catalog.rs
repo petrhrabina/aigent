@@ -8,18 +8,17 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
-use lsp::{Plugins, Running, ServersRpc};
+use lsp::{Plugins, Running, ServersRpc, VoltID};
 use paths::Directory;
-use rpc::plugin::VoltID;
 
 use crate::{
     install::{
-        CHANGES_PLUGINS, FetchedVolt, installed_folder, remove_volt,
+        CHANGES_PLUGINS, FetchedVolt, installed_folder, remove_installed,
         tell_not_uninstalled,
     },
     volt::{VoltInfo, VoltMetadata},
     wasi::{
-        enable_volt, load_all_volts, reason, start_or_tell, tell_not_started,
+        find_all_volts, find_volt, reason, start_or_tell, tell_not_started,
         volt_icon,
     },
 };
@@ -160,6 +159,48 @@ fn files_of(workspace: &Path) -> ignore::Walk {
         .build()
 }
 
+/// Hands over the plugins that are on the disk, and tells of them.
+fn load_all_volts(
+    plugin_rpc: &PluginsRpc,
+    extra_plugin_paths: &[PathBuf],
+    disabled_volts: &[VoltID],
+) {
+    let all_volts = find_all_volts(extra_plugin_paths);
+    let volts = all_volts
+        .into_iter()
+        .filter_map(|meta| {
+            meta.wasm.as_ref()?;
+            let icon = volt_icon(&meta);
+            plugin_rpc.news.send(&News::Installed(meta.clone(), icon));
+            if disabled_volts.contains(&meta.id()) {
+                return None;
+            }
+            Some(meta)
+        })
+        .collect();
+    // The catalog has ended, which is all that can go wrong here.
+    if let Err(err) = plugin_rpc.unactivated_volts(volts) {
+        tracing::debug!(
+            "the folder was closed before its plugins were found: {err}"
+        );
+    }
+}
+
+/// Uninstalls `volt`, which has been stopped, from its `installed` folder, and tells how that went.
+fn remove_volt(
+    plugins: &PluginsRpc,
+    volt: &VoltMetadata,
+    installed: Option<PathBuf>,
+) -> bool {
+    let _alone = CHANGES_PLUGINS.lock();
+    let removed = installed.map_or(Ok(()), |installed| remove_installed(&installed));
+    match &removed {
+        Ok(()) => plugins.news.send(&News::Removed(volt.info())),
+        Err(err) => tell_not_uninstalled(&plugins.servers.sayer, volt, err),
+    }
+    removed.is_ok()
+}
+
 impl PluginCatalog {
     pub fn new(
         workspace: Option<PathBuf>,
@@ -262,8 +303,8 @@ impl PluginCatalog {
             return;
         };
         if EXPECTED.contains(&language_id) && !known.contains(language_id) {
-            self.plugin_rpc.servers.core_rpc.log(
-                rpc::core::LogLevel::Warn,
+            self.plugin_rpc.servers.sayer.log(
+                lsp::LogLevel::Warn,
                 format!(
                     "no plugin for {language_id} is installed, so its files have no \
                      completion, no definitions and no errors"
@@ -498,8 +539,8 @@ impl PluginCatalog {
                         });
                     }
                     Err(err) => {
-                        let core_rpc = &self.plugin_rpc.servers.core_rpc;
-                        tell_not_uninstalled(core_rpc, &volt, &err);
+                        let sayer = &self.plugin_rpc.servers.sayer;
+                        tell_not_uninstalled(sayer, &volt, &err);
                     }
                 }
             }
@@ -513,12 +554,12 @@ impl PluginCatalog {
                 let plugin_rpc = self.plugin_rpc.clone();
                 let extra_plugin_paths = self.extra_plugin_paths.clone();
                 thread::spawn(move || {
-                    let core_rpc = plugin_rpc.servers.core_rpc.clone();
+                    let sayer = plugin_rpc.servers.sayer.clone();
                     let name = volt.display_name.clone();
-                    if let Err(err) =
-                        enable_volt(&plugin_rpc, &extra_plugin_paths, &volt)
-                    {
-                        tell_not_started(&core_rpc, &name, &err);
+                    let handed = find_volt(&extra_plugin_paths, &volt)
+                        .and_then(|meta| plugin_rpc.unactivated_volts(vec![meta]));
+                    if let Err(err) = handed {
+                        tell_not_started(&sayer, &name, &err);
                     }
                 });
             }

@@ -12,7 +12,7 @@ use std::time::Duration;
 use process::Environment;
 use serde_json::{Value, json};
 
-/// Has the servers of the proxies that start from now on end so long after their last file was closed.
+/// Has the servers of the folders that start from now on end so long after their last file was closed.
 pub fn end_servers_after(rest: Duration) {
     let rest = u64::try_from(rest.as_millis()).unwrap_or(u64::MAX);
     crate::catalog::REST.store(rest, Ordering::Relaxed);

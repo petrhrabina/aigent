@@ -2117,8 +2117,6 @@ dependencies = [
  "process",
  "proptest",
  "regex",
- "root",
- "rpc",
  "serde_json",
  "similar",
  "tempfile",
@@ -2526,8 +2524,6 @@ dependencies = [
  "project",
  "record",
  "regex",
- "root",
- "rpc",
  "search",
  "serde_json",
  "settings",
@@ -5653,11 +5649,13 @@ dependencies = [
  "explorer",
  "floem-editor-core",
  "floem_rope",
+ "fs",
  "futures",
  "fuzzy",
  "globset",
  "gpui-kit",
  "jsonrpc-lite",
+ "keeper",
  "loadable",
  "lsp-types 0.95.1",
  "meta",
@@ -5665,8 +5663,6 @@ dependencies = [
  "process",
  "proptest",
  "psp-types",
- "root",
- "rpc",
  "search",
  "serde",
  "serde_json",
@@ -7748,8 +7744,6 @@ dependencies = [
  "plugin",
  "process",
  "psp-types",
- "root",
- "rpc",
  "serde",
  "serde_json",
  "tar",
@@ -8846,21 +8840,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "root"
-version = "0.4.6"
-dependencies = [
- "crossbeam-channel",
- "fs",
- "keeper",
- "lsp-types 0.95.1",
- "parking_lot",
- "rpc",
- "tempfile",
- "thiserror 1.0.69",
- "tracing",
-]
-
-[[package]]
 name = "ropey"
 version = "2.0.0-beta.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8882,19 +8861,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "rpc"
-version = "0.4.6"
-dependencies = [
- "crossbeam-channel",
- "floem_rope",
- "lsp-types 0.95.1",
- "parking_lot",
- "serde",
- "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -12248,7 +12214,6 @@ dependencies = [
  "process",
  "project",
  "record",
- "root",
  "search",
  "serde",
  "serde_json",

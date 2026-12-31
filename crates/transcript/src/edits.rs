@@ -19,7 +19,7 @@ use crate::{EditTexts, Error, FileEdit, Item, ItemContent};
 /// The tools that change files and say which.
 const TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
-/// Up to here a patch has the whole file around the changes, as those of git in the proxy have.
+/// Up to here a patch has the whole file around the changes, as those of the crate `git` have.
 const WHOLE: usize = 2 * 1024 * 1024;
 
 /// The lines around a change where the whole file is too much.

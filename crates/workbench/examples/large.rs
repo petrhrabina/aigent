@@ -151,7 +151,7 @@ fn open(folder: &Path) -> Bench {
         Arc::new(ui::Assets),
         platform::current_headless_renderer,
     );
-    // The proxy answers from its own threads.
+    // The parts answer from their own threads.
     cx.allow_parking();
     cx.update(|cx| {
         init(cx);

@@ -11,6 +11,11 @@ use std::{
     time::Instant,
 };
 
+use crate::{
+    answers::{Abilities, Coloured},
+    ids::{PluginId, RequestId, VoltID},
+    refusal::RpcError,
+};
 use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
 use floem_rope::Rope;
@@ -21,12 +26,6 @@ use lsp_types::{
     request::{Request, Shutdown},
 };
 use parking_lot::Mutex;
-use rpc::{
-    RequestId, RpcError,
-    plugin::{PluginId, VoltID},
-    proxy::Abilities,
-    style::LineStyle,
-};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -151,7 +150,7 @@ pub enum PluginServerRpc {
     FormatSemanticTokens {
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     },
 }
 
@@ -259,7 +258,7 @@ pub trait PluginServerHandler {
         &self,
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     );
 }
 
@@ -835,10 +834,10 @@ pub fn one_line(text: &str) -> String {
 mod tests {
     use std::{path::Path, thread, time::Duration};
 
+    use crate::{answers::Coloured, ids::VoltID};
     use floem_rope::Rope;
     use jsonrpc_lite::{Id, JsonRpc, Params};
     use lsp_types::{SemanticTokens, TextDocumentIdentifier};
-    use rpc::{plugin::VoltID, style::LineStyle};
 
     use super::{
         DocumentChange, PathBuf, PluginHandlerNotification, PluginServerHandler,
@@ -892,7 +891,7 @@ mod tests {
             &self,
             _: SemanticTokens,
             _: Rope,
-            _: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+            _: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
         ) {
         }
     }

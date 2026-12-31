@@ -1,5 +1,6 @@
 //! What a language server has said of itself as it started, for the app to know what to ask it.
 
+use crate::answers::Abilities;
 use lsp_types::{
     OneOf, ServerCapabilities,
     request::Request,
@@ -11,7 +12,6 @@ use lsp_types::{
         WorkspaceSymbolRequest,
     },
 };
-use rpc::proxy::Abilities;
 
 /// `answers` says whether the server answers a method.
 pub(crate) fn abilities(

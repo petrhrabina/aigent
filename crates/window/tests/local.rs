@@ -449,21 +449,21 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     let store = Database::open(&path).unwrap();
     let test = world.over(LocalParts::with_idle_folders(store, idle));
     let other = world.root.join("other");
-    // Whether the call has to start a proxy.
+    // Whether nothing runs for it before the call.
     let look = |cwd: &Path| {
-        let is_new = test.parts.roots().running(cwd).is_none();
-        test.parts.roots().root(cwd).unwrap();
+        let is_new = !test.parts.folders().is_running(cwd);
+        test.parts.folders().start(cwd).unwrap();
         is_new
     };
-    test.parts.roots().show(std::slice::from_ref(&test.main));
+    test.parts.folders().show(std::slice::from_ref(&test.main));
     assert!(look(&test.main) && look(&other));
     thread::sleep(idle * 5);
     assert!(!look(&test.main), "the window works over it");
-    assert!(look(&other), "another proxy has started");
+    assert!(look(&other), "it has ended and started again");
 
     // An open document needs it.
     let copies = LocalCopies::new(
-        test.parts.roots().clone(),
+        test.parts.folders().clone(),
         fs::Watches::new().unwrap(),
         buffer::OpenFiles::default(),
     );

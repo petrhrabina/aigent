@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use db::Database;
 use git::LocalRepositories;
-use root::Roots;
+use lsp::ServedFolders;
 use worktree::Tenant;
 
 use crate::{Error, Layout};
@@ -75,25 +75,25 @@ pub trait Folders: Send + Sync {
     fn end(&self);
 }
 
-/// What works in the folders by itself: the proxies with their language servers, and the watch of git.
+/// What works in the folders by itself: their language servers and the watch of git.
 pub(crate) struct Serving {
-    pub roots: Roots,
+    pub folders: ServedFolders,
     pub repositories: Arc<LocalRepositories>,
 }
 
 impl Folders for Serving {
     fn watch(&self, folders: &[PathBuf]) {
-        self.roots.show(folders);
+        self.folders.show(folders);
         self.repositories.watch_only(folders);
     }
 
     fn forget(&self, folder: &Path) {
-        self.roots.close(folder);
+        self.folders.close(folder);
         self.repositories.close(folder);
     }
 
     fn end(&self) {
-        self.roots.end(TO_END);
+        self.folders.end(TO_END);
     }
 }
 

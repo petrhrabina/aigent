@@ -6,8 +6,8 @@ use std::{
     time::Duration,
 };
 
+use lsp::{Said, Sayer};
 use process::Environment;
-use rpc::core::{CoreNotification, CoreRpc, CoreRpcHandler};
 use serde_json::{Value, json};
 
 use super::{load_volt, start_or_tell, start_volt, unflatten_map};
@@ -44,20 +44,20 @@ fn test_unflatten_map() {
     reason = "it is a table of cases and one loop over them"
 )]
 fn test_load_volt() {
-    let proxy_crate_dir = std::env::current_dir()
+    let plugins_dir = std::env::current_dir()
         .expect("Can't get the \"plugin\" crate's directory")
         .join("src")
         .join("wasi")
         .join("plugins");
 
     // Invalid path (file does not exist)
-    let path = proxy_crate_dir.join("some-path");
+    let path = plugins_dir.join("some-path");
     match path.canonicalize() {
         Ok(path) => panic!("{path:?} file must not exast, but it is"),
         Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::NotFound),
     }
     // This should return Err since the file does not exist
-    if let Ok(volt_metadata) = load_volt(&proxy_crate_dir) {
+    if let Ok(volt_metadata) = load_volt(&plugins_dir) {
         panic!(
             "Unexpected result from `plugin::wasi::load_volt` function: {volt_metadata:?}"
         );
@@ -65,7 +65,7 @@ fn test_load_volt() {
 
     // Invalid file (not readable into a string)
     // Making sure the file exists
-    let path = proxy_crate_dir.join("smiley.png");
+    let path = plugins_dir.join("smiley.png");
     let path = match path.canonicalize() {
         Ok(path) => path,
         Err(err) => panic!("{path:?} file must exast, but: {err:?}"),
@@ -86,7 +86,7 @@ fn test_load_volt() {
 
     // Invalid data in file (cannot be read as VoltMetadata)
     // Making sure the file exists
-    let path = proxy_crate_dir
+    let path = plugins_dir
         .join("some_author.test-plugin-one")
         .join("Light.svg");
     let path = match path.canonicalize() {
@@ -105,7 +105,7 @@ fn test_load_volt() {
         );
     }
 
-    let parent_path = proxy_crate_dir.join("some_author.test-plugin-one");
+    let parent_path = plugins_dir.join("some_author.test-plugin-one");
 
     let volt_metadata = match load_volt(&parent_path) {
         Ok(volt_metadata) => volt_metadata,
@@ -165,7 +165,7 @@ fn test_load_volt() {
         }
     );
 
-    let parent_path = proxy_crate_dir.join("some_author.test-plugin-two");
+    let parent_path = plugins_dir.join("some_author.test-plugin-two");
 
     let volt_metadata = match load_volt(&parent_path) {
         Ok(volt_metadata) => volt_metadata,
@@ -225,7 +225,7 @@ fn test_load_volt() {
         }
     );
 
-    let parent_path = proxy_crate_dir.join("some_author.test-plugin-three");
+    let parent_path = plugins_dir.join("some_author.test-plugin-three");
 
     let volt_metadata = match load_volt(&parent_path) {
         Ok(volt_metadata) => volt_metadata,
@@ -260,7 +260,7 @@ fn test_load_volt() {
 
 /// A volt that was started from `folder`.
 struct Started {
-    core_rpc: CoreRpcHandler,
+    sayer: Sayer,
     plugin: PluginServerRpcHandler,
 }
 
@@ -283,19 +283,17 @@ impl Started {
             activation: None,
             config: None,
         };
-        let core_rpc = CoreRpcHandler::new();
-        let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
+        let sayer = Sayer::new();
+        let catalog = ServersRpc::new(sayer.clone(), Environment::inherited());
         start_volt(None, None, &catalog, &meta).unwrap();
         let plugin = catalog.first_loaded();
-        Self { core_rpc, plugin }
+        Self { sayer, plugin }
     }
 
     fn told_within(&self, seconds: u64) -> Option<String> {
         let end = std::time::Instant::now() + Duration::from_secs(seconds);
-        while let Ok(rpc) = self.core_rpc.rx().recv_deadline(end) {
-            if let CoreRpc::Notification(rpc) = rpc
-                && let CoreNotification::ShowMessage { message, .. } = *rpc
-            {
+        while let Ok(said) = self.sayer.rx().recv_deadline(end) {
+            if let Said::MessageSent { message, .. } = said {
                 return Some(message.message);
             }
         }
@@ -648,14 +646,11 @@ fn a_plugin_without_its_wasm_file_is_told() {
                  display-name = \"Volt\"\ndescription = \"\"\nwasm = \"not-built.wasm\"\n";
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let volt = load_volt(folder.path()).unwrap();
-    let core_rpc = CoreRpcHandler::new();
-    let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
+    let sayer = Sayer::new();
+    let catalog = ServersRpc::new(sayer.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &volt);
-    let Ok(CoreRpc::Notification(rpc)) = core_rpc.rx().try_recv() else {
-        panic!("nothing is told");
-    };
-    let CoreNotification::ShowMessage { message, .. } = *rpc else {
-        panic!("something else is told");
+    let Ok(Said::MessageSent { message, .. }) = sayer.rx().try_recv() else {
+        panic!("nothing is told, or something else");
     };
     assert!(message.message.starts_with("Volt did not start: "));
 }
@@ -667,10 +662,10 @@ fn a_theme_is_not_told_as_one_that_did_not_start() {
                  display-name = \"Theme\"\ndescription = \"\"\n";
     fs::write(folder.path().join("volt.toml"), about).unwrap();
     let theme = load_volt(folder.path()).unwrap();
-    let core_rpc = CoreRpcHandler::new();
-    let catalog = ServersRpc::new(core_rpc.clone(), Environment::inherited());
+    let sayer = Sayer::new();
+    let catalog = ServersRpc::new(sayer.clone(), Environment::inherited());
     start_or_tell(None, None, &catalog, &theme);
-    assert!(core_rpc.rx().try_recv().is_err());
+    assert!(sayer.rx().try_recv().is_err());
 }
 
 #[test]

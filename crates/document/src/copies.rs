@@ -30,7 +30,7 @@ pub trait Copies: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`Error::NoFolder`] and [`Error::Failed`] when what holds the copies does not start.
+    /// [`Error::Failed`] when what holds the copies does not start.
     fn reopen(
         &self,
         cwd: &Path,

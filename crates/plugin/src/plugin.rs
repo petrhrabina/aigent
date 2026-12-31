@@ -13,8 +13,7 @@ pub mod wasi;
 
 use std::{collections::HashMap, path::PathBuf};
 
-use lsp::{PluginSource, Plugins, ServersRpc};
-use rpc::plugin::VoltID;
+use lsp::{PluginSource, Plugins, ServersRpc, VoltID};
 
 use crate::catalog::PluginCatalog;
 pub use crate::catalog::{News, PluginsRpc};

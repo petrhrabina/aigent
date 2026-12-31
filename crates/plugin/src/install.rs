@@ -10,15 +10,14 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use flate2::read::GzDecoder;
+use lsp::{Sayer, VoltID};
 use parking_lot::Mutex;
 use paths::Directory;
 use process::Environment;
-use rpc::{core::CoreRpcHandler, plugin::VoltID};
 use tar::Archive;
 use tempfile::TempDir;
 
 use crate::{
-    News, PluginsRpc,
     volt::{VoltInfo, VoltMetadata},
     wasi::load_volt,
 };
@@ -235,27 +234,12 @@ pub fn remove_left_installs(plugins: &Path) {
 /// Held by who changes what is in the folder of plugins.
 pub(crate) static CHANGES_PLUGINS: Mutex<()> = Mutex::new(());
 
-/// Uninstalls `volt`, which has been stopped, from its `installed` folder, and tells how that went.
-pub(crate) fn remove_volt(
-    plugins: &PluginsRpc,
-    volt: &VoltMetadata,
-    installed: Option<PathBuf>,
-) -> bool {
-    let _alone = CHANGES_PLUGINS.lock();
-    let removed = installed.map_or(Ok(()), |installed| remove_installed(&installed));
-    match &removed {
-        Ok(()) => plugins.news.send(&News::Removed(volt.info())),
-        Err(err) => tell_not_uninstalled(&plugins.servers.core_rpc, volt, err),
-    }
-    removed.is_ok()
-}
-
 pub(crate) fn tell_not_uninstalled(
-    core_rpc: &CoreRpcHandler,
+    sayer: &Sayer,
     volt: &VoltMetadata,
     err: &impl std::fmt::Display,
 ) {
-    core_rpc.show_error(
+    sayer.show_error(
         "Uninstall Plugin",
         format!("Could not uninstall {}: {err}", volt.display_name),
     );
@@ -298,7 +282,7 @@ pub(crate) fn installed_folder(volt: &VoltMetadata) -> Result<Option<PathBuf>> {
 }
 
 /// Removes `installed` from the folder of plugins, if it is there. Of a link only the link goes.
-fn remove_installed(installed: &Path) -> std::io::Result<()> {
+pub(crate) fn remove_installed(installed: &Path) -> std::io::Result<()> {
     try_for_five_seconds(|| match fs::remove_dir_all(installed) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
         done => done,

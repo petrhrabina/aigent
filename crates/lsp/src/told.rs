@@ -3,20 +3,20 @@
 use std::ops::Range;
 use std::path::Path;
 
+use crate::ids::PluginId;
 use lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, Position,
     PublishDiagnosticsParams, SymbolKind, WorkDoneProgress,
 };
-use rpc::plugin::PluginId;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::markdown::{escape_markdown, hover_markdown};
 use crate::{
-    Abilities, ActionSteps, CodeAction, CodeDiagnostic, Completion, Completions,
-    Definition, EditOfFile, Error, FileDiagnostics, FilesEdit, Highlight, Hint,
-    Hover, Parameter, ParameterLabel, RenameTarget, ServerItem, ServerWork,
-    Severity, Signature, Signatures, Symbol, TextChange, Utf16Position,
+    ActionSteps, CodeAction, CodeDiagnostic, Completion, Completions, Definition,
+    EditOfFile, Error, FileDiagnostics, FilesEdit, Highlight, Hint, Hover,
+    Parameter, ParameterLabel, RenameTarget, ServerItem, ServerWork, Severity,
+    Signature, Signatures, Symbol, TextChange, Utf16Position,
 };
 
 /// The versions of the protocol have a sign, ours begin at zero.
@@ -24,7 +24,7 @@ pub(crate) fn number(version: i32) -> u64 {
     version.max(0).unsigned_abs().into()
 }
 
-/// The path from the folder of the proxy, or the whole one of a file outside of it.
+/// The path from the folder of the servers, or the whole one of a file outside of it.
 pub(crate) fn path_from(cwd: &Path, path: &Path) -> String {
     let inside = path.strip_prefix(cwd).unwrap_or(path);
     inside.to_string_lossy().into_owned()
@@ -96,31 +96,6 @@ pub(crate) fn to_lsp(it: Utf16Position) -> Position {
 
 pub(crate) fn range_to_lsp(it: Range<Utf16Position>) -> lsp_types::Range {
     lsp_types::Range::new(to_lsp(it.start), to_lsp(it.end))
-}
-
-pub(crate) fn abilities(it: rpc::proxy::Abilities) -> Abilities {
-    Abilities {
-        completes: it.completes,
-        resolves_completions: it.resolves_completions,
-        completion_triggers: it.completion_triggers,
-        signature_triggers: it.signature_triggers,
-        explains_calls: it.explains_calls,
-        hovers: it.hovers,
-        defines: it.defines,
-        highlights: it.highlights,
-        acts: it.acts,
-        renames: it.renames,
-        prepares_rename: it.prepares_rename,
-        hints: it.hints,
-        colours: it.colours,
-        finds_references: it.finds_references,
-        finds_implementations: it.finds_implementations,
-        finds_types: it.finds_types,
-        lists_symbols: it.lists_symbols,
-        finds_symbols: it.finds_symbols,
-        formats: it.formats,
-        formats_ranges: it.formats_ranges,
-    }
 }
 
 pub(crate) fn change(edit: lsp_types::TextEdit) -> TextChange {

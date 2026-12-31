@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rpc::plugin::VoltID;
+use crate::ids::VoltID;
 
 use crate::{requests::ServersRpc, running::Running};
 

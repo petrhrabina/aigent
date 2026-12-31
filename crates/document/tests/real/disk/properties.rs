@@ -20,7 +20,7 @@ enum Step {
     /// disk is there.
     Take(Vec<Act>),
     Keep,
-    /// The proxy ends.
+    /// The servers of the folder end.
     End,
 }
 
@@ -180,7 +180,7 @@ fn no_text_is_lost_in_silence(cx: &mut TestAppContext) {
                 }
                 Step::Look | Step::End => {
                     if matches!(step, Step::End) {
-                        test.roots.close(&test.cwd);
+                        test.folders.close(&test.cwd);
                     }
                     Test::look(&open, cx);
                     known.seen = disk.clone();

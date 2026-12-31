@@ -17,6 +17,7 @@ use anyhow::{Result, anyhow};
 use crossbeam_channel::Receiver;
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, JsonRpc, Params};
+use lsp::{Coloured, RpcError, Sayer, VoltID};
 use lsp_types::{
     DocumentFilter, InitializeParams, InitializedParams, MessageType,
     ShowMessageParams, TextDocumentIdentifier, Url, WorkDoneProgressParams,
@@ -26,7 +27,6 @@ use lsp_types::{
 };
 use paths::Directory;
 use psp_types::{Notification, Request};
-use rpc::{RpcError, core::CoreRpcHandler, plugin::VoltID, style::LineStyle};
 use wasi_experimental_http_wasmtime::{HttpCtx, HttpState};
 use wasmtime_wasi::{
     FsPerms, I32Exit, WasiCtxBuilder, p0,
@@ -34,10 +34,7 @@ use wasmtime_wasi::{
 };
 
 use self::pipe::WasiPipe;
-use crate::{
-    News, PluginsRpc,
-    volt::{VoltInfo, VoltMetadata},
-};
+use crate::volt::{VoltInfo, VoltMetadata};
 use lsp::{
     DocumentChange, ServersRpc, client_capabilities,
     host::PluginHostHandler,
@@ -136,7 +133,7 @@ impl PluginServerHandler for Plugin {
         &self,
         tokens: lsp_types::SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     ) {
         self.host.format_semantic_tokens(&tokens, &text, f);
     }
@@ -202,32 +199,6 @@ impl Plugin {
                     lsp::psp::log_request_error(&err);
                 }
             },
-        );
-    }
-}
-
-pub(crate) fn load_all_volts(
-    plugin_rpc: &PluginsRpc,
-    extra_plugin_paths: &[PathBuf],
-    disabled_volts: &[VoltID],
-) {
-    let all_volts = find_all_volts(extra_plugin_paths);
-    let volts = all_volts
-        .into_iter()
-        .filter_map(|meta| {
-            meta.wasm.as_ref()?;
-            let icon = volt_icon(&meta);
-            plugin_rpc.news.send(&News::Installed(meta.clone(), icon));
-            if disabled_volts.contains(&meta.id()) {
-                return None;
-            }
-            Some(meta)
-        })
-        .collect();
-    // The catalog has ended, which is all that can go wrong here.
-    if let Err(err) = plugin_rpc.unactivated_volts(volts) {
-        tracing::debug!(
-            "the folder was closed before its plugins were found: {err}"
         );
     }
 }
@@ -441,23 +412,20 @@ fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
     }
 }
 
-/// Finds the plugin on the disk and hands it over to the catalog.
+/// Finds the plugin on the disk.
 ///
 /// # Errors
 ///
-/// Fails when the plugin is not installed or the loop of the plugins has ended.
-pub(crate) fn enable_volt(
-    plugin_rpc: &PluginsRpc,
+/// Fails when it is not installed.
+pub(crate) fn find_volt(
     extra_plugin_paths: &[PathBuf],
     volt: &VoltInfo,
-) -> Result<()> {
+) -> Result<VoltMetadata> {
     let id = volt.id();
-    let meta = find_all_volts(extra_plugin_paths)
+    find_all_volts(extra_plugin_paths)
         .into_iter()
         .find(|meta| meta.id() == id)
-        .ok_or_else(|| anyhow!("there is no plugin {id}"))?;
-    plugin_rpc.unactivated_volts(vec![meta])?;
-    Ok(())
+        .ok_or_else(|| anyhow!("there is no plugin {id}"))
 }
 
 /// Starts `meta` and tells the person if it does not start.
@@ -471,23 +439,19 @@ pub(crate) fn start_or_tell(
     if meta.wasm.is_none() {
         return;
     }
-    let (core_rpc, name) = (plugin_rpc.core_rpc.clone(), meta.display_name.clone());
+    let (sayer, name) = (plugin_rpc.sayer.clone(), meta.display_name.clone());
     if let Err(err) = start_volt(workspace, configurations, plugin_rpc, meta) {
-        tell_not_started(&core_rpc, &name, &err);
+        tell_not_started(&sayer, &name, &err);
     }
 }
 
-pub(crate) fn tell_not_started(
-    core_rpc: &CoreRpcHandler,
-    name: &str,
-    err: &anyhow::Error,
-) {
+pub(crate) fn tell_not_started(sayer: &Sayer, name: &str, err: &anyhow::Error) {
     tracing::error!("{name} did not start: {err:?}");
     let message = format!(
         "{name} did not start: {}. Reload Plugin tries it again.",
         reason(err)
     );
-    core_rpc.show_error(&format!("Plugin: {name}"), message);
+    sayer.show_error(&format!("Plugin: {name}"), message);
 }
 
 /// Why `err` came about, in one line for a message. A plugin can have ended by itself too.
@@ -523,7 +487,7 @@ impl Drop for EndsIo {
     fn drop(&mut self) {
         self.volt.end_io();
         self.catalog.take_back(self.volt.plugin_id);
-        self.catalog.core_rpc.servers_changed();
+        self.catalog.sayer.servers_changed();
     }
 }
 
@@ -588,7 +552,7 @@ fn host_of(
                     }),
             )
             .collect::<Vec<_>>(),
-        plugin_rpc.core_rpc.clone(),
+        plugin_rpc.sayer.clone(),
         rpc.clone(),
         plugin_rpc.clone(),
     )

@@ -18,6 +18,7 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 | --- | --- |
 | `checks:fmt`, `claude_agent:fmt` | formát, rovnou ho opraví |
 | `checks:lint:structure` | pravidla stavby, trvají pár sekund: nečtené exporty, kruhy mezi moduly, závislosti proti směru a kolik crates se znovu přeloží po změně každého crate (`xtask/rebuilds.txt`, číslo smí jen klesat) |
+| `checks:lint:coupling` | provázanost modulů: známka a počet kruhů nesmí být horší než dnes, trvá pár sekund |
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 
@@ -104,12 +105,12 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 ### Okno nad skutečnými částmi
 
-`crates/workbench/tests/ui/real.rs` otevře stejné okno nad `window::LocalParts` a dočasnou složkou. Proxy tu má skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `fake_world` ukázat nemůže: cesta z disku do okna.
+`crates/workbench/tests/ui/real.rs` otevře stejné okno nad `window::LocalParts` a dočasnou složkou. Části tu mají skutečná vlákna a soubory hlídá systém, takže čas je skutečný. Patří sem jen to, co `fake_world` ukázat nemůže: cesta z disku do okna.
 
 - **Začni `Disk::new()`**, dá testu vlastní domovskou složku, a `open_real(jméno, složky, cx)`, které složky přidá jako workspaces. Další start nad stejnou domovskou složkou je `open_again`. Test je `async`.
-- **Na odpověď se nečeká.** Volání proxy zablokuje vlákno testu, dokud proxy neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
+- **Na odpověď se nečeká.** Volání části zablokuje vlákno testu, dokud neodpoví, takže po `act`, `click` nebo `draw` je načteno. Platí to i pro první stav gitu.
 - **Na událost čekej `test.wait_for(cx, |okno, stav| …).await`.** Kreslí okno každých 10 ms, dokud podmínka neplatí, nejdéle 20 s. Podmínka má být na tom, co je vidět. Změna na disku přijde asi za 0,1 s: sbírá se, dokud není 50 ms klid, nejdéle půl sekundy.
-- **Než změníš soubor, nech načíst jeho složku.** Proxy hlídá soubory, až když odpověděl na první dotaz.
+- **Než změníš soubor, nech načíst jeho složku.** Změny v ní se hlásí, až když se na ni někdo zeptal.
 - **`expect_errors` tu vidí chyby všech vláken** (`capture_all_threads`). Test proto potřebuje vlastní proces, jak ho dává nextest, `cargo test` na to nestačí.
 
 **Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `fake_world` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalParts`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
@@ -158,9 +159,9 @@ Test nic nestahuje. `LocalParts::new` gramatiky nemá, jen s `with_grammars`. Vy
 
 Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <složka>`: stáhne ho a načte gramatiku každého jazyka z tabulky. Pusť ho, když se mění vydání nebo verze kitu.
 
-### Dokument, proxy a jazykový server
+### Dokument a jazykový server
 
-`crates/document/tests/files.rs` zkouší kopie otevřených souborů bez okna: pořadí, dvě otevření jednoho souboru, sledování a pomalé uložení, které hraje roura (`mkfifo`). `crates/document/tests/real.rs` otevře nad nimi editor, jazykové servery běží ve skutečném proxy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `disk.rs` jsou uložení a změny souboru jiným programem. `disk/properties.rs` je hází v náhodném pořadí s úpravami a s pádem proxy a hlídá dvě věci: text uživatele je v editoru, na disku, nebo se ho uživatel sám vzdal, a cizí text nic nepřepíše bez jeho odpovědi. O změně na disku se dokument dozví krokem `Look`, tedy i pozdě. Skutečnou cestu od systému zkouší `the_document_hears_of_a_change_on_the_disk` a testy okna v `real.rs`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
+`crates/document/tests/files.rs` zkouší kopie otevřených souborů bez okna: pořadí, dvě otevření jednoho souboru, sledování a pomalé uložení, které hraje roura (`mkfifo`). `crates/document/tests/real.rs` otevře nad nimi editor, jazykové servery běží jako skutečné procesy. V `properties.rs` vedle něj píše náhodný uživatel a porovnávají se texty. Jeden případ stojí tolik co dvacet jiných, proto jich je dvacetkrát méně než v ostatních `properties`. V `disk.rs` jsou uložení a změny souboru jiným programem. `disk/properties.rs` je hází v náhodném pořadí s úpravami a s koncem serverů a hlídá dvě věci: text uživatele je v editoru, na disku, nebo se ho uživatel sám vzdal, a cizí text nic nepřepíše bez jeho odpovědi. O změně na disku se dokument dozví krokem `Look`, tedy i pozdě. Skutečnou cestu od systému zkouší `the_document_hears_of_a_change_on_the_disk` a testy okna v `real.rs`. V `server.rs` je jazykový server: ten samý testovací program, spuštěný pluginem. Bere protokol doslova a text zná jen z toho, co dostal.
 
 ## Program v TypeScriptu
 

@@ -20,11 +20,10 @@ use futures::channel::mpsc::UnboundedReceiver;
 use git::{LineChange, LocalRepositories};
 use grammars::{Grammars, NoGrammar};
 use language::{Grammar, Language};
-use lsp::{CopyEnded, LanguageServers, LocalQuestions};
+use lsp::{CopyEnded, LanguageServers, LocalQuestions, ServedFolders, ToldDocument};
 use parking_lot::Mutex;
-use root::{Line, Roots, Use};
 
-use crate::file::{File, Told};
+use crate::file::File;
 use crate::openings::Openings;
 use crate::queue::{Job, NoAnswer, Queue};
 use crate::{
@@ -34,8 +33,8 @@ use crate::{
 
 /// The copies of the open documents, each with a thread that reads and saves its file.
 pub struct LocalCopies {
-    /// Only for the language servers, which run in the proxy of each folder.
-    roots: Roots,
+    /// The language servers of each folder.
+    folders: ServedFolders,
     openings: Openings,
     /// The texts for all who read files.
     open_files: OpenFiles,
@@ -52,9 +51,13 @@ impl LocalCopies {
     /// Hears of the changes of the files by `watches`, and keeps the texts in `open_files` for who has to
     /// see what is not saved. It has no repositories and no grammars.
     #[must_use]
-    pub fn new(roots: Roots, watches: Watches, open_files: OpenFiles) -> Self {
+    pub fn new(
+        folders: ServedFolders,
+        watches: Watches,
+        open_files: OpenFiles,
+    ) -> Self {
         Self {
-            roots,
+            folders,
             openings: Openings::new(watches),
             open_files,
             texts: Mutex::default(),
@@ -83,17 +86,6 @@ impl LocalCopies {
         }
     }
 
-    /// The way to the language servers of the folder.
-    fn servers_of(&self, cwd: &Path) -> Result<(Line, Use), root::Error> {
-        self.roots.ask(cwd, |root| {
-            let line = root.line();
-            if line.has_ended() {
-                return Err(root::Error::Ended);
-            }
-            Ok((line, root.a_use()))
-        })
-    }
-
     /// Starts the thread of the file with the buffer that `make` returns. That is called when nobody
     /// else reads or writes the file, and once its changes are watched.
     fn start(
@@ -101,11 +93,7 @@ impl LocalCopies {
         id: FileId,
         make: impl FnOnce(BufferId, PathBuf) -> Result<Buffer, Error>,
     ) -> Result<(OpenCopy, Buffer), Error> {
-        let not_read = |error| {
-            Error::of_answer(format!("The file {} cannot be read", id.path), error)
-        };
         let path = id.cwd.join(&id.path);
-        let (line, in_use) = self.servers_of(&id.cwd).map_err(not_read)?;
         let (queue, jobs) = Queue::new();
         let opening = BufferId::next();
         let place = self.openings.enter(opening, &path, queue.clone());
@@ -127,12 +115,14 @@ impl LocalCopies {
             id: id.clone(),
             buffer: buffer.clone(),
             watch,
-            servers: Told {
-                line: line.clone(),
-                _use: in_use,
-                id: opening.0,
-                path: path.clone(),
-            },
+            servers: ToldDocument::open(
+                self.folders.clone(),
+                id.cwd.clone(),
+                path.clone(),
+                opening.0,
+                buffer.rope.clone(),
+                buffer.rev,
+            ),
             news: self.news.clone(),
             _text: shown.clone(),
             place,
@@ -146,19 +136,9 @@ impl LocalCopies {
             texts.insert(id.clone(), Arc::downgrade(&text));
         }
         let asking = queue.clone();
-        let in_order = move |ask| {
-            if asking.send(Job::Do(ask)).is_err() {
-                tracing::debug!("a question to the servers came after the end");
-            }
-        };
-        let servers = LocalQuestions::new(
-            line.clone(),
-            id.cwd.clone(),
-            path.clone(),
-            in_order,
-        );
+        let in_order = move |question| asking.send(Job::Ask(question));
+        let servers = LocalQuestions::new(id.cwd.clone(), path.clone(), in_order);
         let copy = OpenCopy {
-            line,
             queue,
             text,
             shown,
@@ -284,7 +264,6 @@ fn too_big(length: u64) -> Option<String> {
 /// The way to the thread of an open file. The text is here too, so that who reads files sees each edit
 /// at once, however long a save takes.
 struct OpenCopy {
-    line: Line,
     queue: Queue,
     text: Arc<Mutex<Text>>,
     shown: Arc<buffer::OpenFile>,
@@ -296,19 +275,7 @@ struct OpenCopy {
 }
 
 impl OpenCopy {
-    /// The copy ends with the proxy of its folder, though it needs it for nothing but the language
-    /// servers: the document opens it again then, which gives the new ones the whole text. It goes away
-    /// once the servers run without the proxy.
-    fn check(&self) -> Result<(), CopyEnded> {
-        if self.line.has_ended() {
-            Err(CopyEnded)
-        } else {
-            Ok(())
-        }
-    }
-
     fn send(&self, job: Job) -> Result<(), CopyEnded> {
-        self.check()?;
         self.queue.send(job)
     }
 
@@ -333,7 +300,6 @@ impl DocumentCopy for OpenCopy {
         edits: Vec<DocumentEdit>,
         revision: u64,
     ) -> Result<(), CopyEnded> {
-        self.check()?;
         let deltas = edits.into_iter().map(|edit| {
             RopeDelta::simple_edit(
                 edit.range,
@@ -359,7 +325,6 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn replace(&self, text: String, revision: u64) -> Result<(), CopyEnded> {
-        self.check()?;
         let mut own = self.text.lock();
         let whole = own.replace(&text, revision);
         self.tell(vec![whole], &own)
@@ -368,7 +333,7 @@ impl DocumentCopy for OpenCopy {
     fn comes_from(&self, origin: &DocumentOrigin) -> Result<(), CopyEnded> {
         match stamp_of(origin) {
             Some(on_disk) => self.send(Job::ComesFrom(on_disk)),
-            None => self.check(),
+            None => Ok(()),
         }
     }
 
@@ -377,7 +342,6 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn save(&self, revision: u64) -> Result<Answer<Saved>, CopyEnded> {
-        self.check()?;
         let asked = self.queue.ask(|end| Job::Save { rev: revision, end })?;
         let name = self.name();
         Ok(Box::new(move || {
@@ -400,7 +364,6 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn read_disk(&self) -> Result<Answer<OnDisk>, CopyEnded> {
-        self.check()?;
         let asked = self.queue.ask(Job::Read)?;
         let (path, name) = (self.path.clone(), self.name());
         Ok(Box::new(move || {
@@ -430,7 +393,6 @@ impl DocumentCopy for OpenCopy {
     }
 
     fn changes(&self) -> Result<Answer<Option<Vec<LineChange>>>, CopyEnded> {
-        self.check()?;
         let Some(repositories) = self.repositories.clone() else {
             return Ok(Box::new(|| Ok(None)));
         };
@@ -471,7 +433,6 @@ fn is_read_only(path: &Path) -> bool {
 
 impl Drop for OpenCopy {
     fn drop(&mut self) {
-        // Also after the end of the proxy: the thread of the file goes on without it.
         if self.queue.send(Job::Close).is_err() {
             tracing::debug!("a document was closed after its thread had ended");
         }

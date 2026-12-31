@@ -1,5 +1,5 @@
-//! The copies of open documents, in memory. They follow the changes by the same rules as the proxy
-//! does: what does not fit is refused and the whole text asked for.
+//! The copies of open documents, in memory. They follow the changes by the same rules as the real ones
+//! do: what does not fit is refused and the whole text asked for.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

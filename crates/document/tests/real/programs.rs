@@ -108,7 +108,7 @@ impl Project {
         Self {
             capture: capture_all_threads(name),
             copies: LocalCopies::new(
-                Roots::new(root::IDLE, serves()),
+                folders(),
                 Watches::new().unwrap(),
                 OpenFiles::default(),
             ),

@@ -2,7 +2,7 @@
 //! becomes of the document, all in the order it was asked for.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
@@ -10,9 +10,7 @@ use buffer::disk::{self, OnDisk, Overwrite};
 use buffer::{Buffer, OpenFile, Saved};
 use crossbeam_channel::Receiver;
 use events::Sender;
-use floem_rope::{Rope, RopeDelta};
-use root::{Line, Use};
-use rpc::proxy::ProxyNotification;
+use lsp::ToldDocument;
 
 use crate::openings::{Place, Watch};
 use crate::queue::{Job, SaveEnd};
@@ -23,7 +21,7 @@ pub(crate) struct File {
     pub id: FileId,
     pub buffer: Buffer,
     pub watch: Watch,
-    pub servers: Told,
+    pub servers: ToldDocument,
     pub news: Sender<News>,
     /// Who reads files sees the text until the last save has ended.
     pub _text: Arc<OpenFile>,
@@ -41,15 +39,13 @@ impl File {
     }
 
     fn run(mut self, jobs: Receiver<Job>) {
-        self.servers
-            .opened(self.buffer.rope.clone(), self.buffer.rev);
         for job in &jobs {
             if matches!(job, Job::Close) {
                 break;
             }
             self.act(job);
         }
-        self.servers.closed();
+        drop(self.servers);
         // Who waits for the end of this one learns it now.
         drop(jobs);
     }
@@ -78,8 +74,12 @@ impl File {
                 };
                 answer.send(read).is_ok()
             }
-            Job::Do(act) => {
-                act();
+            Job::Ask(question) => {
+                self.servers.ask(question);
+                true
+            }
+            Job::Reach(end) => {
+                drop(end);
                 true
             }
             Job::Look => {
@@ -141,49 +141,6 @@ fn read_if_there(path: &Path) -> io::Result<Option<OnDisk>> {
         Ok(read) => Ok(Some(read)),
         Err(_) if !path.is_file() => Ok(None),
         Err(error) => Err(error),
-    }
-}
-
-/// Tells the language servers of one document, by the proxy of its folder. It goes away once the servers
-/// run without the proxy.
-pub(crate) struct Told {
-    pub line: Line,
-    /// The proxy must not end as an idle one.
-    pub _use: Use,
-    pub id: u64,
-    pub path: PathBuf,
-}
-
-impl Told {
-    fn opened(&self, text: Rope, rev: u64) {
-        self.line.tell(ProxyNotification::DocumentOpened {
-            id: self.id,
-            path: self.path.clone(),
-            text,
-            rev,
-        });
-    }
-
-    fn changed(&self, deltas: Vec<RopeDelta>, text: Rope, rev: u64) {
-        self.line.tell(ProxyNotification::DocumentChanged {
-            id: self.id,
-            path: self.path.clone(),
-            deltas,
-            text,
-            rev,
-        });
-    }
-
-    fn saved(&self) {
-        let (id, path) = (self.id, self.path.clone());
-        self.line
-            .tell(ProxyNotification::DocumentSaved { id, path });
-    }
-
-    fn closed(&self) {
-        let (id, path) = (self.id, self.path.clone());
-        self.line
-            .tell(ProxyNotification::DocumentClosed { id, path });
     }
 }
 

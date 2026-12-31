@@ -125,6 +125,31 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
     test.capture.expect_errors(&["stopped"]);
 }
 
+/// As when the folder is taken from the window while a file of it stays open.
+#[gpui_kit::test]
+fn a_server_that_starts_after_the_folder_was_closed_gets_the_whole_text(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("life-closed", cx);
+    let server = install(&json!({}));
+    let open = test.open("fn one() {}\n", cx);
+    test.wait_for_hovers(&open, cx);
+    test.folders.close(&test.cwd);
+    test.wait_for(&open, cx, "end of the server", |_| {
+        server.asked("exit").len() == 1
+    });
+
+    test.write(&open, "// ", cx);
+    test.wait_for_hovers(&open, cx);
+    assert_eq!(server.asked("initialize").len(), 2);
+    test.wait_for(&open, cx, "text", |_| {
+        server
+            .seen()
+            .is_some_and(|it| it.text == "// fn one() {}\n")
+    });
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     cx: &mut TestAppContext,
@@ -133,7 +158,7 @@ fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     let server = install(&json!({}));
     let open = test.open("fn one() {}\n", cx);
     test.wait_for_hovers(&open, cx);
-    test.roots.end(Duration::from_secs(4));
+    test.folders.end(Duration::from_secs(4));
     let ended = ["shutdown", "exit"].map(|it| server.asked(it).len());
     assert_eq!(
         ended,
@@ -146,16 +171,11 @@ fn the_end_of_the_application_ends_a_server_that_does_not_listen_too(
     server.script(&json!({ "hoverProvider": true }), &deaf);
     let open = test.open("fn one() {}\n", cx);
     test.wait_for_hovers(&open, cx);
-    test.roots.end(Duration::from_secs(4));
+    test.folders.end(Duration::from_secs(4));
     let ended = ["shutdown", "exit"].map(|it| server.asked(it).len());
     assert_eq!(ended, [2, 1]);
-    let left = proxy_servers_left();
-    assert!(!left, "it was killed");
+    assert!(lsp::wait_for_servers(Duration::ZERO), "it was killed");
     test.capture.expect_errors(&[]);
-}
-
-fn proxy_servers_left() -> bool {
-    !lsp::wait_for_servers(Duration::ZERO)
 }
 
 #[gpui_kit::test]

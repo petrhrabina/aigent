@@ -1,4 +1,4 @@
-//! The language servers that the proxy of each folder runs.
+//! What the language servers of each folder say, as the news for the window.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,40 +9,32 @@ use lsp_types::{
     NumberOrString, ProgressParams, ProgressParamsValue, PublishDiagnosticsParams,
     WorkspaceEdit,
 };
-use root::{Line, Listener, Roots};
-use rpc::core::CoreNotification;
-use rpc::plugin::PluginId;
-use rpc::proxy::ProxyNotification;
 
-use crate::{FileDiagnostics, Host, News, ServerWork, told};
+use crate::{
+    FileDiagnostics, Host, News, ServedFolders, ServerWork, ids::PluginId,
+    listeners::Listener, requests::ServersRpc, said::Said, told,
+};
 
-/// The servers of the plugins, in the proxy of each folder.
+/// The servers that the plugins give to each folder.
 pub struct LocalHost {
-    roots: Roots,
+    folders: ServedFolders,
     news: Sender<News>,
 }
 
 impl LocalHost {
-    /// Hears what the servers of each proxy say.
+    /// Hears what the servers of each folder say.
     #[must_use]
-    pub fn new(roots: Roots) -> Self {
+    pub fn new(folders: ServedFolders) -> Self {
         let news = Sender::default();
         let telling = news.clone();
-        roots.listen(move |cwd, line| Reader {
+        folders.listen(move |cwd, servers| Reader {
             cwd: cwd.to_path_buf(),
             news: telling.clone(),
-            line: line.clone(),
+            servers: servers.clone(),
             works: HashMap::new(),
             marked: HashSet::new(),
         });
-        Self { roots, news }
-    }
-
-    fn tell(&self, cwd: &Path, message: ProxyNotification) {
-        // Without a proxy there is no server that would hear it.
-        if let Some(root) = self.roots.running(cwd) {
-            root.line().tell(message);
-        }
+        Self { folders, news }
     }
 }
 
@@ -52,20 +44,27 @@ impl Host for LocalHost {
     }
 
     fn restart(&self, cwd: &Path) {
-        self.tell(cwd, ProxyNotification::RestartServers {});
+        // Where none runs there is nothing to end, and the next open document starts them.
+        if let Some(servers) = self.folders.running(cwd)
+            && let Err(error) = servers.restart_servers()
+        {
+            tracing::debug!("{error:#}");
+        }
     }
 
     fn answer_edit(&self, cwd: &Path, id: u64, failure: Option<String>) {
-        self.tell(cwd, ProxyNotification::EditApplied { id, failure });
+        if let Some(servers) = self.folders.running(cwd) {
+            servers.edit_applied(id, failure.as_deref());
+        }
     }
 }
 
-/// Turns what the servers of one proxy say into news.
+/// Turns what the servers of one folder say into news.
 struct Reader {
     cwd: PathBuf,
     news: Sender<News>,
     /// For the answers to what they ask.
-    line: Line,
+    servers: ServersRpc,
     /// What they are at, and the files that each has said something of. It ends with them.
     works: HashMap<(u64, String), ServerWork>,
     marked: HashSet<(u64, String)>,
@@ -135,35 +134,34 @@ impl Reader {
             }),
             Err(error) => {
                 tracing::warn!(%error, "an edit of a server is refused");
-                let failure = Some("it is not only in files".to_string());
-                self.line
-                    .tell(ProxyNotification::EditApplied { id, failure });
+                let failure = "it is not only in files";
+                self.servers.edit_applied(id, Some(failure));
             }
         }
     }
 }
 
 impl Listener for Reader {
-    fn hear(&mut self, message: &CoreNotification) {
+    fn hear(&mut self, said: &Said) {
         let cwd = || self.cwd.clone();
-        match message {
-            CoreNotification::PublishDiagnostics {
+        match said {
+            Said::DiagnosticsPublished {
                 server,
                 diagnostics,
             } => self.on_diagnostics(*server, diagnostics.clone()),
-            CoreNotification::WorkDoneProgress { server, progress } => {
+            Said::WorkProgressed { server, progress } => {
                 self.on_progress(*server, progress.clone());
             }
-            CoreNotification::ApplyEdit { id, edit } => {
+            Said::EditAsked { id, edit } => {
                 self.on_edit(*id, edit.clone());
             }
-            CoreNotification::ServersChanged {} => {
+            Said::ServersChanged => {
                 self.news.send(&News::Changed { cwd: cwd() });
             }
-            CoreNotification::AskServersAgain {} => {
+            Said::ServersKnowMore => {
                 self.news.send(&News::KnowMore { cwd: cwd() });
             }
-            CoreNotification::ServerFailed { name, why } => {
+            Said::ServerFailed { name, why } => {
                 self.news.send(&News::Failed {
                     cwd: cwd(),
                     name: name.clone(),

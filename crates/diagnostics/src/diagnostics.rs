@@ -72,8 +72,6 @@ const OWN_CRATES: &[&str] = &[
     "pty",
     "record",
     "release_channel",
-    "root",
-    "rpc",
     "search",
     "search_view",
     "settings",
@@ -196,7 +194,7 @@ pub fn capture(name: &str) -> Capture {
     capture
 }
 
-/// Captures what all threads of the process write, those of a proxy too. It can be called
+/// Captures what all threads of the process write, those of the parts too. It can be called
 /// once in a process, and nextest gives each test a process of its own.
 ///
 /// # Panics

@@ -8,7 +8,7 @@ use buffer::Saved;
 use buffer::disk::{DiskStamp, OnDisk};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use floem_rope::{Rope, RopeDelta};
-use lsp::CopyEnded;
+use lsp::{CopyEnded, Question};
 
 /// How long an answer may take. A longer one is an error, or a disk that hangs would be waited for for
 /// ever. A large file on a slow disk fits into it.
@@ -30,8 +30,10 @@ pub(crate) enum Job {
     Save { rev: u64, end: Sender<SaveEnd> },
     /// Reads the file, `None` when there is none.
     Read(Sender<io::Result<Option<OnDisk>>>),
-    /// What stands in the order of the others, such as a question to the language servers.
-    Do(Box<dyn FnOnce() + Send>),
+    /// Asks the language servers about the text that the changes before it have made.
+    Ask(Question),
+    /// Drops the sender, for who waits until all before it is done.
+    Reach(Sender<()>),
     /// Another program could have changed the file.
     Look,
     /// Nobody has it open any more.
@@ -77,8 +79,7 @@ impl Queue {
 
     /// Waits until all that was sent before is done, or the thread has ended.
     pub(crate) fn wait(&self) -> Result<(), NoAnswer> {
-        let done = |end: Sender<()>| Job::Do(Box::new(move || drop(end)));
-        let Ok(asked) = self.ask(done) else {
+        let Ok(asked) = self.ask(Job::Reach) else {
             return Ok(());
         };
         match asked.wait() {

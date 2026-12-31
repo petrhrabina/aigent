@@ -13,13 +13,13 @@ encoding 19 app diff_view document document_view fake_world git_view lsp lsp_vie
 events 34 app diff_view document document_view explorer fake_world git git_view lsp lsp_view overview page page_view plugin project project_view record search search_view settings settings_view sidebar terminal terminal_view thread thread_view transcript ui window workbench workflow workflow_view workspace worktree
 explorer 19 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 fake_world 0
-fs 42 app buffer claude_agent db diagnostics diff_view document document_view explorer fake_world git git_view grammars lsp lsp_view overview page page_view paths plugin project project_view record root search search_view settings settings_view sidebar taskfile terminal terminal_view thread thread_view transcript ui window workbench workflow workflow_view workspace worktree
+fs 41 app buffer claude_agent db diagnostics diff_view document document_view explorer fake_world git git_view grammars lsp lsp_view overview page page_view paths plugin project project_view record search search_view settings settings_view sidebar taskfile terminal terminal_view thread thread_view transcript ui window workbench workflow workflow_view workspace worktree
 fuzzy 22 app diff_view document document_view fake_world git_view lsp lsp_view overview page_view plugin project_view search search_view settings_view sidebar terminal_view thread_view ui window workbench workflow_view
 git 21 app diff_view document document_view fake_world git_view lsp_view overview project_view search_view settings_view sidebar terminal_view thread thread_view transcript window workbench workflow workflow_view worktree
 git_view 3 app sidebar workbench
 grammars 17 app diff_view document document_view fake_world git_view lsp_view overview project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 http_client 20 app diff_view document document_view fake_world git_view grammars lsp_view overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow workflow_view
-keeper 21 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin project_view root search_view settings_view sidebar terminal_view thread thread_view window workbench workflow_view
+keeper 20 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin project_view search_view settings_view sidebar terminal_view thread thread_view window workbench workflow_view
 language 20 app diff_view document document_view fake_world git_view grammars lsp_view overview page_view project_view search_view settings_view sidebar terminal_view thread_view ui window workbench workflow_view
 loadable 34 app diff_view document document_view explorer fake_world git git_view lsp lsp_view overview page page_view plugin project project_view record search search_view settings_view sidebar taskfile terminal terminal_view thread thread_view transcript ui window workbench workflow workflow_view workspace worktree
 lsp 18 app diff_view document document_view fake_world git_view lsp_view overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
@@ -38,8 +38,6 @@ project_view 4 app overview sidebar workbench
 pty 17 app diff_view document_view fake_world git_view lsp_view overview project_view search_view settings_view sidebar terminal terminal_view thread_view window workbench workflow_view
 record 20 app diff_view document_view fake_world git_view lsp_view overview page page_view project_view search_view settings_view sidebar terminal_view thread thread_view window workbench workflow workflow_view
 release_channel 20 app diff_view document document_view fake_world git_view lsp lsp_view meta overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
-root 19 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
-rpc 20 app diff_view document document_view fake_world git_view lsp lsp_view overview plugin project_view root search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 search 21 app diff_view document document_view fake_world git_view lsp lsp_view overview page_view plugin project_view search_view settings_view sidebar terminal_view thread_view ui window workbench workflow_view
 search_view 3 app sidebar workbench
 settings 19 app diff_view document_view fake_world git_view lsp_view overview page_view project_view search_view settings_view sidebar terminal_view thread thread_view ui window workbench workflow_view

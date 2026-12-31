@@ -1,5 +1,7 @@
 //! The servers of a folder with who gives them, on one thread.
 
+use std::path::Path;
+
 use crossbeam_channel::RecvTimeoutError;
 use floem_rope::Rope;
 use lsp_types::{
@@ -9,7 +11,7 @@ use lsp_types::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use {
-    crate::psp::PluginServerRpcHandler, rpc::plugin::PluginId,
+    crate::ids::PluginId, crate::psp::PluginServerRpcHandler,
     std::collections::HashMap,
 };
 
@@ -17,9 +19,10 @@ use crate::{
     client::start_or_tell,
     plugins::Plugins,
     psp::{PluginHandlerNotification, PluginServerRpc, STOPPED_EARLY},
-    requests::{ServersMessage, ServersNotification, ServersRpc},
+    requests::{ServersMessage, ServersNotification, ServersRpc, file_uri},
     running::{OpenFile, Running},
 };
+
 /// The servers of a folder and who gives them.
 pub struct ServersOfFolder {
     pub(crate) running: Running,
@@ -41,7 +44,7 @@ impl ServersOfFolder {
         clippy::too_many_lines,
         reason = "one arm for each message, and all it does is to pass it on"
     )]
-    pub(crate) fn mainloop(&mut self) {
+    pub fn mainloop(&mut self) {
         let messages = self.running.rpc.take_messages();
         loop {
             let msg = match self.plugins.next_end() {
@@ -118,30 +121,29 @@ impl ServersOfFolder {
                     self.running
                         .format_semantic_tokens(plugin_id, tokens, text, f);
                 }
-                ServersMessage::DidOpenTextDocument { document } => {
-                    self.handle_did_open_text_document(&document);
+                ServersMessage::DidOpenTextDocument { id, document } => {
+                    self.handle_did_open_text_document(id, &document);
                 }
-                ServersMessage::DidCloseTextDocument {
-                    language_id,
-                    document,
-                } => {
-                    self.handle_did_close_text_document(&language_id, &document);
+                ServersMessage::DidCloseTextDocument { id, path } => {
+                    self.handle_did_close_text_document(id, &path);
                 }
                 ServersMessage::DidSaveTextDocument {
+                    id,
                     language_id,
                     path,
                     text_document,
                     text,
                 } => {
                     self.running.handle_did_save_text_document(
+                        id,
                         &language_id,
                         &path,
                         &text_document,
                         &text,
                     );
                 }
-                ServersMessage::DidChangeTextDocument(change) => {
-                    self.running.handle_did_change_text_document(change);
+                ServersMessage::DidChangeTextDocument { id, change } => {
+                    self.running.handle_did_change_text_document(id, change);
                 }
                 ServersMessage::Shutdown => {
                     return;
@@ -152,12 +154,18 @@ impl ServersOfFolder {
 
     pub(crate) fn handle_did_open_text_document(
         &mut self,
+        id: u64,
         document: &TextDocumentItem,
     ) {
+        // An earlier opening whose end is still on its way.
+        if let Ok(path) = document.uri.to_file_path() {
+            self.close(&path);
+        }
         let Self { running, plugins } = self;
         match document.uri.to_file_path() {
             Ok(path) => {
                 let open = OpenFile {
+                    id,
                     language_id: document.language_id.clone(),
                     version: document.version,
                     text: Rope::from(document.text.as_str()),
@@ -189,28 +197,33 @@ impl ServersOfFolder {
         }
     }
 
-    pub(crate) fn handle_did_close_text_document(
-        &mut self,
-        language_id: &str,
-        document: &TextDocumentIdentifier,
-    ) {
-        let Self { running, plugins } = self;
-        let path = document.uri.to_file_path().ok();
-        if let Some(path) = &path {
-            running.open_files.remove(path);
+    /// Nothing when the file is open by a later opening than `id`.
+    pub(crate) fn handle_did_close_text_document(&mut self, id: u64, path: &Path) {
+        let open = self.running.open_files.get(path);
+        if open.is_some_and(|it| it.id == id) {
+            self.close(path);
+            self.plugins.look_for_idle(&self.running);
         }
-        for plugin in running.told_of_files() {
+    }
+
+    fn close(&mut self, path: &Path) {
+        let Some(open) = self.running.open_files.remove(path) else {
+            return;
+        };
+        let Some(uri) = file_uri(path) else {
+            return;
+        };
+        for plugin in self.running.told_of_files() {
             plugin.server_notification(
                 DidCloseTextDocument::METHOD,
                 DidCloseTextDocumentParams {
-                    text_document: document.clone(),
+                    text_document: TextDocumentIdentifier::new(uri.clone()),
                 },
-                Some(language_id.to_string()),
-                path.clone(),
+                Some(open.language_id.clone()),
+                Some(path.to_path_buf()),
                 true,
             );
         }
-        plugins.look_for_idle(running);
     }
 
     /// The plugins and servers that run, by their numbers.
@@ -265,7 +278,7 @@ impl ServersOfFolder {
                 plugins.look_for_idle(running);
 
                 running.plugins.insert(plugin.plugin_id, plugin);
-                running.rpc.core_rpc.servers_changed();
+                running.rpc.sayer.servers_changed();
 
                 if let Some(spawned_by) = spawned_by
                     && let Some(plugin) = running.plugins.get(&spawned_by)
@@ -290,7 +303,7 @@ impl ServersOfFolder {
                             .name_of(&server.volt_id)
                             .unwrap_or_else(|| server.volt_id.name.clone());
                         let why = "It has stopped by itself".to_string();
-                        running.rpc.core_rpc.server_failed(name, why);
+                        running.rpc.sayer.server_failed(name, why);
                     }
                     running.end(&server);
                 }
@@ -314,10 +327,10 @@ impl ServersOfFolder {
 
 #[cfg(test)]
 mod tests {
+    use crate::{ids::VoltID, said::Sayer};
     use floem_rope::RopeDelta;
     use lsp_types::{Url, VersionedTextDocumentIdentifier};
     use process::Environment;
-    use rpc::{core::CoreRpcHandler, plugin::VoltID};
 
     use super::*;
     use crate::{document_change::DocumentChange, plugins::Nobody};
@@ -329,8 +342,7 @@ mod tests {
 
     impl Told {
         fn new() -> Self {
-            let rpc =
-                ServersRpc::new(CoreRpcHandler::new(), Environment::inherited());
+            let rpc = ServersRpc::new(Sayer::new(), Environment::inherited());
             let catalog = ServersOfFolder::new(rpc, Box::new(Nobody));
             Self { catalog }
         }
@@ -340,13 +352,15 @@ mod tests {
         }
 
         fn open(&mut self, text: &str) {
-            self.catalog
-                .handle_did_open_text_document(&TextDocumentItem {
+            self.catalog.handle_did_open_text_document(
+                1,
+                &TextDocumentItem {
                     uri: Self::uri(),
                     language_id: "rust".into(),
                     version: 1,
                     text: text.into(),
-                });
+                },
+            );
         }
 
         /// Writes at the end of the text.
@@ -363,7 +377,9 @@ mod tests {
                 before,
                 after,
             );
-            self.catalog.running.handle_did_change_text_document(change);
+            self.catalog
+                .running
+                .handle_did_change_text_document(1, change);
         }
 
         fn tell(&mut self, notification: ServersNotification) {
@@ -402,8 +418,8 @@ mod tests {
         told.collect()
     }
 
-    /// Told of each change after that, it has the text of the editor. The proxy, which is ahead of
-    /// the queue of the catalog, would give a later text and the change would come twice.
+    /// Told of each change after that, it has the text of the editor. The document, which is ahead of
+    /// the queue of the servers, would give a later text and the change would come twice.
     #[test]
     fn a_server_that_starts_late_gets_the_text_its_first_change_follows() {
         let mut catalog = Told::new();
@@ -434,5 +450,44 @@ mod tests {
         // The word of it can come after the catalog has seen it.
         catalog.tell(initialized());
         assert_eq!(told(&server), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_file_that_is_opened_again_is_on_its_own() {
+        let mut servers = Told::new();
+        let path = Path::new("/a.rs");
+        let server = server();
+        server.set_initialized();
+        servers.tell(ServersNotification::PluginServerLoaded(server.clone()));
+        let text = |servers: &Told| {
+            let open = servers.catalog.running.open_files.get(path);
+            open.map(|it| (it.id, it.text.to_string()))
+        };
+        servers.open("alpha");
+        servers.change(2, "alpha", "alpha1");
+        assert_eq!(text(&servers), Some((1, "alpha1".to_string())));
+
+        servers.catalog.handle_did_open_text_document(
+            2,
+            &TextDocumentItem::new(Told::uri(), "rust".into(), 1, "beta".into()),
+        );
+        let told_all = told(&server);
+        assert_eq!(told_all.len(), 4, "the first one is closed: {told_all:?}");
+        // What was still on its way from the first one.
+        let second = Some((2, "beta".to_string()));
+        servers.change(3, "alpha1", "alpha12");
+        let document = TextDocumentIdentifier::new(Told::uri());
+        servers.catalog.running.handle_did_save_text_document(
+            1,
+            "rust",
+            path,
+            &document,
+            &Rope::from("alpha12"),
+        );
+        servers.catalog.handle_did_close_text_document(1, path);
+        assert_eq!(text(&servers), second);
+        assert!(server.queued().is_empty(), "nothing is told of it");
+        servers.catalog.handle_did_close_text_document(2, path);
+        assert_eq!(text(&servers), None);
     }
 }

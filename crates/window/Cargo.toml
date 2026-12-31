@@ -36,7 +36,6 @@ plugin      = { workspace = true }
 process     = { workspace = true }
 project     = { workspace = true }
 record      = { workspace = true }
-root        = { workspace = true }
 search      = { workspace = true }
 settings    = { workspace = true }
 taskfile    = { workspace = true }

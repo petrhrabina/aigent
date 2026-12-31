@@ -15,18 +15,17 @@ use document::{
 };
 use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
-use lsp::LocalServes;
+use lsp::ServedFolders;
 use plugin::LocalPlugins;
 use process::Environment;
-use root::Roots;
 
 /// Far more than anything here takes.
 const LONG: Duration = Duration::from_secs(20);
 
-/// The language servers that the installed plugins give.
-fn serves() -> Arc<LocalServes> {
+/// The folders with the language servers that the installed plugins give.
+fn folders() -> ServedFolders {
     let plugins = Arc::new(LocalPlugins::default());
-    Arc::new(LocalServes::new(Environment::inherited(), plugins))
+    ServedFolders::new(lsp::IDLE, Environment::inherited(), plugins)
 }
 
 struct Test {
@@ -43,11 +42,8 @@ impl Test {
         let cwd = folder.path().join("app");
         fs::create_dir_all(&cwd).unwrap();
         let open_files = OpenFiles::default();
-        let copies = LocalCopies::new(
-            Roots::new(root::IDLE, serves()),
-            Watches::new().unwrap(),
-            open_files.clone(),
-        );
+        let copies =
+            LocalCopies::new(folders(), Watches::new().unwrap(), open_files.clone());
         Self {
             folder,
             cwd,

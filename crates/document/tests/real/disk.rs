@@ -345,37 +345,29 @@ fn a_file_without_the_right_to_write_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_save_goes_on_after_the_proxy_has_ended(cx: &mut TestAppContext) {
+fn a_save_goes_on_after_the_servers_have_ended(cx: &mut TestAppContext) {
     let test = Test::plain("disk-ended", cx);
     let open = test.open("one\n", cx);
     test.write(&open, "a", cx);
-    test.roots.close(&test.cwd);
+    test.folders.close(&test.cwd);
     assert_eq!(Test::save(&open, cx), Ok(()));
     assert_eq!(test.on_disk().unwrap(), "aone\n");
-    // The new one knows what the text comes from, though it has not read it.
+    // It knows what the text comes from all the same.
     fs::write(test.file(), "theirs\n").unwrap();
-    test.roots.close(&test.cwd);
+    test.folders.close(&test.cwd);
     test.write(&open, "b", cx);
     assert_eq!(Test::save(&open, cx), Err(NotSaved::Refused));
     assert_eq!(test.on_disk().unwrap(), "theirs\n");
     assert_eq!(Test::trouble(&open, cx), Some(Trouble::Changed));
 
-    // Without the folder there is nobody to save it. The text stays.
+    // A folder that is gone has no servers, and the save makes it again.
     fs::remove_dir_all(&test.cwd).unwrap();
-    test.roots.close(&test.cwd);
+    test.folders.close(&test.cwd);
     test.write(&open, "c", cx);
-    assert!(matches!(
-        Test::save(&open, cx),
-        Err(NotSaved::Failed(Error::NoFolder(_)))
-    ));
-    assert_eq!(Test::text(&open, cx), "abcone\n");
-    assert!(Test::state(&open, cx).is_only_here);
-    // The folder is back.
-    fs::create_dir(&test.cwd).unwrap();
     assert_eq!(Test::save(&open, cx), Ok(()));
     assert_eq!(test.on_disk().unwrap(), "abcone\n");
-    test.capture
-        .expect_errors(&["cannot be opened again", "a document was not saved"]);
+    assert!(!Test::state(&open, cx).is_only_here);
+    test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]

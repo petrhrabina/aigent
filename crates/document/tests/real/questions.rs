@@ -1,4 +1,4 @@
-//! The questions of the editor to a language server, through the real proxy. The server is the one of
+//! The questions of the editor to a language server, through the real queue. The server is the one of
 //! [`super::server`]. It answers by a script and writes down what it was asked.
 
 use document::Wish;

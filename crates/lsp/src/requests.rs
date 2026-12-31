@@ -11,34 +11,36 @@ use std::{
     },
 };
 
+use crate::{
+    answers::{Abilities, Coloured},
+    ids::{PluginId, RequestId, VoltID},
+    refusal::RpcError,
+    said::Sayer,
+};
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
 use dyn_clone::DynClone;
 use floem_rope::{Rope, RopeDelta};
 use lsp_types::{
-    CallHierarchyClientCapabilities, CallHierarchyIncomingCall,
-    CallHierarchyIncomingCallsParams, CallHierarchyItem, CallHierarchyPrepareParams,
-    ClientCapabilities, CodeAction, CodeActionCapabilityResolveSupport,
-    CodeActionClientCapabilities, CodeActionContext, CodeActionKind,
-    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CodeActionParams,
-    CodeActionResponse, CodeLens, CodeLensParams, Command,
+    CallHierarchyClientCapabilities, ClientCapabilities, CodeAction,
+    CodeActionCapabilityResolveSupport, CodeActionClientCapabilities,
+    CodeActionContext, CodeActionKind, CodeActionKindLiteralSupport,
+    CodeActionLiteralSupport, CodeActionParams, CodeActionResponse, Command,
     CompletionClientCapabilities, CompletionContext, CompletionItem,
     CompletionItemCapability, CompletionItemCapabilityResolveSupport,
     CompletionParams, CompletionResponse, CompletionTriggerKind, Diagnostic,
     DocumentFormattingParams, DocumentHighlight, DocumentHighlightParams,
     DocumentRangeFormattingParams, DocumentSymbolClientCapabilities,
     DocumentSymbolParams, DocumentSymbolResponse, ExecuteCommandParams,
-    FailureHandlingKind, FoldingRange, FoldingRangeClientCapabilities,
-    FoldingRangeParams, FormattingOptions, GotoCapability, GotoDefinitionParams,
-    GotoDefinitionResponse, Hover, HoverClientCapabilities, HoverParams, InlayHint,
-    InlayHintClientCapabilities, InlayHintParams,
-    InlayHintWorkspaceClientCapabilities, InlineCompletionClientCapabilities,
-    InlineCompletionParams, InlineCompletionResponse, InlineCompletionTriggerKind,
-    Location, MarkupKind, MessageActionItemCapabilities,
-    ParameterInformationSettings, PartialResultParams, Position,
-    PrepareRenameResponse, PublishDiagnosticsClientCapabilities, Range,
-    ReferenceContext, ReferenceParams, RenameClientCapabilities, RenameParams,
-    SelectionRange, SelectionRangeParams, SemanticTokenType, SemanticTokens,
+    FailureHandlingKind, FoldingRangeClientCapabilities, FormattingOptions,
+    GotoCapability, GotoDefinitionParams, GotoDefinitionResponse, Hover,
+    HoverClientCapabilities, HoverParams, InlayHint, InlayHintClientCapabilities,
+    InlayHintParams, InlayHintWorkspaceClientCapabilities,
+    InlineCompletionClientCapabilities, Location, MarkupKind,
+    MessageActionItemCapabilities, ParameterInformationSettings,
+    PartialResultParams, Position, PrepareRenameResponse,
+    PublishDiagnosticsClientCapabilities, Range, ReferenceContext, ReferenceParams,
+    RenameClientCapabilities, RenameParams, SemanticTokenType, SemanticTokens,
     SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
     SemanticTokensFullOptions, SemanticTokensParams,
     SemanticTokensWorkspaceClientCapabilities, ShowMessageRequestClientCapabilities,
@@ -52,27 +54,18 @@ use lsp_types::{
     WorkspaceEditClientCapabilities, WorkspaceSymbolClientCapabilities,
     WorkspaceSymbolParams,
     request::{
-        CallHierarchyIncomingCalls, CallHierarchyPrepare, CodeActionRequest,
-        CodeActionResolveRequest, CodeLensRequest, CodeLensResolve, Completion,
-        DocumentHighlightRequest, DocumentSymbolRequest, ExecuteCommand,
-        FoldingRangeRequest, Formatting, GotoDefinition, GotoImplementation,
-        GotoImplementationResponse, GotoTypeDefinition, GotoTypeDefinitionParams,
-        GotoTypeDefinitionResponse, HoverRequest, InlayHintRequest,
-        InlineCompletionRequest, PrepareRenameRequest, RangeFormatting, References,
-        Rename, Request, ResolveCompletionItem, SelectionRangeRequest,
+        CodeActionRequest, CodeActionResolveRequest, Completion,
+        DocumentHighlightRequest, DocumentSymbolRequest, ExecuteCommand, Formatting,
+        GotoDefinition, GotoImplementation, GotoImplementationResponse,
+        GotoTypeDefinition, GotoTypeDefinitionParams, GotoTypeDefinitionResponse,
+        HoverRequest, InlayHintRequest, PrepareRenameRequest, RangeFormatting,
+        References, Rename, Request, ResolveCompletionItem,
         SemanticTokensFullRequest, SignatureHelpRequest, WorkspaceSymbolRequest,
     },
 };
 use parking_lot::Mutex;
 use process::Environment;
 use psp_types::StartLspServerParams;
-use rpc::{
-    RequestId, RpcError,
-    core::CoreRpcHandler,
-    plugin::{PluginId, VoltID},
-    proxy::Abilities,
-    style::LineStyle,
-};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
@@ -128,17 +121,22 @@ pub(crate) enum ServersMessage {
         plugin_id: PluginId,
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     },
     DidOpenTextDocument {
+        id: u64,
         document: TextDocumentItem,
     },
     DidCloseTextDocument {
-        language_id: String,
-        document: TextDocumentIdentifier,
+        id: u64,
+        path: PathBuf,
     },
-    DidChangeTextDocument(DocumentChange),
+    DidChangeTextDocument {
+        id: u64,
+        change: DocumentChange,
+    },
     DidSaveTextDocument {
+        id: u64,
         language_id: String,
         path: PathBuf,
         text_document: TextDocumentIdentifier,
@@ -168,7 +166,7 @@ pub enum ServersNotification {
 #[derive(Clone)]
 pub struct ServersRpc {
     /// Takes what they say by themselves.
-    pub core_rpc: CoreRpcHandler,
+    pub sayer: Sayer,
     /// For the programs of the user, such as language servers.
     pub environment: Environment,
     plugin_tx: Sender<ServersMessage>,
@@ -178,6 +176,7 @@ pub struct ServersRpc {
     asked_by: Option<RequestId>,
     /// The edits that servers wait for, by the number the app has got them with.
     edits: Arc<Mutex<Edits>>,
+    has_ended: Arc<AtomicBool>,
 }
 
 /// The servers that wait until their edit is done, and the ids of their requests.
@@ -190,16 +189,17 @@ struct Edits {
 impl ServersRpc {
     /// Nothing runs yet. What starts gets `environment`.
     #[must_use]
-    pub fn new(core_rpc: CoreRpcHandler, environment: Environment) -> Self {
+    pub fn new(sayer: Sayer, environment: Environment) -> Self {
         let (plugin_tx, plugin_rx) = crossbeam_channel::unbounded();
         Self {
             environment,
-            given: Arc::new(Mutex::new(Given::new(core_rpc.clone()))),
-            core_rpc,
+            given: Arc::new(Mutex::new(Given::new(sayer.clone()))),
+            sayer,
             asked_by: None,
             edits: Arc::default(),
             plugin_tx,
             plugin_rx: Arc::new(Mutex::new(Some(plugin_rx))),
+            has_ended: Arc::default(),
         }
     }
 
@@ -244,9 +244,7 @@ impl ServersRpc {
 
     /// Gives up what was asked for the request of the app. It ends with an error then.
     pub(crate) fn cancel(&self, id: RequestId) {
-        if let Err(err) = self.plugin_tx.send(ServersMessage::Cancel(id)) {
-            tracing::error!("{:?}", err);
-        }
+        self.send(ServersMessage::Cancel(id));
     }
 
     /// What the servers of the file can be asked for.
@@ -261,9 +259,7 @@ impl ServersRpc {
             path: path.to_path_buf(),
             f: Box::new(f),
         };
-        if let Err(err) = self.plugin_tx.send(asked) {
-            tracing::error!("{:?}", err);
-        }
+        self.send(asked);
     }
 
     pub(crate) fn ask_for_edit(
@@ -279,7 +275,7 @@ impl ServersRpc {
             edits.waiting.insert(number, (server, id));
             number
         };
-        self.core_rpc.apply_edit(number, edit);
+        self.sayer.apply_edit(number, edit);
     }
 
     /// Tells the server how the edit that it has asked for ended.
@@ -313,9 +309,28 @@ impl ServersRpc {
             .map_err(|_| anyhow!("the servers of the folder have ended"))
     }
 
+    fn send(&self, message: ServersMessage) {
+        if self.plugin_tx.send(message).is_err() {
+            tracing::debug!("the servers of the folder have ended already");
+        }
+    }
+
+    /// Whether they have ended or were told to. What is asked of them has no answer then.
+    pub(crate) fn has_ended(&self) -> bool {
+        self.has_ended.load(Ordering::Acquire)
+    }
+
+    /// Their thread is gone, also by a panic. What still waits for it is dropped.
+    pub(crate) fn set_ended(&self) {
+        self.has_ended.store(true, Ordering::Release);
+        // One that has panicked before it took them left them here.
+        drop(self.plugin_rx.lock().take());
+    }
+
     /// Ends the catalog and its plugins. A catalog that has ended already, as after an
     /// earlier call, has no one left to tell, which is no error.
     pub(crate) fn shutdown(&self) {
+        self.has_ended.store(true, Ordering::Release);
         if self.notify(ServersNotification::Shutdown).is_err()
             || self.plugin_tx.send(ServersMessage::Shutdown).is_err()
         {
@@ -428,9 +443,7 @@ impl ServersRpc {
             check,
             f: Box::new(f),
         };
-        if let Err(err) = self.plugin_tx.send(rpc) {
-            tracing::error!("{:?}", err);
-        }
+        self.send(rpc);
     }
 
     pub(crate) fn send_notification<P: Serialize>(
@@ -452,9 +465,7 @@ impl ServersRpc {
             path,
             check,
         };
-        if let Err(err) = self.plugin_tx.send(rpc) {
-            tracing::error!("{:?}", err);
-        }
+        self.send(rpc);
     }
 
     pub(crate) fn format_semantic_tokens(
@@ -462,37 +473,35 @@ impl ServersRpc {
         plugin_id: PluginId,
         tokens: SemanticTokens,
         text: Rope,
-        f: Box<dyn RpcCallback<Vec<LineStyle>, RpcError>>,
+        f: Box<dyn RpcCallback<Vec<Coloured>, RpcError>>,
     ) {
-        if let Err(err) = self.plugin_tx.send(ServersMessage::FormatSemanticTokens {
+        self.send(ServersMessage::FormatSemanticTokens {
             plugin_id,
             tokens,
             text,
             f,
-        }) {
-            tracing::error!("{:?}", err);
-        }
+        });
     }
 
-    pub(crate) fn did_save_text_document(&self, path: &Path, text: Rope) {
+    pub(crate) fn did_save_text_document(&self, id: u64, path: &Path, text: Rope) {
         let Some(uri) = file_uri(path) else {
             return;
         };
         let text_document = TextDocumentIdentifier::new(uri);
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
-        if let Err(err) = self.plugin_tx.send(ServersMessage::DidSaveTextDocument {
+        self.send(ServersMessage::DidSaveTextDocument {
+            id,
             language_id,
             text_document,
             path: path.into(),
             text,
-        }) {
-            tracing::error!("{:?}", err);
-        }
+        });
     }
 
     /// Tells of the edits of one change, each in the text after the one before it.
     pub(crate) fn did_change_text_document(
         &self,
+        id: u64,
         path: &Path,
         rev: u64,
         deltas: Vec<RopeDelta>,
@@ -507,10 +516,7 @@ impl ServersRpc {
         let language_id = language_id_from_path(path).unwrap_or("").to_string();
         let change =
             DocumentChange::new(language_id, document, deltas, text, new_text);
-        let change = ServersMessage::DidChangeTextDocument(change);
-        if let Err(err) = self.plugin_tx.send(change) {
-            tracing::error!("{:?}", err);
-        }
+        self.send(ServersMessage::DidChangeTextDocument { id, change });
     }
 
     pub(crate) fn get_definition(
@@ -579,67 +585,6 @@ impl ServersRpc {
         );
     }
 
-    pub(crate) fn call_hierarchy_incoming(
-        &self,
-        path: &Path,
-        item: CallHierarchyItem,
-        cb: impl FnOnce(
-            PluginId,
-            Result<Option<Vec<CallHierarchyIncomingCall>>, RpcError>,
-        ) + Clone
-        + Send
-        + 'static,
-    ) {
-        let method = CallHierarchyIncomingCalls::METHOD;
-        let params = CallHierarchyIncomingCallsParams {
-            item,
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        };
-
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
-    pub(crate) fn show_call_hierarchy(
-        &self,
-        path: &Path,
-        position: Position,
-        cb: impl FnOnce(PluginId, Result<Option<Vec<CallHierarchyItem>>, RpcError>)
-        + Clone
-        + Send
-        + 'static,
-    ) {
-        let Some(uri) = file_uri(path) else {
-            return cb(PluginId(0), Err(not_a_file_uri(path)));
-        };
-        let method = CallHierarchyPrepare::METHOD;
-        let params = CallHierarchyPrepareParams {
-            text_document_position_params: TextDocumentPositionParams {
-                text_document: TextDocumentIdentifier { uri },
-                position,
-            },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-        };
-
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
     pub(crate) fn get_references(
         &self,
         path: &Path,
@@ -663,37 +608,6 @@ impl ServersRpc {
             context: ReferenceContext {
                 include_declaration: false,
             },
-        };
-
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
-    pub(crate) fn get_lsp_folding_range(
-        &self,
-        path: &Path,
-        cb: impl FnOnce(
-            PluginId,
-            std::result::Result<Option<Vec<FoldingRange>>, RpcError>,
-        ) + Clone
-        + Send
-        + 'static,
-    ) {
-        let Some(uri) = file_uri(path) else {
-            return cb(PluginId(0), Err(not_a_file_uri(path)));
-        };
-        let method = FoldingRangeRequest::METHOD;
-        let params = FoldingRangeParams {
-            text_document: TextDocumentIdentifier { uri },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
         };
 
         let language_id =
@@ -776,55 +690,6 @@ impl ServersRpc {
         );
     }
 
-    pub(crate) fn get_code_lens(
-        &self,
-        path: &Path,
-        cb: impl FnOnce(PluginId, Result<Option<Vec<CodeLens>>, RpcError>)
-        + Clone
-        + Send
-        + 'static,
-    ) {
-        let Some(uri) = file_uri(path) else {
-            return cb(PluginId(0), Err(not_a_file_uri(path)));
-        };
-        let method = CodeLensRequest::METHOD;
-        let params = CodeLensParams {
-            text_document: TextDocumentIdentifier { uri },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        };
-
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
-    pub(crate) fn get_code_lens_resolve(
-        &self,
-        path: &Path,
-        code_lens: &CodeLens,
-        cb: impl FnOnce(PluginId, Result<CodeLens, RpcError>) + Clone + Send + 'static,
-    ) {
-        let method = CodeLensResolve::METHOD;
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-
-        self.send_request_to_all_plugins(
-            method,
-            code_lens,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
     pub(crate) fn get_inlay_hints(
         &self,
         path: &Path,
@@ -842,42 +707,6 @@ impl ServersRpc {
             text_document: TextDocumentIdentifier { uri },
             work_done_progress_params: WorkDoneProgressParams::default(),
             range,
-        };
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
-    pub(crate) fn get_inline_completions(
-        &self,
-        path: &Path,
-        position: Position,
-        trigger_kind: InlineCompletionTriggerKind,
-        cb: impl FnOnce(PluginId, Result<InlineCompletionResponse, RpcError>)
-        + Clone
-        + Send
-        + 'static,
-    ) {
-        let Some(uri) = file_uri(path) else {
-            return cb(PluginId(0), Err(not_a_file_uri(path)));
-        };
-        let method = InlineCompletionRequest::METHOD;
-        let params = InlineCompletionParams {
-            text_document_position: TextDocumentPositionParams {
-                text_document: TextDocumentIdentifier { uri },
-                position,
-            },
-            context: lsp_types::InlineCompletionContext {
-                trigger_kind,
-                selected_completion_info: None,
-            },
-            work_done_progress_params: WorkDoneProgressParams::default(),
         };
         let language_id =
             Some(language_id_from_path(path).unwrap_or("").to_string());
@@ -1113,37 +942,8 @@ impl ServersRpc {
         );
     }
 
-    pub(crate) fn get_selection_range(
-        &self,
-        path: &Path,
-        positions: Vec<Position>,
-        cb: impl FnOnce(PluginId, Result<Vec<SelectionRange>, RpcError>)
-        + Clone
-        + Send
-        + 'static,
-    ) {
-        let Some(uri) = file_uri(path) else {
-            return cb(PluginId(0), Err(not_a_file_uri(path)));
-        };
-        let method = SelectionRangeRequest::METHOD;
-        let params = SelectionRangeParams {
-            text_document: TextDocumentIdentifier { uri },
-            positions,
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        };
-        let language_id =
-            Some(language_id_from_path(path).unwrap_or("").to_string());
-        self.send_request_to_all_plugins(
-            method,
-            params,
-            language_id,
-            Some(path.to_path_buf()),
-            cb,
-        );
-    }
-
-    pub(crate) fn hover(
+    /// Asks what the servers of the file know of the place. `cb` is dropped when they end before that.
+    pub fn hover(
         &self,
         path: &Path,
         position: Position,
@@ -1340,46 +1140,22 @@ impl ServersRpc {
         );
     }
 
-    pub(crate) fn did_open_document(
-        &self,
-        path: &Path,
-        language_id: String,
-        version: i32,
-        text: String,
-    ) {
-        match Url::from_file_path(path) {
-            Ok(path) => {
-                if let Err(err) =
-                    self.plugin_tx.send(ServersMessage::DidOpenTextDocument {
-                        document: TextDocumentItem::new(
-                            path,
-                            language_id,
-                            version,
-                            text,
-                        ),
-                    })
-                {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            Err(()) => {
-                tracing::error!("Failed to parse URL from file path: {path:?}");
-            }
-        }
-    }
-
-    pub(crate) fn did_close_document(&self, path: &Path, language_id: String) {
-        let Ok(uri) = Url::from_file_path(path) else {
-            tracing::error!("Failed to parse URL from file path: {path:?}");
+    /// The file is open with this text, after the change `rev`. What is told of it carries the same `id`,
+    /// so that nothing of an earlier opening is taken for this one.
+    pub fn did_open_document(&self, id: u64, path: &Path, text: &Rope, rev: u64) {
+        let Some(uri) = file_uri(path) else {
             return;
         };
-        let document = TextDocumentIdentifier::new(uri);
-        if let Err(err) = self.plugin_tx.send(ServersMessage::DidCloseTextDocument {
-            language_id,
-            document,
-        }) {
-            tracing::error!("{:?}", err);
-        }
+        let language_id = language_id_from_path(path).unwrap_or("").to_string();
+        let (version, text) = (buffer::version(rev), text.to_string());
+        let document = TextDocumentItem::new(uri, language_id, version, text);
+        self.send(ServersMessage::DidOpenTextDocument { id, document });
+    }
+
+    /// Nobody has it open any more.
+    pub fn did_close_document(&self, id: u64, path: &Path) {
+        let path = path.to_path_buf();
+        self.send(ServersMessage::DidCloseTextDocument { id, path });
     }
 
     /// Tells that a plugin or a language server runs.
@@ -1418,7 +1194,7 @@ impl ServersRpc {
 }
 
 /// The URI of the file at `path` for a plugin or server, or `None`, which is logged, for a path
-/// that is not absolute: the proxy only has files with a full path, so that is a bug of Lapce.
+/// that is not absolute: a document has the whole path of its file, so that is a bug of ours.
 pub(crate) fn file_uri(path: &Path) -> Option<Url> {
     // The error carries nothing.
     let uri = Url::from_file_path(path).ok();
@@ -1657,9 +1433,9 @@ pub fn client_capabilities() -> ClientCapabilities {
 mod tests {
     use std::path::Path;
 
+    use crate::said::Sayer;
     use lsp_types::Position;
     use process::Environment;
-    use rpc::core::CoreRpcHandler;
 
     use super::ServersRpc;
 
@@ -1667,8 +1443,7 @@ mod tests {
     /// queue stays empty.
     #[test]
     fn a_request_about_a_path_that_is_not_absolute_is_answered_with_an_error() {
-        let catalog =
-            ServersRpc::new(CoreRpcHandler::new(), Environment::inherited());
+        let catalog = ServersRpc::new(Sayer::new(), Environment::inherited());
         let (answered, answer) = crossbeam_channel::bounded(1);
         catalog.hover(
             Path::new("not/absolute.rs"),
@@ -1679,7 +1454,7 @@ mod tests {
         assert!(err.message.contains("not an absolute path"), "{err:?}");
 
         // Neither is a server told of a change to it.
-        catalog.did_save_text_document(Path::new("not/absolute.rs"), "".into());
+        catalog.did_save_text_document(1, Path::new("not/absolute.rs"), "".into());
         let queued = catalog.plugin_rx.lock().take().unwrap();
         assert!(queued.try_recv().is_err(), "the catalog was asked");
     }
