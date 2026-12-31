@@ -2,8 +2,8 @@
 # starts CI again, and so on until it passes and auto-merge.yml merges it. It ends sooner when Claude
 # is not sure what the author wants, or after LIMIT repairs with no commit of the author among them.
 #
-# `workflow_run` takes this file from main, so a pull request cannot change it. Claude never has a
-# token that can write: that of the application is made only after it has ended.
+# `workflow_run` takes this file from main, so a pull request cannot change it. Claude never has
+# what can write: the key is given only to the step that pushes, after it has ended.
 name: Claude fixes CI
 
 on:
@@ -150,9 +150,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          # The second round was started by a push of the application, and the action refuses a bot it
-          # does not know. Who may start this at all was decided above.
-          allowed_bots: ${{ github.event.workflow_run.actor.login }}
+          # The action refuses a bot it does not know, and the second round can count as started by the
+          # one that has pushed. Who may start this at all was decided above.
+          allowed_bots: github-actions
           prompt: ${{ steps.ask.outputs.prompt }}
           # Without Agent: the hooks of the project prepare a worktree for each, of no use here.
           claude_args: >-
@@ -187,30 +187,30 @@ jobs:
           sh "$CONTEXT/main/.github/scripts/verify.sh" "$CONTEXT/artifacts" $JOBS
           cargo fmt --all --check
           echo 'ready=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        id: app
-        if: steps.patch.outputs.ready
-        with:
-          client-id: ${{ vars.CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.CI_APP_KEY }}
-          permission-contents: write
       - name: Push the repair
         id: push
         if: steps.patch.outputs.ready
         shell: bash
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          # A push with GITHUB_TOKEN would start no CI, one with a deploy key does.
+          KEY: ${{ secrets.CI_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.claude.outputs.structured_output }}
         run: |
           # The job above counts the repairs by this author.
-          git config user.name "$BOT"
-          git config user.email "$(gh api "users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git reset --quiet --hard "$HEAD"
           git merge --no-edit "$MAIN"
           git apply --index "$CONTEXT/repair.patch"
           jq -r '.summary + "\n\n" + .cause' <<< "$RESULT" | git commit --file -
-          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$KEY" > "$key"
+          # The key of GitHub itself comes over HTTPS, so nobody can stand in between.
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$CONTEXT/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$CONTEXT/known_hosts"
+          remote="git@github.com:$GH_REPO.git"
           if git push "$remote" "HEAD:refs/heads/$BRANCH"; then
             echo 'pushed=true' >> "$GITHUB_OUTPUT"
           elif test "$(git ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)" != "$HEAD"; then
