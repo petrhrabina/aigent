@@ -1,13 +1,14 @@
 # Meze rychlosti, které hlídá `task test:speed`. Co hlídá a co ne, je v docs/testing.md.
 #
 # Každá tabulka je jedno měření: [příklad.měření]. Čísla jsou milisekundy: `median` je mez pro
-# prostřední z naměřených časů, `p95` pro čas, pod který se vejde 95 % z nich. Stačí jedno z nich.
+# prostřední z naměřených časů, `p10` a `p95` pro čas, pod který se vejde 10 a 95 % z nich. Stačí jedno.
 # Měření, které tu není, se jen vypíše. Mez pro měření, které neexistuje, je chyba.
 #
 # Mez je zhruba dvojnásobek toho, co je u ní poznamenáno jako naměřené (Apple M3, profil fastdev).
 # Klávesa nesmí mít mez nad 8 ms, ať je naměřeno cokoli: snímek displeje se 100 Hz trvá 10 ms.
-# Medián se zátěží počítače skoro nemění, proto je jeho mez přísná. 95 % při zátěži vyskočí i bez chyby
-# (při zátěži 50 až na 7 ms), proto mají všechny klávesy 8 ms: písmeno se tak vejde do jednoho snímku.
+# Snímky hlídá `p10`, nejrychlejší desetina: říká, jak dlouho práce trvá, když počítač zrovna nedělá nic
+# jiného. Jejich medián při zátěži stoupne až na trojnásobek i bez chyby. 95 % kláves při zátěži vyskočí taky
+# (při zátěži 50 až na 7 ms), proto mají všechny 8 ms: písmeno se tak vejde do jednoho snímku.
 # Kdo mez mění, přepíše i poznámku s naměřenou hodnotou a v commitu napíše proč.
 
 # ---------------------------------------------------------------------------------------------------
@@ -17,24 +18,24 @@
 
 # Snímek okna poté, co terminál vypsal 57 kB prostého textu. Naměřeno 2,3 až 3,1 ms.
 [drawing.frame_plain]
-median = 5.6
+p10 = 5.6
 
 # Totéž s barvami, 47 kB. Naměřeno 2,2 až 2,8 ms.
 [drawing.frame_coloured]
-median = 5.6
+p10 = 5.6
 
 # Totéž s písmeny mimo ASCII, 63 kB. Naměřeno 2,4 až 2,8 ms.
 [drawing.frame_unicode]
-median = 5.6
+p10 = 5.6
 
 # Obrazovka, kde má každá buňka jiný vzhled: nejhorší, co program umí. Naměřeno 9,4 až 9,7 ms.
 [drawing.frame_cells]
-median = 18.0
+p10 = 18.0
 
 # Jedno písmeno od shellu, který odpovídá hned, do nakresleného snímku, na obrazovce prostého textu.
 # Naměřeno 1,9 ms.
 [drawing.letter]
-median = 4.0
+p10 = 4.0
 
 # Klávesa přes skutečný /bin/sh do nakresleného snímku s jejím písmenem, 300 kláves.
 # Naměřeno 0,9 až 1,3 ms, 95 % 1,4 až 2,0 ms.

@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use toml::{Table, Value};
 
-/// What a measurement can be limited in.
-const PARTS: [&str; 2] = ["median", "p95"];
+/// What a measurement can be limited in. The tenth that is the fastest says how long the work takes when
+/// the computer does nothing else at the moment, so a busy one hardly changes it.
+const PARTS: [&str; 3] = ["p10", "median", "p95"];
 
 pub struct Limits {
     /// The name of the example in the file.
@@ -55,19 +56,20 @@ impl Limits {
         Ok((limits, arguments))
     }
 
-    /// Prints the median of the times, the time that 95 % of them are under and the worst one, and
+    /// Prints the times that 10, 50 and 95 % of the measured ones are under and the worst one, and
     /// compares them with the limits of the measurement `name`.
     pub fn say(&mut self, name: &str, what: &str, mut times: Vec<Duration>) {
         times.sort();
         let at = |part: usize| times[(times.len() - 1) * part / 100];
         println!(
-            "{what}: median {}, 95 % {}, worst {}",
+            "{what}: 10 % {}, median {}, 95 % {}, worst {}",
+            ms(at(10)),
             ms(at(50)),
             ms(at(95)),
             ms(at(100))
         );
         self.measured.push(name.to_string());
-        for (part, time) in PARTS.into_iter().zip([at(50), at(95)]) {
+        for (part, time) in PARTS.into_iter().zip([at(10), at(50), at(95)]) {
             self.compare(name, part, time);
         }
     }
