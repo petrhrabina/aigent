@@ -2,8 +2,8 @@
 # starts CI again, and so on until it passes and auto-merge.yml merges it. It ends sooner when Claude
 # is not sure what the author wants, or after LIMIT repairs with no commit of the author among them.
 #
-# `workflow_run` takes this file from main, so a pull request cannot change it. Claude never has
-# what can write: the key is given only to the step that pushes, after it has ended.
+# `workflow_run` takes this file from main, so a pull request cannot change it. Claude never has a
+# token that can write: that of its application is made only after it has ended.
 name: Claude fixes CI
 
 on:
@@ -21,6 +21,7 @@ env:
   CARGO_TERM_COLOR: never
   RUSTC_WRAPPER: ''
   LIMIT: 5
+  BOT: aigent-claude[bot]
   GH_REPO: ${{ github.repository }}
   RUN: ${{ github.event.workflow_run.id }}
   HEAD: ${{ github.event.workflow_run.head_sha }}
@@ -60,7 +61,7 @@ jobs:
           is() { test "$(jq -r "$1" <<< "$pull")" = "$2"; }
           is .state open || stop 'The pull request is closed.'
           is .draft false || stop 'The pull request is a draft.'
-          is .user.login "$OWNER" || stop 'The pull request is not by the owner.'
+          is .user.login "$OWNER" || is .user.login "$BOT" || stop 'The pull request is not by the owner.'
           is .head.sha "$HEAD" || stop 'There is a newer commit, its own CI decides.'
 
           failed=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs" \
@@ -70,10 +71,11 @@ jobs:
           test -n "$failed" || stop 'No job has failed.'
           echo "jobs=$(paste -sd ' ' <<< "$failed")" >> "$GITHUB_OUTPUT"
 
-          # Repairs since the last commit of a person. A merge of main is a part of a repair.
+          # Repairs since the last other commit. The author does not tell them, Claude works on the
+          # computer of the owner too. A merge of main counts for neither.
           repairs=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/commits" \
-            --jq '.[] | "\(.author.type) \(.parents | length)"' |
-            awk '$1 != "Bot" { n = 0; next } $2 == 1 { n++ } END { print n + 0 }')
+            --jq '.[] | select(.parents | length == 1) | .commit.message | test("\nCI-Run: [0-9]+$")' |
+            awk '$1 == "true" { n++; next } { n = 0 } END { print n + 0 }')
           echo "attempt=$((repairs + 1))" >> "$GITHUB_OUTPUT"
           if test "$repairs" -ge "$LIMIT"; then state=limit; else state=repair; fi
           echo "state=$state" >> "$GITHUB_OUTPUT"
@@ -152,7 +154,7 @@ jobs:
           github_token: ${{ github.token }}
           # The action refuses a bot it does not know, and the second round can count as started by the
           # one that has pushed. Who may start this at all was decided above.
-          allowed_bots: github-actions
+          allowed_bots: ${{ env.BOT }}
           prompt: ${{ steps.ask.outputs.prompt }}
           # Without Agent: the hooks of the project prepare a worktree for each, of no use here.
           claude_args: >-
@@ -187,30 +189,30 @@ jobs:
           sh "$CONTEXT/main/.github/scripts/verify.sh" "$CONTEXT/artifacts" $JOBS
           cargo fmt --all --check
           echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: steps.patch.outputs.ready
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-contents: write
       - name: Push the repair
         id: push
         if: steps.patch.outputs.ready
         shell: bash
         env:
-          # A push with GITHUB_TOKEN would start no CI, one with a deploy key does.
-          KEY: ${{ secrets.CI_DEPLOY_KEY }}
-          GH_TOKEN: ${{ github.token }}
+          # A push with GITHUB_TOKEN would start no CI.
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           RESULT: ${{ steps.claude.outputs.structured_output }}
         run: |
-          # The job above counts the repairs by this author.
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config user.name "$BOT"
+          git config user.email "$(gh api "users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
           git reset --quiet --hard "$HEAD"
           git merge --no-edit "$MAIN"
           git apply --index "$CONTEXT/repair.patch"
-          jq -r '.summary + "\n\n" + .cause' <<< "$RESULT" | git commit --file -
-          key=$(mktemp)
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$KEY" > "$key"
-          # The key of GitHub itself comes over HTTPS, so nobody can stand in between.
-          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$CONTEXT/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$CONTEXT/known_hosts"
-          remote="git@github.com:$GH_REPO.git"
+          # The job above counts the repairs by the last line.
+          jq -r '.summary + "\n\n" + .cause + "\n\nCI-Run: " + env.RUN' <<< "$RESULT" | git commit --file -
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
           if git push "$remote" "HEAD:refs/heads/$BRANCH"; then
             echo 'pushed=true' >> "$GITHUB_OUTPUT"
           elif test "$(git ls-remote "$remote" "refs/heads/$BRANCH" | cut -f1)" != "$HEAD"; then
@@ -229,11 +231,17 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
-      pull-requests: write
     steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-pull-requests: write
       - shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RERUN_TOKEN: ${{ github.token }}
           NUMBER: ${{ needs.look.outputs.number }}
           STATE: ${{ needs.look.outputs.state }}
           ATTEMPT: ${{ needs.look.outputs.attempt }}
@@ -255,7 +263,7 @@ jobs:
             title="Claude opravil CI, pokus $ATTEMPT z $LIMIT."
           elif test "$verdict" = flaky && test "$CI_ATTEMPT" = 1; then
             title='Test spadl náhodně, spadlé joby běží znovu.'
-            gh run rerun "$RUN" --failed
+            GH_TOKEN=$RERUN_TOKEN gh run rerun "$RUN" --failed
           elif test "$verdict" = flaky; then
             title="@$OWNER Test padá náhodně i podruhé, oprava je na tobě."
           elif test "$verdict" = rejected; then

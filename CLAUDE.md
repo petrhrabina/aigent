@@ -56,7 +56,8 @@
 ### Vždy
 
 - Práce jde do `main` přes PR z vlastní větve. Po každém dílčím celku commit a push. Repozitář je veřejný: nic soukromého do něj nepatří, ani do popisu PR.
-- **Popis PR je celý plán** (`gh pr create --body-file <soubor plánu>`) ve tvaru, který chce hook na `ExitPlanMode`: `# Název`, úkoly `## 1. Název`, pod každým `Cíl: …` a seznam kritérií. Bez něj CI nic dalšího nespustí. Když se záměr změní, uprav i popis: Claude v CI podle něj pozná, co je správně.
+- **Na GitHubu píše Claude pod svým jménem, nikdy pod uživatelovým.** Commit, PR i komentář proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …` a `sh .githooks/scripts/as-claude.sh gh pr create …`: autorem je pak `aigent-claude[bot]`. Komentář piš, jen když o něj uživatel řekne, ostatní patří do odpovědi. `git push` a čtení přes `gh` zůstávají bez něj.
+- **Popis PR je celý plán** (`--body-file <soubor plánu>`) ve tvaru, který chce hook na `ExitPlanMode`: `# Název`, úkoly `## 1. Název`, pod každým `Cíl: …` a seznam kritérií. Bez něj CI nic dalšího nespustí. Když se záměr změní, uprav i popis: Claude v CI podle něj pozná, co je správně.
 - **Dál běží PR samo:** CI ho otestuje na Linuxu, spadlé CI opraví Claude commitem do větve a zelené PR se sloučí (squash). Rozdělanou práci proto otevírej jako draft: ten se neopravuje ani neslučuje. Jak to funguje: [docs/testing.md](docs/testing.md#pull-request).
 - Než v takové větvi pokračuješ, udělej `git pull`, může v ní být oprava od Clauda. Když opravu zamítl, je v komentáři PR otázka: rozhodne ji uživatel a oprava se udělá lokálně.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
