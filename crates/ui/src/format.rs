@@ -2,7 +2,6 @@
 
 use std::time::{Duration, SystemTime};
 
-/// How long it took, such as `1.7s` or `2m 6s`.
 #[must_use]
 pub fn seconds(duration: Duration) -> String {
     let seconds = duration.as_secs_f64();
@@ -25,14 +24,12 @@ pub fn ago(time: SystemTime) -> String {
     }
 }
 
-/// A price, such as `$0.25`.
 #[must_use]
 pub fn dollars(cost: f64) -> String {
     // The sum of nothing is -0.0 in Rust, adding zero removes the sign.
     format!("${:.2}", cost + 0.0)
 }
 
-/// A count in at most a few characters, such as `999`, `7.1k`, `103k` or `1.3M`.
 #[must_use]
 #[expect(clippy::cast_precision_loss, reason = "it is shown with two digits")]
 pub fn short_number(number: u64) -> String {
