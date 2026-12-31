@@ -94,3 +94,49 @@ pub enum CopyError {
     /// It has tried and could not.
     Failed(Error),
 }
+
+#[cfg(test)]
+mod tests {
+    use diagnostics::Failure as _;
+
+    use super::*;
+
+    #[test]
+    fn only_what_has_gone_wrong_is_no_refusal() {
+        let name = || "a.txt".to_string();
+        let source = || Arc::new(io::Error::other("the disk hangs"));
+        for (error, is_refusal) in [
+            (Error::NotFound(name()), true),
+            (Error::NotFile(name()), true),
+            (Error::NotText(name()), true),
+            (
+                Error::TooBig {
+                    path: name(),
+                    why: "it has 101 MB".to_string(),
+                },
+                true,
+            ),
+            (Error::NotNow(name()), true),
+            (Error::NotOpen(name()), true),
+            (Error::NoColours("CSV has no colours".to_string()), true),
+            (Error::Git(git::Error::refused("no")), true),
+            (Error::Git(git::Error::NoFolder("app".into())), false),
+            (
+                Error::Unreadable {
+                    what: name(),
+                    source: source(),
+                },
+                false,
+            ),
+            (
+                Error::Failed {
+                    what: name(),
+                    source: source(),
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(error.is_refusal(), is_refusal, "{error:?}");
+        }
+    }
+}

@@ -160,4 +160,15 @@ mod tests {
         fs::create_dir(&file).unwrap();
         assert!(read_if_there(&file).unwrap().is_none(), "a folder now");
     }
+
+    #[test]
+    fn a_file_that_may_not_be_read_is_not_gone() {
+        use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.txt");
+        fs::write(&file, "alpha").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o000)).unwrap();
+        let error = read_if_there(&file).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 }

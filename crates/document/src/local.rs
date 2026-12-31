@@ -453,3 +453,117 @@ fn stamp_of(origin: &DocumentOrigin) -> Option<DiskStamp> {
         })
         .ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant, SystemTime};
+
+    use plugin::LocalPlugins;
+    use process::Environment;
+
+    use super::*;
+
+    struct Test {
+        folder: tempfile::TempDir,
+        cwd: PathBuf,
+        copies: LocalCopies,
+        news: UnboundedReceiver<News>,
+    }
+
+    impl Test {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            paths::Directory::set_home(&folder.path().join("home")).unwrap();
+            let cwd = folder.path().join("app");
+            fs::create_dir(&cwd).unwrap();
+            let plugins = Arc::new(LocalPlugins::default());
+            let folders =
+                ServedFolders::new(lsp::IDLE, Environment::inherited(), plugins);
+            let watches = Watches::new().unwrap();
+            let copies = LocalCopies::new(folders, watches, OpenFiles::default());
+            let news = copies.news();
+            Self {
+                folder,
+                cwd,
+                copies,
+                news,
+            }
+        }
+
+        fn open(&self, path: &Path) -> OpenCopy {
+            let id = file_id(&self.cwd, path.to_str().unwrap());
+            let open = |id: BufferId, path| Ok(Buffer::open(id, path).unwrap());
+            self.copies.start(id, open).unwrap().0
+        }
+
+        /// Has the file looked at, as after a report of the system, and gives how many times a change was
+        /// told by then.
+        fn told(&mut self, copy: &OpenCopy) -> usize {
+            copy.send(Job::Look).unwrap();
+            copy.queue.wait().unwrap();
+            std::iter::from_fn(|| self.news.try_recv().ok()).count()
+        }
+
+        /// Waits until the system has told of a change of the file.
+        fn wait_for(&mut self, copy: &OpenCopy) {
+            let started = Instant::now();
+            let changed = News::FileChanged(copy.id.clone());
+            while !self.news.try_recv().is_ok_and(|it| it == changed) {
+                assert!(started.elapsed() < Duration::from_secs(20), "{changed:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// The system reports one change more than once, and of a file that has come back only the look
+    /// says that it was away.
+    #[test]
+    fn a_change_from_outside_is_told_once() {
+        let mut test = Test::new();
+        let file = test.cwd.join("a.txt");
+        let beside = test.folder.path().join("beside");
+        // At once with its time, as the watch of the system can look at it at any moment.
+        let put = |time: SystemTime| {
+            fs::write(&beside, "alpha").unwrap();
+            let opened = OpenOptions::new().write(true).open(&beside).unwrap();
+            opened.set_modified(time).unwrap();
+            fs::rename(&beside, &file).unwrap();
+        };
+        let first = SystemTime::now() - Duration::from_mins(1);
+        let second = first + Duration::from_secs(1);
+        put(first);
+        let copy = test.open(&file);
+        assert_eq!(test.told(&copy), 0, "nobody has changed it");
+        put(second);
+        assert_eq!([(); 2].map(|()| test.told(&copy)), [1, 0], "another one");
+        fs::remove_file(&file).unwrap();
+        assert_eq!([(); 2].map(|()| test.told(&copy)), [1, 0], "gone");
+        put(second);
+        assert_eq!(
+            [(); 2].map(|()| test.told(&copy)),
+            [1, 0],
+            "the same is back"
+        );
+    }
+
+    #[test]
+    fn a_file_whose_folder_a_save_has_made_again_is_watched() {
+        let mut test = Test::new();
+        let folder = test.folder.path().join("outside");
+        fs::create_dir(&folder).unwrap();
+        let (file, other) = (folder.join("a.txt"), test.folder.path().join("b.txt"));
+        for file in [&file, &other] {
+            fs::write(file, "alpha").unwrap();
+        }
+        let [copy, beside] = [&file, &other].map(|it| test.open(it));
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(test.told(&copy), 1);
+        copy.replace("mine".to_string(), 2).unwrap();
+        assert!(matches!(copy.save(2).unwrap()(), Ok(Saved::Written(_))));
+        // By then the reports of the save itself are over.
+        fs::write(&other, "theirs").unwrap();
+        test.wait_for(&beside);
+        fs::write(&file, "theirs").unwrap();
+        test.wait_for(&copy);
+    }
+}

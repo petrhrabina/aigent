@@ -15,6 +15,7 @@ use document::{
 };
 use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
+use git::{LineChange, LocalRepositories};
 use lsp::ServedFolders;
 use plugin::LocalPlugins;
 use process::Environment;
@@ -54,6 +55,14 @@ impl Test {
 
     fn open(&self, path: &str) -> Box<dyn DocumentCopy> {
         self.copies.open(&self.cwd, path).unwrap().copy
+    }
+
+    /// What is told once somebody else has changed the file.
+    fn changed(&self, path: &str) -> News {
+        News::FileChanged(FileId {
+            cwd: self.cwd.clone(),
+            path: path.to_string(),
+        })
     }
 
     fn write(&self, path: &str, text: &str) -> PathBuf {
@@ -269,10 +278,7 @@ fn a_file_that_goes_and_comes_back_is_told() {
     let inside = test.write("a.txt", "alpha");
     for (path, file) in [("a.txt", &inside), (outside.to_str().unwrap(), &outside)] {
         let copy = test.open(path);
-        let changed = News::FileChanged(FileId {
-            cwd: test.cwd.clone(),
-            path: path.to_string(),
-        });
+        let changed = test.changed(path);
         let on_disk = || copy.read_disk().unwrap()().unwrap();
         fs::remove_file(file).unwrap();
         wait_for(&mut news, &changed);
@@ -294,4 +300,93 @@ fn a_file_that_goes_and_comes_back_is_told() {
         fs::write(file, "theirs").unwrap();
         wait_for(&mut news, &changed);
     }
+}
+
+/// As a dependency that is linked from another place, and then from yet another.
+#[test]
+fn a_link_that_leads_to_another_file_is_followed_there() {
+    let test = Test::new();
+    let mut news = test.copies.news();
+    let [targets, links] = ["targets", "links"].map(|name| {
+        let folder = test.folder.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        folder
+    });
+    for link in [test.cwd.join("a.txt"), links.join("a.txt")] {
+        let [one, two] = ["one.txt", "two.txt"].map(|name| {
+            let target = targets.join(name);
+            fs::write(&target, name).unwrap();
+            target
+        });
+        fs::symlink(&one, &link).unwrap();
+        let path = link.to_str().unwrap();
+        let _copy = test.open(path);
+        let changed = test.changed(path);
+        fs::remove_file(&one).unwrap();
+        wait_for(&mut news, &changed);
+        fs::remove_file(&link).unwrap();
+        fs::symlink(&two, &link).unwrap();
+        wait_for(&mut news, &changed);
+        fs::write(&two, "theirs").unwrap();
+        wait_for(&mut news, &changed);
+    }
+}
+
+/// The folder of the workspace is told nothing of what is behind a link.
+#[test]
+fn a_file_in_a_linked_folder_that_comes_back_is_told() {
+    let test = Test::new();
+    let mut news = test.copies.news();
+    let real = test.folder.path().join("real");
+    fs::create_dir(&real).unwrap();
+    fs::symlink(&real, test.cwd.join("linked")).unwrap();
+    let file = test.write("linked/a.txt", "alpha");
+    let _copy = test.open("linked/a.txt");
+    let changed = test.changed("linked/a.txt");
+    fs::remove_file(&file).unwrap();
+    wait_for(&mut news, &changed);
+    fs::write(&file, "back").unwrap();
+    wait_for(&mut news, &changed);
+}
+
+#[test]
+fn each_open_file_has_its_text_and_its_changed_lines() {
+    let mut test = Test::new();
+    let git = |args: &[&str]| {
+        let mut git = Environment::inherited().command("git");
+        let who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+        let status = git.current_dir(&test.cwd).args(who).args(args).status();
+        assert!(status.unwrap().success(), "{args:?}");
+    };
+    test.write("a.txt", "one\ntwo\n");
+    test.write("b.txt", "beta\n");
+    git(&["init", "--quiet"]);
+    git(&["add", "."]);
+    git(&["commit", "--quiet", "--no-gpg-sign", "--message", "both"]);
+    let copy = test.open("a.txt");
+    assert_eq!(
+        copy.changes().unwrap()(),
+        Ok(None),
+        "it has no repositories"
+    );
+    drop(copy);
+
+    let repositories = LocalRepositories::new(
+        Watches::new().unwrap(),
+        test.open_files.clone(),
+        Environment::inherited(),
+    );
+    test.copies = test.copies.with_repositories(Arc::new(repositories));
+    let copies = ["a.txt", "b.txt"].map(|path| test.open(path));
+    copies[0].change(insert("zero\n", 8), 2).unwrap();
+    let texts = ["a.txt", "b.txt"]
+        .map(|path| test.copies.text(&test.cwd, path).unwrap().text);
+    assert_eq!(texts, ["zero\none\ntwo\n", "beta\n"]);
+    let changes = copies.each_ref().map(|copy| copy.changes().unwrap()());
+    let added = LineChange {
+        start: 0,
+        count: 1,
+        removed: 0,
+    };
+    assert_eq!(changes, [Ok(Some(vec![added])), Ok(Some(Vec::new()))]);
 }

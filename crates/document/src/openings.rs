@@ -118,7 +118,7 @@ impl Openings {
             watches: self.watches.clone(),
             changed: self.changed.clone(),
             path: path.to_path_buf(),
-            is_in_folder: folder.is_some(),
+            in_folder: folder.is_some().then(|| cwd.to_path_buf()),
             _folder: folder.flatten(),
             own: None,
         };
@@ -151,7 +151,8 @@ pub(crate) struct Watch {
     watches: Watches,
     changed: Arc<Quiet<PathBuf>>,
     path: PathBuf,
-    is_in_folder: bool,
+    /// The folder that it is of, when it is in it.
+    in_folder: Option<PathBuf>,
     _folder: Option<Arc<Subscription>>,
     /// Of the file, or of the folder that one outside of the folder is awaited in.
     own: Option<Subscription>,
@@ -159,7 +160,7 @@ pub(crate) struct Watch {
 
 impl Watch {
     /// Watches the file again once it has come or gone. For one that is gone the nearest folder above it
-    /// is watched, unless the folder it is of is.
+    /// is watched, unless the watch of the folder it is of tells of it.
     pub(crate) fn renew(&mut self) {
         // What it was has to end first.
         self.own = None;
@@ -167,10 +168,13 @@ impl Watch {
             self.own = self.subscribe(&self.path);
             return;
         }
-        if self.is_in_folder {
+        let folder = folder_to_await_in(&self.path);
+        if let Some(cwd) = &self.in_folder
+            && !folder.is_some_and(|it| leads_out(it, cwd))
+        {
             return;
         }
-        self.own = folder_to_await_in(&self.path).and_then(|it| self.subscribe(it));
+        self.own = folder.and_then(|it| self.subscribe(it));
         // It can have come before the folder was watched.
         if self.path.exists() {
             self.changed.report(self.path.clone());
@@ -189,6 +193,13 @@ impl Watch {
         };
         or_log(path, self.watches.subscribe(path, Depth::Files, heard))
     }
+}
+
+/// Whether a link on the way to `path` leads out of the folder that it is in. Nothing behind such a link is
+/// reported by the watch of the folder.
+fn leads_out(path: &Path, folder: &Path) -> bool {
+    path.starts_with(folder)
+        && !fs::without_links(path).starts_with(fs::without_links(folder))
 }
 
 /// The nearest folder above `path` that is there. On macOS a watched folder reports all that is
@@ -262,6 +273,27 @@ mod tests {
         let far = root.join("lapce-not-there/deep/a.txt");
         assert_eq!(folder_to_await_in(&far), None);
         assert_eq!(folder_to_await_in(&root.join("a.txt")), Some(root));
+        let under_root = root.join("usr/lapce-not-there/a.txt");
+        assert_eq!(folder_to_await_in(&under_root), None);
+    }
+
+    #[test]
+    fn the_files_of_a_folder_share_its_watch_until_the_last_is_closed() {
+        let folder = tempfile::tempdir().unwrap();
+        let openings = Openings::new(Watches::new().unwrap());
+        let [first, second] =
+            [(); 2].map(|()| openings.folder(folder.path()).unwrap());
+        assert!(Arc::ptr_eq(&first, &second));
+        let watch = Arc::downgrade(&first);
+        drop((first, second));
+        assert!(watch.upgrade().is_none());
+
+        let (queue, _jobs) = Queue::new();
+        let (id, path) = (BufferId::next(), folder.path().join("a.txt"));
+        let place = openings.enter(id, &path, queue).unwrap();
+        assert_eq!(openings.list.0.lock().len(), 1);
+        drop(place);
+        assert!(openings.list.0.lock().is_empty());
     }
 
     #[test]

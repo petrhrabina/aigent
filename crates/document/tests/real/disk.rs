@@ -385,6 +385,26 @@ fn a_save_finds_that_the_last_change_was_lost(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_document_whose_copy_has_ended_gets_another_one(cx: &mut TestAppContext) {
+    let test = Test::plain("disk-ended", cx);
+    let fates = Arc::new(Mutex::new([Fate::FindsNobody].into()));
+    let way = |copy| -> Box<dyn DocumentCopy> { Box::new(BadWay { copy, fates }) };
+    let open = test.open_through("one\n", way, cx);
+    // The second letter comes while the file is opened again.
+    test.edit(&open, cx, |editor, window, cx| {
+        editor.replace_text_in_range(None, "a", window, cx);
+        editor.replace_text_in_range(None, "b", window, cx);
+    });
+    cx.run_until_parked();
+    test.assert_same(&open, cx);
+    test.write(&open, "c", cx);
+    test.assert_same(&open, cx);
+    assert_eq!(Test::save(&open, cx), Ok(()));
+    assert_eq!(test.on_disk().unwrap(), "abcone\n");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
 fn line_breaks_are_put_right_by_a_save(cx: &mut TestAppContext) {
     let test = Test::plain("disk-crlf", cx);
     let open = test.open("a\r\nb\r\n", cx);

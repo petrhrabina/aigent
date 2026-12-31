@@ -274,6 +274,8 @@ pub enum Fate {
     Comes,
     IsLost,
     ComesTwice,
+    /// The thread of the file is gone.
+    FindsNobody,
 }
 
 pub struct BadWay {
@@ -296,6 +298,7 @@ impl DocumentCopy for BadWay {
                 self.copy.change(edits.clone(), revision)?;
                 self.copy.change(edits, revision)
             }
+            Fate::FindsNobody => Err(CopyEnded),
         }
     }
 
