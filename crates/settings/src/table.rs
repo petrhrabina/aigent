@@ -95,7 +95,7 @@ const FONT_SIZE: Kind = Kind::Number {
 };
 
 /// All of them in the order of the window.
-pub const SETTINGS: [Setting; 40] = [
+pub const SETTINGS: [Setting; 41] = [
     setting(
         "window.theme",
         "Theme",
@@ -381,6 +381,13 @@ pub const SETTINGS: [Setting; 40] = [
         "Claude Code",
         "The full path of the program. Empty is the one that is found. It holds from the next start of \
          Aigent when Claude runs already.",
+        Kind::Text,
+    ),
+    setting(
+        "plugins.folder",
+        "Folder of plugins",
+        "The full path of a repository of plugins, with index.toml. The language server of a file that \
+         you open is installed from it when it is missing. Empty installs nothing.",
         Kind::Text,
     ),
 ];

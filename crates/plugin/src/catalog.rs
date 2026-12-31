@@ -1,3 +1,6 @@
+//! The plugins of one folder: it starts one with the first open file that it is for, and ends it some time
+//! after the last one.
+
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -6,123 +9,27 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Result, anyhow};
-use crossbeam_channel::{Receiver, Sender};
-use lsp::{Plugins, Running, ServersRpc, VoltID};
-use paths::Directory;
+use crossbeam_channel::Receiver;
+use lsp::{PluginSource, Plugins, Running, ServersRpc, VoltID};
 
 use crate::{
-    install::{
-        CHANGES_PLUGINS, FetchedVolt, installed_folder, remove_installed,
-        tell_not_uninstalled,
-    },
-    volt::{VoltInfo, VoltMetadata},
-    wasi::{
-        find_all_volts, find_volt, reason, start_or_tell, tell_not_started,
-        volt_icon,
-    },
+    local::LocalPlugins,
+    messages::{FolderMessage, FolderPlugins},
+    volt::VoltMetadata,
+    wasi::start_or_tell,
 };
 
-/// What a plugin of a folder has come to.
-#[derive(Clone, Debug)]
-pub enum News {
-    /// It was found or installed. With its icon, if it has one.
-    Installed(VoltMetadata, Option<Vec<u8>>),
-    /// It could not be installed or updated, and why.
-    NotInstalled(VoltInfo, String),
-    /// It was uninstalled.
-    Removed(VoltInfo),
-}
-
-pub enum PluginCatalogNotification {
-    UnactivatedVolts(Vec<VoltMetadata>),
-    InstallVolt(VoltInfo),
-    /// What the install of this number has fetched, or why it has nothing.
-    VoltFetched(VoltInfo, u64, Result<FetchedVolt>),
-    /// The version that the install of this number has put in its place, or why it could not.
-    VoltInPlace(VoltInfo, u64, Result<VoltMetadata>),
-    /// An uninstall has dropped an install or update of the volt, and then failed itself.
-    InstallDropped(VoltInfo),
-    StopVolt(VoltInfo),
-    EnableVolt(VoltInfo),
-    ReloadVolt(VoltMetadata),
-    RemoveVolt(VoltMetadata),
-}
-
-/// The way to the plugins of one folder. A copy leads to the same ones.
-#[derive(Clone)]
-pub struct PluginsRpc {
-    pub servers: ServersRpc,
-    pub news: events::Sender<News>,
-    tx: Sender<PluginCatalogNotification>,
-}
-
-impl PluginsRpc {
-    /// Also gives what the catalog is to read. `news` takes what the plugins come to.
-    #[must_use]
-    pub fn new(
-        servers: ServersRpc,
-        news: events::Sender<News>,
-    ) -> (Self, Receiver<PluginCatalogNotification>) {
-        let (tx, rx) = crossbeam_channel::unbounded();
-        (Self { servers, news, tx }, rx)
-    }
-
-    fn send(&self, notification: PluginCatalogNotification) -> Result<()> {
-        self.tx
-            .send(notification)
-            .map_err(|_| anyhow!("the plugins of the folder have ended"))?;
-        self.servers.wake_plugins();
-        Ok(())
-    }
-
-    /// Tells the catalog, from a thread that has no one else to tell.
-    pub fn tell(&self, notification: PluginCatalogNotification) {
-        if let Err(err) = self.send(notification) {
-            tracing::error!("{:?}", err);
-        }
-    }
-
-    /// Hands over plugins that wait for what activates them.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the loop of the plugins has ended.
-    pub(crate) fn unactivated_volts(&self, volts: Vec<VoltMetadata>) -> Result<()> {
-        self.send(PluginCatalogNotification::UnactivatedVolts(volts))
-    }
-
-    /// Downloads the plugin and starts it.
-    pub fn install_volt(&self, volt: VoltInfo) {
-        self.tell(PluginCatalogNotification::InstallVolt(volt));
-    }
-
-    /// Ends the plugin and its servers. It starts no more until it is enabled.
-    pub fn disable_volt(&self, volt: VoltInfo) {
-        self.tell(PluginCatalogNotification::StopVolt(volt));
-    }
-
-    /// Ends the plugin and deletes its folder.
-    pub fn remove_volt(&self, volt: VoltMetadata) {
-        self.tell(PluginCatalogNotification::RemoveVolt(volt));
-    }
-
-    /// Ends the plugin and starts it again.
-    pub fn reload_volt(&self, volt: VoltMetadata) {
-        self.tell(PluginCatalogNotification::ReloadVolt(volt));
-    }
-
-    /// Starts a plugin that was disabled.
-    pub fn enable_volt(&self, volt: VoltInfo) {
-        self.tell(PluginCatalogNotification::EnableVolt(volt));
-    }
-}
-
+/// The plugins of one folder: which of them run, by the files that are open in it.
 pub struct PluginCatalog {
     pub workspace: Option<PathBuf>,
-    pub plugin_rpc: PluginsRpc,
-    pub messages: Receiver<PluginCatalogNotification>,
-    pub plugin_configurations: HashMap<String, HashMap<String, serde_json::Value>>,
+    /// What is installed, for all folders.
+    pub plugins: LocalPlugins,
+    /// The number of this folder there.
+    pub folder: u64,
+    pub servers: ServersRpc,
+    pub messages: Receiver<FolderMessage>,
+    pub configurations: HashMap<String, HashMap<String, serde_json::Value>>,
+    /// Those that may run and have nothing to do.
     pub unactivated_volts: HashMap<VoltID, VoltMetadata>,
     /// The volts that were started and not ended since. One can have failed.
     pub active: HashMap<VoltID, VoltMetadata>,
@@ -131,19 +38,8 @@ pub struct PluginCatalog {
     /// How long a volt and its servers go on after the last file they are for was closed. A server
     /// reads the whole project at its start, so it is not to start with each opening of a file.
     pub rest: Duration,
-    /// The volts that are turned off, and those removed since the start. One can still be on its way to start.
-    pub stopped: HashSet<VoltID>,
-    /// The volts removed since the start: one that is installed again is a new one.
-    pub removed: HashSet<VoltID>,
-    /// The volts that are being fetched or put in their place, each with the number of its last
-    /// install.
-    pub installing: HashMap<VoltID, u64>,
-    pub installs: u64,
     /// The volts for workspaces with files that this one did not have.
     pub without_files: HashSet<VoltID>,
-    /// The languages that the installed volts name, `None` until those are read.
-    pub known_languages: Option<HashSet<String>>,
-    pub extra_plugin_paths: Vec<PathBuf>,
 }
 
 /// See [`PluginCatalog::rest`]. In milliseconds, a test makes it shorter.
@@ -159,88 +55,28 @@ fn files_of(workspace: &Path) -> ignore::Walk {
         .build()
 }
 
-/// Hands over the plugins that are on the disk, and tells of them.
-fn load_all_volts(
-    plugin_rpc: &PluginsRpc,
-    extra_plugin_paths: &[PathBuf],
-    disabled_volts: &[VoltID],
-) {
-    let all_volts = find_all_volts(extra_plugin_paths);
-    let volts = all_volts
-        .into_iter()
-        .filter_map(|meta| {
-            meta.wasm.as_ref()?;
-            let icon = volt_icon(&meta);
-            plugin_rpc.news.send(&News::Installed(meta.clone(), icon));
-            if disabled_volts.contains(&meta.id()) {
-                return None;
-            }
-            Some(meta)
-        })
-        .collect();
-    // The catalog has ended, which is all that can go wrong here.
-    if let Err(err) = plugin_rpc.unactivated_volts(volts) {
-        tracing::debug!(
-            "the folder was closed before its plugins were found: {err}"
-        );
-    }
-}
-
-/// Uninstalls `volt`, which has been stopped, from its `installed` folder, and tells how that went.
-fn remove_volt(
-    plugins: &PluginsRpc,
-    volt: &VoltMetadata,
-    installed: Option<PathBuf>,
-) -> bool {
-    let _alone = CHANGES_PLUGINS.lock();
-    let removed = installed.map_or(Ok(()), |installed| remove_installed(&installed));
-    match &removed {
-        Ok(()) => plugins.news.send(&News::Removed(volt.info())),
-        Err(err) => tell_not_uninstalled(&plugins.servers.sayer, volt, err),
-    }
-    removed.is_ok()
-}
-
 impl PluginCatalog {
+    /// None runs yet. They come once they are read from the disk.
+    #[must_use]
     pub fn new(
         workspace: Option<PathBuf>,
-        disabled_volts: Vec<VoltID>,
-        extra_plugin_paths: Vec<PathBuf>,
-        plugin_configurations: HashMap<String, HashMap<String, serde_json::Value>>,
+        plugins: LocalPlugins,
         servers: ServersRpc,
-        news: events::Sender<News>,
     ) -> Self {
-        let (plugin_rpc, messages) = PluginsRpc::new(servers, news);
-        let plugin = Self {
+        let (own, messages) = FolderPlugins::new(servers.clone());
+        Self {
             workspace,
-            plugin_rpc: plugin_rpc.clone(),
-            plugin_configurations,
+            folder: plugins.enter(own),
+            plugins,
+            servers,
             messages,
+            configurations: HashMap::new(),
             unactivated_volts: HashMap::new(),
             active: HashMap::new(),
             idle: HashMap::new(),
             rest: Duration::from_millis(REST.load(Ordering::Relaxed)),
-            stopped: disabled_volts.iter().cloned().collect(),
-            removed: HashSet::new(),
-            installing: HashMap::new(),
-            installs: 0,
             without_files: HashSet::new(),
-            known_languages: None,
-            extra_plugin_paths: extra_plugin_paths.clone(),
-        };
-
-        thread::spawn(move || {
-            load_all_volts(&plugin_rpc, &extra_plugin_paths, &disabled_volts);
-        });
-
-        plugin
-    }
-
-    /// Ends `volt_id`, whatever it has got to, and lets it start no more until it is let again.
-    fn stop_volt(&mut self, volt_id: &VoltID, running: &mut Running) {
-        self.stopped.insert(volt_id.clone());
-        self.unactivated_volts.remove(volt_id);
-        self.end_active(volt_id, running);
+        }
     }
 
     /// Ends what runs of `volt_id` and gives back what it was started from.
@@ -251,6 +87,7 @@ impl PluginCatalog {
     ) -> Option<VoltMetadata> {
         running.end_all_of(volt_id);
         self.idle.remove(volt_id);
+        self.plugins.on_run(self.folder, volt_id, false);
         self.active.remove(volt_id)
     }
 
@@ -273,45 +110,14 @@ impl PluginCatalog {
 
     fn start(&mut self, meta: VoltMetadata) {
         self.active.insert(meta.id(), meta.clone());
+        self.plugins.on_run(self.folder, &meta.id(), true);
         let workspace = self.workspace.clone();
-        let configurations = self.plugin_configurations.get(&meta.name).cloned();
+        let configurations = self.configurations.get(&meta.name).cloned();
         tracing::debug!("{} starts", meta.id());
-        let plugin_rpc = self.plugin_rpc.clone();
+        let servers = self.servers.clone();
         thread::spawn(move || {
-            start_or_tell(workspace, configurations, &plugin_rpc.servers, &meta);
+            start_or_tell(workspace, configurations, &servers, &meta);
         });
-    }
-
-    fn tell_not_installed(&self, volt: VoltInfo, err: &anyhow::Error) {
-        // The user is told with the plugin. A failure to download is of the network or the server.
-        tracing::warn!("{} is not installed: {err:?}", volt.id());
-        let failed = News::NotInstalled(volt, reason(err));
-        self.plugin_rpc.news.send(&failed);
-    }
-
-    /// Writes down why a file of a language that the user counts on has no completion. Of the others
-    /// nobody expects it, and each text file would be a problem.
-    fn tell_without_plugin(&self, language_id: &str) {
-        const EXPECTED: [&str; 5] = [
-            "rust",
-            "typescript",
-            "typescriptreact",
-            "javascript",
-            "javascriptreact",
-        ];
-        let Some(known) = &self.known_languages else {
-            return;
-        };
-        if EXPECTED.contains(&language_id) && !known.contains(language_id) {
-            self.plugin_rpc.servers.sayer.log(
-                lsp::LogLevel::Warn,
-                format!(
-                    "no plugin for {language_id} is installed, so its files have no \
-                     completion, no definitions and no errors"
-                ),
-                Some("plugin::catalog".to_string()),
-            );
-        }
     }
 
     /// Starts the volts that have something to do now. None has before a document is open.
@@ -396,174 +202,45 @@ impl PluginCatalog {
             })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each message, and all it does is to pass it on"
-    )]
-    pub fn handle_notification(
-        &mut self,
-        notification: PluginCatalogNotification,
-        running: &mut Running,
-    ) {
-        use PluginCatalogNotification::{
-            EnableVolt, InstallDropped, InstallVolt, ReloadVolt, RemoveVolt,
-            StopVolt, UnactivatedVolts, VoltFetched, VoltInPlace,
-        };
-        match notification {
-            UnactivatedVolts(volts) => {
-                tracing::debug!("UnactivatedVolts {:?}", volts);
-                let known = self.known_languages.get_or_insert_default();
-                for volt in &volts {
-                    let activation = volt.activation.as_ref();
-                    let named = activation.and_then(|it| it.language.as_ref());
-                    known.extend(named.into_iter().flatten().cloned());
-                }
-                for language in running.open_languages() {
-                    self.tell_without_plugin(language);
-                }
+    fn handle(&mut self, message: FolderMessage, running: &mut Running) {
+        match message {
+            FolderMessage::Offer(volts) => {
                 for volt in volts {
                     let id = volt.id();
-                    if !self.stopped.contains(&id) {
+                    // One that runs goes on.
+                    if !self.active.contains_key(&id) {
                         self.unactivated_volts.insert(id, volt);
                     }
                 }
-                self.check_unactivated_volts(running);
             }
-            InstallVolt(volt) => {
-                tracing::debug!("InstallVolt {:?}", volt);
-                let volt_id = volt.id();
-                if self.removed.remove(&volt_id) {
-                    self.stopped.remove(&volt_id);
-                }
-                self.installs += 1;
-                let install = self.installs;
-                self.installing.insert(volt_id, install);
-                let plugin_rpc = self.plugin_rpc.clone();
-                thread::spawn(move || {
-                    let fetched =
-                        FetchedVolt::fetch(&volt, &plugin_rpc.servers.environment);
-                    plugin_rpc.tell(VoltFetched(volt, install, fetched));
-                });
+            FolderMessage::Stop(id) => {
+                self.unactivated_volts.remove(&id);
+                self.without_files.remove(&id);
+                self.end_active(&id, running);
             }
-            VoltFetched(volt, install, fetched) => {
-                let volt_id = volt.id();
-                // It was uninstalled since, or is being installed once more.
-                if self.installing.get(&volt_id) != Some(&install) {
-                    return;
-                }
-                let fetched = match fetched {
-                    Ok(fetched) => fetched,
-                    Err(err) => {
-                        self.installing.remove(&volt_id);
-                        self.tell_not_installed(volt, &err);
-                        return;
-                    }
-                };
-                self.unactivated_volts.remove(&volt_id);
-                self.end_active(&volt_id, running);
-                let plugin_rpc = self.plugin_rpc.clone();
-                thread::spawn(move || {
-                    let _alone = CHANGES_PLUGINS.lock();
-                    let in_place = fetched.put_in_place();
-                    plugin_rpc.tell(VoltInPlace(volt, install, in_place));
-                });
-            }
-            VoltInPlace(volt, install, in_place) => {
-                let volt_id = volt.id();
-                let current = self.installing.get(&volt_id).copied();
-                if current == Some(install) {
-                    self.installing.remove(&volt_id);
-                }
-                let is_off = self.stopped.contains(&volt_id);
-                match in_place {
-                    // It was uninstalled while it was put there.
-                    Ok(meta) if current.is_none() => {
-                        self.handle_notification(RemoveVolt(meta), running);
-                    }
-                    Ok(meta) => {
-                        let installed =
-                            News::Installed(meta.clone(), volt_icon(&meta));
-                        self.plugin_rpc.news.send(&installed);
-                        if !is_off {
-                            self.start(meta);
-                        }
-                    }
-                    Err(err) => {
-                        self.tell_not_installed(volt.clone(), &err);
-                        // The version from before, if there is one. Without a folder of
-                        // plugins there is none, and `err` has told of it.
-                        let id = volt_id.to_string();
-                        let is_there = Directory::plugins_directory()
-                            .is_ok_and(|plugins| plugins.join(id).exists());
-                        if is_there && !is_off {
-                            self.handle_notification(EnableVolt(volt), running);
-                        }
-                    }
-                }
-            }
-            InstallDropped(volt) => {
-                // One that was asked for since goes on.
-                if !self.installing.contains_key(&volt.id()) {
-                    self.tell_not_installed(
-                        volt,
-                        &anyhow::anyhow!("it was being uninstalled"),
-                    );
-                }
-            }
-            ReloadVolt(volt) => {
-                tracing::debug!("ReloadVolt {:?}", volt);
-                let volt_id = volt.id();
-                self.stop_volt(&volt_id, running);
-                self.stopped.remove(&volt_id);
-                if let Err(err) = self.plugin_rpc.unactivated_volts(vec![volt]) {
-                    tracing::error!("{:?}", err);
-                }
-            }
-            StopVolt(volt) => {
-                tracing::debug!("StopVolt {:?}", volt);
-                self.stop_volt(&volt.id(), running);
-            }
-            RemoveVolt(volt) => {
-                tracing::debug!("RemoveVolt {:?}", volt);
-                match installed_folder(&volt) {
-                    Ok(installed) => {
-                        self.stop_volt(&volt.id(), running);
-                        self.removed.insert(volt.id());
-                        let dropped = self.installing.remove(&volt.id()).is_some();
-                        let plugin_rpc = self.plugin_rpc.clone();
-                        thread::spawn(move || {
-                            if !remove_volt(&plugin_rpc, &volt, installed) && dropped
-                            {
-                                plugin_rpc.tell(InstallDropped(volt.info()));
-                            }
-                        });
-                    }
-                    Err(err) => {
-                        let sayer = &self.plugin_rpc.servers.sayer;
-                        tell_not_uninstalled(sayer, &volt, &err);
-                    }
-                }
-            }
-            EnableVolt(volt) => {
-                tracing::debug!("EnableVolt {:?}", volt);
-                let volt_id = volt.id();
-                self.stopped.remove(&volt_id);
-                if running.has(&volt_id) {
-                    return;
-                }
-                let plugin_rpc = self.plugin_rpc.clone();
-                let extra_plugin_paths = self.extra_plugin_paths.clone();
-                thread::spawn(move || {
-                    let sayer = plugin_rpc.servers.sayer.clone();
-                    let name = volt.display_name.clone();
-                    let handed = find_volt(&extra_plugin_paths, &volt)
-                        .and_then(|meta| plugin_rpc.unactivated_volts(vec![meta]));
-                    if let Err(err) = handed {
-                        tell_not_started(&sayer, &name, &err);
-                    }
-                });
+            FolderMessage::Restart(volt) => {
+                let id = volt.id();
+                self.end_active(&id, running);
+                self.unactivated_volts.insert(id, *volt);
             }
         }
+        self.check_unactivated_volts(running);
+    }
+}
+
+impl Drop for PluginCatalog {
+    fn drop(&mut self) {
+        self.plugins.leave(self.folder);
+    }
+}
+
+impl PluginSource for LocalPlugins {
+    fn of_folder(
+        &self,
+        workspace: Option<PathBuf>,
+        servers: ServersRpc,
+    ) -> Box<dyn Plugins> {
+        Box::new(PluginCatalog::new(workspace, self.clone(), servers))
     }
 }
 
@@ -571,7 +248,7 @@ impl Plugins for PluginCatalog {
     fn file_opened(&mut self, language: &str, running: &mut Running) {
         self.check_unactivated_volts(running);
         self.look_for_idle(running);
-        self.tell_without_plugin(language);
+        self.plugins.want(language);
     }
 
     fn look_for_idle(&mut self, running: &Running) {
@@ -609,13 +286,14 @@ impl Plugins for PluginCatalog {
 
     fn restart(&mut self, running: &mut Running) {
         let volts: Vec<_> = self.active.keys().cloned().collect();
+        self.plugins.forget_failures(&volts);
         self.give_back(&volts, running);
         self.check_unactivated_volts(running);
     }
 
     fn is_wanted(&self, id: &VoltID) -> bool {
-        // It can have been given back while it started.
-        !self.stopped.contains(id) && !self.unactivated_volts.contains_key(id)
+        // It can have been stopped or given back while it started.
+        self.active.contains_key(id)
     }
 
     fn name_of(&self, id: &VoltID) -> Option<String> {
@@ -623,8 +301,16 @@ impl Plugins for PluginCatalog {
     }
 
     fn hear(&mut self, running: &mut Running) {
-        while let Ok(notification) = self.messages.try_recv() {
-            self.handle_notification(notification, running);
+        while let Ok(message) = self.messages.try_recv() {
+            self.handle(message, running);
         }
+    }
+
+    fn server_started(&mut self, id: &VoltID) {
+        self.plugins.forget_failures(std::slice::from_ref(id));
+    }
+
+    fn failed(&mut self, id: &VoltID, why: &str) -> bool {
+        self.plugins.on_failed(id, why)
     }
 }

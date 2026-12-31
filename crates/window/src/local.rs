@@ -39,6 +39,8 @@ pub struct LocalParts {
     repositories: Arc<LocalRepositories>,
     /// The language servers of each folder that is used, a main folder or a worktree.
     folders: ServedFolders,
+    /// The plugins that start them, one set for all folders.
+    plugins: LocalPlugins,
     /// Held here too, as the worktrees tell it only as long as somebody holds it.
     serving: Arc<Serving>,
     /// The texts of the open files.
@@ -96,8 +98,9 @@ impl LocalParts {
         let projects = project::LocalStore::new(database.clone());
         let records = Records::new(database.clone());
         let open_files = OpenFiles::default();
-        let plugins = Arc::new(LocalPlugins::default());
-        let folders = ServedFolders::new(idle, environment.clone(), plugins);
+        let plugins = LocalPlugins::default();
+        let folders =
+            ServedFolders::new(idle, environment.clone(), Arc::new(plugins.clone()));
         let watches = Watches::new()
             .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(
@@ -127,6 +130,7 @@ impl LocalParts {
             watches,
             repositories,
             folders,
+            plugins,
             serving,
             open_files,
             conversations: None,
@@ -140,9 +144,14 @@ impl LocalParts {
         }
     }
 
-    /// With the settings of the user, also for the program of Claude. It comes before [`Self::with_claude`].
+    /// With the settings of the user, also for the program of Claude and the folder of plugins. It comes before [`Self::with_claude`].
     #[must_use]
     pub fn with_settings(self, settings: Arc<dyn settings::Files>) -> Self {
+        let now = settings.clone();
+        self.plugins.install_from(move || {
+            let folder = now.now().settings.plugins.folder.clone();
+            (!folder.is_empty()).then(|| PathBuf::from(folder))
+        });
         Self {
             settings: Some(settings),
             ..self
@@ -329,6 +338,7 @@ impl LocalParts {
             workflows: self.workflows.clone().map(|it| it as _),
             threads: self.conversations.clone().map(|it| it as _),
             servers: Some(Arc::new(LocalHost::new(self.folders.clone()))),
+            plugins: Some(Arc::new(self.plugins.clone())),
             documents: Some(Arc::new(documents)),
             settings: self.settings.clone(),
         }

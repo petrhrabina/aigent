@@ -17,6 +17,7 @@ use {
 
 use crate::{
     client::start_or_tell,
+    ids::VoltID,
     plugins::Plugins,
     psp::{PluginHandlerNotification, PluginServerRpc, STOPPED_EARLY},
     requests::{ServersMessage, ServersNotification, ServersRpc, file_uri},
@@ -236,8 +237,8 @@ impl ServersOfFolder {
     /// Does what has happened to the servers, or is to happen with them all.
     pub fn handle_notification(&mut self, notification: ServersNotification) {
         use ServersNotification::{
-            PluginInitialized, PluginServerLoaded, PluginsWoken, RestartServers,
-            ServerStopped, Shutdown,
+            PluginFailed, PluginInitialized, PluginServerLoaded, PluginsWoken,
+            RestartServers, ServerStopped, Shutdown,
         };
         let Self { running, plugins } = self;
         match notification {
@@ -274,12 +275,16 @@ impl ServersOfFolder {
                 }
 
                 let plugin_id = plugin.plugin_id;
+                let volt_id = plugin.volt_id.clone();
                 let spawned_by = plugin.spawned_by;
                 plugins.look_for_idle(running);
 
                 running.plugins.insert(plugin.plugin_id, plugin);
                 running.rpc.sayer.servers_changed();
 
+                if spawned_by.is_some() {
+                    plugins.server_started(&volt_id);
+                }
                 if let Some(spawned_by) = spawned_by
                     && let Some(plugin) = running.plugins.get(&spawned_by)
                 {
@@ -299,11 +304,12 @@ impl ServersOfFolder {
             ServerStopped(server) => match running.plugins.remove(&server) {
                 Some(server) => {
                     if !server.stop_was_asked() {
-                        let name = plugins
-                            .name_of(&server.volt_id)
-                            .unwrap_or_else(|| server.volt_id.name.clone());
-                        let why = "It has stopped by itself".to_string();
-                        running.rpc.sayer.server_failed(name, why);
+                        fail(
+                            running,
+                            plugins.as_mut(),
+                            &server.volt_id,
+                            "It has stopped by itself",
+                        );
                     }
                     running.end(&server);
                 }
@@ -312,6 +318,7 @@ impl ServersOfFolder {
                     running.ended.insert(server);
                 }
             },
+            PluginFailed(id, why) => fail(running, plugins.as_mut(), &id, &why),
             RestartServers => {
                 plugins.restart(running);
             }
@@ -325,9 +332,18 @@ impl ServersOfFolder {
     }
 }
 
+/// Tells the user why the plugin does not run, once.
+fn fail(running: &Running, plugins: &mut dyn Plugins, id: &VoltID, why: &str) {
+    // One that was stopped while it started has not failed.
+    if plugins.is_wanted(id) && plugins.failed(id, why) {
+        let name = plugins.name_of(id).unwrap_or_else(|| id.name.clone());
+        running.rpc.sayer.server_failed(name, why.to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::{ids::VoltID, said::Sayer};
+    use crate::said::Sayer;
     use floem_rope::RopeDelta;
     use lsp_types::{Url, VersionedTextDocumentIdentifier};
     use process::Environment;

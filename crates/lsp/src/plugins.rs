@@ -33,6 +33,13 @@ pub trait Plugins: Send {
 
     /// Does what was asked of it from other threads, after [`ServersRpc::wake_plugins`].
     fn hear(&mut self, running: &mut Running);
+
+    /// A server of the plugin runs, also after a failure.
+    fn server_started(&mut self, id: &VoltID);
+
+    /// The plugin or a server of it could not start, or has ended by itself. Returns whether the user is
+    /// to be told: one can fail in more folders, and with each file.
+    fn failed(&mut self, id: &VoltID, why: &str) -> bool;
 }
 
 /// The plugins of all folders.
@@ -72,4 +79,8 @@ impl Plugins for Nobody {
         None
     }
     fn hear(&mut self, _: &mut Running) {}
+    fn server_started(&mut self, _: &VoltID) {}
+    fn failed(&mut self, _: &VoltID, _: &str) -> bool {
+        true
+    }
 }

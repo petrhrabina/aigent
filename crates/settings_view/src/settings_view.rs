@@ -182,6 +182,7 @@ impl SettingsView {
             page("Terminal", "terminal", assets::IconName::SquareTerminal),
             page("Files", "files", assets::IconName::Folder),
             page("Claude Code", "claude", assets::IconName::MessagesSquare),
+            page("Plugins", "plugins", assets::IconName::Puzzle),
             keys,
         ]
     }

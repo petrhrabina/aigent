@@ -39,6 +39,9 @@ left-out = [".git", ".DS_Store", "*.min.js", "/dist"]
 
 [claude]
 program = "/opt/homebrew/bin/claude"
+
+[plugins]
+folder = "/Users/jana/code/aigent-plugins"
 ```
 
 - Všechna nastavení s popisem jsou v okně a v [schématu](../extra/schemas/settings.json).
@@ -57,6 +60,18 @@ program = "/opt/homebrew/bin/claude"
 - `notify-after-seconds` je, po kolika sekundách běhu pošle konec příkazu nebo úlohy oznámení macOS, když uživatel není
   v tom terminálu. 0 je vypne. Příkaz potřebuje zsh a aplikaci Ghostty jako výše, oznámení posílá jen nainstalovaný Aigent.
 - `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
+
+### Pluginy
+
+`plugins.folder` je složka repozitáře s pluginy a jejich seznamem `index.toml`. Když otevřeš soubor v jazyce, pro který
+žádný plugin nemáš, Aigent ho odtud nainstaluje a spustí. Prázdná hodnota nic sama neinstaluje. Platí od dalšího
+otevřeného souboru, změna seznamu od dalšího spuštění.
+
+- Plugin, který jsi vypnul nebo odebral, se sám nevrátí. Vypnuté a odebrané jsou v `plugins/.choice.json`.
+- Plugin, který v seznamu nahrazuje jiný (`replaces`), ten starý odebere. Když to nejde, vypne ho.
+- Balíček s jiným otiskem, než je v seznamu, se nerozbalí a okno to řekne. Nejčastěji chybí Git LFS (`task setup` v repozitáři).
+- Plugin zkopírovaný do `~/.aigent/plugins` ručně se najde při dalším spuštění.
+- `plugins/.compiled` jsou přeložené programy pluginů. Jde smazat, vyrobí se znovu.
 
 ## Klávesy
 

@@ -30,8 +30,8 @@ pub use files::{File, Files};
 pub use keys::{KeyRow, default_keys};
 pub use local::{LocalFiles, Places};
 pub use model::{
-    ClaudeSettings, EditorSettings, FileSettings, Settings, TerminalSettings,
-    ThemeChoice, WindowSettings,
+    ClaudeSettings, EditorSettings, FileSettings, PluginSettings, Settings,
+    TerminalSettings, ThemeChoice, WindowSettings,
 };
 pub use preferences::{Event, Preferences};
 pub use table::{Kind, SETTINGS, Setting};

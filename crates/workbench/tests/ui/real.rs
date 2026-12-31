@@ -9,6 +9,7 @@
 mod languages;
 
 use grammars::Grammars;
+use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ use diagnostics::capture_all_threads;
 use document::Trouble;
 use gpui_kit::test::TestAppContextExt as _;
 use search::State;
-use window::LocalParts;
+use window::{LocalParts, Notice};
 use workspace::Store as _;
 
 use super::*;
@@ -296,6 +297,45 @@ fn a_file_that_cannot_be_shown_and_what_is_not_offered_are_no_fault(
     });
     let error = error.unwrap();
     assert_eq!(error.to_string(), "b.png is not a text file");
+    test.capture.expect_errors(&[]);
+}
+
+/// Nobody would know why there is no completion.
+#[gpui_kit::test]
+async fn a_plugin_that_cannot_be_installed_for_a_file_is_told(
+    cx: &mut TestAppContext,
+) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.rs"]);
+    let list = disk.folder("plugins", &[]).join("index.toml");
+    fs::write(&list, "[[plugin]]\n").unwrap();
+    let files = Places {
+        settings: paths::Directory::settings_path().unwrap(),
+        keys: paths::Directory::keymap_path().unwrap(),
+    };
+    let folder = list.parent().unwrap().display();
+    let setting = format!("[plugins]\nfolder = \"{folder}\"\n");
+    fs::write(&files.settings, setting).unwrap();
+    let world = LocalParts::new(open_store())
+        .with_settings(Arc::new(SettingsFiles::new(files)));
+    world.workspaces().add(&cwd).unwrap();
+    let test = open_again(capture_all_threads("real-no-plugin"), world, cx);
+
+    let told = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let told = told.clone();
+        cx.subscribe(&test.state, move |_, notice: &Notice, _| {
+            told.borrow_mut().push(notice.message.clone());
+        })
+        .detach();
+    });
+    test.open_file("a.rs", cx);
+    let is_told = told.clone();
+    test.wait_until(cx, move |_, _| !is_told.borrow().is_empty())
+        .await;
+    let told = told.borrow();
+    assert!(told[0].contains("index.toml cannot be read"), "{told:?}");
+    assert_eq!(told.len(), 1);
     test.capture.expect_errors(&[]);
 }
 

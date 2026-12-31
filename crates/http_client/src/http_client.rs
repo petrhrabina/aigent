@@ -31,36 +31,8 @@ impl Proxy {
     }
 }
 
-/// Asks for the address, more times when there is no answer.
-///
-/// # Errors
-///
-/// Fails when the client cannot be made or none of the five tries has an answer.
-pub fn get_url(
-    url: &str,
-    user_agent: Option<&str>,
-    proxy: Option<&Proxy>,
-) -> Result<reqwest::blocking::Response> {
-    let client = client(user_agent, proxy, LIMIT)?;
-    let mut try_time = 0;
-    loop {
-        let rs = client.get(url).send();
-        match rs {
-            // The error of the last try is the one the caller is given.
-            Err(err) if try_time <= 3 => {
-                tracing::debug!(
-                    "a network request failed and is made again (try {}): {err:#}",
-                    try_time + 1
-                );
-                try_time += 1;
-            }
-            rs => return Ok(rs?),
-        }
-    }
-}
-
-/// Writes the body of the answer to `to`. A large file takes its time, so unlike [`get_url`] it may
-/// go on for `limit`. It is asked for once: who calls it knows best when to try again.
+/// Writes the body of the answer to `to`. A large file takes its time, so it may go on
+/// for `limit`. It is asked for once: who calls it knows best when to try again.
 ///
 /// # Errors
 ///
@@ -255,7 +227,9 @@ mod tests {
             let _ =
                 stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
         });
-        let result = super::get_url(&url, None, None);
+        let limit = std::time::Duration::from_secs(10);
+        let mut body = Vec::new();
+        let result = super::download(&url, "test", None, limit, &mut body);
         server.join().unwrap();
         assert!(result.is_ok(), "online: {result:?}");
     }

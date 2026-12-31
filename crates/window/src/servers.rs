@@ -3,6 +3,7 @@
 
 use gpui_kit::{App, Context, Entity};
 use lsp::{CodeProblem, CodeProblems, Event, ServerWork, Servers};
+use plugin::Installed;
 use serde_json::{Value, json};
 
 use crate::data::{EditorTab, Reveal, TabKind};
@@ -23,6 +24,23 @@ impl WindowState {
             }
         })
         .detach();
+    }
+
+    /// The plugins are drawn by who shows them, here is only what the user has to know at once.
+    pub(crate) fn follow_plugins(
+        plugins: &Entity<Installed>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe(plugins, |this, _, event, cx| match event {
+            plugin::Event::Failed { what, error } => this.report(what, error, cx),
+        })
+        .detach();
+    }
+
+    /// The plugins that start the language servers. `None` when the window has none.
+    #[must_use]
+    pub fn plugins(&self) -> Option<&Entity<Installed>> {
+        self.plugins.as_ref()
     }
 
     /// `None` when the window has no language servers.

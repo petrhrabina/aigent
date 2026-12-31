@@ -9,7 +9,10 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process,
-    sync::mpsc::{self, Sender},
+    sync::{
+        LazyLock,
+        mpsc::{self, Sender},
+    },
     thread,
 };
 
@@ -28,13 +31,14 @@ use lsp_types::{
 use paths::Directory;
 use psp_types::{Notification, Request};
 use wasi_experimental_http_wasmtime::{HttpCtx, HttpState};
+use wasmtime::{Cache, CacheConfig, Engine};
 use wasmtime_wasi::{
     FsPerms, I32Exit, WasiCtxBuilder, p0,
     p1::{self, WasiP1Ctx},
 };
 
 use self::pipe::WasiPipe;
-use crate::volt::{VoltInfo, VoltMetadata};
+use crate::volt::VoltMetadata;
 use lsp::{
     DocumentChange, ServersRpc, client_capabilities,
     host::PluginHostHandler,
@@ -412,22 +416,6 @@ fn theme_file(plugin: &Path, theme: &str) -> Option<String> {
     }
 }
 
-/// Finds the plugin on the disk.
-///
-/// # Errors
-///
-/// Fails when it is not installed.
-pub(crate) fn find_volt(
-    extra_plugin_paths: &[PathBuf],
-    volt: &VoltInfo,
-) -> Result<VoltMetadata> {
-    let id = volt.id();
-    find_all_volts(extra_plugin_paths)
-        .into_iter()
-        .find(|meta| meta.id() == id)
-        .ok_or_else(|| anyhow!("there is no plugin {id}"))
-}
-
 /// Starts `meta` and tells the person if it does not start.
 pub(crate) fn start_or_tell(
     workspace: Option<PathBuf>,
@@ -442,10 +430,12 @@ pub(crate) fn start_or_tell(
     let (sayer, name) = (plugin_rpc.sayer.clone(), meta.display_name.clone());
     if let Err(err) = start_volt(workspace, configurations, plugin_rpc, meta) {
         tell_not_started(&sayer, &name, &err);
+        let why = format!("It did not start: {}", reason(&err));
+        plugin_rpc.plugin_failed(meta.id(), why);
     }
 }
 
-pub(crate) fn tell_not_started(sayer: &Sayer, name: &str, err: &anyhow::Error) {
+fn tell_not_started(sayer: &Sayer, name: &str, err: &anyhow::Error) {
     tracing::error!("{name} did not start: {err:?}");
     let message = format!(
         "{name} did not start: {}. Reload Plugin tries it again.",
@@ -668,6 +658,28 @@ fn tell_start<T>(
     }
 }
 
+/// Has the compiled programs in the folder of plugins. To compile one of them takes hundreds of
+/// milliseconds, and it is asked for again with another program or another wasmtime. They are not in the
+/// folder of their plugin, which that can write to: what is in them runs without the walls of WASM.
+fn engine() -> Result<Engine> {
+    static COMPILED: LazyLock<Option<Cache>> = LazyLock::new(|| {
+        let open = || {
+            let folder = Directory::plugins_directory()?.join(".compiled");
+            let mut config = CacheConfig::new();
+            config.with_directory(folder);
+            anyhow::Ok(Cache::new(config)?)
+        };
+        open()
+            .inspect_err(|error| {
+                tracing::warn!("each plugin is compiled with each start: {error:#}");
+            })
+            .ok()
+    });
+    let mut config = wasmtime::Config::new();
+    config.cache(COMPILED.clone());
+    Ok(Engine::new(&config)?)
+}
+
 /// Starts the program of the plugin.
 ///
 /// # Errors
@@ -679,7 +691,7 @@ pub(crate) fn start_volt(
     plugin_rpc: &ServersRpc,
     meta: &VoltMetadata,
 ) -> Result<()> {
-    let engine = wasmtime::Engine::default();
+    let engine = engine()?;
     let module = wasmtime::Module::from_file(
         &engine,
         meta.wasm
@@ -802,19 +814,4 @@ fn unflatten_map(map: &HashMap<String, serde_json::Value>) -> serde_json::Value 
         }
     }
     new
-}
-
-pub(crate) fn volt_icon(volt: &VoltMetadata) -> Option<Vec<u8>> {
-    let dir = volt.dir.as_ref()?;
-    let icon = dir.join(volt.icon.as_ref()?);
-    match fs::read(&icon) {
-        Ok(icon) => Some(icon),
-        Err(err) => {
-            tracing::warn!(
-                "the icon {icon:?} of the plugin {} could not be read: {err:#}",
-                volt.id()
-            );
-            None
-        }
-    }
 }

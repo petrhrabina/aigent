@@ -3,52 +3,66 @@
 #:schema ../extra/schemas/settings.json
 
 [window]
-theme       = "dark"          # dark, light, or system
-dark-theme  = "One Dark"
+theme = "dark"                # dark, light, or system
+dark-theme = "One Dark"
 light-theme = "Default Light"
 font-family = ""              # that of the system
-font-size   = 16
-zoom        = 1.0
+font-size = 16
+zoom = 1.0
 
 [editor]
-font-family             = "Menlo"
-font-size               = 13
-line-height             = 1.5     # times the size of the font
-tab-width               = 4       # of the character of a tab
-wrap                    = false
-show-whitespace         = false
-indent-guides           = true
-line-numbers            = true
+font-family = "Menlo"
+font-size = 13
+line-height = 1.5              # times the size of the font
+tab-width = 4                  # of the character of a tab
+wrap = false
+show-whitespace = false
+indent-guides = true
+line-numbers = true
 scroll-beyond-last-line = true
-close-brackets          = true
-format-on-save          = false
-autosave-delay          = 0       # ms after the last letter, 0 never
+close-brackets = true
+format-on-save = false
+autosave-delay = 0             # ms after the last letter, 0 never
 
 [terminal]
-font-family             = "Fira Code" # empty is that of the editor
-font-size               = 13          # 0 is that of the editor
-line-height             = 1.0         # times the height of the font
-padding                 = 1           # px
-cursor-blink            = false
+font-family = "Fira Code" # empty is that of the editor
+font-size = 13 # 0 is that of the editor
+line-height = 1.0 # times the height of the font
+padding = 1 # px
+cursor-blink = false
 hide-mouse-while-typing = true
-click-moves-cursor      = true
-scrollback              = 10000       # lines
-notify-after-seconds    = 10          # of a command or a task, 0 never
-foreground              = "#FFFFFF"
-background              = "#292C33"
-bold-color              = "#EAEAEA"
-cursor-color            = "#FFFFFF"
-cursor-text             = "#292C33"
-selection-foreground    = "#EAEAEA"
-selection-background    = "#363A43"
-split-color             = "#AD95B8"
+click-moves-cursor = true
+scrollback = 10000 # lines
+notify-after-seconds = 10 # of a command or a task, 0 never
+foreground = "#FFFFFF"
+background = "#292C33"
+bold-color = "#EAEAEA"
+cursor-color = "#FFFFFF"
+cursor-text = "#292C33"
+selection-foreground = "#EAEAEA"
+selection-background = "#363A43"
+split-color = "#AD95B8"
 palette = [
   # black, red, green, yellow, blue, magenta, cyan, white
-  "#1D1F21", "#BF6B69", "#B7BD73", "#E9C880", "#88A1BB", "#AD95B8", "#95BDB7", "#C5C8C6",
-  "#666666", "#C55757", "#BCC95F", "#E1C65E", "#83A5D6", "#BC99D4", "#83BEB1", "#EAEAEA",
+  "#1D1F21",
+  "#BF6B69",
+  "#B7BD73",
+  "#E9C880",
+  "#88A1BB",
+  "#AD95B8",
+  "#95BDB7",
+  "#C5C8C6",
+  "#666666",
+  "#C55757",
+  "#BCC95F",
+  "#E1C65E",
+  "#83A5D6",
+  "#BC99D4",
+  "#83BEB1",
+  "#EAEAEA",
 ]
-shell                   = ""          # the login shell of the user
-shell-arguments         = ["-l"]
+shell = "" # the login shell of the user
+shell-arguments = ["-l"]
 
 [files]
 # As in .gitignore. The tree, the list of files and the search do not have them.
@@ -56,3 +70,6 @@ left-out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
 
 [claude]
 program = "" # it is looked for
+
+[plugins]
+folder = "" # nothing is installed

@@ -49,6 +49,7 @@ use gpui_kit::{
 };
 use lsp::{Places, Servers, Symbols};
 use page::Pages;
+use plugin::Installed;
 use project::Projects;
 use settings::Preferences;
 use taskfile::{Taskfile, Tasks};
@@ -120,6 +121,8 @@ pub struct Parts {
     pub threads: Option<Arc<dyn Conversations>>,
     /// What the language servers know.
     pub servers: Option<Arc<dyn lsp::Host>>,
+    /// The plugins that start them.
+    pub plugins: Option<Arc<dyn plugin::Store>>,
     /// The text of files, read and saved.
     pub documents: Option<Arc<dyn Copies>>,
     /// Without it the default ones hold.
@@ -143,6 +146,7 @@ pub struct WindowState {
     workflows: Option<Entity<Workflows>>,
     threads: Option<Entity<Threads>>,
     servers: Option<Entity<Servers>>,
+    plugins: Option<Entity<Installed>>,
     documents: Option<Entity<Documents>>,
     symbols: Entity<Symbols>,
     places: Entity<Places>,
@@ -207,6 +211,7 @@ impl WindowState {
             workflows,
             threads,
             servers,
+            plugins,
             documents,
             settings,
         } = parts;
@@ -243,6 +248,8 @@ impl WindowState {
 
         let servers = servers.map(|it| cx.new(|cx| Servers::new(it, cx)));
         Self::join(servers.as_ref(), Self::follow_servers, cx);
+        let plugins = plugins.map(|it| cx.new(|cx| Installed::new(it, cx)));
+        Self::join(plugins.as_ref(), Self::follow_plugins, cx);
         let documents = documents.map(|it| {
             let servers = servers.clone();
             cx.new(|cx| Documents::new(it, servers, cx))
@@ -270,6 +277,7 @@ impl WindowState {
             workflows,
             threads,
             servers,
+            plugins,
             documents,
             symbols,
             places,

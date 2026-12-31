@@ -7,14 +7,15 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
-    io::{Read, Write},
+    collections::HashSet,
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
+use crossbeam_channel::{Receiver, Sender};
 use futures::channel::mpsc::UnboundedReceiver;
 use jsonrpc_lite::JsonRpc;
 use parking_lot::Mutex;
@@ -31,14 +32,13 @@ use lsp::{
 };
 
 use plugin::{
-    LocalPlugins, News, PluginsRpc,
-    catalog::{PluginCatalog, PluginCatalogNotification},
-    install::{
-        FetchedVolt, install_theme, not_put_back, remove_left_installs,
-        uninstall_theme,
-    },
+    Error, LocalPlugins, News, PluginState, Store,
+    catalog::PluginCatalog,
+    install::{FetchedVolt, not_put_back, remove_left_installs},
+    messages::{FolderMessage, FolderPlugins},
     test_support::{
-        READ, end_servers_after, is_alone, volt, volt_able_to, volt_that,
+        READ, Repository, archive, end_servers_after, is_alone, volt, volt_able_to,
+        volt_that,
     },
     volt::{VoltActivation, VoltMetadata},
     wasi::{load_volt, reason},
@@ -46,13 +46,15 @@ use plugin::{
 
 /// The servers of a workspace that has a.rs, with a volt installed that tells of its first message.
 struct World {
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
     file: PathBuf,
     volt: VoltMetadata,
     servers: ServersRpc,
     sayer: Sayer,
-    volts: PluginsRpc,
+    plugins: LocalPlugins,
     news: RefCell<UnboundedReceiver<News>>,
+    /// How the changes that go on beside the test have ended.
+    ended: (Sender<String>, Receiver<String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -115,32 +117,35 @@ impl World {
         let volt = load_volt(&plugin).unwrap();
 
         let workspace = file.parent().map(std::path::Path::to_path_buf);
-        let off = if is_off { vec![volt.id()] } else { Vec::new() };
-        let extra = if place == Place::ExtraPath {
-            vec![own]
-        } else {
-            Vec::new()
+        let extra = match place {
+            Place::ExtraPath => vec![own],
+            Place::Installed | Place::Linked => Vec::new(),
         };
-        let plugins = LocalPlugins {
-            disabled: off,
-            extra_paths: extra,
-            ..LocalPlugins::default()
-        };
-        let news = plugins.news.subscribe();
+        let plugins = LocalPlugins::new(extra);
+        if is_off {
+            plugins.turn_off(&volt.id()).unwrap();
+        }
+        let source = folder.path().join("source");
+        // Until a test makes one there is nothing to install from.
+        plugins.install_from(move || {
+            source.join("index.toml").exists().then(|| source.clone())
+        });
+        let news = plugins.news();
         let sayer = Sayer::new();
         let servers = ServersRpc::new(sayer.clone(), Environment::inherited());
-        let catalog = plugins.catalog(workspace, servers.clone());
-        let volts = catalog.plugin_rpc.clone();
+        let catalog =
+            PluginCatalog::new(workspace, plugins.clone(), servers.clone());
         let mut all = ServersOfFolder::new(servers.clone(), Box::new(catalog));
         thread::spawn(move || all.mainloop());
         Self {
-            _folder: folder,
+            folder,
             file,
             volt,
             servers,
             sayer,
-            volts,
+            plugins,
             news: RefCell::new(news),
+            ended: crossbeam_channel::unbounded(),
         }
     }
 
@@ -159,14 +164,14 @@ impl World {
         let end = Instant::now() + Duration::from_secs(seconds);
         loop {
             while let Ok(news) = self.news.borrow_mut().try_recv() {
-                let told = match news {
-                    News::Installed(..) => continue,
-                    News::Removed(_) => "removed".to_string(),
-                    News::NotInstalled(_, why) => format!("not installed: {why}"),
-                };
-                return Some((String::new(), told));
+                if let News::Failed(error) = news {
+                    return Some((String::new(), error.to_string()));
+                }
             }
-            // The two come by ways of their own, so it looks at both in turns.
+            if let Ok(ended) = self.ended.1.try_recv() {
+                return Some((String::new(), ended));
+            }
+            // They come by ways of their own, so it looks at each in turns.
             let soon = Instant::now() + Duration::from_millis(5);
             match self.sayer.rx().recv_deadline(soon.min(end)) {
                 Ok(Said::MessageSent { title, message }) => {
@@ -219,17 +224,65 @@ impl World {
         fs::read_to_string(folder.join(name)).unwrap()
     }
 
+    /// Changes the plugin beside the test, which is told of an error.
+    fn change(
+        &self,
+        change: fn(&LocalPlugins, &VoltID) -> Result<(), Error>,
+        done: Option<&'static str>,
+    ) {
+        let (plugins, id) = (self.plugins.clone(), self.volt.id());
+        let ended = self.ended.0.clone();
+        thread::spawn(move || {
+            let told = match change(&plugins, &id) {
+                Ok(()) => done.map(str::to_string),
+                Err(error) => Some(error.to_string()),
+            };
+            // The test can have ended.
+            told.is_none_or(|told| ended.send(told).is_ok())
+        });
+    }
+
+    fn install(&self) {
+        self.change(Store::install, None);
+    }
+
+    fn remove(&self) {
+        self.change(Store::remove, Some("removed"));
+    }
+
+    fn turn_off(&self) {
+        self.plugins.turn_off(&self.volt.id()).unwrap();
+    }
+
+    fn turn_on(&self) {
+        self.plugins.turn_on(&self.volt.id()).unwrap();
+    }
+
+    fn restart(&self) {
+        self.plugins.restart(&self.volt.id()).unwrap();
+    }
+
     fn turn_off_and_on(&self) {
-        self.volts.disable_volt(self.volt.info());
-        self.volts.enable_volt(self.volt.info());
+        self.turn_off();
+        self.turn_on();
         self.wait_started();
     }
 
     fn uninstall(&self) {
-        self.volts.remove_volt(self.volt.clone());
+        self.remove();
         assert_eq!(self.told(), "removed");
         assert!(!self.volt.dir.as_ref().unwrap().exists());
         assert_eq!(self.told_within(2), None);
+    }
+
+    /// Has the archive in the list as version 0.2.0 of the plugin, and gives where it is.
+    fn list_archive(&self, archive: &[u8]) -> PathBuf {
+        let mut list = Repository::new(&self.folder.path().join("source"));
+        list.add("volt", "0.2.0", &["rust"], "", archive)
+    }
+
+    fn list_next(&self) {
+        self.list_archive(&next_version(&self.volt));
     }
 }
 
@@ -346,70 +399,40 @@ fn an_ignored_file_starts_no_plugin() {
     }
 }
 
-/// `folder` as the registry has it.
-fn archive(folder: &Path) -> Vec<u8> {
-    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
-        Vec::new(),
-        flate2::Compression::fast(),
-    ));
-    archive.append_dir_all(".", folder).unwrap();
-    archive.into_inner().unwrap().finish().unwrap()
-}
-
-fn ok(len: usize) -> Vec<u8> {
-    format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n")
-        .into_bytes()
-}
-
-/// Makes a server of the test's own the registry of plugins. For any plugin it sends `answer`,
-/// head and all, and the last half of that only when `go_on` says so.
-fn serve(answer: Vec<u8>, go_on: impl Fn() + Send + 'static) {
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", server.local_addr().unwrap());
-    #[expect(
-        unsafe_code,
-        clippy::disallowed_methods,
-        reason = "std has no safe way to change the environment of its process, which the code under test reads. nextest gives each test a process of its own"
-    )]
-    // SAFETY: the test is alone in its process, and nothing else reads the environment now.
-    unsafe {
-        std::env::set_var(plugin::install::TEST_REGISTRY, &address);
-    };
-    let at = format!("{address}/archive").into_bytes();
-    thread::spawn(move || {
-        for client in server.incoming() {
-            let mut client = client.unwrap();
-            let (mut request, mut byte) = (Vec::new(), [0]);
-            while !request.ends_with(b"\r\n\r\n") {
-                client.read_exact(&mut byte).unwrap();
-                request.extend(byte);
-            }
-            if request.starts_with(b"GET /archive ") {
-                let (first, last) = answer.split_at(answer.len() / 2);
-                client.write_all(first).unwrap();
-                go_on();
-                client.write_all(last).unwrap();
-            } else {
-                client
-                    .write_all(&[ok(at.len()), at.clone()].concat())
-                    .unwrap();
-            }
-        }
-    });
-}
-
-/// The answer with version 0.2.0 of `volt`, in place of its 0.1.0.
+/// The archive with version 0.2.0 of `volt`, in place of its 0.1.0.
 fn next_version(volt: &VoltMetadata) -> Vec<u8> {
     let folder = tempfile::tempdir().unwrap();
     for name in ["volt.toml", "volt.wat"] {
         let text = fs::read_to_string(volt.dir.as_ref().unwrap().join(name));
-        // A theme has no code.
-        let Ok(text) = text else { continue };
-        let text = text.replace("0.1.0", "0.2.0");
+        let text = text.unwrap().replace("0.1.0", "0.2.0");
         fs::write(folder.path().join(name), text).unwrap();
     }
-    let archive = archive(folder.path());
-    [ok(archive.len()), archive].concat()
+    archive(folder.path())
+}
+
+/// Turns the archive into a pipe, which gives its last half only when `go_on` returns.
+fn hold_back(archive: &Path, go_on: impl FnOnce() + Send + 'static) {
+    let bytes = fs::read(archive).unwrap();
+    fs::remove_file(archive).unwrap();
+    let mut make = Environment::inherited().command("mkfifo");
+    assert!(make.arg(archive).status().unwrap().success());
+    let archive = archive.to_path_buf();
+    thread::spawn(move || {
+        let mut pipe = fs::OpenOptions::new().write(true).open(archive).unwrap();
+        let (first, last) = bytes.split_at(bytes.len() / 2);
+        pipe.write_all(first).unwrap();
+        go_on();
+        pipe.write_all(last).unwrap();
+    });
+}
+
+/// The plugins and what is on its way to be one, not what is written down beside them.
+fn plugins_there() -> Vec<PathBuf> {
+    let mut all = list(&Directory::plugins_directory().unwrap());
+    all.retain(|path| {
+        !path.ends_with(".choice.json") && !path.ends_with(".compiled")
+    });
+    all
 }
 
 fn list(folder: &Path) -> Vec<PathBuf> {
@@ -426,49 +449,62 @@ fn files(folder: &Path) -> (Vec<(PathBuf, Vec<u8>)>, Vec<PathBuf>) {
         files
             .map(|path| (path.clone(), fs::read(path).unwrap()))
             .collect(),
-        list(&Directory::plugins_directory().unwrap()),
+        plugins_there(),
     )
 }
 
-/// An update that gets `answer` leaves the plugin as it was, running, and is told.
-fn a_failed_update_changes_nothing(answer: Vec<u8>) {
+/// An update leaves the plugin as it was, running, and is told, once `list` has made the archive.
+fn a_failed_update_changes_nothing(list: impl FnOnce(&World), why: &str) {
     let world = World::start(AT_ONCE, false);
     world.wait_started();
     let folder = world.volt.dir.clone().unwrap();
     let before = files(&folder);
-    serve(answer, || {});
-    world.volts.install_volt(world.volt.info());
+    list(&world);
+    world.install();
     let told = world.told();
-    assert!(told.starts_with("not installed: "), "{told}");
+    assert!(told.contains(why), "{told}");
+    // Of one that fails after it has ended the old one, that one starts again.
     assert_eq!(world.told_within(1), None, "nothing is started or ended");
     assert_eq!(files(&folder), before);
     // One that does not run would start.
-    world.volts.enable_volt(world.volt.info());
+    world.turn_on();
     assert_eq!(world.told_within(2), None, "it has run on");
 }
 
 #[test]
-fn an_update_that_is_refused_changes_nothing() {
-    if is_alone("an_update_that_is_refused_changes_nothing") {
+fn an_update_whose_archive_is_missing_changes_nothing() {
+    if is_alone("an_update_whose_archive_is_missing_changes_nothing") {
         a_failed_update_changes_nothing(
-            b"HTTP/1.1 500 No\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                .to_vec(),
+            |world| fs::remove_file(world.list_archive(b"")).unwrap(),
+            "test.volt was not installed: ",
         );
     }
 }
 
 #[test]
-fn an_update_that_breaks_off_changes_nothing() {
-    if is_alone("an_update_that_breaks_off_changes_nothing") {
-        let folder = tempfile::tempdir().unwrap();
-        fs::write(folder.path().join("volt.toml"), "name = \"volt\"").unwrap();
-        let noise: Vec<_> = (0..100_000u32)
-            .flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes())
-            .collect();
-        fs::write(folder.path().join("volt.wat"), noise).unwrap();
-        let archive = archive(folder.path());
-        let half = &archive[..archive.len() / 2];
-        a_failed_update_changes_nothing([&ok(archive.len()), half].concat());
+fn an_update_with_another_checksum_changes_nothing() {
+    if is_alone("an_update_with_another_checksum_changes_nothing") {
+        a_failed_update_changes_nothing(
+            |world| {
+                let next = next_version(&world.volt);
+                let archive = world.list_archive(b"another one");
+                fs::write(archive, next).unwrap();
+            },
+            "it was not unpacked",
+        );
+    }
+}
+
+#[test]
+fn an_update_that_is_not_whole_changes_nothing() {
+    if is_alone("an_update_that_is_not_whole_changes_nothing") {
+        a_failed_update_changes_nothing(
+            |world| {
+                let next = next_version(&world.volt);
+                world.list_archive(&next[..next.len() / 2]);
+            },
+            "test.volt was not installed: ",
+        );
     }
 }
 
@@ -477,8 +513,24 @@ fn an_update_without_a_volt_toml_changes_nothing() {
     if is_alone("an_update_without_a_volt_toml_changes_nothing") {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join("other"), "").unwrap();
-        let archive = archive(folder.path());
-        a_failed_update_changes_nothing([ok(archive.len()), archive].concat());
+        a_failed_update_changes_nothing(
+            |world| drop(world.list_archive(&archive(folder.path()))),
+            "volt.toml",
+        );
+    }
+}
+
+/// The list and the archive are not of one build.
+#[test]
+fn an_update_to_another_version_than_listed_changes_nothing() {
+    if is_alone("an_update_to_another_version_than_listed_changes_nothing") {
+        a_failed_update_changes_nothing(
+            |world| {
+                let same = archive(world.volt.dir.as_ref().unwrap());
+                world.list_archive(&same);
+            },
+            "it is test.volt 0.1.0 inside",
+        );
     }
 }
 
@@ -493,11 +545,12 @@ fn update_and(meanwhile: impl FnOnce(&World)) -> World {
     world.wait_started();
     let (half, is_half) = std::sync::mpsc::channel();
     let (go_on, goes_on) = std::sync::mpsc::channel();
-    serve(next_version(&world.volt), move || {
+    let archive = world.list_archive(&next_version(&world.volt));
+    hold_back(&archive, move || {
         half.send(()).unwrap();
         goes_on.recv().unwrap();
     });
-    world.volts.install_volt(world.volt.info());
+    world.install();
     is_half.recv_timeout(Duration::from_secs(60)).unwrap();
     assert_eq!(world.told_within(1), None, "the old one runs");
     let found = plugin::wasi::find_all_volts(&[]);
@@ -511,18 +564,13 @@ fn update_and(meanwhile: impl FnOnce(&World)) -> World {
 fn only_plugin_is(world: &World, version: Option<&str>) {
     for _ in 0..100 {
         let of_plugin = installed(world).map(|volt| volt.version);
-        let folder = Directory::plugins_directory().unwrap();
-        let count = folder.read_dir().unwrap().count();
+        let count = plugins_there().len();
         if of_plugin.as_deref() == version && count == version.iter().count() {
             return;
         }
         thread::sleep(Duration::from_millis(50));
     }
-    panic!(
-        "{:?} {:?}",
-        installed(world),
-        list(&Directory::plugins_directory().unwrap())
-    );
+    panic!("{:?} {:?}", installed(world), plugins_there());
 }
 
 #[test]
@@ -542,17 +590,14 @@ fn an_update_ends_the_servers_of_the_old_version() {
     }
     let world = with_two_servers(true, "");
     let pids = ["one", "two"].map(|name| world.pid(name));
-    serve(
-        b"HTTP/1.1 404 No\r\nConnection: close\r\n\r\n".to_vec(),
-        || {},
-    );
-    world.volts.install_volt(world.volt.info());
-    assert!(world.told().starts_with("not installed: "));
+    world.list_archive(b"no archive");
+    world.install();
+    assert!(world.told().contains("was not installed: "));
     thread::sleep(Duration::from_secs(1));
     assert_eq!(world.running(), ["one", "two"], "of one that failed");
 
-    serve(next_version(&world.volt), || {});
-    world.volts.install_volt(world.volt.info());
+    world.list_next();
+    world.install();
     World::wait_until("both are ended", || !pids.iter().any(|pid| runs(pid)));
     only_plugin_is(&world, Some("0.2.0"));
 }
@@ -560,10 +605,10 @@ fn an_update_ends_the_servers_of_the_old_version() {
 #[test]
 fn a_plugin_turned_off_during_its_update_stays_off() {
     if is_alone("a_plugin_turned_off_during_its_update_stays_off") {
-        let world = update_and(|world| world.volts.disable_volt(world.volt.info()));
+        let world = update_and(World::turn_off);
         assert_eq!(world.told_within(2), None);
         only_plugin_is(&world, Some("0.2.0"));
-        world.volts.enable_volt(world.volt.info());
+        world.turn_on();
         world.wait_started();
     }
 }
@@ -583,19 +628,18 @@ fn keep_from_removal(folder: &Path) {
 }
 
 #[test]
-fn an_update_that_a_failed_uninstall_has_dropped_is_told() {
-    if !is_alone("an_update_that_a_failed_uninstall_has_dropped_is_told") {
+fn an_update_goes_on_after_a_failed_uninstall() {
+    if !is_alone("an_update_goes_on_after_a_failed_uninstall") {
         return;
     }
     let world = update_and(|world| {
         keep_from_removal(world.volt.dir.as_ref().unwrap());
-        world.volts.remove_volt(world.volt.clone());
+        world.remove();
         let told = world.told();
-        assert!(told.starts_with("Could not uninstall Volt"), "{told}");
-        let told = world.told_within(5).expect("the update's end");
-        assert!(told.starts_with("not installed: "), "{told}");
+        assert!(told.starts_with("Volt was not removed: "), "{told}");
     });
-    assert_eq!(world.told_within(2), None);
+    world.wait_started();
+    only_plugin_is(&world, Some("0.2.0"));
 }
 
 #[test]
@@ -607,13 +651,13 @@ fn an_update_that_cannot_take_the_place_leaves_the_old_version_running() {
     }
     let world = update_and(|_| {
         // Where the old version would be moved to.
-        let plugins = list(&Directory::plugins_directory().unwrap());
+        let plugins = plugins_there();
         let is_new = |path: &&PathBuf| !path.ends_with("test.volt");
         let new = plugins.iter().find(is_new).unwrap();
         fs::create_dir_all(new.join("old/in the way")).unwrap();
     });
     let told = world.told();
-    assert!(told.starts_with("not installed: "), "{told}");
+    assert!(told.contains("was not installed: "), "{told}");
     world.wait_started();
     only_plugin_is(&world, Some("0.1.0"));
 }
@@ -646,16 +690,16 @@ fn an_update_of_a_plugin_that_is_off_leaves_it_off() {
         return;
     }
     let world = World::start(AT_ONCE, true);
-    serve(next_version(&world.volt), || {});
-    world.volts.install_volt(world.volt.info());
+    world.list_next();
+    world.install();
     assert_eq!(world.told_within(3), None);
     only_plugin_is(&world, Some("0.2.0"));
-    world.volts.enable_volt(world.volt.info());
+    world.turn_on();
     world.wait_started();
     // After an uninstall it is a new one.
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     world.uninstall();
-    world.volts.install_volt(world.volt.info());
+    world.install();
     world.wait_started();
 }
 
@@ -668,14 +712,14 @@ fn all_can_be_done(end: &str, starts: [&str; 2]) {
         assert_eq!(world.told_within(1), None, "{what}: once");
     };
     started("the start");
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     assert_eq!(world.told_within(1), None, "off");
-    world.volts.enable_volt(world.volt.info());
+    world.turn_on();
     started("on");
-    world.volts.reload_volt(world.volt.clone());
+    world.restart();
     started("reloaded");
-    serve(next_version(&world.volt), || {});
-    world.volts.install_volt(world.volt.info());
+    world.list_next();
+    world.install();
     started("updated");
     world.uninstall();
 }
@@ -713,7 +757,7 @@ fn a_plugin_that_does_not_start_is_told() {
         assert_eq!(world.told_within(1), None, "once");
     };
     starts();
-    world.volts.reload_volt(world.volt.clone());
+    world.restart();
     starts();
     world.uninstall();
 }
@@ -725,14 +769,13 @@ fn a_plugin_turned_off_before_its_language_comes_does_not_start() {
     }
     let world = World::start(WITH_RUST, false);
     World::wait_until("it is found", || {
-        matches!(world.news.borrow_mut().try_recv(), Ok(News::Installed(..)))
+        world.plugins.list()[0].state == PluginState::Sleeping
     });
-    // It is told as installed right before it is told to the catalog.
     assert_eq!(world.told_within(1), None);
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     world.open(&world.file);
     assert_eq!(world.told_within(2), None, "it is off");
-    world.volts.enable_volt(world.volt.info());
+    world.turn_on();
     world.wait_started();
 }
 
@@ -756,9 +799,9 @@ fn a_plugin_that_cannot_be_uninstalled_is_told() {
     let dir = world.volt.dir.clone().unwrap();
     fs::remove_dir_all(&dir).unwrap();
     fs::write(&dir, "").unwrap();
-    world.volts.remove_volt(world.volt.clone());
+    world.remove();
     let told = world.told();
-    assert!(told.contains("Volt"), "{told}");
+    assert!(told.starts_with("Volt was not removed: "), "{told}");
     assert_eq!(world.told_within(2), None);
 }
 
@@ -769,7 +812,7 @@ fn a_plugin_that_was_turned_off_can_be_uninstalled() {
     }
     let world = World::start(AT_ONCE, false);
     world.wait_started();
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     world.uninstall();
 }
 
@@ -948,7 +991,7 @@ fn both_run_until_the_plugin_is_turned_off(by_request: bool) {
     let world = with_two_servers(by_request, "");
     thread::sleep(Duration::from_secs(1));
     assert_eq!(world.running(), ["one", "two"]);
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     World::wait_until("both are ended", || world.running().is_empty());
 }
 
@@ -981,7 +1024,7 @@ fn a_language_server_outlives_its_plugin_until_that_is_turned_off() {
         assert_eq!(text, "\"from the server\"");
     }
     assert_eq!(world.running(), ["one", "two"]);
-    world.volts.disable_volt(world.volt.info());
+    world.turn_off();
     assert!(hover().is_err(), "nothing is there to answer");
     World::wait_until("both are ended", || world.running().is_empty());
 }
@@ -1066,6 +1109,26 @@ fn a_server_whose_program_is_missing_is_told() {
     }
 }
 
+/// As after the user has installed what was missing, without a word to Aigent.
+#[test]
+fn a_server_that_runs_the_next_time_has_not_failed_any_more() {
+    if !is_alone("a_server_that_runs_the_next_time_has_not_failed_any_more") {
+        return;
+    }
+    end_servers_after(Duration::from_millis(50));
+    let world = starting_two_servers(true, "", without_a_program);
+    let state = || world.plugins.list()[0].state.clone();
+    World::wait_until("it has failed", || {
+        matches!(state(), PluginState::Failed(_))
+    });
+    world.servers.did_close_document(1, &world.file);
+    thread::sleep(Duration::from_secs(1));
+    assert!(matches!(state(), PluginState::Failed(_)), "{:?}", state());
+    fs::write(world.volt.dir.as_ref().unwrap().join("server"), SERVER).unwrap();
+    world.open(&world.file);
+    World::wait_until("it runs", || state() == PluginState::Running);
+}
+
 #[test]
 fn so_is_one_that_was_to_start_by_a_notification() {
     if is_alone("so_is_one_that_was_to_start_by_a_notification") {
@@ -1137,8 +1200,7 @@ fn a_plugin_that_waits_for_its_server_can_be_turned_off() {
     if !is_alone("a_plugin_that_waits_for_its_server_can_be_turned_off") {
         return;
     }
-    let world =
-        a_volt_that_waits_ends(|world| world.volts.disable_volt(world.volt.info()));
+    let world = a_volt_that_waits_ends(World::turn_off);
     let answer = world.volt.dir.as_ref().unwrap().join("answer-one");
     World::wait_until("the volt has gone on", || answer.exists());
     assert_eq!(world.told_within(1), None);
@@ -1152,7 +1214,7 @@ fn a_plugin_that_waits_for_its_server_can_be_reloaded() {
     let world = a_volt_that_waits_ends(|world| {
         let folder = world.volt.dir.as_ref().unwrap();
         fs::remove_file(folder.join("hangs-at")).unwrap();
-        world.volts.reload_volt(world.volt.clone());
+        world.restart();
     });
     assert_eq!(world.told(), "started");
     assert_eq!(world.told_within(1), None);
@@ -1165,8 +1227,8 @@ fn a_plugin_that_waits_for_its_server_can_be_updated() {
         return;
     }
     let world = a_volt_that_waits_ends(|world| {
-        serve(next_version(&world.volt), || {});
-        world.volts.install_volt(world.volt.info());
+        world.list_next();
+        world.install();
     });
     // The new version comes without the program.
     for _ in 0..2 {
@@ -1235,12 +1297,12 @@ fn a_plugin_that_lapce_did_not_install_keeps_its_folder() {
     let world = World::start_volt(Place::ExtraPath, AT_ONCE, false, |_| volt(""));
     world.wait_started();
     world.turn_off_and_on();
-    world.volts.remove_volt(world.volt.clone());
+    world.remove();
     let told = world.told();
     assert!(told.contains("did not install"), "{told}");
     assert!(world.volt.dir.as_ref().unwrap().join("volt.toml").exists());
     // One that does not run would start.
-    world.volts.enable_volt(world.volt.info());
+    world.turn_on();
     assert_eq!(world.told_within(2), None, "it has run on");
 }
 
@@ -1254,7 +1316,7 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
     world.turn_off_and_on();
     let own = world.volt.dir.clone().unwrap();
     let linked = Directory::plugins_directory().unwrap().join("linked");
-    world.volts.remove_volt(world.volt.clone());
+    world.remove();
     assert_eq!(world.told(), "removed");
     assert!(linked.symlink_metadata().is_err(), "the link is gone");
     assert!(own.join("volt.toml").exists());
@@ -1262,10 +1324,8 @@ fn of_a_linked_plugin_only_the_link_is_uninstalled() {
     // An update takes the place of the link, not of what it leads to.
     let place = Directory::plugins_directory().unwrap().join("test.volt");
     link(&own, &place);
-    serve(next_version(&world.volt), || {});
-    install_theme(world.volt.info(), Environment::inherited())()
-        .unwrap()
-        .unwrap();
+    world.list_next();
+    world.plugins.install(&world.volt.id()).unwrap();
     assert!(place.symlink_metadata().unwrap().is_dir());
     assert_eq!(load_volt(&place).unwrap().version, "0.2.0");
     assert_eq!(load_volt(&own).unwrap().version, "0.1.0");
@@ -1311,10 +1371,19 @@ impl Plugins for Shared {
     fn hear(&mut self, running: &mut Running) {
         self.0.lock().hear(running);
     }
+
+    fn server_started(&mut self, id: &VoltID) {
+        self.0.lock().server_started(id);
+    }
+
+    fn failed(&mut self, id: &VoltID, why: &str) -> bool {
+        self.0.lock().failed(id, why)
+    }
 }
 
 /// A folder whose plugins and servers a test gives their notifications itself.
 struct Folder {
+    rpc: ServersRpc,
     plugins: Shared,
     servers: ServersOfFolder,
 }
@@ -1322,32 +1391,36 @@ struct Folder {
 impl Folder {
     fn new() -> Self {
         let rpc = ServersRpc::new(Sayer::new(), Environment::inherited());
-        let (plugin_rpc, messages) =
-            PluginsRpc::new(rpc.clone(), events::Sender::default());
-        let plugins = Shared(Arc::new(Mutex::new(PluginCatalog {
-            workspace: None,
-            plugin_rpc,
-            messages,
-            plugin_configurations: HashMap::new(),
-            unactivated_volts: HashMap::new(),
-            active: HashMap::new(),
-            idle: HashMap::new(),
-            rest: Duration::from_secs(60),
-            stopped: HashSet::new(),
-            removed: HashSet::new(),
-            installing: HashMap::new(),
-            installs: 0,
-            without_files: HashSet::new(),
-            known_languages: None,
-            extra_plugin_paths: Vec::new(),
-        })));
-        let servers = ServersOfFolder::new(rpc, Box::new(plugins.clone()));
-        Self { plugins, servers }
+        let catalog = PluginCatalog::new(None, LocalPlugins::default(), rpc.clone());
+        let plugins = Shared(Arc::new(Mutex::new(catalog)));
+        let servers = ServersOfFolder::new(rpc.clone(), Box::new(plugins.clone()));
+        Self {
+            rpc,
+            plugins,
+            servers,
+        }
     }
 
-    fn tell_plugins(&mut self, notification: PluginCatalogNotification) {
-        let rpc = self.plugins.0.lock().plugin_rpc.clone();
-        rpc.tell(notification);
+    fn offer(&mut self, volt: &VoltMetadata) {
+        let offer = FolderMessage::Offer(vec![volt.clone()]);
+        self.tell_plugins(offer);
+    }
+
+    fn stop(&mut self, volt: &VoltMetadata) {
+        self.tell_plugins(FolderMessage::Stop(volt.id()));
+    }
+
+    /// As if a file had started it, without its program.
+    fn start(&self, volt: &VoltMetadata) {
+        let mut plugins = self.plugins.0.lock();
+        plugins.unactivated_volts.remove(&volt.id());
+        plugins.active.insert(volt.id(), volt.clone());
+    }
+
+    fn tell_plugins(&mut self, message: FolderMessage) {
+        let (own, messages) = FolderPlugins::new(self.rpc.clone());
+        own.tell(message);
+        self.plugins.0.lock().messages = messages;
         self.tell(ServersNotification::PluginsWoken);
     }
 
@@ -1372,53 +1445,6 @@ fn installed_volt(version: &str) -> VoltMetadata {
     );
     fs::write(folder.join("volt.toml"), about).unwrap();
     load_volt(&folder).unwrap()
-}
-
-#[test]
-fn one_uninstalled_while_it_takes_its_place_goes_again() {
-    if !is_alone("one_uninstalled_while_it_takes_its_place_goes_again") {
-        return;
-    }
-    let home = tempfile::tempdir().unwrap();
-    Directory::set_home(&home.path().join("home")).unwrap();
-    let mut folder = Folder::new();
-    let volt = installed_volt("0.2.0");
-    let place = volt.dir.clone().unwrap();
-    // The install it is of is no longer known, as the uninstall came after its fetch.
-    folder.tell_plugins(PluginCatalogNotification::VoltInPlace(
-        volt.info(),
-        1,
-        Ok(volt),
-    ));
-    for _ in 0..100 {
-        if !place.exists() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!place.exists());
-}
-
-#[test]
-fn a_dropped_update_is_not_told_once_another_goes_on() {
-    if !is_alone("a_dropped_update_is_not_told_once_another_goes_on") {
-        return;
-    }
-    let home = tempfile::tempdir().unwrap();
-    Directory::set_home(&home.path().join("home")).unwrap();
-    let mut folder = Folder::new();
-    let info = installed_volt("0.1.0").info();
-    let mut news = folder.plugins.0.lock().plugin_rpc.news.subscribe();
-    let mut told = |installing: Option<u64>| {
-        folder.plugins.0.lock().installing = installing
-            .map(|install| (info.id(), install))
-            .into_iter()
-            .collect();
-        let dropped = PluginCatalogNotification::InstallDropped(info.clone());
-        folder.tell_plugins(dropped);
-        std::iter::from_fn(|| news.try_recv().ok()).count()
-    };
-    assert_eq!([told(Some(2)), told(None)], [0, 1]);
 }
 
 #[test]
@@ -1481,7 +1507,7 @@ fn a_new_version_that_is_held_for_a_moment_is_tried_again() {
         fs::rename(written, new).unwrap();
     });
     assert_eq!(swapped.unwrap().version, "0.2.0");
-    let left = list(&Directory::plugins_directory().unwrap());
+    let left = plugins_there();
     assert_eq!(left.len(), 1, "{left:?} and not only {place:?}");
 }
 
@@ -1519,32 +1545,14 @@ fn an_old_version_that_cannot_be_put_back_is_kept() {
     assert!(kept.join("volt.toml").exists());
 }
 
-#[test]
-fn a_theme_uninstalled_during_its_update_stays_away() {
-    if !is_alone("a_theme_uninstalled_during_its_update_stays_away") {
-        return;
-    }
-    let folder = tempfile::tempdir().unwrap();
-    Directory::set_home(&folder.path().join("home")).unwrap();
-    let volt = installed_volt("0.1.0");
-    let (half, is_half) = std::sync::mpsc::channel();
-    let (go_on, goes_on) = std::sync::mpsc::channel();
-    serve(next_version(&volt), move || {
-        half.send(()).unwrap();
-        goes_on.recv().unwrap();
-    });
-    let update = thread::spawn(install_theme(volt.info(), Environment::inherited()));
-    is_half.recv_timeout(Duration::from_secs(60)).unwrap();
-    uninstall_theme(volt)().unwrap();
-    go_on.send(()).unwrap();
-    assert_eq!(update.join().unwrap().unwrap(), None);
-    let left = list(&Directory::plugins_directory().unwrap());
-    assert!(left.is_empty(), "{left:?}");
-}
-
 /// The catalog hears of a plugin when it has started, which can be after it was turned off.
 #[test]
 fn what_starts_after_it_was_turned_off_is_ended() {
+    if !is_alone("what_starts_after_it_was_turned_off_is_ended") {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    Directory::set_home(&home.path().join("home")).unwrap();
     let mut folder = Folder::new();
     let volt = VoltMetadata {
         name: "volt".to_string(),
@@ -1577,17 +1585,12 @@ fn what_starts_after_it_was_turned_off_is_ended() {
             .try_iter()
             .any(|m| m.get_method() == Some(Shutdown::METHOD))
     };
-    let stop = || PluginCatalogNotification::StopVolt(volt.info());
-    let enable = || PluginCatalogNotification::EnableVolt(volt.info());
     let loaded = ServersNotification::PluginServerLoaded;
 
-    // Turned off while it waits for its language, and before it was found.
-    let found = || PluginCatalogNotification::UnactivatedVolts(vec![volt.clone()]);
-    folder.tell_plugins(found());
+    // Turned off while it waits for its language.
+    folder.offer(&volt);
     assert_eq!(folder.unactivated(), 1);
-    folder.tell_plugins(stop());
-    assert_eq!(folder.unactivated(), 0);
-    folder.tell_plugins(found());
+    folder.stop(&volt);
     assert_eq!(folder.unactivated(), 0);
 
     // Turned off while it starts.
@@ -1596,14 +1599,14 @@ fn what_starts_after_it_was_turned_off_is_ended() {
     assert!(folder.servers.running().is_empty() && is_told_to_end(&messages));
 
     // Turned on again, with a server on its way when it is turned off and on.
-    folder.tell_plugins(enable());
+    folder.start(&volt);
     let (first, first_messages) = started(None);
     let (server, server_messages) = started(Some(first.plugin_id));
     folder.tell(loaded(first));
     assert_eq!(folder.servers.running().len(), 1);
-    folder.tell_plugins(stop());
+    folder.stop(&volt);
     assert!(folder.servers.running().is_empty() && is_told_to_end(&first_messages));
-    folder.tell_plugins(enable());
+    folder.start(&volt);
     folder.tell(loaded(server));
     assert!(folder.servers.running().is_empty() && is_told_to_end(&server_messages));
 

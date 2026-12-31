@@ -1,78 +1,24 @@
 //! How a plugin comes to its folder and goes from it.
 
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::LazyLock,
+    fs::File,
+    io::{Read, Seek, Write},
+    path::{Component, Path, PathBuf},
     thread,
     time::Duration,
 };
 
-use anyhow::{Result, anyhow};
-use flate2::read::GzDecoder;
-use lsp::{Sayer, VoltID};
+use anyhow::{Result, anyhow, ensure};
+use lsp::VoltID;
 use parking_lot::Mutex;
 use paths::Directory;
-use process::Environment;
+use sha2::{Digest, Sha256};
 use tar::Archive;
 use tempfile::TempDir;
 
-use crate::{
-    volt::{VoltInfo, VoltMetadata},
-    wasi::load_volt,
-};
+use crate::{error::Error, index::Entry, volt::VoltMetadata, wasi::load_volt};
 
-/// The environment variable that names a test's own registry.
-#[cfg(any(test, feature = "test-support"))]
-pub const TEST_REGISTRY: &str = "LAPCE_TEST_REGISTRY";
-
-fn registry() -> String {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Ok(registry) = std::env::var(TEST_REGISTRY) {
-        return registry;
-    }
-    "https://plugins.lapce.dev".to_string()
-}
-
-/// Gives what installs or updates the theme `volt`, for a thread of its own. That gives `None` if
-/// the theme was uninstalled since, or is being installed once more.
-pub fn install_theme(
-    volt: VoltInfo,
-    environment: Environment,
-) -> impl FnOnce() -> Result<Option<VoltMetadata>> + Send {
-    let id = volt.id();
-    let word = say_of_theme(&id);
-    move || {
-        let fetched = FetchedVolt::fetch(&volt, &environment);
-        let _alone = CHANGES_PLUGINS.lock();
-        if LAST_WORDS.lock().get(&id) != Some(&word) {
-            return Ok(None);
-        }
-        fetched?.put_in_place().map(Some)
-    }
-}
-
-/// Gives what uninstalls the theme `volt`, for a thread of its own.
-pub fn uninstall_theme(volt: VoltMetadata) -> impl FnOnce() -> Result<()> + Send {
-    say_of_theme(&volt.id());
-    move || {
-        let _alone = CHANGES_PLUGINS.lock();
-        remove_volt_folder(&volt)
-    }
-}
-
-/// The number of the last install or uninstall of each theme, which do not go through the catalog.
-static LAST_WORDS: LazyLock<Mutex<HashMap<VoltID, u64>>> =
-    LazyLock::new(Default::default);
-
-fn say_of_theme(id: &VoltID) -> u64 {
-    let mut words = LAST_WORDS.lock();
-    let word = words.entry(id.clone()).or_default();
-    *word += 1;
-    *word
-}
-
-/// A plugin from the registry that is whole, but not in its place yet. Dropped, it is gone.
+/// A plugin that is whole, but not in its place yet. Dropped, it is gone.
 pub struct FetchedVolt {
     pub id: VoltID,
     /// In the folder of plugins, since a rename stays on one volume. Its name begins with a dot,
@@ -81,52 +27,53 @@ pub struct FetchedVolt {
 }
 
 impl FetchedVolt {
-    pub(crate) fn fetch(volt: &VoltInfo, environment: &Environment) -> Result<Self> {
-        let proxy = http_client::Proxy::of_user(|name| environment.text(name));
-        let url = format!(
-            "{}/api/v1/plugins/{}/{}/{}/download",
-            registry(),
-            volt.author,
-            volt.name,
-            volt.version
-        );
-
-        let resp = http_client::get_url(&url, None, proxy.as_ref())?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("can't download plugin"));
+    /// Unpacks the archive, once it is sure that it is the one of the list.
+    pub(crate) fn fetch(entry: &Entry, archive: &Path) -> Result<Self, Error> {
+        let id = entry.id();
+        let failed = |error| Error::not_installed(id.to_string(), error);
+        let (fetched, mut file, hash) =
+            Self::copy(id.clone(), archive).map_err(failed)?;
+        if !hash.eq_ignore_ascii_case(&entry.sha256) {
+            return Err(Error::WrongChecksum(id.to_string()));
         }
+        let mut unpacked = || {
+            file.rewind()?;
+            unpack(&mut file, &fetched.new_folder())?;
+            let volt = load_volt(&fetched.new_folder())?;
+            ensure!(
+                volt.id() == id && volt.version == entry.version,
+                "it is {} {} inside",
+                volt.id(),
+                volt.version
+            );
+            Ok(())
+        };
+        unpacked().map_err(failed)?;
+        Ok(fetched)
+    }
 
-        // this is the s3 url
-        let url = resp.text()?;
-
-        let mut resp = http_client::get_url(&url, None, proxy.as_ref())?;
-        if !resp.status().is_success() {
-            return Err(anyhow!("can't download plugin"));
-        }
-
-        let is_zstd = resp
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            == Some("application/zstd");
-
+    /// The folder for it, with a copy of the archive and its hash. What is unpacked is the copy, as the
+    /// archive could be another one by then.
+    fn copy(id: VoltID, archive: &Path) -> Result<(Self, File, String)> {
         let plugins = Directory::plugins_directory()?;
         remove_left_installs(&plugins);
-        let fetched = Self {
-            id: volt.id(),
-            folder: tempfile::Builder::new()
-                .prefix(FETCHED)
-                .tempdir_in(plugins)?,
-        };
-        let new = fetched.new_folder();
-        fs::create_dir(&new)?;
-        if is_zstd {
-            Archive::new(zstd::Decoder::new(&mut resp)?).unpack(&new)?;
-        } else {
-            Archive::new(GzDecoder::new(&mut resp)).unpack(&new)?;
+        let folder = tempfile::Builder::new()
+            .prefix(FETCHED)
+            .tempdir_in(plugins)?;
+        let mut from = fs::File::open(archive)?;
+        let mut file = tempfile::tempfile_in(folder.path())?;
+        let mut hash = Sha256::new();
+        let mut part = vec![0; 1 << 16];
+        loop {
+            let read = from.read(&mut part)?;
+            if read == 0 {
+                break;
+            }
+            hash.update(&part[..read]);
+            file.write_all(&part[..read])?;
         }
-        load_volt(&new)?;
-        Ok(fetched)
+        let hash = format!("{:x}", hash.finalize());
+        Ok((Self { id, folder }, file, hash))
     }
 
     #[must_use]
@@ -171,6 +118,62 @@ impl FetchedVolt {
         }
         load_volt(&place)
     }
+}
+
+/// Unpacks an archive `.tar.zst` into a new folder. One with an entry that would get out of it, by its path
+/// or by a link, is refused as a whole.
+fn unpack(archive: &mut File, folder: &Path) -> Result<()> {
+    fs::create_dir(folder)?;
+    let mut links = Vec::new();
+    let mut archive = Archive::new(zstd::Decoder::new(archive)?);
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        let kind = entry.header().entry_type();
+        let is_known = if kind.is_symlink() {
+            links.push(path.clone());
+            true
+        } else if kind.is_hard_link() {
+            entry.link_name()?.is_some_and(|to| is_inside(&to))
+        } else {
+            kind.is_file() || kind.is_dir()
+        };
+        // It writes through no link that leads out, and says `false` for what it has left out.
+        ensure!(
+            is_known && is_inside(&path) && entry.unpack_in(folder)?,
+            "{} in its archive gets out of its folder",
+            path.display()
+        );
+    }
+    // A link can lead over others, so only the disk knows where it ends.
+    let whole = folder.canonicalize()?;
+    for link in links {
+        let to = folder.join(&link).canonicalize();
+        ensure!(
+            to.is_ok_and(|to| to.starts_with(&whole)),
+            "the link {} in its archive leads to no file of its folder",
+            link.display()
+        );
+    }
+    Ok(())
+}
+
+/// Whether the path goes nowhere above where it begins.
+fn is_inside(path: &Path) -> bool {
+    let mut depth = 0_usize;
+    path.components().all(|part| match part {
+        Component::Normal(_) => {
+            depth += 1;
+            true
+        }
+        Component::CurDir => true,
+        Component::ParentDir => {
+            let has_more = depth > 0;
+            depth = depth.saturating_sub(1);
+            has_more
+        }
+        Component::RootDir | Component::Prefix(_) => false,
+    })
 }
 
 /// The place comes first, as the end of a long message is cut.
@@ -233,25 +236,6 @@ pub fn remove_left_installs(plugins: &Path) {
 
 /// Held by who changes what is in the folder of plugins.
 pub(crate) static CHANGES_PLUGINS: Mutex<()> = Mutex::new(());
-
-pub(crate) fn tell_not_uninstalled(
-    sayer: &Sayer,
-    volt: &VoltMetadata,
-    err: &impl std::fmt::Display,
-) {
-    sayer.show_error(
-        "Uninstall Plugin",
-        format!("Could not uninstall {}: {err}", volt.display_name),
-    );
-}
-
-/// Removes what Lapce has installed of `volt`, and nothing outside the folder of plugins.
-fn remove_volt_folder(volt: &VoltMetadata) -> Result<()> {
-    if let Some(installed) = installed_folder(volt)? {
-        remove_installed(&installed)?;
-    }
-    Ok(())
-}
 
 /// The entry of the folder of plugins that `volt` is, `None` if its folder is gone already. An
 /// error for a plugin that Lapce did not install.

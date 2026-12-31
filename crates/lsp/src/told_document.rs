@@ -154,6 +154,10 @@ mod tests {
             None
         }
         fn hear(&mut self, _: &mut Running) {}
+        fn server_started(&mut self, _: &VoltID) {}
+        fn failed(&mut self, _: &VoltID, _: &str) -> bool {
+            true
+        }
     }
 
     struct World {

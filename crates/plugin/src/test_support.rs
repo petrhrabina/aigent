@@ -2,15 +2,18 @@
 //! the servers that a plugin starts.
 
 #![expect(
+    clippy::missing_panics_doc,
     clippy::unwrap_used,
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use process::Environment;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// Has the servers of the folders that start from now on end so long after their last file was closed.
 pub fn end_servers_after(rest: Duration) {
@@ -226,3 +229,84 @@ pub fn volt_able_to(
 
 /// Where a volt of [`volt_that`] has the message that it was given.
 pub const READ: u32 = 1 << 20;
+
+/// A repository of plugins that they are installed from, with its `index.toml`.
+pub struct Repository {
+    folder: PathBuf,
+    index: String,
+}
+
+impl Repository {
+    /// One in the folder, with no plugin yet.
+    #[must_use]
+    pub fn new(folder: &Path) -> Self {
+        fs::create_dir_all(folder).unwrap();
+        let this = Self {
+            folder: folder.to_path_buf(),
+            index: String::new(),
+        };
+        this.write();
+        this
+    }
+
+    fn write(&self) {
+        fs::write(self.folder.join("index.toml"), &self.index).unwrap();
+    }
+
+    /// Adds the plugin `test.<name>` with this archive, whose path it gives. `fields` are more lines of its
+    /// entry, such as what it replaces.
+    pub fn add(
+        &mut self,
+        name: &str,
+        version: &str,
+        languages: &[&str],
+        fields: &str,
+        archive: &[u8],
+    ) -> PathBuf {
+        let path = format!("{name}-{version}.tar.zst");
+        let sha256 = Sha256::digest(archive);
+        let entry = format!(
+            "[[plugin]]\nauthor = \"test\"\nname = \"{name}\"\nversion = \"{version}\"\n\
+             languages = {languages:?}\narchive = \"{path}\"\nsha256 = \"{sha256:x}\"\n\
+             size = {}\nlicence = \"MIT\"\n{fields}\n",
+            archive.len()
+        );
+        self.index.push_str(&entry);
+        self.write();
+        let path = self.folder.join(path);
+        fs::write(&path, archive).unwrap();
+        path
+    }
+
+    /// Adds one with the program `wat`.
+    pub fn add_volt(
+        &mut self,
+        name: &str,
+        languages: &[&str],
+        fields: &str,
+        wat: &str,
+    ) -> PathBuf {
+        let folder = tempfile::tempdir().unwrap();
+        write_volt(folder.path(), name, languages, wat);
+        self.add(name, "0.1.0", languages, fields, &archive(folder.path()))
+    }
+}
+
+/// Makes the plugin `test.<name>` in the folder.
+pub fn write_volt(folder: &Path, name: &str, languages: &[&str], wat: &str) {
+    let about = format!(
+        "name = \"{name}\"\nversion = \"0.1.0\"\nauthor = \"test\"\n\
+         display-name = \"Volt {name}\"\ndescription = \"\"\nwasm = \"volt.wat\"\n\
+         [activation]\nlanguage = {languages:?}\n"
+    );
+    fs::write(folder.join("volt.toml"), about).unwrap();
+    fs::write(folder.join("volt.wat"), wat).unwrap();
+}
+
+/// What is in the folder, as a repository has it.
+#[must_use]
+pub fn archive(folder: &Path) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    archive.append_dir_all(".", folder).unwrap();
+    zstd::encode_all(archive.into_inner().unwrap().as_slice(), 1).unwrap()
+}

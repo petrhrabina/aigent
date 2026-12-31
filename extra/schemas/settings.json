@@ -240,6 +240,16 @@
           "type": "string"
         }
       }
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "description": "The full path of a repository of plugins, with index.toml. The language server of a file that you open is installed from it when it is missing. Empty installs nothing.",
+          "type": "string"
+        }
+      }
     }
   }
 }

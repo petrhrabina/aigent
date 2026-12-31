@@ -15,24 +15,27 @@ path = "src/plugin.rs"
 [dependencies]
 anyhow            = { workspace = true }
 crossbeam-channel = { workspace = true }
-flate2            = { workspace = true }
 globset           = { workspace = true }
 parking_lot       = { workspace = true }
 serde             = { workspace = true }
 serde_json        = { workspace = true }
+sha2              = { version = "0.10.8" }
 tar               = { workspace = true }
 tempfile          = { workspace = true }
 toml              = { workspace = true }
 tracing           = { workspace = true }
 tracing-log       = { workspace = true }
+thiserror         = { workspace = true }
 zstd              = { workspace = true }
 
 lsp-types = { workspace = true }
 psp-types = { workspace = true }
 
+diagnostics = { workspace = true }
 events      = { workspace = true }
+futures     = { workspace = true }
+gpui-kit    = { workspace = true }
 floem_rope  = { workspace = true }
-http_client = { workspace = true }
 lsp         = { workspace = true }
 paths       = { workspace = true }
 
@@ -42,7 +45,7 @@ jsonrpc-lite = "0.6.0"
 # wasm
 bytes         = "1"
 tokio         = { version = "1", default-features = false }
-wasmtime      = { version = "48", default-features = false, features = ["addr2line", "anyhow", "cranelift", "demangle", "gc", "gc-drc", "parallel-compilation", "runtime", "std", "threads", "wat"] }
+wasmtime      = { version = "48", default-features = false, features = ["addr2line", "anyhow", "cache", "cranelift", "demangle", "gc", "gc-drc", "parallel-compilation", "runtime", "std", "threads", "wat"] }
 fs            = { workspace = true }
 process       = { workspace = true }
 wasmtime-wasi = { version = "48", default-features = false, features = ["p0", "p1"] }
@@ -53,10 +56,10 @@ rev = "167e0f002b4e90656d855ad87eb060344848116c"
 # path = "../../wasi-experimental-http/crates/wasi-experimental-http-wasmtime"
 
 [dev-dependencies]
-futures = { workspace = true }
-lsp     = { workspace = true, features = ["test-support"] }
-paths   = { workspace = true, features = ["test-support"] }
-plugin  = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
+lsp      = { workspace = true, features = ["test-support"] }
+paths    = { workspace = true, features = ["test-support"] }
+plugin   = { workspace = true, features = ["test-support"] }
 
 [features]
 default = []

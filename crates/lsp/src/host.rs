@@ -778,8 +778,8 @@ impl PluginHostHandler {
         let message = format!("{} could not be started: {why}", info.program);
         let title = format!("Plugin: {}", self.volt_display_name);
         self.sayer.show_error(&title, message.clone());
-        self.sayer
-            .server_failed(self.volt_display_name.clone(), message.clone());
+        self.catalog_rpc
+            .plugin_failed(self.volt_id.clone(), message.clone());
         if let Some(resp) = info.resp {
             resp.send_err(0, message);
         }

@@ -30,6 +30,8 @@ pub struct Settings {
     pub files: FileSettings,
     /// `[claude]`
     pub claude: ClaudeSettings,
+    /// `[plugins]`
+    pub plugins: PluginSettings,
 }
 
 /// The look of the window.
@@ -150,6 +152,14 @@ pub struct FileSettings {
 pub struct ClaudeSettings {
     /// Empty is the one that is found.
     pub program: String,
+}
+
+/// The plugins, which start the language servers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct PluginSettings {
+    /// Of the repository that they are installed from. Empty installs nothing.
+    pub folder: String,
 }
 
 /// The default settings. The file is a part of the program, so a mistake in it is found by the tests.

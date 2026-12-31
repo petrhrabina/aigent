@@ -154,6 +154,7 @@ impl FakeWorld {
             workflows: Some(self.clone()),
             threads: Some(self.clone()),
             servers: Some(self.clone()),
+            plugins: None,
             documents: Some(self.clone()),
             settings: Some(self.clone()),
         }

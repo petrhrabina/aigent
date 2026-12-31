@@ -8,25 +8,6 @@ use serde_json::Value;
 use lsp::VoltID;
 
 #[derive(Deserialize, Clone, Debug, Serialize, PartialEq, Eq)]
-pub struct VoltInfo {
-    pub name: String,
-    pub version: String,
-    pub display_name: String,
-    pub author: String,
-    pub description: String,
-    pub repository: Option<String>,
-    pub wasm: bool,
-    pub updated_at_ts: i64,
-}
-
-impl VoltInfo {
-    #[must_use]
-    pub fn id(&self) -> VoltID {
-        VoltID::from(self)
-    }
-}
-
-#[derive(Deserialize, Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub struct VoltActivation {
     pub language: Option<Vec<String>>,
@@ -62,20 +43,6 @@ impl VoltMetadata {
     pub fn id(&self) -> VoltID {
         VoltID::from(self)
     }
-
-    #[must_use]
-    pub fn info(&self) -> VoltInfo {
-        VoltInfo {
-            name: self.name.clone(),
-            version: self.version.clone(),
-            display_name: self.display_name.clone(),
-            author: self.author.clone(),
-            description: self.description.clone(),
-            repository: self.repository.clone(),
-            wasm: self.wasm.is_some(),
-            updated_at_ts: 0,
-        }
-    }
 }
 
 impl From<VoltMetadata> for VoltID {
@@ -96,27 +63,9 @@ impl From<&VoltMetadata> for VoltID {
     }
 }
 
-impl From<VoltInfo> for VoltID {
-    fn from(volt: VoltInfo) -> Self {
-        Self {
-            author: volt.author,
-            name: volt.name,
-        }
-    }
-}
-
-impl From<&VoltInfo> for VoltID {
-    fn from(volt: &VoltInfo) -> Self {
-        Self {
-            author: volt.author.clone(),
-            name: volt.name.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{VoltID, VoltInfo, VoltMetadata};
+    use super::{VoltID, VoltMetadata};
 
     #[test]
     fn test_volt_metadata_id() {
@@ -154,58 +103,5 @@ mod tests {
             volt_id
         );
         assert_eq!(<VoltMetadata as Into<VoltID>>::into(volt_metadata), volt_id);
-    }
-
-    #[test]
-    fn test_volt_metadata_info() {
-        let volt_metadata = VoltMetadata {
-            name: "plugin".to_string(),
-            version: "0.1".to_string(),
-            display_name: "Plugin".to_string(),
-            author: "Author".to_string(),
-            description: "Useful plugin".to_string(),
-            icon: None,
-            repository: None,
-            wasm: None,
-            color_themes: None,
-            icon_themes: None,
-            dir: std::env::current_dir().unwrap().canonicalize().ok(),
-            activation: None,
-            config: None,
-        };
-        let volt_info = VoltInfo {
-            name: "plugin".to_string(),
-            version: "0.1".to_string(),
-            display_name: "Plugin".to_string(),
-            author: "Author".to_string(),
-            description: "Useful plugin".to_string(),
-            repository: None,
-            wasm: false,
-            updated_at_ts: 0,
-        };
-        assert_eq!(volt_metadata.info(), volt_info);
-    }
-
-    #[test]
-    fn test_volt_info_id() {
-        let volt_info = VoltInfo {
-            name: "plugin".to_string(),
-            version: "0.1".to_string(),
-            display_name: "Plugin".to_string(),
-            author: "Author".to_string(),
-            description: "Useful plugin".to_string(),
-            repository: None,
-            wasm: false,
-            updated_at_ts: 0,
-        };
-        let volt_id = VoltID {
-            author: "Author".to_string(),
-            name: "plugin".to_string(),
-        };
-        assert_eq!(volt_info.id(), volt_id);
-        assert_eq!(<VoltID as From<&VoltInfo>>::from(&volt_info), volt_id);
-        assert_eq!(<VoltID as From<VoltInfo>>::from(volt_info.clone()), volt_id);
-        assert_eq!(<&VoltInfo as Into<VoltID>>::into(&volt_info), volt_id);
-        assert_eq!(<VoltInfo as Into<VoltID>>::into(volt_info), volt_id);
     }
 }
