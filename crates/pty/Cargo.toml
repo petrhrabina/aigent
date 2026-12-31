@@ -19,11 +19,17 @@ parking_lot       = { workspace = true }
 tracing           = { workspace = true }
 
 filedescriptor = "0.8.3"
-libc           = "0.2"
-libproc        = "0.15"
 locale_config  = { git = "https://github.com/lapce/locale_config.git", branch = "lapce" }
 portable-pty   = "0.9"
 rustix         = { version = "1.1", features = ["process", "termios"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc    = "0.2"
+libproc = "0.15"
+
+# Only the tests run there, on GitHub.
+[target.'cfg(target_os = "linux")'.dependencies]
+procfs = { version = "0.18", default-features = false }
 
 [lints]
 workspace = true

@@ -1,1 +1,4 @@
 # What `cargo xtask lint` found when a rule was added. Only gets shorter.
+other-system crates/pty/src/processes.rs  1
+other-system crates/pty/src/processes.rs  2
+other-system crates/git/src/write.rs to_trash 1

@@ -24,7 +24,7 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 
 ## Po pushi
 
-Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`. Běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
@@ -33,7 +33,7 @@ Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Bě�
 | Parts | testy ostatních crates a příklady v komentářích |
 
 - **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
-- **Co CI nedělá:** dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
+- **Co CI nedělá:** překlad crate `app`, který volá Objective-C, větve kódu jen pro macOS, dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
 - **Testy změněných crates** pustí ručně `task test:changed`.
 
 ## Po větším celku
@@ -198,7 +198,7 @@ Obojí předchozí a k tomu:
 | `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
 | `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
 
-Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. Celou aplikaci zkouší GitHub ve workflow Mutants, který má job na každý crate a spouští se jen ručně, až na commitu projde CI: `gh workflow run mutants.yml --ref next`. Vyrábí ho `task test:mutants:workflow`, ručně se nemění. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
 
 ## Kam patří nový test
 

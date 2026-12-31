@@ -7975,6 +7975,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "procfs"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25485360a54d6861439d60facef26de713b1e126bf015ec8f98239467a2b82f7"
+dependencies = [
+ "bitflags 2.13.2",
+ "procfs-core",
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "procfs-core"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6401bf7b6af22f78b563665d15a22e9aef27775b79b149a66ca022468a4e405"
+dependencies = [
+ "bitflags 2.13.2",
+ "hex",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8080,6 +8101,7 @@ dependencies = [
  "locale_config",
  "parking_lot",
  "portable-pty",
+ "procfs",
  "rustix 1.1.6",
  "tracing",
 ]
@@ -12277,7 +12299,7 @@ dependencies = [
  "terminal",
  "thiserror 1.0.69",
  "thread",
- "toml 0.8.23",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "transcript",
  "workflow",
@@ -13074,7 +13096,7 @@ dependencies = [
  "terminal_view",
  "thread",
  "thread_view",
- "toml 0.8.23",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "transcript",
  "ui",
