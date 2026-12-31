@@ -96,6 +96,7 @@ pub struct Threads {
     profile: Option<Profile>,
     workspace: Option<WorkspaceId>,
     list: Loadable<Vec<Thread>, Error>,
+    /// The reading of the list, while it runs.
     listing: Option<Task<()>>,
     elsewhere: Vec<(Workspace, Vec<Thread>)>,
     reading_elsewhere: Option<Task<()>>,
@@ -383,6 +384,7 @@ impl Threads {
         self.listing = Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             update(&this, cx, |this, cx| {
+                this.listing = None;
                 this.list = match read {
                     Ok(Listing { items, problems }) => {
                         tell_problems(problems, cx);
@@ -588,6 +590,10 @@ impl Threads {
         let done = |this: &mut Self, thread: Thread, cx: &mut Context<Self>| {
             this.put(&thread);
             cx.emit(Event::Made(thread));
+            // It need not know of the thread, and who opens it would leave it as one that is gone.
+            if this.listing.is_some() {
+                this.read_list(cx);
+            }
         };
         self.change(what, operation, params, call, done, cx)
             .detach();
