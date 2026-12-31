@@ -8,7 +8,7 @@ pub fn seconds(duration: Duration) -> String {
     if seconds < 60.0 {
         format!("{seconds:.1}s")
     } else {
-        format!("{}m {}s", duration.as_secs() / 60, duration.as_secs() % 60)
+        format!("{}m", duration.as_secs() / 60)
     }
 }
 
