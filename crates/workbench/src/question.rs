@@ -50,7 +50,7 @@ fn open(
     let has_files = !question.files.is_empty();
     let worktree = question.worktree.as_ref();
     let branch = worktree.map(|(_, loss)| loss.branch.is_some());
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    window.open_alert_dialog(cx, move |alert, window, _| {
         // The dialog closes once the state has the answer.
         let answer = |answer: Answer| {
             let state = state.clone();
@@ -122,6 +122,7 @@ fn open(
         };
         let text = lines.iter().map(|it| div().child(it.clone()));
         alert
+            .width(ui::DIALOG_WIDTH.to_pixels(window.rem_size()))
             .title(title.clone())
             .description(v_flex().gap_1().children(text))
             .on_ok(answer(ok))
@@ -275,7 +276,8 @@ fn fate(thread: &Thread) -> String {
             "what runs in the background ends"
         }
     };
-    format!("• {}: {lost}", thread.title)
+    // A name made of a sentence ends with a full stop.
+    format!("• {}: {lost}", thread.title.trim_end_matches('.'))
 }
 
 fn named(names: impl Iterator<Item = String>) -> Vec<String> {

@@ -76,12 +76,15 @@ impl ProjectView {
     ) -> impl IntoElement + use<> {
         h_flex()
             .w_full()
+            // In a narrow center the buttons go below the name.
+            .flex_wrap()
             .items_start()
             .justify_between()
             .gap_4()
             .child(
                 v_flex()
-                    .min_w_0()
+                    .min_w_40()
+                    .flex_1()
                     .gap_1()
                     .child(
                         h_flex()

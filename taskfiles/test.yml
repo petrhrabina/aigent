@@ -82,6 +82,7 @@ tasks:
       Ověřuje testy, ne kód: „missed“ znamená, že kód šel rozbít a žádný test nespadl.
       Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p buffer
       Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
+      Celou větev naráz na čtyřech strojích GitHubu: gh workflow run mutants.yml --ref next -f base=main.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
     deps: [':prepare']
     preconditions:

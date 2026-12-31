@@ -123,6 +123,7 @@ impl ThreadView {
         card(cx)
             .id("queue")
             .test_support()
+            .flex_shrink_0()
             .px_3()
             .py_2()
             .gap_1()

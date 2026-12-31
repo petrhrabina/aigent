@@ -25,8 +25,8 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window, actions, assets, div, px,
+    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, TestSupportExt, Window, actions, assets, div, px,
 };
 use thread::{Decision, Permission, Question, Request, RequestKind, ThreadId};
 use ui::{markdown, message};
@@ -251,6 +251,8 @@ impl RequestView {
                 )]
                 let height = theme.mono_font_size * 1.6 * (*rows as f32);
                 let diff = Diff::new(diff)
+                    // The library would multiply it by the size of the letters of the window.
+                    .text_size(theme.mono_font_size)
                     .line_number(true)
                     .syntax_highlight(true)
                     .header_visible(false)
@@ -375,6 +377,11 @@ impl RequestView {
                         .child(preview)
                 });
                 QuestionnaireChoice::new(form, name.clone(), ix.to_string())
+                    // That of a field is hardly seen on the card.
+                    .indicator_style(
+                        StyleRefinement::default()
+                            .border_color(theme.muted_foreground),
+                    )
                     .child(label)
                     .child(message(choice.description.clone(), cx))
                     .children(preview)
@@ -594,9 +601,19 @@ impl Render for RequestView {
             }
         };
         crate::composer::card(cx)
-            .child(div().px_3().py_2().child(content))
+            .min_h_24()
             .child(
                 div()
+                    .id("request-content")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .py_2()
+                    .child(content),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
                     .p_2()
                     .border_t_1()
                     .border_color(cx.theme().border)

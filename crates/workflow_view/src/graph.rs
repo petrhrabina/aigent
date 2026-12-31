@@ -10,11 +10,14 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, Path,
-    PathBuilder, Pixels, Point, Stateful, StatefulInteractiveElement, Styled,
-    TestSupportExt, Window, assets, canvas, div, point, px,
+    PathBuilder, Pixels, Point, Rems, Stateful, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, assets, canvas, div, point, px, rems,
 };
 use ui::{dollars, seconds};
 use workflow::{Run, State, Workflow};
+
+/// The sizes are in these, so that the graph grows with the letters.
+const UNITS_IN_REM: f32 = 16.;
 
 const NODE_WIDTH: f32 = 188.;
 const NODE_HEIGHT: f32 = 44.;
@@ -90,17 +93,18 @@ fn number(steps: usize) -> f32 {
     steps as f32
 }
 
-/// A bent line with rounded corners, it turns right before its target.
-fn edge(from: Point<Pixels>, to: Point<Pixels>) -> Option<Path> {
+/// A bent line with rounded corners, it turns right before its target. The `unit` is what the sizes
+/// here are in.
+fn edge(from: Point<Pixels>, to: Point<Pixels>, unit: Pixels) -> Option<Path> {
     let mut path = PathBuilder::stroke(px(1.5));
     path.move_to(from);
 
-    let turn = to.x - px(GAP_X / 2.);
+    let turn = to.x - unit * (GAP_X / 2.);
     let height = to.y - from.y;
     if height.abs() < px(1.) {
         path.line_to(to);
     } else {
-        let corner = px(CORNER).min(height.abs() / 2.);
+        let corner = (unit * CORNER).min(height.abs() / 2.);
         let down = if height > px(0.) { corner } else { -corner };
         path.line_to(point(turn - corner, from.y));
         path.curve_to(point(turn, from.y + down), point(turn, from.y));
@@ -113,6 +117,10 @@ fn edge(from: Point<Pixels>, to: Point<Pixels>) -> Option<Path> {
             |error| tracing::error!(%error, "an edge of the graph cannot be drawn"),
         )
         .ok()
+}
+
+fn units(count: f32) -> Rems {
+    rems(count / UNITS_IN_REM)
 }
 
 /// What the graph is of.
@@ -159,12 +167,13 @@ pub(crate) fn graph(
     let lines = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
+            let unit = window.rem_size() / UNITS_IN_REM;
             let at = |x: f32, y: f32| {
-                bounds.origin + point(px(x), px(y + NODE_HEIGHT / 2.))
+                bounds.origin + point(unit * x, unit * (y + NODE_HEIGHT / 2.))
             };
             for (from, to, done) in &edges {
                 if let Some(path) =
-                    edge(at(from.0 + NODE_WIDTH, from.1), at(to.0, to.1))
+                    edge(at(from.0 + NODE_WIDTH, from.1), at(to.0, to.1), unit)
                 {
                     window.paint_path(path, if *done { done_color } else { color });
                 }
@@ -181,13 +190,13 @@ pub(crate) fn graph(
                 div()
                     .relative()
                     .flex_shrink_0()
-                    .w(px(width))
-                    .h(px(height))
+                    .w(units(width))
+                    .h(units(height))
                     .child(lines)
                     .children(tops.into_iter().enumerate().map(|(ix, (x, y))| {
                         node(of, ix, on_click.clone(), cx)
-                            .left(px(x))
-                            .top(px(y))
+                            .left(units(x))
+                            .top(units(y))
                             .test_support()
                     })),
             ),
@@ -220,8 +229,8 @@ fn node(of: Graph, ix: usize, on_click: OnClick, cx: &App) -> Stateful<Div> {
     h_flex()
         .id(("node", ix))
         .absolute()
-        .w(px(NODE_WIDTH))
-        .h(px(NODE_HEIGHT))
+        .w(units(NODE_WIDTH))
+        .h(units(NODE_HEIGHT))
         .gap_2()
         .px_2()
         .rounded_full()
@@ -270,14 +279,14 @@ fn node(of: Graph, ix: usize, on_click: OnClick, cx: &App) -> Stateful<Div> {
                 .child(
                     div()
                         .text_sm()
-                        .line_height(px(18.))
+                        .line_height(units(18.))
                         .truncate()
                         .child(step.name.clone()),
                 )
                 .child(
                     div()
                         .text_xs()
-                        .line_height(px(14.))
+                        .line_height(units(14.))
                         .truncate()
                         .text_color(muted)
                         .child(detail),

@@ -444,6 +444,8 @@ div().into_any_element()
             Content::Diff(diff, _) => {
                 let this = cx.entity().downgrade();
                 Diff::new(diff)
+                    // Without it the library multiplies this size by that of the letters of the window.
+                    .text_size(cx.theme().mono_font_size)
                     .line_number(true)
                     .syntax_highlight(true)
                     // The name of a single file is already on the tab and in the path above it.

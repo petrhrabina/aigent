@@ -159,7 +159,7 @@ fn open(
     cx: &mut App,
 ) -> DialogId {
     let (title, lines) = words(question);
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    window.open_alert_dialog(cx, move |alert, window, _| {
         // The dialog closes once the state has the answer.
         let answer = |is_confirmed: bool| {
             let state = state.clone();
@@ -180,6 +180,7 @@ fn open(
         };
         let lines = lines.iter().map(|line| div().child(line.clone()));
         alert
+            .width(ui::DIALOG_WIDTH.to_pixels(window.rem_size()))
             .title(title.clone())
             .description(div().children(lines))
             // The key Enter does not lose anything.

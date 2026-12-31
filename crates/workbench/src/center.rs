@@ -15,8 +15,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, TestSupportExt, Window, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Rems,
+    Styled, TestSupportExt, Window, div, rems,
 };
 use ui::message;
 use window::{EditorTab, TabKind, View};
@@ -25,7 +25,7 @@ use crate::changes::{NextChange, PreviousChange, ShowFileChanges, path_of};
 use crate::{Workbench, kept};
 
 /// A longer name is cut on the tab.
-const TAB_WIDTH: Pixels = px(220.);
+const TAB_WIDTH: Rems = rems(13.75);
 
 impl Workbench {
     pub(crate) fn center(
@@ -93,7 +93,7 @@ impl Workbench {
         let tabs = TabBar::new("center-tabs")
             .w_full()
             .flex_shrink_0()
-            .max_width(TAB_WIDTH)
+            .max_width(TAB_WIDTH.to_pixels(window.rem_size()))
             // The tab of the page is the first, the indexes of the files are greater by one.
             .selected_index(state.tab.map_or(0, |ix| ix + 1))
             .on_click(move |ix, window, cx| {

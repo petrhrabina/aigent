@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, Role, StatefulInteractiveElement, Styled, Task,
-    TestSupportExt, Window, div, px,
+    TestSupportExt, Window, div, rems,
 };
 use project::ProjectId;
 use ui::message;
@@ -59,8 +59,11 @@ pub fn open_start(
             starting: None,
         }
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.title(title.clone()).w(px(520.)).child(form.clone())
+    window.open_dialog(cx, move |dialog, window, _| {
+        dialog
+            .title(title.clone())
+            .w(rems(32.5).to_pixels(window.rem_size()))
+            .child(form.clone())
     });
 }
 

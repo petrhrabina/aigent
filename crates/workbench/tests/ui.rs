@@ -25,6 +25,8 @@ mod real;
 mod servers;
 #[path = "ui/settings.rs"]
 mod settings;
+#[path = "ui/sizes.rs"]
+mod sizes;
 #[path = "../../thread/tests/support/stand_in.rs"]
 mod stand_in;
 #[path = "ui/terminals.rs"]

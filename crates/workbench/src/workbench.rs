@@ -79,6 +79,12 @@ const THREAD_WIDTH: Pixels = px(480.);
 /// leave no place for the center.
 const THREAD_WIDTHS: std::ops::Range<Pixels> = px(360.)..px(900.);
 
+/// What the center has even in a small window, its panel is never narrower.
+const CENTER_WIDTH: Pixels = px(100.);
+
+/// The size of the letters by which the widths above were chosen.
+const DEFAULT_REM: Pixels = px(16.);
+
 /// How long the palette waits for the next letter before it searches for a text.
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 
@@ -263,15 +269,19 @@ impl Workbench {
         }));
     }
 
+    fn sidebar_width(&self, window: &Window) -> Pixels {
+        if self.is_sidebar_collapsed {
+            COLLAPSED_WIDTH
+        } else {
+            sidebar::WIDTH.to_pixels(window.rem_size())
+        }
+    }
+
     fn sidebar(&self, window: &Window) -> AnyElement {
         if self.sidebar_moving.is_some() {
             return self.sidebar.clone().into_any_element();
         }
-        let width = if self.is_sidebar_collapsed {
-            COLLAPSED_WIDTH
-        } else {
-            sidebar::WIDTH
-        };
+        let width = self.sidebar_width(window);
         let place = StyleRefinement::default().w(width).h_full().flex_shrink_0();
         cached_unless_a11y(self.sidebar.clone().into(), place, window)
     }
@@ -666,7 +676,13 @@ impl Render for Workbench {
         let is_thread_open = state.is_thread_open;
         let sizes = state.panel_sizes;
         let bottom_height = sizes.bottom_height.map_or(BOTTOM_HEIGHT, px);
-        let thread_width = sizes.thread_width.map_or(THREAD_WIDTH, px);
+        // By the letters, but never out of the window.
+        let zoom = window.rem_size() / DEFAULT_REM;
+        let beside = self.sidebar_width(window) + CENTER_WIDTH;
+        let widest = (window.viewport_size().width - beside).max(CENTER_WIDTH);
+        let thread_widths = (THREAD_WIDTHS.start * zoom).min(widest)
+            ..(THREAD_WIDTHS.end * zoom).min(widest);
+        let thread_width = sizes.thread_width.map_or(THREAD_WIDTH * zoom, px);
         let file = self.file.read(cx).status(cx);
         let palette = self.palette.as_ref().map(|command| {
             let (closing, changing) = (cx.entity(), cx.entity());
@@ -718,7 +734,7 @@ impl Render for Workbench {
                 resizable_panel()
                     .visible(is_thread_open)
                     .size(thread_width)
-                    .size_range(THREAD_WIDTHS)
+                    .size_range(thread_widths)
                     .child(self.thread_panel(window, cx)),
             );
 

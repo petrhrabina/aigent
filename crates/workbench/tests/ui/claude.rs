@@ -41,7 +41,11 @@ impl World {
         }
     }
 
-    fn open(&self, name: &str, cx: &mut TestAppContext) -> Test<LocalParts> {
+    pub(super) fn open(
+        &self,
+        name: &str,
+        cx: &mut TestAppContext,
+    ) -> Test<LocalParts> {
         self.open_with(capture_all_threads(name), self.settings(), cx)
     }
 
@@ -96,7 +100,11 @@ impl Test<LocalParts> {
     }
 
     /// Lets the stand-in ask for these and waits until the first is drawn.
-    async fn ask_for(&self, requests: serde_json::Value, cx: &mut TestAppContext) {
+    pub(super) async fn ask_for(
+        &self,
+        requests: serde_json::Value,
+        cx: &mut TestAppContext,
+    ) {
         let count = requests.as_array().unwrap().len();
         self.send(&format!("ask {requests}"), cx);
         self.wait_until(cx, |state, cx| {
