@@ -630,3 +630,27 @@ impl Store for LocalPlugins {
         self.save()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Who shows the plugins reads them again with each change.
+    #[test]
+    fn a_failure_and_its_end_are_told_once() {
+        let plugins = LocalPlugins::default();
+        let mut news = plugins.news();
+        let mut changes = || std::iter::from_fn(|| news.try_recv().ok()).count();
+        let [failed, other] = ["failed", "other"].map(|name| VoltID {
+            author: "test".to_string(),
+            name: name.to_string(),
+        });
+        assert!(plugins.on_failed(&failed, "no"));
+        assert_eq!(changes(), 1);
+        assert!(!plugins.on_failed(&failed, "no"));
+        plugins.forget_failures(std::slice::from_ref(&other));
+        assert_eq!(changes(), 0);
+        plugins.forget_failures(&[failed, other]);
+        assert_eq!(changes(), 1);
+    }
+}

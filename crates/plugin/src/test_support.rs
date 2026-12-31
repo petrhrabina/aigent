@@ -7,8 +7,10 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::thread;
 use std::time::Duration;
 
 use process::Environment;
@@ -301,6 +303,26 @@ pub fn write_volt(folder: &Path, name: &str, languages: &[&str], wat: &str) {
     );
     fs::write(folder.join("volt.toml"), about).unwrap();
     fs::write(folder.join("volt.wat"), wat).unwrap();
+}
+
+/// Turns the archive into a pipe, which gives its last half only when `go_on` returns.
+///
+/// # Panics
+///
+/// Panics when the pipe cannot be made.
+pub fn hold_back(archive: &Path, go_on: impl FnOnce() + Send + 'static) {
+    let bytes = fs::read(archive).unwrap();
+    fs::remove_file(archive).unwrap();
+    let mut make = Environment::inherited().command("mkfifo");
+    assert!(make.arg(archive).status().unwrap().success());
+    let archive = archive.to_path_buf();
+    thread::spawn(move || {
+        let mut pipe = fs::OpenOptions::new().write(true).open(archive).unwrap();
+        let (first, last) = bytes.split_at(bytes.len() / 2);
+        pipe.write_all(first).unwrap();
+        go_on();
+        pipe.write_all(last).unwrap();
+    });
 }
 
 /// What is in the folder, as a repository has it.

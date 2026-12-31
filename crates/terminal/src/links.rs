@@ -229,6 +229,14 @@ mod tests {
             ("File \"a b.py\", line 3, in", "b.py", "a b.py", "a b.py\", line 3", "3"),
             // Brackets in the name itself.
             ("(app)/a(1).tsx:4", "app", "(app)/a(1).tsx", "(app)/a(1).tsx:4", "4"),
+            ("app/[id]", "app", "app/[id]", "app/[id]", ""),
+            ("b(1)", "b", "b(1)", "b(1)", ""),
+            // Brackets around it.
+            ("[src/main.rs]", "main", main, "src/main.rs", ""),
+            // The line is that of the path right before it.
+            ("b.rs in a.php on line 12", "b.rs", "b.rs", "b.rs", ""),
+            // Words about a line with nothing before them.
+            (" line 12", "line", "line", "line", ""),
         ];
         for (text, under, file, marked, place) in written {
             let expected = Some((marked.to_string(), place.to_string()));

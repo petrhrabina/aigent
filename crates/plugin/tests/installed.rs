@@ -6,6 +6,8 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,7 +18,7 @@ use paths::Directory;
 use plugin::{
     Error, ListSource, LocalPlugins, News, Plugin, PluginState, Store,
     catalog::PluginCatalog,
-    test_support::{Repository, is_alone, volt, write_volt},
+    test_support::{Repository, archive, hold_back, is_alone, volt, write_volt},
 };
 use process::Environment;
 use tar::EntryType::{Link, Regular, Symlink};
@@ -417,13 +419,14 @@ fn nothing_of_an_archive_gets_out_of_its_folder() {
     assert_eq!(on_disk(), ["test.rust"]);
 }
 
-/// Has a plugin of an older build, `test.old`, for Rust.
-fn with_an_old_one(world: &mut World) {
+/// Has a plugin of an older build, `test.old`, for Rust. Gives the archive of `test.new`, which is in place of
+/// it.
+fn with_an_old_one(world: &mut World) -> PathBuf {
     let place = Directory::plugins_directory().unwrap().join("test.old");
     fs::create_dir(&place).unwrap();
     write_volt(&place, "old", &["rust"], &volt(""));
     let replaces = "replaces = \"test.old\"";
-    world.list.add_volt("new", &["rust"], replaces, &volt(""));
+    world.list.add_volt("new", &["rust"], replaces, &volt(""))
 }
 
 #[test]
@@ -499,6 +502,120 @@ fn a_plugin_that_the_user_does_not_want_does_not_come_by_itself() {
     world.wait_for("rust", &PluginState::Running);
     world.wait_for("toml", &PluginState::Running);
     assert_eq!(folder.starts(), 2);
+}
+
+/// The one that is here can have come by hand, and the list has a newer one that is for more.
+#[test]
+fn a_plugin_comes_only_for_a_language_that_none_is_for() {
+    if !is_alone("a_plugin_comes_only_for_a_language_that_none_is_for") {
+        return;
+    }
+    let mut world = World::new();
+    let plugins = Directory::plugins_directory().unwrap();
+    for (name, language) in [("own", "toml"), ("web", "css")] {
+        let place = plugins.join(format!("test.{name}"));
+        fs::create_dir(&place).unwrap();
+        write_volt(&place, name, &[language], &volt(""));
+    }
+    world.list.add_volt("toml", &["toml"], "", &volt(""));
+    world
+        .list
+        .add_volt("web", &["css", "html"], "", &volt("(nop)"));
+    world.list.add_volt("rust", &["rust"], "", &volt(""));
+    assert_eq!(world.plugin("own").unwrap().languages, ["toml"]);
+    let folder = world.folder("one");
+    folder.open("a.toml");
+    folder.open("a.html");
+    world.wait_for("own", &PluginState::Running);
+    folder.open("a.rs");
+    world.wait_for("rust", &PluginState::Running);
+    assert!(world.failures().is_empty());
+    assert_eq!(on_disk(), ["test.own", "test.rust", "test.web"]);
+    assert_eq!(world.plugin("web").unwrap().languages, ["css"]);
+}
+
+/// The new one is the same for the user.
+#[test]
+fn a_plugin_does_not_come_in_place_of_one_that_was_removed() {
+    if !is_alone("a_plugin_does_not_come_in_place_of_one_that_was_removed") {
+        return;
+    }
+    let mut world = World::new();
+    with_an_old_one(&mut world);
+    world.plugins.remove(&id("old")).unwrap();
+    let folder = world.folder("one");
+    folder.open("a.rs");
+    assert_eq!(folder.starts(), 0);
+    assert_eq!(on_disk(), Vec::<String>::new());
+}
+
+/// Installs in the background, from an archive that comes whole only after `go_on`.
+fn install_held(
+    world: &World,
+    name: &str,
+    archive: &Path,
+    go_on: impl FnOnce() + Send + 'static,
+) -> thread::JoinHandle<Result<(), Error>> {
+    let (begun, has_begun) = std::sync::mpsc::channel();
+    hold_back(archive, move || {
+        begun.send(()).unwrap();
+        go_on();
+    });
+    let (plugins, id) = (world.plugins.clone(), id(name));
+    let install = thread::spawn(move || plugins.install(&id));
+    has_begun.recv_timeout(LONG).unwrap();
+    install
+}
+
+#[test]
+fn a_plugin_stays_when_the_one_in_its_place_cannot_be_put_there() {
+    if !is_alone("a_plugin_stays_when_the_one_in_its_place_cannot_be_put_there") {
+        return;
+    }
+    let allow = |mode: u32| {
+        let plugins = Directory::plugins_directory().unwrap();
+        fs::set_permissions(plugins, Permissions::from_mode(mode)).unwrap();
+    };
+    let mut world = World::new();
+    let new = with_an_old_one(&mut world);
+    // Nothing comes into the folder any more, once the new one is on its way.
+    let install = install_held(&world, "new", &new, move || allow(0o555));
+    let refused = install.join().unwrap().unwrap_err();
+    allow(0o755);
+    assert!(matches!(refused, Error::NotInstalled { .. }), "{refused}");
+    assert_eq!(world.state("old"), Some(PluginState::Sleeping));
+    let old = Directory::plugins_directory().unwrap().join("test.old");
+    assert!(old.join("volt.toml").exists());
+}
+
+#[test]
+fn of_two_installs_at_once_the_later_one_holds() {
+    if !is_alone("of_two_installs_at_once_the_later_one_holds") {
+        return;
+    }
+    let mut world = World::new();
+    let installs = ["0.2.0", "0.3.0"].map(|version| {
+        world.list = Repository::new(&source(world.root.path()));
+        let folder = tempfile::tempdir().unwrap();
+        write_volt(folder.path(), "rust", &["rust"], &volt(""));
+        let about = folder.path().join("volt.toml");
+        let text = fs::read_to_string(&about).unwrap();
+        fs::write(&about, text.replace("0.1.0", version)).unwrap();
+        let archive = archive(folder.path());
+        let archive = world.list.add("rust", version, &["rust"], "", &archive);
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let install = install_held(&world, "rust", &archive, move || {
+            waits.recv_timeout(LONG).unwrap();
+        });
+        (install, go_on)
+    });
+    for (install, go_on) in installs {
+        go_on.send(()).unwrap();
+        install.join().unwrap().unwrap();
+    }
+    let plugin = world.plugin("rust").unwrap();
+    assert_eq!(plugin.version, "0.3.0");
+    assert_eq!(plugin.state, PluginState::Sleeping);
 }
 
 /// The new one is the same for the user.

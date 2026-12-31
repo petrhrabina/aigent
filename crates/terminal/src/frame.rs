@@ -819,4 +819,48 @@ mod tests {
         assert_eq!((picture.size, picture.image.size), ((20, 20), (1, 1)));
         assert_eq!(picture.image.pixels, [255, 0, 0, 255]);
     }
+
+    #[test]
+    fn a_picture_in_any_format_has_its_colours() {
+        let white = u8::MAX;
+        for (format, pixel, expected) in [
+            (ImageFormat::Gray, &[7][..], [7, 7, 7, white]),
+            (ImageFormat::GrayAlpha, &[7, 8], [7, 7, 7, 8]),
+            (ImageFormat::Rgb, &[7, 8, 9], [7, 8, 9, white]),
+            (ImageFormat::Rgba, &[7, 8, 9, 10], [7, 8, 9, 10]),
+        ] {
+            // Two columns and three rows.
+            let data = pixel.repeat(6);
+            let drawn = rgba(&data, format, (2, 3));
+            assert_eq!(drawn, Some(expected.repeat(6)), "{format:?}");
+            let cut = rgba(&data[1..], format, (2, 3));
+            assert_eq!(cut, None, "{format:?}, not whole");
+        }
+    }
+
+    #[test]
+    fn a_picture_that_a_program_replaces_has_its_new_pixels() {
+        let mut terminal = Terminal::new(12, 3).unwrap();
+        terminal.resize(12, 3, 10, 20).unwrap();
+        terminal.set_kitty_image_storage_limit(1 << 20).unwrap();
+        let mut screen = Screen::new(&Options::default()).unwrap();
+        let mut show = |text: &str| {
+            terminal.vt_write(text.as_bytes());
+            let frame = screen.capture(&terminal, &Marks::default()).unwrap();
+            frame.pictures[0].image.clone()
+        };
+        let red = show("\x1b_Ga=T,i=1,f=24,s=1,v=1;/wAA\x1b\\");
+        assert_eq!(red.pixels, [255, 0, 0, 255]);
+        assert!(Arc::ptr_eq(&red, &show("text")), "it is not read again");
+        let green = show("\x1b[H\x1b_Ga=T,i=1,f=24,s=1,v=1;AP8A\x1b\\");
+        assert_eq!(green.pixels, [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn only_an_underlined_text_has_a_line_below_it() {
+        let frame = frame("\x1b[4ma\x1b[0;1mb\x1b[0mc");
+        let runs = frame.lines[0].runs.iter();
+        let lines: Vec<_> = runs.map(|it| it.look.underline).collect();
+        assert_eq!(lines, [Some((Underline::Single, None)), None, None]);
+    }
 }

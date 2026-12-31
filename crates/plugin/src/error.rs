@@ -65,3 +65,45 @@ impl Error {
         Self::NotRemoved { name, source }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use diagnostics::Failure as _;
+
+    use super::*;
+
+    #[test]
+    fn only_what_has_gone_wrong_is_no_refusal() {
+        let name = || "test.volt".to_string();
+        let source = || Arc::new(io::Error::other("the disk is full"));
+        for (error, is_refusal) in [
+            (Error::Unknown(name()), true),
+            (Error::NoFolder(name()), true),
+            (
+                Error::NoIndex {
+                    path: "index.toml".into(),
+                    source: source(),
+                },
+                false,
+            ),
+            (Error::WrongChecksum(name()), false),
+            (
+                Error::NotInstalled {
+                    name: name(),
+                    source: source(),
+                },
+                false,
+            ),
+            (
+                Error::NotRemoved {
+                    name: name(),
+                    source: source(),
+                },
+                false,
+            ),
+            (Error::NotSaved(source()), false),
+        ] {
+            assert_eq!(error.is_refusal(), is_refusal, "{error:?}");
+        }
+    }
+}

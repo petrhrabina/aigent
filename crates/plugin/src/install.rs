@@ -304,3 +304,31 @@ fn try_for_five_seconds(
     }
     change()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_that_goes_above_where_it_begins_is_not_inside() {
+        for (path, expected) in [
+            ("a", true),
+            ("./a/b", true),
+            ("a/../b", true),
+            ("a/b/../../c", true),
+            ("..", false),
+            ("a/../../b", false),
+            ("a/../../a/b", false),
+            ("/a", false),
+        ] {
+            assert_eq!(is_inside(Path::new(path)), expected, "{path}");
+        }
+    }
+
+    /// Another window can have removed it just before.
+    #[test]
+    fn a_plugin_that_is_gone_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        remove_installed(&folder.path().join("gone")).unwrap();
+    }
+}

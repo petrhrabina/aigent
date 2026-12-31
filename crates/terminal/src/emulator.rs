@@ -1603,7 +1603,9 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Mutex;
 
+    use crossbeam_channel::Sender;
     use futures::channel::mpsc::UnboundedReceiver;
 
     use super::*;
@@ -1625,6 +1627,59 @@ mod tests {
         fn folder(&self) -> Option<PathBuf> {
             None
         }
+    }
+
+    /// A program that only keeps what it is given.
+    #[derive(Default)]
+    struct Program {
+        given: Mutex<Vec<u8>>,
+    }
+
+    impl Program {
+        /// What it was given since the last time.
+        fn take(&self) -> String {
+            let given = std::mem::take(&mut *self.given.lock().unwrap());
+            String::from_utf8(given).unwrap()
+        }
+    }
+
+    impl Process for Program {
+        fn write(&self, bytes: Vec<u8>) {
+            self.given.lock().unwrap().extend(bytes);
+        }
+
+        fn resize(&self, _: Size) {}
+
+        fn took(&self, _: usize) {}
+
+        fn running(&self) -> Option<String> {
+            None
+        }
+
+        fn folder(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    /// The same as [`core`] with a program, which lives as long as who holds it.
+    fn core_of(text: &str) -> (Core, UnboundedReceiver<Event>, Arc<Program>) {
+        let (mut core, heard) = core(text);
+        let program = Arc::new(Program::default());
+        let process: Arc<dyn Process> = program.clone();
+        core.process = Arc::downgrade(&process);
+        (core, heard, program)
+    }
+
+    /// The lines on the screen, after all that was told and written before.
+    fn screen(core: &mut Core, heard: &mut UnboundedReceiver<Event>) -> String {
+        core.obey(Command::Drawn);
+        core.is_changed = true;
+        core.go_on().unwrap();
+        let mut frames = events(heard).into_iter().filter_map(|event| match event {
+            Event::ScreenChanged(frame) => Some(frame.text()),
+            _ => None,
+        });
+        frames.next_back().unwrap()
     }
 
     /// A terminal without a shell, whose cell has ten by twenty pixels.
@@ -1793,6 +1848,67 @@ mod tests {
                 columns: 2..6
             }]
         );
+    }
+
+    #[test]
+    fn a_link_is_under_the_mouse_up_to_the_edges_of_the_screen() {
+        let text = format!("\x1b]8;;https://x.cz\x1b\\{}", "x".repeat(80));
+        let (mut core, _heard) = core(&text);
+        let mut is_link = |place| {
+            mouse(&mut core, MouseAction::Move, place, key::Mods::SUPER);
+            core.marks.link.is_some()
+        };
+        for inside in [(0., 0.), (19.9, 0.), (0., 3.9), (19.9, 3.9)] {
+            assert!(is_link(inside), "{inside:?}");
+        }
+        for outside in [(20., 1.), (1., 4.), (-0.1, 1.), (1., -0.1), (25., 9.)] {
+            assert!(!is_link(outside), "{outside:?}");
+        }
+    }
+
+    /// The rest of the address is below the screen, after the user has scrolled up.
+    #[test]
+    fn a_link_ends_with_the_screen() {
+        let (mut core, _heard) =
+            core("1\r\n2\r\n3\r\nhttps://example.com/a/long/path\r\n6\r\n7");
+        core.obey(Command::Scroll(Scroll::Top));
+        mouse(&mut core, MouseAction::Move, (19.5, 3.5), key::Mods::SUPER);
+        let link = core.marks.link.clone().unwrap();
+        assert_eq!(
+            link.spans,
+            [Span {
+                row: 3,
+                columns: 0..20
+            }]
+        );
+    }
+
+    #[test]
+    fn the_colours_of_the_settings_are_on_the_screen_at_once() {
+        let (mut core, mut heard) = core("\x1b[31mr\x1b[0m \x1b[1mb\x1b[0m");
+        let mut colours = |options: Options| {
+            core.obey(Command::Configure(Arc::new(options)));
+            core.obey(Command::Drawn);
+            core.go_on().unwrap();
+            let frame =
+                events(&mut heard)
+                    .into_iter()
+                    .find_map(|event| match event {
+                        Event::ScreenChanged(frame) => Some(frame),
+                        _ => None,
+                    });
+            let frame = frame.unwrap();
+            let runs = frame.lines[0].runs.iter();
+            runs.map(|it| it.look.color).collect::<Vec<_>>()
+        };
+        let [red, bold] = [(200, 1, 2), (3, 4, 5)]
+            .map(|(r, g, b)| libghostty_vt::color::Rgb { r, g, b });
+        let mut options = Options::default();
+        let white = options.bold;
+        assert_eq!(colours(options.clone()), [white, white]);
+        options.palette[1] = red;
+        options.bold = bold;
+        assert_eq!(colours(options), [red, bold]);
     }
 
     /// What a program would get for the key.
@@ -1996,5 +2112,281 @@ mod tests {
         assert_eq!(told(both), ["Claude|needs you"]);
         // This is how far a program is, which is no text for the user.
         assert_eq!(told("\x1b]9;4;1;50\x07"), [] as [String; 0]);
+    }
+
+    #[test]
+    fn a_program_has_the_size_of_now() {
+        let (mut core, mut heard, program) = core_of("");
+        let asked = b"\x1b[14t\x1b[16t\x1b[18t";
+        core.hear(Output::Bytes(asked.to_vec()));
+        assert_eq!(program.take(), "\x1b[4;80;200t\x1b[6;20;10t\x1b[8;4;20t");
+
+        core.obey(Command::Resize(Size {
+            columns: 30,
+            lines: 6,
+            cell_width: 9,
+            cell_height: 18,
+        }));
+        core.hear(Output::Bytes(asked.to_vec()));
+        assert_eq!(program.take(), "\x1b[4;108;270t\x1b[6;18;9t\x1b[8;6;30t");
+        let long = "abcdefghij".repeat(4);
+        core.hear(Output::Bytes(long.clone().into_bytes()));
+        let wrapped = [&long[..30], &long[30..]].join("\n");
+        assert_eq!(screen(&mut core, &mut heard), wrapped);
+    }
+
+    #[test]
+    fn a_program_gets_the_place_of_the_mouse_in_pixels() {
+        let (mut core, _heard, program) = core_of("\x1b[?1003h\x1b[?1016h");
+        let none = key::Mods::empty();
+        // Near to the far corner, which is at 200 and 80.
+        mouse(&mut core, MouseAction::Move, (18.5, 3.5), none);
+        assert_eq!(program.take(), "\x1b[<35;185;70M");
+        mouse(&mut core, MouseAction::Press(LEFT), (19.5, 3.5), none);
+        assert_eq!(program.take(), "\x1b[<0;195;70M");
+        mouse(&mut core, MouseAction::Release(LEFT), (15., 3.), none);
+        assert_eq!(program.take(), "\x1b[<0;150;60m");
+
+        core.obey(Command::Resize(Size {
+            columns: 40,
+            lines: 8,
+            cell_width: 10,
+            cell_height: 20,
+        }));
+        mouse(&mut core, MouseAction::Move, (38.5, 7.5), none);
+        assert_eq!(program.take(), "\x1b[<35;385;150M");
+        mouse(&mut core, MouseAction::Press(LEFT), (39.5, 7.5), none);
+        assert_eq!(program.take(), "\x1b[<0;395;150M");
+    }
+
+    #[test]
+    fn only_a_plain_click_moves_the_cursor() {
+        let (mut core, _heard, program) = core_of(&format!("{PROMPT}echo abc"));
+        // The cursor is at the cell 10.
+        let click = |core: &mut Core, modifiers, clicks, is_coming| {
+            for action in [MouseAction::Press(LEFT), MouseAction::Release(LEFT)] {
+                core.obey(Command::Mouse(MouseInput {
+                    action,
+                    x: 75.,
+                    y: 10.,
+                    modifiers,
+                    clicks,
+                    is_coming,
+                }));
+            }
+        };
+        let none = key::Mods::empty();
+        click(&mut core, none, 1, false);
+        let back = "\x1b[D".repeat(3);
+        assert_eq!(program.take(), back);
+        // The second click of two selects a word.
+        click(&mut core, none, 2, false);
+        assert_eq!(program.take(), "", "a second click");
+        for (modifiers, is_coming) in [
+            (key::Mods::ALT, false),
+            (key::Mods::CTRL, false),
+            (none, true),
+        ] {
+            click(&mut core, modifiers, 1, is_coming);
+            assert_eq!(program.take(), "", "{modifiers:?}, {is_coming}");
+        }
+
+        mouse(&mut core, MouseAction::Press(LEFT), (2.5, 0.5), none);
+        mouse(&mut core, MouseAction::Move, (7.5, 0.5), none);
+        mouse(&mut core, MouseAction::Release(LEFT), (7.5, 0.5), none);
+        assert_eq!(program.take(), "", "a selection");
+        // Let go without a press here, as after one in another terminal.
+        mouse(&mut core, MouseAction::Release(LEFT), (7.5, 0.5), none);
+        assert_eq!(program.take(), "", "no press");
+
+        let options = Options {
+            does_click_move: false,
+            ..Options::default()
+        };
+        core.obey(Command::Configure(Arc::new(options)));
+        click(&mut core, none, 1, false);
+        assert_eq!(program.take(), "", "the user does not want it");
+        core.obey(Command::Configure(Arc::default()));
+        click(&mut core, none, 1, false);
+        assert_eq!(program.take(), back);
+    }
+
+    #[test]
+    fn a_click_reaches_the_last_line_of_the_screen() {
+        // Two lines of an output and a command over the two that are left. The cursor is at its beginning.
+        let written = format!("one\r\ntwo\r\n{PROMPT}{}\x1b[3;3H", "a".repeat(22));
+        let (mut core, _heard) = core(&written);
+        assert_eq!(moves(&mut core, 2, 3), 18 + 2);
+        assert_eq!(moves(&mut core, 5, 2), 3);
+        assert_eq!(moves(&mut core, 1, 1), 0);
+
+        // What the command has written is under it.
+        let run =
+            format!("{PROMPT}{}\r\n\x1b]133;C\x07out\x1b[1;3H", "a".repeat(22));
+        let (mut core, _heard) = super::tests::core(&run);
+        assert_eq!(moves(&mut core, 1, 2), 0);
+    }
+
+    #[test]
+    fn a_page_of_the_history_is_one_screen() {
+        let lines: Vec<_> = (1..=20).map(|it| it.to_string()).collect();
+        let (mut core, mut heard) = core(&lines.join("\r\n"));
+        let mut shown = |scroll| {
+            core.obey(Command::Scroll(scroll));
+            screen(&mut core, &mut heard).replace('\n', " ")
+        };
+        assert_eq!(shown(Scroll::Bottom), "17 18 19 20");
+        assert_eq!(shown(Scroll::Pages(-1)), "13 14 15 16");
+        assert_eq!(shown(Scroll::Pages(-2)), "5 6 7 8");
+        assert_eq!(shown(Scroll::Pages(1)), "9 10 11 12");
+        assert_eq!(shown(Scroll::Top), "1 2 3 4");
+    }
+
+    #[test]
+    fn a_selection_moves_the_history_only_over_the_edge() {
+        let lines: Vec<_> = (1..=20).map(|it| it.to_string()).collect();
+        let (mut core, mut heard) = core(&lines.join("\r\n"));
+        core.obey(Command::Scroll(Scroll::Top));
+        let mut pull_to = |row: f32| {
+            let none = key::Mods::empty();
+            core.obey(Command::Scroll(Scroll::Pages(-5)));
+            core.obey(Command::Scroll(Scroll::Pages(1)));
+            mouse(&mut core, MouseAction::Press(LEFT), (0.5, 1.5), none);
+            mouse(&mut core, MouseAction::Move, (1.5, row), none);
+            // Its time has come.
+            let next = core.selecting.next_tick;
+            core.selecting.next_tick = next.map(|_| Instant::now());
+            let shown = screen(&mut core, &mut heard).replace('\n', " ");
+            mouse(&mut core, MouseAction::Release(LEFT), (1.5, row), none);
+            shown
+        };
+        assert_eq!(pull_to(3.5), "5 6 7 8");
+        assert_eq!(pull_to(4.5), "6 7 8 9");
+        assert_eq!(pull_to(-0.5), "4 5 6 7");
+    }
+
+    #[test]
+    fn control_and_minus_write_once() {
+        let (mut core, _heard, program) = core_of("");
+        let mut given = |action| {
+            core.obey(Command::Key(KeyInput {
+                action,
+                key: key::Key::Minus,
+                modifiers: key::Mods::CTRL,
+                consumed: key::Mods::empty(),
+                text: None,
+                unshifted: '-',
+            }));
+            program.take()
+        };
+        assert_eq!(given(key::Action::Press), "\x1f");
+        assert_eq!(given(key::Action::Repeat), "\x1f");
+        assert_eq!(given(key::Action::Release), "");
+    }
+
+    /// A terminal on its thread, as the window has it. It ends with the sender.
+    fn started(
+        process: Weak<dyn Process>,
+        output: Receiver<Output>,
+    ) -> (Sender<Command>, UnboundedReceiver<Event>) {
+        let (events, heard) = futures::channel::mpsc::unbounded();
+        let (commands, told) = crossbeam_channel::unbounded();
+        start(Setup {
+            options: Arc::default(),
+            size: Size {
+                columns: 20,
+                lines: 4,
+                cell_width: 10,
+                cell_height: 20,
+            },
+            process,
+            folder: PathBuf::from("/"),
+            output,
+            commands: told,
+            events,
+            ended: oneshot::channel().0,
+        })
+        .unwrap();
+        (commands, heard)
+    }
+
+    /// Waits for an event. A failure is when it does not come in far more time than it takes.
+    fn wait_for<T>(
+        heard: &mut UnboundedReceiver<Event>,
+        find: impl Fn(Event) -> Option<T>,
+    ) -> T {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(20) {
+            if let Some(found) = heard.try_recv().ok().and_then(&find) {
+                return found;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        panic!("it never came");
+    }
+
+    #[test]
+    fn a_program_that_is_lost_is_told() {
+        let (output, told) = crossbeam_channel::unbounded();
+        let (_commands, mut heard) = started(Weak::<Nobody>::new(), told);
+        drop(output);
+        let why = wait_for(&mut heard, |event| match event {
+            Event::Failed(why) => Some(why),
+            _ => None,
+        });
+        assert_eq!(why, "Its program was lost");
+    }
+
+    #[test]
+    fn a_picture_in_png_is_shown() {
+        // One red pixel.
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let (output, told) = crossbeam_channel::unbounded();
+        let (commands, mut heard) = started(Weak::<Nobody>::new(), told);
+        let shown = format!("\x1b_Ga=T,f=100,c=2,r=1;{PNG}\x1b\\");
+        output.send(Output::Bytes(shown.into_bytes())).unwrap();
+        // The first frame can be older than the picture.
+        commands.send(Command::Drawn).unwrap();
+        let pixels = wait_for(&mut heard, |event| match event {
+            Event::ScreenChanged(frame) => {
+                frame.pictures.first().map(|it| it.image.pixels.clone())
+            }
+            _ => None,
+        });
+        assert_eq!(pixels, [0xff, 0, 0, 0xff]);
+    }
+
+    /// A program that writes more as soon as something of it was read.
+    struct Endless(Sender<Output>);
+
+    impl Process for Endless {
+        fn write(&self, _: Vec<u8>) {}
+
+        fn resize(&self, _: Size) {}
+
+        fn took(&self, _: usize) {
+            let more = Output::Bytes(vec![b'y'; 1 << 16]);
+            // Nobody reads it after the end of the test.
+            drop(self.0.send(more));
+        }
+
+        fn running(&self) -> Option<String> {
+            None
+        }
+
+        fn folder(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_program_that_never_stops_writing_is_seen() {
+        let (output, told) = crossbeam_channel::unbounded();
+        let program: Arc<dyn Process> = Arc::new(Endless(output));
+        program.took(0);
+        let (_commands, mut heard) = started(Arc::downgrade(&program), told);
+        wait_for(&mut heard, |event| {
+            matches!(event, Event::ScreenChanged(_)).then_some(())
+        });
     }
 }

@@ -13,10 +13,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::{AppContext, Entity, TestAppContext};
+use libghostty_vt::key;
 use serde_json::json;
 use terminal::{
-    Error, Event, FakeShell, Id, Opened, Phase, Place, Shells, Size, Start,
-    Terminal, Terminals,
+    Command, Error, Event, FakeShell, Id, KeyInput, Opened, Options, Phase, Place,
+    Shells, Size, Start, Terminal, Terminals,
 };
 use workspace::WorkspaceId;
 
@@ -223,4 +224,53 @@ fn the_layout_has_the_shells_until_the_workspace_is_forgotten(
     );
     next.update(cx, |it, _| it.forget(&shop));
     assert!(cx.read(|cx| next.read(cx).layouts(cx)).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_terminal_knows_its_options_and_whether_the_user_has_written(
+    cx: &mut TestAppContext,
+) {
+    let test = start(cx);
+    let id = test.open("shop", cx);
+    let terminal = test.read(cx, |it, _| it.find(id).unwrap().terminal.clone());
+    let options = Options {
+        scrollback_lines: 7,
+        ..Options::default()
+    };
+    terminal.update(cx, |it, _| it.configure(options.clone()));
+    assert_eq!(
+        cx.read(|cx| (**terminal.read(cx).options()).clone()),
+        options
+    );
+
+    // A key that was held when the terminal was opened is only let go in it.
+    let has_input = |action, cx: &mut TestAppContext| {
+        let input = KeyInput {
+            action,
+            key: key::Key::A,
+            modifiers: key::Mods::empty(),
+            consumed: key::Mods::empty(),
+            text: Some("a".into()),
+            unshifted: 'a',
+        };
+        terminal.update(cx, |it, _| {
+            it.tell(Command::Key(input));
+            it.has_input()
+        })
+    };
+    assert!(!has_input(key::Action::Release, cx));
+    assert!(has_input(key::Action::Press, cx));
+}
+
+#[gpui_kit::test]
+fn the_end_of_a_terminal_that_was_closed_is_no_news(cx: &mut TestAppContext) {
+    let test = start(cx);
+    let id = test.open("shop", cx);
+    let terminal = test.read(cx, |it, _| it.find(id).unwrap().terminal.clone());
+    terminal.update(cx, |it, cx| {
+        it.settle(cx);
+        drop(it.close(cx));
+        it.take_news(cx);
+        assert_eq!(*it.phase(), Phase::Running);
+    });
 }

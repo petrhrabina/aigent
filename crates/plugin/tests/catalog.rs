@@ -8,7 +8,6 @@
 use std::{
     cell::RefCell,
     collections::HashSet,
-    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -26,8 +25,9 @@ use lsp_types::request::{Request, Shutdown};
 use paths::Directory;
 
 use lsp::{
-    PluginId, Plugins, RpcError, Running, Said, Sayer, ServersNotification,
-    ServersOfFolder, ServersRpc, VoltID,
+    Host as _, LocalHost, PluginId, Plugins, RpcError, Running, Said, Sayer,
+    ServedFolders, ServersNotification, ServersOfFolder, ServersRpc, ToldDocument,
+    VoltID,
     psp::{PluginHandlerNotification, PluginServerRpc, PluginServerRpcHandler},
 };
 
@@ -37,8 +37,8 @@ use plugin::{
     install::{FetchedVolt, not_put_back, remove_left_installs},
     messages::{FolderMessage, FolderPlugins},
     test_support::{
-        READ, Repository, archive, end_servers_after, is_alone, volt, volt_able_to,
-        volt_that,
+        READ, Repository, archive, end_servers_after, hold_back, is_alone, volt,
+        volt_able_to, volt_that,
     },
     volt::{VoltActivation, VoltMetadata},
     wasi::{load_volt, reason},
@@ -52,6 +52,7 @@ struct World {
     servers: ServersRpc,
     sayer: Sayer,
     plugins: LocalPlugins,
+    catalog: Shared,
     news: RefCell<UnboundedReceiver<News>>,
     /// How the changes that go on beside the test have ended.
     ended: (Sender<String>, Receiver<String>),
@@ -135,7 +136,9 @@ impl World {
         let servers = ServersRpc::new(sayer.clone(), Environment::inherited());
         let catalog =
             PluginCatalog::new(workspace, plugins.clone(), servers.clone());
-        let mut all = ServersOfFolder::new(servers.clone(), Box::new(catalog));
+        let catalog = Shared(Arc::new(Mutex::new(catalog)));
+        let mut all =
+            ServersOfFolder::new(servers.clone(), Box::new(catalog.clone()));
         thread::spawn(move || all.mainloop());
         Self {
             folder,
@@ -144,6 +147,7 @@ impl World {
             servers,
             sayer,
             plugins,
+            catalog,
             news: RefCell::new(news),
             ended: crossbeam_channel::unbounded(),
         }
@@ -152,6 +156,15 @@ impl World {
     /// Opens the file as a document.
     fn open(&self, path: &Path) {
         self.servers.did_open_document(1, path, &"".into(), 0);
+    }
+
+    fn state(&self) -> PluginState {
+        self.plugins.list().plugins[0].state.clone()
+    }
+
+    /// Whether the volt is to end as nobody needs it.
+    fn is_idle(&self) -> bool {
+        self.catalog.next_end().is_some()
     }
 
     /// The next thing the person is told of the volt, if it comes within `seconds`.
@@ -399,6 +412,42 @@ fn an_ignored_file_starts_no_plugin() {
     }
 }
 
+#[test]
+fn a_volt_that_names_no_language_is_needed_by_any_open_file() {
+    if is_alone("a_volt_that_names_no_language_is_needed_by_any_open_file") {
+        is_needed(&format!("language = []\n{AT_ONCE}"), true);
+    }
+}
+
+#[test]
+fn a_volt_of_a_language_is_needed_only_by_a_file_of_it() {
+    if is_alone("a_volt_of_a_language_is_needed_only_by_a_file_of_it") {
+        is_needed(WITH_RUST, false);
+    }
+}
+
+/// The volt is needed as long as a file that it is for is open. Another one can come soon, so it does not
+/// end with the last one at once.
+fn is_needed(activation: &str, is_for_all: bool) {
+    let world =
+        World::without_document(Place::Installed, activation, false, |_| volt(""));
+    let notes = world.file.with_file_name("notes.txt");
+    world.open(&world.file);
+    world.wait_started();
+    assert!(!world.is_idle(), "{activation}");
+    world.open(&notes);
+    world.servers.did_close_document(1, &world.file);
+    if is_for_all {
+        world.servers.did_close_document(1, &notes);
+    }
+    World::wait_until("nobody needs it", || world.is_idle());
+    let left = world.catalog.next_end().unwrap() - Instant::now();
+    assert!(left > Duration::from_mins(1), "{activation}: {left:?}");
+    world.open(if is_for_all { &notes } else { &world.file });
+    World::wait_until("it is needed again", || !world.is_idle());
+    assert_eq!(world.state(), PluginState::Running);
+}
+
 /// The archive with version 0.2.0 of `volt`, in place of its 0.1.0.
 fn next_version(volt: &VoltMetadata) -> Vec<u8> {
     let folder = tempfile::tempdir().unwrap();
@@ -408,22 +457,6 @@ fn next_version(volt: &VoltMetadata) -> Vec<u8> {
         fs::write(folder.path().join(name), text).unwrap();
     }
     archive(folder.path())
-}
-
-/// Turns the archive into a pipe, which gives its last half only when `go_on` returns.
-fn hold_back(archive: &Path, go_on: impl FnOnce() + Send + 'static) {
-    let bytes = fs::read(archive).unwrap();
-    fs::remove_file(archive).unwrap();
-    let mut make = Environment::inherited().command("mkfifo");
-    assert!(make.arg(archive).status().unwrap().success());
-    let archive = archive.to_path_buf();
-    thread::spawn(move || {
-        let mut pipe = fs::OpenOptions::new().write(true).open(archive).unwrap();
-        let (first, last) = bytes.split_at(bytes.len() / 2);
-        pipe.write_all(first).unwrap();
-        go_on();
-        pipe.write_all(last).unwrap();
-    });
 }
 
 /// The plugins and what is on its way to be one, not what is written down beside them.
@@ -1038,6 +1071,49 @@ fn a_plugin_without_an_open_file_has_no_thread_and_no_process() {
 
     world.servers.did_close_document(1, &world.file);
     World::wait_until("both are ended", || world.running().is_empty());
+}
+
+/// As the window has them, in a folder that it opens and leaves.
+#[test]
+fn a_restart_ends_the_servers_and_a_closed_folder_runs_nothing() {
+    if !is_alone("a_restart_ends_the_servers_and_a_closed_folder_runs_nothing") {
+        return;
+    }
+    let world =
+        World::without_document(Place::Installed, WITH_RUST, false, |folder| {
+            volt_of_two_servers(folder, true, "")
+        });
+    let cwd = world.file.parent().unwrap();
+    let folders = ServedFolders::new(
+        lsp::IDLE,
+        Environment::inherited(),
+        Arc::new(world.plugins.clone()),
+    );
+    let host = LocalHost::new(folders.clone());
+    let _document = ToldDocument::open(
+        folders.clone(),
+        cwd.to_path_buf(),
+        world.file.clone(),
+        1,
+        "".into(),
+        0,
+    );
+    let one = world.volt.dir.as_ref().unwrap().join("one");
+    let pid = || {
+        let written = fs::read_to_string(&one).unwrap_or_default();
+        written.ends_with('\n').then_some(written)
+    };
+    World::wait_until("it runs", || pid().is_some());
+    let first = pid().unwrap();
+    assert!(runs(&first));
+
+    host.restart(cwd);
+    World::wait_until("another one runs", || pid().is_some_and(|it| it != first));
+    World::wait_until("the first is ended", || !runs(&first));
+    assert_eq!(world.state(), PluginState::Running);
+
+    folders.close(cwd);
+    World::wait_until("nothing runs", || world.state() == PluginState::Sleeping);
 }
 
 fn both_run_until_the_plugin_is_turned_off(by_request: bool) {
