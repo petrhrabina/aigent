@@ -74,7 +74,9 @@ impl Watch {
         let folder =
             watches.subscribe(cwd, Depth::All, news.hears(Source::Folder))?;
         let mut folders = vec![folder];
-        let outside = repository.iter().flat_map(|it| it.git_folders_outside());
+        let outside = repository
+            .iter()
+            .flat_map(WorkspaceRepository::git_folders_outside);
         for (path, depth) in outside {
             let heard = news.hears(Source::Git);
             folders.extend(or_log(&path, watches.subscribe(&path, depth, heard)));

@@ -153,9 +153,9 @@ impl Repositories for LocalRepositories {
             folder.follow(file);
         }
         let known = folder.known()?;
-        let patch =
+        let read =
             patch::patch(cwd, &known.diffs, file.as_deref(), &self.open_files);
-        patch.map_err(|error| {
+        read.map_err(|error| {
             let of = path.unwrap_or("all changes");
             Error::of(&format!("The diff of {of} cannot be read"), &error)
         })
