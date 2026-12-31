@@ -24,8 +24,11 @@ missed="$work/own/mutants.out/missed.txt"
 # The others can be noticed by the tests of what stands on the crate. How long those take is not measured, as
 # cargo-mutants first runs only the tests of the crate itself.
 if [ -s "$missed" ] && [ "$CRATE" != workbench ]; then
-  names=$(sed -E 's/[][\.*+?(){}|^$]/\\&/g' "$missed" | paste -sd '|' -)
-  try --package "$CRATE" --re "^($names)\$" --output "$work/above" --timeout 900 \
+  # `--re` lets through every mutant that deletes a field, so all but the missed ones are given as caught before.
+  mkdir -p "$work/above/mutants.out"
+  cargo mutants --list --package "$CRATE" >"$work/all.txt"
+  grep -vxFf "$missed" "$work/all.txt" >"$work/above/mutants.out/caught.txt" || [ $? -eq 1 ]
+  try --package "$CRATE" --iterate --output "$work/above" --timeout 900 \
     --test-package document,plugin,window,workbench \
     -- --fail-fast --no-tests=pass -E 'not test(/^(chance|sizes|properties)::/)'
   missed="$work/above/mutants.out/missed.txt"
