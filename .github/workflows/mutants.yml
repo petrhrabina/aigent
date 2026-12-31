@@ -1,8 +1,8 @@
 # Made by `task test:mutants:workflow` from the folder crates/, do not change it by hand.
 #
 # Breaks the code on purpose and lists what no test noticed (cargo-mutants), with one job for each crate. It
-# takes days, so it is only started by hand. What one job does: mutants-crate.yml. A job waits for another one
-# only so that computers are left for CI.
+# takes many hours, so it is only started by hand. What one job does: mutants-crate.yml. A job waits for
+# another one only so that computers are left for CI.
 name: Mutants
 
 on:
@@ -17,25 +17,24 @@ permissions:
   contents: read
 
 jobs:
-  app:
-    needs: db
-    if: "!cancelled() && contains(fromJson('[\"\", \"app\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: app
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
+  # A test that fails without any mutant would seem to have noticed them all.
+  tests:
+    name: CI has passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - run: gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json url --jq '.[0].url' | grep .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
   buffer:
-    needs: thread_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"buffer\"]'), inputs.crate)"
+    needs: [tests, workbench]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"buffer\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3]
     uses: ./.github/workflows/mutants-crate.yml
@@ -44,11 +43,11 @@ jobs:
       part: ${{ matrix.part }}/4
       base: ${{ inputs.base }}
   claude_agent:
-    needs: workbench
-    if: "!cancelled() && contains(fromJson('[\"\", \"claude_agent\"]'), inputs.crate)"
+    needs: [tests, lsp]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"claude_agent\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4]
     uses: ./.github/workflows/mutants-crate.yml
@@ -57,11 +56,11 @@ jobs:
       part: ${{ matrix.part }}/5
       base: ${{ inputs.base }}
   db:
-    needs: explorer
-    if: "!cancelled() && contains(fromJson('[\"\", \"db\"]'), inputs.crate)"
+    needs: [tests, page_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"db\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -70,11 +69,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   diagnostics:
-    needs: mermaid
-    if: "!cancelled() && contains(fromJson('[\"\", \"diagnostics\"]'), inputs.crate)"
+    needs: [tests, buffer]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"diagnostics\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -83,11 +82,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   diff_view:
-    needs: worktree
-    if: "!cancelled() && contains(fromJson('[\"\", \"diff_view\"]'), inputs.crate)"
+    needs: [tests, document]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"diff_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -96,10 +95,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   document:
-    if: "!cancelled() && contains(fromJson('[\"\", \"document\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"document\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     uses: ./.github/workflows/mutants-crate.yml
@@ -108,11 +108,11 @@ jobs:
       part: ${{ matrix.part }}/20
       base: ${{ inputs.base }}
   document_view:
-    needs: pty
-    if: "!cancelled() && contains(fromJson('[\"\", \"document_view\"]'), inputs.crate)"
+    needs: [tests, pty]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"document_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -121,11 +121,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   encoding:
-    needs: math
-    if: "!cancelled() && contains(fromJson('[\"\", \"encoding\"]'), inputs.crate)"
+    needs: [tests, math]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"encoding\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -134,11 +134,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   events:
-    needs: encoding
-    if: "!cancelled() && contains(fromJson('[\"\", \"events\"]'), inputs.crate)"
+    needs: [tests, db]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"events\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -147,11 +147,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   explorer:
-    needs: fs
-    if: "!cancelled() && contains(fromJson('[\"\", \"explorer\"]'), inputs.crate)"
+    needs: [tests, record]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"explorer\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -160,11 +160,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   fs:
-    needs: diff_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"fs\"]'), inputs.crate)"
+    needs: [tests, diff_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"fs\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -173,11 +173,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   fuzzy:
-    needs: project_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"fuzzy\"]'), inputs.crate)"
+    needs: [tests, language]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"fuzzy\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -186,11 +186,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   git:
-    needs: terminal
-    if: "!cancelled() && contains(fromJson('[\"\", \"git\"]'), inputs.crate)"
+    needs: [tests, terminal]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"git\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6]
     uses: ./.github/workflows/mutants-crate.yml
@@ -199,11 +199,11 @@ jobs:
       part: ${{ matrix.part }}/7
       base: ${{ inputs.base }}
   git_view:
-    needs: workspace
-    if: "!cancelled() && contains(fromJson('[\"\", \"git_view\"]'), inputs.crate)"
+    needs: [tests, grammars]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"git_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -212,11 +212,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   grammars:
-    needs: sidebar
-    if: "!cancelled() && contains(fromJson('[\"\", \"grammars\"]'), inputs.crate)"
+    needs: [tests, search]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"grammars\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -225,11 +225,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   http_client:
-    needs: search_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"http_client\"]'), inputs.crate)"
+    needs: [tests, search_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"http_client\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -238,11 +238,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   keeper:
-    needs: fuzzy
-    if: "!cancelled() && contains(fromJson('[\"\", \"keeper\"]'), inputs.crate)"
+    needs: [tests, fuzzy]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"keeper\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -251,11 +251,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   language:
-    needs: git_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"language\"]'), inputs.crate)"
+    needs: [tests, project]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"language\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -264,11 +264,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   loadable:
-    needs: overview
-    if: "!cancelled() && contains(fromJson('[\"\", \"loadable\"]'), inputs.crate)"
+    needs: [tests, process]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"loadable\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -277,10 +277,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   lsp:
-    if: "!cancelled() && contains(fromJson('[\"\", \"lsp\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"lsp\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     uses: ./.github/workflows/mutants-crate.yml
@@ -289,11 +290,11 @@ jobs:
       part: ${{ matrix.part }}/16
       base: ${{ inputs.base }}
   lsp_view:
-    needs: document_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"lsp_view\"]'), inputs.crate)"
+    needs: [tests, fs]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"lsp_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -302,11 +303,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   math:
-    needs: process
-    if: "!cancelled() && contains(fromJson('[\"\", \"math\"]'), inputs.crate)"
+    needs: [tests, workspace]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"math\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -315,11 +316,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   mermaid:
-    needs: search
-    if: "!cancelled() && contains(fromJson('[\"\", \"mermaid\"]'), inputs.crate)"
+    needs: [tests, transcript]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"mermaid\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -328,11 +329,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   overview:
-    needs: app
-    if: "!cancelled() && contains(fromJson('[\"\", \"overview\"]'), inputs.crate)"
+    needs: [tests, paths]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"overview\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -341,11 +342,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   page:
-    needs: thread
-    if: "!cancelled() && contains(fromJson('[\"\", \"page\"]'), inputs.crate)"
+    needs: [tests, workflow_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"page\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6]
     uses: ./.github/workflows/mutants-crate.yml
@@ -354,11 +355,11 @@ jobs:
       part: ${{ matrix.part }}/7
       base: ${{ inputs.base }}
   page_view:
-    needs: record
-    if: "!cancelled() && contains(fromJson('[\"\", \"page_view\"]'), inputs.crate)"
+    needs: [tests, mermaid]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"page_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -367,11 +368,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   paths:
-    needs: lsp_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"paths\"]'), inputs.crate)"
+    needs: [tests, document_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"paths\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -380,11 +381,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   plugin:
-    needs: workflow_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"plugin\"]'), inputs.crate)"
+    needs: [tests, terminal_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"plugin\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6]
     uses: ./.github/workflows/mutants-crate.yml
@@ -393,11 +394,11 @@ jobs:
       part: ${{ matrix.part }}/7
       base: ${{ inputs.base }}
   process:
-    needs: settings_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"process\"]'), inputs.crate)"
+    needs: [tests, explorer]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"process\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -406,11 +407,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   project:
-    needs: page_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"project\"]'), inputs.crate)"
+    needs: [tests, worktree]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"project\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -419,11 +420,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   project_view:
-    needs: paths
-    if: "!cancelled() && contains(fromJson('[\"\", \"project_view\"]'), inputs.crate)"
+    needs: [tests, git_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"project_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -432,11 +433,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   pty:
-    needs: diagnostics
-    if: "!cancelled() && contains(fromJson('[\"\", \"pty\"]'), inputs.crate)"
+    needs: [tests, settings]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"pty\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -445,11 +446,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   record:
-    needs: settings
-    if: "!cancelled() && contains(fromJson('[\"\", \"record\"]'), inputs.crate)"
+    needs: [tests, claude_agent]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"record\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2]
     uses: ./.github/workflows/mutants-crate.yml
@@ -458,11 +459,11 @@ jobs:
       part: ${{ matrix.part }}/3
       base: ${{ inputs.base }}
   search:
-    needs: transcript
-    if: "!cancelled() && contains(fromJson('[\"\", \"search\"]'), inputs.crate)"
+    needs: [tests, thread_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"search\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3]
     uses: ./.github/workflows/mutants-crate.yml
@@ -471,11 +472,11 @@ jobs:
       part: ${{ matrix.part }}/4
       base: ${{ inputs.base }}
   search_view:
-    needs: language
-    if: "!cancelled() && contains(fromJson('[\"\", \"search_view\"]'), inputs.crate)"
+    needs: [tests, settings_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"search_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -484,11 +485,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   settings:
-    needs: claude_agent
-    if: "!cancelled() && contains(fromJson('[\"\", \"settings\"]'), inputs.crate)"
+    needs: [tests, git]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"settings\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3]
     uses: ./.github/workflows/mutants-crate.yml
@@ -497,11 +498,11 @@ jobs:
       part: ${{ matrix.part }}/4
       base: ${{ inputs.base }}
   settings_view:
-    needs: project
-    if: "!cancelled() && contains(fromJson('[\"\", \"settings_view\"]'), inputs.crate)"
+    needs: [tests, diagnostics]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"settings_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -510,11 +511,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   sidebar:
-    needs: buffer
-    if: "!cancelled() && contains(fromJson('[\"\", \"sidebar\"]'), inputs.crate)"
+    needs: [tests, ui]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"sidebar\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2]
     uses: ./.github/workflows/mutants-crate.yml
@@ -523,11 +524,11 @@ jobs:
       part: ${{ matrix.part }}/3
       base: ${{ inputs.base }}
   taskfile:
-    needs: http_client
-    if: "!cancelled() && contains(fromJson('[\"\", \"taskfile\"]'), inputs.crate)"
+    needs: [tests, lsp_view]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"taskfile\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0]
     uses: ./.github/workflows/mutants-crate.yml
@@ -536,11 +537,11 @@ jobs:
       part: ${{ matrix.part }}/1
       base: ${{ inputs.base }}
   terminal:
-    needs: lsp
-    if: "!cancelled() && contains(fromJson('[\"\", \"terminal\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"terminal\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     uses: ./.github/workflows/mutants-crate.yml
@@ -549,11 +550,11 @@ jobs:
       part: ${{ matrix.part }}/11
       base: ${{ inputs.base }}
   terminal_view:
-    needs: workflow
-    if: "!cancelled() && contains(fromJson('[\"\", \"terminal_view\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"terminal_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     uses: ./.github/workflows/mutants-crate.yml
@@ -562,11 +563,11 @@ jobs:
       part: ${{ matrix.part }}/13
       base: ${{ inputs.base }}
   thread:
-    needs: window
-    if: "!cancelled() && contains(fromJson('[\"\", \"thread\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"thread\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     uses: ./.github/workflows/mutants-crate.yml
@@ -575,11 +576,11 @@ jobs:
       part: ${{ matrix.part }}/12
       base: ${{ inputs.base }}
   thread_view:
-    needs: git
-    if: "!cancelled() && contains(fromJson('[\"\", \"thread_view\"]'), inputs.crate)"
+    needs: [tests, window]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"thread_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4]
     uses: ./.github/workflows/mutants-crate.yml
@@ -588,11 +589,11 @@ jobs:
       part: ${{ matrix.part }}/5
       base: ${{ inputs.base }}
   transcript:
-    needs: page
-    if: "!cancelled() && contains(fromJson('[\"\", \"transcript\"]'), inputs.crate)"
+    needs: [tests, workflow]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"transcript\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6]
     uses: ./.github/workflows/mutants-crate.yml
@@ -601,11 +602,11 @@ jobs:
       part: ${{ matrix.part }}/7
       base: ${{ inputs.base }}
   ui:
-    needs: plugin
-    if: "!cancelled() && contains(fromJson('[\"\", \"ui\"]'), inputs.crate)"
+    needs: [tests, page]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"ui\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3]
     uses: ./.github/workflows/mutants-crate.yml
@@ -614,10 +615,11 @@ jobs:
       part: ${{ matrix.part }}/4
       base: ${{ inputs.base }}
   window:
-    if: "!cancelled() && contains(fromJson('[\"\", \"window\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"window\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     uses: ./.github/workflows/mutants-crate.yml
@@ -626,11 +628,11 @@ jobs:
       part: ${{ matrix.part }}/14
       base: ${{ inputs.base }}
   workbench:
-    needs: terminal_view
-    if: "!cancelled() && contains(fromJson('[\"\", \"workbench\"]'), inputs.crate)"
+    needs: [tests, thread]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workbench\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6]
     uses: ./.github/workflows/mutants-crate.yml
@@ -639,10 +641,11 @@ jobs:
       part: ${{ matrix.part }}/7
       base: ${{ inputs.base }}
   workflow:
-    if: "!cancelled() && contains(fromJson('[\"\", \"workflow\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workflow\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     uses: ./.github/workflows/mutants-crate.yml
@@ -651,11 +654,11 @@ jobs:
       part: ${{ matrix.part }}/14
       base: ${{ inputs.base }}
   workflow_view:
-    needs: document
-    if: "!cancelled() && contains(fromJson('[\"\", \"workflow_view\"]'), inputs.crate)"
+    needs: [tests]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workflow_view\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     uses: ./.github/workflows/mutants-crate.yml
@@ -664,11 +667,11 @@ jobs:
       part: ${{ matrix.part }}/10
       base: ${{ inputs.base }}
   workspace:
-    needs: grammars
-    if: "!cancelled() && contains(fromJson('[\"\", \"workspace\"]'), inputs.crate)"
+    needs: [tests, sidebar]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workspace\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1]
     uses: ./.github/workflows/mutants-crate.yml
@@ -677,11 +680,11 @@ jobs:
       part: ${{ matrix.part }}/2
       base: ${{ inputs.base }}
   worktree:
-    needs: ui
-    if: "!cancelled() && contains(fromJson('[\"\", \"worktree\"]'), inputs.crate)"
+    needs: [tests, plugin]
+    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"worktree\"]'), inputs.crate)"
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         part: [0, 1, 2]
     uses: ./.github/workflows/mutants-crate.yml

@@ -27,7 +27,7 @@ env:
 jobs:
   mutants:
     name: ${{ inputs.part }}
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: cargo-nextest,cargo-mutants
+          cache: test
+      # Some tests talk to the real Claude Code, over a made-up API. It is not signed in.
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
       - run: task claude_agent:build ghostty:library
       - run: .github/scripts/mutants-crate.sh
         env:

@@ -90,6 +90,7 @@ To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako p
 
 - **Větve se slučují lokálně**, čekání na GitHub zdržovalo.
 - **Clippy a testy pouští GitHub po pushi do `next`, hook před commitem jen to, co nic nepřekládá** (rozhodl uživatel 31. 12. 2026). Nahrazuje starší zápisy níže, podle kterých testy běží před commitem nebo před sloučením. Pracuje se bez worktree, kód píše vždy jeden agent v hlavní složce: neplatí ani tři agenti a dva worktree.
+- **Na GitHubu běží všechno na Linuxu, macOS se zkouší jen na počítači autora** (rozhodl uživatel 31. 12. 2026). Linux je rychlejší a nečeká se na volný Mac. Co na něm neprojde, nemá smysl zkoušet na macOS. Kód kvůli tomu má větev pro Linux v `pty` (procesy terminálu) a `git` (koš), testy mačkají klávesy Macu přes `ui::start_kit`. Crate `app` se na GitHubu nepřekládá.
 - **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
 
 ## Model dokumentu podle Zedu
