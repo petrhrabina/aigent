@@ -241,8 +241,8 @@ mod tests {
         // What `grep` has found in the file is not its name.
         assert_eq!(path("a.c:12:text", "text", "a.c"), None);
         assert_eq!(path("a.c b.c", "b.c", "a.c"), None);
-        assert!(paths_at("a  b", 1).is_empty());
-        assert!(paths_at("", 0).is_empty());
+        assert_eq!(paths_at("a  b", 1), [] as [WrittenPath; 0]);
+        assert_eq!(paths_at("", 0), [] as [WrittenPath; 0]);
     }
 
     #[test]
