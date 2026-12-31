@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "cause", "changed_tests", "question"],
+  "properties": {
+    "verdict": { "enum": ["fixed", "flaky", "rejected"] },
+    "summary": { "type": "string", "description": "First line of the commit, in English: area, a colon and what changes" },
+    "cause": { "type": "string", "description": "Why CI failed and what the fix does, in Czech, at most five sentences" },
+    "changed_tests": {
+      "type": "array",
+      "description": "Each test whose expectation has changed",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["test", "plan"],
+        "properties": {
+          "test": { "type": "string", "description": "Name of the test and its file" },
+          "plan": { "type": "string", "description": "The criterion of the plan that asks for the change, word for word" }
+        }
+      }
+    },
+    "question": { "type": "string", "description": "What the author has to decide, in Czech. Only for rejected, otherwise empty" }
+  }
+}

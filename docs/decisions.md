@@ -83,8 +83,9 @@ To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako p
 
 ## Postup
 
-- **Větve se slučují lokálně, GitHub se nepoužívá.** Čekání na něj zdržovalo. Kontroly pouští git hooky: `checks:commit` před commitem a `checks:merge` před sloučením do `main`.
-- **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
+- **Do `main` se jde přes PR a spadlé CI opravuje Claude** (rozhodl uživatel 31. 12. 2026). Popis PR je plán, takže Claude má podle čeho poznat, jestli je špatně kód, nebo test. Zelené PR se slučuje bez člověka. Dřív se slučovalo lokálně, protože čekání na GitHub zdržovalo, teď na něj nikdo nečeká.
+  - Zamítnuto: PR Steward (jen pro plány Team a Enterprise) a `/autofix-pr` (zapíná se u každého PR zvlášť a nemá strop pokusů).
+- **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Na Linuxu běží jen testy v CI, na macOS začnou běžet až s vizuálními testy. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
 
 ## Model dokumentu podle Zedu
 

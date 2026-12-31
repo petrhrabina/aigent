@@ -1,9 +1,15 @@
 name: Set up
-description: Rust, Task, Bun and the tools of the checks, with the libraries of the last build
+description: Rust, Task, Bun and the tools of the checks, with what the workspace needs to build on Linux
 inputs:
   tools:
     description: Tools of cargo, divided by commas
     required: true
+  builds:
+    description: Whether the workspace is built, not only read
+    default: 'true'
+  cache:
+    description: Name of the cache with the built libraries, only a run on main writes it
+    default: ${{ github.job }}
 runs:
   using: composite
   steps:
@@ -15,10 +21,25 @@ runs:
     - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
       with:
         tool: ${{ inputs.tools }}
-    # Only the libraries, our crates are built each time.
+    - run: task repo:deps:ubuntu
+      if: inputs.builds == 'true'
+      shell: bash
+    # Ghostty has its library ready for macOS alone, on Linux it takes minutes to build.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.builds == 'true'
+      id: ghostty
+      with:
+        path: lib/ghostty-vt
+        key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taskfiles/ghostty.yml') }}
+    - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      if: inputs.builds == 'true' && steps.ghostty.outputs.cache-hit != 'true'
+      with:
+        version: 0.17.0
+    # Only the libraries, our crates are built each time. What a branch saved, no other could read.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        shared-key: ${{ github.job }}
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     # The rules for TypeScript are in a registry that is only on the computer of the author.
     - run: bun remove @ph/phcs && rm eslint.config.ts
       shell: bash
@@ -27,4 +48,11 @@ runs:
     - run: |
         git config --global user.name CI
         git config --global user.email ci@example.invalid
+      shell: bash
+    # On macOS the tests hide the settings of the computer from Claude Code. There are none here, so
+    # the program runs without the profile: sandbox-exec -p PROFILE PROGRAM…
+    - run: |
+        printf '#!/bin/sh\nshift 2\nexec "$@"\n' | sudo tee /usr/local/bin/sandbox-exec >/dev/null
+        sudo chmod +x /usr/local/bin/sandbox-exec
+      if: inputs.builds == 'true'
       shell: bash

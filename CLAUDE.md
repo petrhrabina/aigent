@@ -15,7 +15,7 @@
 - Log každého běhu a deník problémů jsou v `~/.aigent/logs`. `task errors` vypíše problémy posledního běhu, `task errors -- 3` celý třetí od konce: co uživatel dělal, co předcházelo, stav a řetěz příčin. Když v souboru běhu chybí poslední řádek „the run ended“, aplikace spadla.
 - Každé tlačítko má tooltip, který řekne, co udělá. Hlídá to `task checks:lint:structure`.
 - `pub` má v knihovně jen to, co čte jiný crate, jinak `pub(crate)`. Moduly netvoří kruhy. Hlídá to `task checks:lint:structure`, starší nálezy v `xtask/baseline.txt` se smí jen ubírat.
-- Před commitem hook pustí jen rychlé kontroly bez překladu (`task checks:commit`: formát, pravidla stavby). Clippy a testy pouští CI na GitHubu po každém pushi do větve `next`. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
+- Před commitem hook pustí jen rychlé kontroly bez překladu (`task checks:commit`: formát, pravidla stavby). Clippy a testy pouští CI na GitHubu nad každým PR. `task checks:full`, tedy všechny kontroly zdarma i dlouhé náhodné testy, se pouští jen po velkém celku práce. `task checks:build` před vydáním pouští uživatel, agent jen na jeho výslovný pokyn. Druhy testů a kam který patří: [docs/testing.md](docs/testing.md).
 - Změna crate nesmí znovu překládat víc crates než dřív: počty jsou v `xtask/rebuilds.txt` a smí jen klesat. Hlídá to `task checks:lint:structure`, řádek nového crate přidá `task checks:lint:structure:fix`.
 - Než rozdělíš crate, podívej se na `task crates:analyze` (co ušetří překlad) a `task crates:exports` (co patří jinam).
 
@@ -55,21 +55,21 @@
 
 ### Vždy
 
-- Pracuje se ve větvi `next`. Po každém dílčím celku commit a push, testuje CI (`.github/workflows/ci.yml`). Repozitář je veřejný: nic soukromého do něj nepatří.
-- Při každém pushi se podívej, jestli předchozí běh CI nespadl (`gh run list --branch next`). Když ano, oprav to hned: lokálně pusť jen testy, které spadly, a pushni opravu.
+- Práce jde do `main` přes PR z vlastní větve. Po každém dílčím celku commit a push. Repozitář je veřejný: nic soukromého do něj nepatří, ani do popisu PR.
+- **Popis PR je celý plán** (`gh pr create --body-file <soubor plánu>`) ve tvaru, který chce hook na `ExitPlanMode`: `# Název`, úkoly `## 1. Název`, pod každým `Cíl: …` a seznam kritérií. Bez něj CI nic dalšího nespustí. Když se záměr změní, uprav i popis: Claude v CI podle něj pozná, co je správně.
+- **Dál běží PR samo:** CI ho otestuje na Linuxu, spadlé CI opraví Claude commitem do větve a zelené PR se sloučí (squash). Rozdělanou práci proto otevírej jako draft: ten se neopravuje ani neslučuje. Jak to funguje: [docs/testing.md](docs/testing.md#pull-request).
+- Než v takové větvi pokračuješ, udělej `git pull`, může v ní být oprava od Clauda. Když opravu zamítl, je v komentáři PR otázka: rozhodne ji uživatel a oprava se udělá lokálně.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
-- `main` se posune na `next`, až když je CI zelené a uživatel to chce.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
 - Lokálně pouštěj jen clippy nad crates, které měníš, a vybrané testy podle jména. Celé sady testů patří CI.
-- Hotovou větev sluč v hlavní složce: `git merge <větev>` se zastaví před commitem, dokončí ho `git commit`, a tím projde stejným hookem. Naráz smí běžet jen jedno sloučení.
-- Když sloučení neprojde a příčina je ve větvi, vrať ho `git merge --abort`, oprav ji tam a sluč znovu.
+- Když je PR v konfliktu s `main`, CI se nespustí a nic ho neopraví: přimerguj do větve `origin/main` lokálně.
 - Hooky nikdy nepřeskakuj přes `--no-verify`.
 - Nový worktree dostane od hooku klon `target/checks` (kontroly a testy) a `target/fastdev` (spuštění aplikace) z hlavní složky, takže překládá jen náš kód. Úlohy Tasku překládají přes `sccache`, když je nainstalovaný (`brew install sccache`).
-- Push do větve `next` patří k práci, do jiných větví jen na pokyn uživatele.
+- Push do vlastní větve a otevření PR patří k práci, do cizích větví jen na pokyn uživatele. Do `main` se nepushuje.
 
 ### Implementace z plan mode
 
-- Kód píše jeden agent na pozadí přímo v hlavní složce ve větvi `next`, bez worktree. Zadání dostává po dílčích částech, týž agent pokračuje další.
+- Kód píše jeden agent na pozadí přímo v hlavní složce ve větvi toho plánu, bez worktree. Zadání dostává po dílčích částech, týž agent pokračuje další.
 - Agent necommituje. Pouští jen clippy nad crates, které mění, a testy, které napsal nebo změnil. Celé sady nepouští.
 - Zadání obsahuje jen to, co agent potřebuje: místo „přečti celý plán“ jmenuje konkrétní části a soubory. Agent nedostává historii rozhovoru.
 - Hlavní session projde diff, vrátí případné chyby, pak commitne a pushne. Náhledy okna a měření rychlosti ověřuje sama.
@@ -80,4 +80,4 @@
 ### Implementace mimo plan mode
 
 - Pracuje hlavní session sama v hlavní složce, bez worktree.
-- Když na změně pracuje uživatel s agentem spolu, zkouší si ji uživatel přes `task run`. Větev se slučuje až ve chvíli, kdy řekne, že je to podle jeho představ.
+- Když na změně pracuje uživatel s agentem spolu, zkouší si ji uživatel přes `task run`. PR do té doby zůstane draft, označí se za připravené, až když řekne, že je to podle jeho představ.

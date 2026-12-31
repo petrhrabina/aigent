@@ -12,7 +12,7 @@ Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
 ## Před commitem
 
-Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
+Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI nad pull requestem.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -21,19 +21,38 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 
-## Po pushi
+## Pull request
 
-Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+Každé PR testuje GitHub Actions na Linuxu. Co spadne, opraví Claude, a co projde, se samo sloučí.
+
+```mermaid
+flowchart LR
+  PR[PR] --> P[Plan]
+  P --> T[Lint, Clippy, Window, Parts]
+  T -->|prošlo| M[Sloučení]
+  T -->|spadlo| C[Claude]
+  C -->|commit| P
+  C -->|neví| U[Komentář pro autora]
+```
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
-| Lint | formát, pravidla stavby, překlepy, závislosti, licence, provázanost, clippy nad celým kódem i testy, odkazy v dokumentaci |
+| Plan | popis PR je plán ve správném tvaru (`.github/scripts/plan.ts`), jinak se nic dalšího nespustí |
+| Lint | `task checks:static`: formát, pravidla stavby, překlepy, závislosti, licence, provázanost |
+| Clippy | clippy nad celým kódem i testy, odkazy v dokumentaci |
 | Window | testy okna (`workbench`) |
 | Parts | testy ostatních crates a příklady v komentářích |
+| CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
 
-- **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
-- **Co CI nedělá:** dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
-- **Testy změněných crates** pustí ručně `task test:changed`.
+- **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka, které není draft.
+- **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy, pustí si spadlé testy a jeho opravu ještě jednou ověří samotné workflow. Commit jde do větve PR a celé CI běží znovu. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
+- **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se v komentáři zeptá. Draft a PR se špatným plánem neopravuje.
+- **Náhodný pád** spustí spadlé joby jednou znovu.
+- **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
+- **Přístupy:** pushuje a slučuje GitHub App (`CI_APP_CLIENT_ID`, `CI_APP_KEY`), protože po pushi s `GITHUB_TOKEN` se CI nespustí. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
+- **Co CI nedělá:** macOS, dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
+- **Čím se Linux liší:** nepřekládá se crate `app`, protože volá Objective-C, a místo `sandbox-exec` se program spustí rovnou. Knihovna Ghostty se překládá ze zdrojů a drží ji cache.
+- **Lokálně:** `gh run view <id> --log-failed` vypíše, proč běh spadl, `task test -- <název>` pustí jeden test, `task test:changed` testy změněných crates.
 
 ## Po větším celku
 
@@ -77,8 +96,6 @@ Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `f
 - **Nové měření** je volání `Limits::say(jméno, popis, časy)` v příkladu a tabulka `[příklad.jméno]` v souboru mezí. Společný kód je v `crates/window/examples/support/limits.rs`.
 
 Kolik snímků okno nakreslí mezi klávesou a písmenem hlídá v CI test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
-
-Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
 
 ## Okno
 
