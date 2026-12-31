@@ -1,12 +1,14 @@
-# Has GitHub merge each pull request of the owner and of Claude once `CI` passes.
+# Has GitHub merge each pull request of the owner and of Claude once `CI` passes. It is asked for when
+# CI starts, so a draft is left alone until it is made ready, which starts CI again.
 #
-# `pull_request_target` takes this file from main, so a pull request cannot change it. Its code is
-# not checked out here.
+# `workflow_run` takes this file from main, so a pull request cannot change it. `pull_request_target`
+# would too, but GitHub blocks it in public repositories.
 name: Auto-merge
 
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
 
 permissions: {}
 
@@ -14,9 +16,9 @@ jobs:
   enable:
     name: Enable auto-merge
     if: >-
-      !github.event.pull_request.draft
-      && contains(fromJSON(format('["{0}", "aigent-claude[bot]"]', github.repository_owner)), github.event.pull_request.user.login)
-      && github.event.pull_request.head.repo.full_name == github.repository
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.pull_requests[0]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,7 +30,15 @@ jobs:
           private-key: ${{ secrets.CI_APP_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - run: gh pr merge "$URL" --auto --squash
+      - shell: bash
         env:
-          URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          pull=$(gh api "repos/$GH_REPO/pulls/$NUMBER")
+          if jq -e --arg owner "$OWNER" \
+            '.state == "open" and (.draft | not) and .base.ref == "main" and (.user.login | IN($owner, "aigent-claude[bot]"))' <<< "$pull"; then
+            gh pr merge "$NUMBER" --auto --squash
+          fi
