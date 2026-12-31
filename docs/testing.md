@@ -12,7 +12,7 @@ Chybějící nástroje doinstaluje `task repo:setup:tools`.
 
 ## Před commitem
 
-Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepouští ručně.
+Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 
 | Úloha | Co kontroluje |
 | --- | --- |
@@ -20,8 +20,20 @@ Jediná brána. Co je commitnuté, to prošlo, proto se před commitem nic nepou
 | `checks:lint:structure` | pravidla stavby, trvají pár sekund: nečtené exporty, kruhy mezi moduly, závislosti proti směru a kolik crates se znovu přeloží po změně každého crate (`xtask/rebuilds.txt`, číslo smí jen klesat) |
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
-| `checks:lint` | clippy nad celým kódem i testy, tedy i to, že se vše přeloží |
-| `test:changed` | testy crates, které se změnily. Testy toho, co na nich stojí, běží až v `checks:full`. Commit bez kódu netestuje nic |
+
+## Po pushi
+
+Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na macOS. Běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+
+| Úloha CI | Co kontroluje |
+| --- | --- |
+| Lint | formát, pravidla stavby, překlepy, závislosti, licence, provázanost, clippy nad celým kódem i testy, odkazy v dokumentaci |
+| Window | testy okna (`workbench`) |
+| Parts | testy ostatních crates a příklady v komentářích |
+
+- **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
+- **Co CI nedělá:** dlouhé náhodné testy, meze rychlosti a pravidla `@ph/phcs` pro TypeScript. Ta jsou v registru, který je jen na počítači autora. Všechno tohle je v `checks:full`.
+- **Testy změněných crates** pustí ručně `task test:changed`.
 
 ## Po větším celku
 
@@ -64,7 +76,7 @@ Testy okna běží v `test:unit`, viz níže. Testy starého okna jsou v tagu `f
 - **Jen čísla** bez mezí vypíše příklad sám: `cargo run --profile fastdev -p workbench --example terminal`. S mezemi má za `--` argument `--limits .config/speed.toml`.
 - **Nové měření** je volání `Limits::say(jméno, popis, časy)` v příkladu a tabulka `[příklad.jméno]` v souboru mezí. Společný kód je v `crates/window/examples/support/limits.rs`.
 
-Kolik snímků okno nakreslí mezi klávesou a písmenem, hlídá u každého commitu, který mění terminál nebo `workbench`, test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
+Kolik snímků okno nakreslí mezi klávesou a písmenem hlídá v CI test `a_key_draws_one_frame_and_the_letter_is_in_it`. Že výstup terminálu nestaví znovu sidebar, střed ani thread, hlídá `the_output_of_a_terminal_builds_only_its_screen`.
 
 Sloučení jde stejnou branou: `task repo:setup` nastaví `main` tak, že se `git merge` zastaví před commitem a dokončí ho `git commit`.
 

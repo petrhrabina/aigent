@@ -1,0 +1,88 @@
+# Tests what was pushed to `next`, the branch of the work. What each part checks: docs/testing.md.
+name: CI
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+# One run at a time. Of those that wait GitHub keeps only the newest, which has all the others in it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # sccache of .cargo/config.toml is for more folders on one computer.
+  RUSTC_WRAPPER: ''
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-shear,cargo-deny,cargo-coupling,typos
+      # A fault of one does not hide those of the others.
+      - run: task checks:fmt:check
+      - run: task checks:lint:structure
+        if: '!cancelled()'
+      - run: task checks:lint:xtask
+        if: '!cancelled()'
+      - run: task checks:spell
+        if: '!cancelled()'
+      - run: task checks:lint:deps
+        if: '!cancelled()'
+      - run: task checks:lint:coupling
+        if: '!cancelled()'
+      - run: task checks:lint:licenses
+        if: '!cancelled()'
+      - run: task checks:lint
+        if: '!cancelled()'
+      - run: task checks:doc
+        if: '!cancelled()'
+
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Window, tests: package(workbench) }
+          - { name: Parts, tests: not package(workbench) }
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest
+      - run: task test -- --no-fail-fast --status-level fail --final-status-level fail -E "$TESTS"
+        env:
+          TESTS: ${{ matrix.tests }}
+      - run: task test:doc
+        if: "!cancelled() && matrix.name == 'Parts'"
+
+  # What waits was pushed before anybody knew of the fault, so it has it too.
+  stop:
+    name: Stop what waits
+    needs: [lint, test]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          for state in pending queued; do
+            gh run list --workflow ci.yml --branch "$GITHUB_REF_NAME" --status "$state" --json databaseId --jq '.[].databaseId'
+          done | grep -vx "$GITHUB_RUN_ID" | sort -u | xargs -n 1 gh run cancel || true
