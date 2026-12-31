@@ -401,6 +401,25 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_thread_made_while_the_list_is_read_stays_open(cx: &mut TestAppContext) {
+    let test = start("state-thread-made", cx);
+    // The order of the two in the background is by chance.
+    for _ in 0..30 {
+        let before = test.read_with(cx, |state, _| state.shown_thread().cloned());
+        test.act(cx, |state, cx| {
+            state.create_thread(cx);
+            talk(state, cx, Threads::read_list);
+        });
+        test.read_with(cx, |state, cx| {
+            let shown = state.shown_thread().expect("the new thread is open");
+            assert_ne!(Some(shown), before.as_ref());
+            assert!(state.find_thread(shown, cx).is_some());
+        });
+    }
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
 fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext) {
     let test = start("state-chat", cx);
     test.act(cx, window::WindowState::create_thread);
