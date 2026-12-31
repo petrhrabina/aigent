@@ -53,10 +53,9 @@ tasks:
       SOURCE: '{{.FOLDER}}/source'
     status:
       - test "$(cat {{.FOLDER}}/version)" = "{{.SOURCE_SHA256}}"
-    preconditions:
-      - sh: command -v zig
-        msg: 'Chybí Zig 0.17: https://ziglang.org/download'
     cmds:
+      # Ne v preconditions: ty se ověřují, i když je knihovna hotová a Zig není potřeba.
+      - "command -v zig || { echo 'Chybí Zig 0.17: https://ziglang.org/download' >&2; exit 1; }"
       - rm -rf {{.FOLDER}}
       - mkdir -p {{.SOURCE}}
       - defer: rm -rf {{.SOURCE}}
