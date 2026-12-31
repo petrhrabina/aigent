@@ -1,11 +1,9 @@
 # Breaks the changed code on purpose and lists what no test noticed (cargo-mutants). It takes hours, so it
-# runs by hand, or when this file changes. A missed one fails nothing: it is a line to look at.
+# runs by hand. A missed one fails nothing: it is a line to look at. Only the tests of the crate with the line
+# are run, those of the crates above it can notice it still.
 name: Mutants
 
 on:
-  push:
-    branches: [next]
-    paths: [.github/workflows/mutants.yml]
   workflow_dispatch:
     inputs:
       base:
@@ -22,8 +20,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   RUSTC_WRAPPER: ''
-  # The commit before the terminal, the servers and the files were rewritten.
-  BASE: ${{ inputs.base || '8204e147' }}
+  BASE: ${{ inputs.base }}
 
 jobs:
   mutants:
@@ -51,9 +48,10 @@ jobs:
       - run: task claude_agent:build ghostty:library
       - run: git diff --default-prefix "$(git merge-base "$BASE" HEAD)" HEAD > "$RUNNER_TEMP/changes.diff"
       # 2 says that some were missed, 3 that some never ended.
-      - run: >-
-          cargo mutants --in-place --no-shuffle --output "$RUNNER_TEMP" --in-diff "$RUNNER_TEMP/changes.diff"
-          $CRATES || [ $? -eq 2 ] || [ $? -eq 3 ]
+      - run: |
+          # shellcheck disable=SC2086 # More arguments.
+          cargo mutants --in-place --no-shuffle --output "$RUNNER_TEMP" --in-diff "$RUNNER_TEMP/changes.diff" $CRATES ||
+            case $? in 2 | 3) ;; *) exit 1 ;; esac
         env:
           CRATES: ${{ matrix.crates }}
       - run: cat "$RUNNER_TEMP/mutants.out/missed.txt" | tee -a "$GITHUB_STEP_SUMMARY"
