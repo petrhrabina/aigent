@@ -22,8 +22,10 @@ mod drafts;
 mod engine;
 mod error;
 mod fetch;
+mod given;
 mod local;
 mod model;
+mod pages;
 mod run;
 mod said;
 mod shape;
@@ -37,7 +39,7 @@ use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use loadable::Listing;
-use record::{Owner, SchemaInfo};
+use record::SchemaInfo;
 use serde_json::Value;
 use workspace::WorkspaceId;
 
@@ -47,10 +49,12 @@ pub use definition::{Definition, StepDefinition};
 pub use draft::{Change, Draft, StepKey};
 pub use engine::{Folders, LocalEngine, Setup, Variables};
 pub use error::Error;
+pub use given::has_page;
 pub use model::{
     Agent, BrickInfo, BusyRun, Call, Joint, NewRun, Problem, Run, RunId, State,
     Step, StepRun, Tokens, Tool, ToolCall, Trial, Workflow, WorkflowId,
 };
+pub use shape::PAGE;
 pub use state::{Event, Workflows};
 
 /// What an engine says by itself.
@@ -87,7 +91,7 @@ pub trait Engine: Send + Sync {
     /// Fails when the folder of the schemas cannot be read.
     fn schemas(&self) -> Result<Vec<SchemaInfo>, Error>;
 
-    /// The workflows of the workspace and of its projects.
+    /// The workflows of the workspace.
     ///
     /// # Errors
     ///
@@ -104,14 +108,14 @@ pub trait Engine: Send + Sync {
     /// [`Error::NoWorkflow`] when there is none.
     fn definition(&self, workflow: &WorkflowId) -> Result<Value, Error>;
 
-    /// All that is wrong with a definition. An `owner` without a project is for all of them.
+    /// All that is wrong with a definition of this workspace.
     ///
     /// # Errors
     ///
     /// Fails when the check could not be made. What is wrong with the definition is no error.
     fn check(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         definition: &Value,
     ) -> Result<Vec<Problem>, Error>;
 
@@ -127,7 +131,7 @@ pub trait Engine: Send + Sync {
     /// [`Error::NoWorkspace`] when it has no place.
     fn save(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         workflow: Option<&WorkflowId>,
         definition: &Value,
     ) -> Result<WorkflowId, Error>;
@@ -147,7 +151,7 @@ pub trait Engine: Send + Sync {
     /// that fails is a [`Trial`] too.
     fn try_step(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         step: &Value,
         input: Option<&Value>,
     ) -> Result<Trial, Error>;
@@ -169,12 +173,12 @@ pub trait Engine: Send + Sync {
     /// The runs that would end with this process, of all workspaces. It does not wait.
     fn busy(&self) -> Vec<BusyRun>;
 
-    /// Starts a run and does not wait for it. A workflow runs only once at a time in a project, so a
-    /// second click does not pay for it again.
+    /// Starts a run and waits only for the pages that it is given. A workflow runs only once at a time in a
+    /// folder, so a second click does not pay for it again.
     ///
     /// # Errors
     ///
-    /// Why it may not run: [`Error::Running`], [`Error::Dearer`], [`Error::WrongInput`],
+    /// Why it may not run: [`Error::Running`], [`Error::Dearer`], [`Error::WrongInput`], [`Error::WrongPage`],
     /// [`Error::CannotRun`] and others.
     fn start(&self, new: &NewRun) -> Result<RunId, Error>;
 

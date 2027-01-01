@@ -50,7 +50,6 @@ impl Script {
             name: self.name.into(),
             description: self.description.into(),
             result: self.result.into(),
-            project: None,
             input: self.input.map(|(name, schema)| SchemaInfo {
                 name: name.into(),
                 schema: schema.clone(),

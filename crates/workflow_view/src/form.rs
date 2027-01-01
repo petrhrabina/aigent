@@ -11,18 +11,23 @@ use gpui_kit::component::{
     form::{Field as FieldRow, v_form},
     h_flex,
     input::{Input, InputEvent, InputState, NumberInput, Textarea, TextareaState},
+    select::SelectEvent,
     switch::Switch,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EventEmitter, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Styled, TestSupportExt,
+    IntoElement, ParentElement, Render, SharedString, Styled, Task, TestSupportExt,
     Window, assets, div, px,
 };
+use page::Names;
 use serde_json::{Map, Value};
+use window::WindowState;
+use workflow::PAGE;
 
 use crate::menu::{Choice, choose};
+use crate::page_choice::{PageChoice, PageItem, page_choice, page_field, set_pages};
 
 /// Something in the form is another than before.
 pub(crate) struct FormChanged;
@@ -36,11 +41,23 @@ const LONG: [&str; 2] = ["text/markdown", "text/plain"];
 pub(crate) struct SchemaForm {
     /// Before the ids of its elements.
     id: SharedString,
-    /// The whole schema, its references lead there.
-    root: Value,
+    known: Known,
+    /// Of what the list of pages was made last, and the reading of it.
+    listed: Option<(usize, Names)>,
+    listing: Option<Task<()>>,
+    /// Why some of the pages are not in the list.
+    not_listed: Option<String>,
     node: Node,
     /// The places as in `context/0/page`, and why.
     problems: Vec<(String, String)>,
+}
+
+/// What the fields are made of.
+struct Known {
+    /// The whole schema, its references lead there.
+    root: Value,
+    /// Those that can be chosen, empty until they are read.
+    pages: Vec<PageItem>,
 }
 
 /// One value.
@@ -57,6 +74,8 @@ enum Kind {
     Text(Entity<InputState>),
     Long(Entity<TextareaState>),
     Number(Entity<InputState>),
+    /// The name of a page.
+    Page(Entity<PageChoice>),
     Choice {
         options: Vec<Value>,
         chosen: Option<Value>,
@@ -90,6 +109,7 @@ struct Field {
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     Text,
+    Page,
     Number,
     Choice,
     YesNo,
@@ -166,6 +186,7 @@ fn shape_of(root: &Value, schema: &Value) -> Shape {
         };
     }
     match schema["type"].as_str() {
+        Some("string") if schema["format"] == PAGE => Shape::Page,
         Some("string") => Shape::Text,
         Some("integer" | "number") => Shape::Number,
         Some("boolean") => Shape::YesNo,
@@ -188,7 +209,7 @@ fn shape_of(root: &Value, schema: &Value) -> Shape {
 /// Whether a field of this shape can show the value without losing a part of it.
 fn can_show(root: &Value, schema: &Value, value: &Value) -> bool {
     match shape_of(root, schema) {
-        Shape::Text => value.is_string(),
+        Shape::Text | Shape::Page => value.is_string(),
         Shape::Number => value.is_number(),
         Shape::Choice => list(schema, "enum").contains(value),
         Shape::YesNo => value.is_boolean(),
@@ -220,6 +241,7 @@ fn name_of_option(root: &Value, option: &Value) -> String {
     }
     match shape_of(root, option) {
         Shape::Text => "Text".to_string(),
+        Shape::Page => "Page".to_string(),
         Shape::Number => "Number".to_string(),
         Shape::YesNo => "Yes or no".to_string(),
         Shape::Fields => {
@@ -367,13 +389,14 @@ fn limited(schema: &Value, mut input: InputState) -> InputState {
 
 impl Node {
     fn new(
-        root: &Value,
+        known: &Known,
         schema: &Value,
         given: Option<&Value>,
         depth: usize,
         window: &mut Window,
         cx: &mut Context<SchemaForm>,
     ) -> Self {
+        let root = &known.root;
         let schema = resolved(root, schema);
         let can_be_shown = given.is_none_or(|it| can_show(root, schema, it));
         let shape = if can_be_shown && depth < DEEPEST {
@@ -382,7 +405,7 @@ impl Node {
             Shape::Json
         };
         let mut make = |schema: &Value, given: Option<&Value>| {
-            Self::new(root, schema, given, depth + 1, window, cx)
+            Self::new(known, schema, given, depth + 1, window, cx)
         };
         let kind = match shape {
             Shape::Fields => Kind::Fields(fields_of(schema, given, make)),
@@ -425,6 +448,16 @@ impl Node {
                 } else {
                     Kind::Text(input(text, window, cx))
                 }
+            }
+            Shape::Page => {
+                let chosen = given.and_then(Value::as_str);
+                let choice = page_choice(&known.pages, chosen, window, cx);
+                cx.subscribe(&choice, |_, _, _: &SelectEvent<_>, cx| {
+                    cx.emit(FormChanged);
+                    cx.notify();
+                })
+                .detach();
+                Kind::Page(choice)
             }
             Shape::Number => {
                 let with = |input| limited(schema, input);
@@ -474,6 +507,10 @@ impl Node {
                     text => Some(number_of(text)),
                 }
             }
+            Kind::Page(choice) => {
+                let chosen = choice.read(cx).selected_value();
+                chosen.map(|it| it.as_str().into())
+            }
             Kind::Choice { chosen, .. } => chosen.clone(),
             Kind::YesNo(is_on) => is_on.map(Value::Bool),
             Kind::Several { chosen, .. } => {
@@ -515,7 +552,7 @@ impl Node {
     /// The value of an item, which cannot be left out.
     fn filled(&self, cx: &App) -> Value {
         self.value(true, cx).unwrap_or_else(|| match &self.kind {
-            Kind::Text(_) | Kind::Long(_) => "".into(),
+            Kind::Text(_) | Kind::Long(_) | Kind::Page(_) => "".into(),
             Kind::Either { node, .. } => node.filled(cx),
             _ => Value::Null,
         })
@@ -561,6 +598,30 @@ impl Node {
         }
         let read = serde_json::from_str::<Value>(&text);
         read.err().map(|error| error.to_string())
+    }
+
+    /// Gives the pages to all fields that choose one of them.
+    fn set_pages(&self, pages: &[PageItem], window: &mut Window, cx: &mut App) {
+        match &self.kind {
+            Kind::Page(choice) => set_pages(choice, pages, window, cx),
+            Kind::List(items) => {
+                for item in items {
+                    item.set_pages(pages, window, cx);
+                }
+            }
+            Kind::Map(entries) => {
+                for (_, item) in entries {
+                    item.set_pages(pages, window, cx);
+                }
+            }
+            Kind::Fields(fields) => {
+                for field in fields {
+                    field.node.set_pages(pages, window, cx);
+                }
+            }
+            Kind::Either { node, .. } => node.set_pages(pages, window, cx),
+            _ => {}
+        }
     }
 
     fn child(&mut self, index: usize) -> Option<&mut Self> {
@@ -611,16 +672,65 @@ impl SchemaForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let known = Known {
+            root: schema.clone(),
+            pages: Vec::new(),
+        };
         Self {
             id: id.into(),
-            node: Node::new(schema, schema, given, 0, window, cx),
-            root: schema.clone(),
+            node: Node::new(&known, schema, given, 0, window, cx),
+            known,
+            listed: None,
+            listing: None,
+            not_listed: None,
             problems: Vec::new(),
         }
     }
 
     pub(crate) fn schema(&self) -> &Value {
-        &self.root
+        &self.known.root
+    }
+
+    /// Reads the pages to choose from, when the form has some and they can be others than the last time.
+    pub(crate) fn follow_pages(
+        &mut self,
+        state: &Entity<WindowState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !workflow::has_page(&self.known.root) {
+            return;
+        }
+        let listed = state.read(cx).pages_to_choose(cx);
+        if self.listed == listed {
+            return;
+        }
+        self.listed = listed;
+        let Some(reading) = state.read(cx).list_pages(cx) else {
+            return;
+        };
+        // A new reading takes the place of the last one.
+        self.listing = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let told = this.update_in(cx, |this, window, cx| {
+                let why = |error: &page::Error| {
+                    format!("Some pages cannot be listed: {error}")
+                };
+                this.not_listed = match &read {
+                    Ok(listing) => listing.problems.first().map(why),
+                    Err(error) => Some(why(error)),
+                };
+                if let Ok(listing) = read {
+                    let pages = listing.items.into_iter().map(PageItem::from);
+                    this.known.pages = pages.collect();
+                    this.node.set_pages(&this.known.pages, window, cx);
+                }
+                cx.notify();
+            });
+            if told.is_err() {
+                tracing::trace!("the pages were listed after the form was closed");
+            }
+        }));
     }
 
     /// What is filled in.
@@ -640,7 +750,7 @@ impl SchemaForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.node = Node::new(&self.root, &self.root, value, 0, window, cx);
+        self.node = Node::new(&self.known, &self.known.root, value, 0, window, cx);
         cx.emit(FormChanged);
         cx.notify();
     }
@@ -671,7 +781,7 @@ impl SchemaForm {
         let Some(node) = found else {
             return;
         };
-        let root = &self.root;
+        let known = &self.known;
         let depth = node.depth + 1;
         let mut schema = node.schema.clone();
         let mut kind = &mut node.kind;
@@ -695,11 +805,11 @@ impl SchemaForm {
             }
             (Kind::List(items), Act::Add) => {
                 let of = &schema["items"];
-                items.push(Node::new(root, of, None, depth, window, cx));
+                items.push(Node::new(known, of, None, depth, window, cx));
             }
             (Kind::Map(entries), Act::Add) => {
                 let of = &schema["additionalProperties"];
-                let node = Node::new(root, of, None, depth, window, cx);
+                let node = Node::new(known, of, None, depth, window, cx);
                 let name = input(String::new(), window, cx);
                 name.update(cx, |name, cx| name.focus(window, cx));
                 entries.push((name, node));
@@ -715,7 +825,7 @@ impl SchemaForm {
                 Act::Variant(index),
             ) => {
                 *chosen = index;
-                **node = Node::new(root, &options[index], None, depth, window, cx);
+                **node = Node::new(known, &options[index], None, depth, window, cx);
             }
             _ => return,
         }
@@ -786,7 +896,11 @@ impl SchemaForm {
         let problem = node
             .broken(cx)
             .map(|why| format!("This is not JSON: {why}"))
-            .or_else(|| self.problem_at(place, &node.names(cx)));
+            .or_else(|| self.problem_at(place, &node.names(cx)))
+            .or_else(|| {
+                let is_page = matches!(node.kind, Kind::Page(_));
+                self.not_listed.clone().filter(|_| is_page)
+            });
         let row =
             row.when(!description.is_empty(), |row| row.description(description));
         match problem {
@@ -820,6 +934,7 @@ impl SchemaForm {
             Kind::Text(input) => {
                 writes(Input::new(input).small().into_any_element())
             }
+            Kind::Page(choice) => writes(page_field(choice, is_required)),
             Kind::Number(input) => {
                 writes(NumberInput::new(input).small().into_any_element())
             }
@@ -933,7 +1048,7 @@ impl SchemaForm {
         place: &str,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let name = |option: &Value| name_of_option(&self.root, option);
+        let name = |option: &Value| name_of_option(&self.known.root, option);
         let choices = options.iter().enumerate().map(|(index, option)| {
             let act = Self::on(at, Act::Variant(index), cx);
             Choice::new(name(option), index == chosen, act)

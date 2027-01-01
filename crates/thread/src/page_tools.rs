@@ -5,15 +5,9 @@ use std::error::Error;
 use std::sync::Arc;
 
 use claude_agent::Tool;
-use page::{LocalPages, Page, Scope, Source as _};
-use project::ProjectId;
+use page::{LocalPages, Names, Page, Scope, Source as _};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use workspace::WorkspaceId;
-
-/// The pages of projects have this before their names, and then the name of the project: see [`folder_of`]. No
-/// page of a workspace begins so, on the disk that folder has the templates of projects.
-const OF_PROJECTS: &str = "projects/";
 
 /// How many letters a tool answers with at most, about ten thousand tokens. Claude Code itself cuts an
 /// answer of 25 thousand.
@@ -29,13 +23,6 @@ const FOUND_LETTERS: usize = 200;
 const LIST: &str = "list_pages";
 const READ: &str = "read_page";
 const SEARCH: &str = "search_pages";
-
-/// For whom the pages are read.
-pub(crate) struct Reader {
-    pub workspace: WorkspaceId,
-    /// With their names, those that are not put away.
-    pub projects: Vec<(ProjectId, String)>,
-}
 
 #[derive(Deserialize, JsonSchema)]
 struct ListInput {}
@@ -67,7 +54,7 @@ pub(crate) fn names() -> Vec<String> {
 
 pub(crate) fn tools(
     pages: &Arc<LocalPages>,
-    reader: impl Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
+    names: impl Fn() -> Result<Names, String> + Clone + Send + Sync + 'static,
 ) -> Vec<Tool> {
     vec![
         Tool::new(
@@ -76,19 +63,19 @@ pub(crate) fn tools(
              of a project is named `projects/<project>/<page>.mdx`; in the name of the project `/`, `%` and \
              a few other characters are written as `%2F`, so use it as it is listed. Pages are made of \
              current data, so they are always up to date.",
-            answering(pages, &reader, list),
+            answering(pages, &names, list),
         ),
         Tool::new(
             READ,
             "Reads one page of documentation of the workspace or of a project as Markdown, or only one \
              section of it.",
-            answering(pages, &reader, read),
+            answering(pages, &names, read),
         ),
         Tool::new(
             SEARCH,
             "Finds pages of documentation by words in their titles and text, with the lines that have \
              them. It searches the workspace and all its projects.",
-            answering(pages, &reader, search),
+            answering(pages, &names, search),
         ),
     ]
 }
@@ -97,73 +84,31 @@ pub(crate) fn tools(
 /// nobody else has them.
 fn answering<Input: 'static, Whose>(
     pages: &Arc<LocalPages>,
-    reader: &Whose,
-    answer: fn(&LocalPages, &Reader, &Input) -> Result<String, String>,
+    names: &Whose,
+    answer: fn(&LocalPages, &Names, &Input) -> Result<String, String>,
 ) -> impl Fn(Input) -> Result<String, String> + use<Input, Whose>
 where
-    Whose: Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
+    Whose: Fn() -> Result<Names, String> + Clone + Send + Sync + 'static,
 {
-    let (pages, reader) = (Arc::downgrade(pages), reader.clone());
+    let (pages, names) = (Arc::downgrade(pages), names.clone());
     move |input| {
         let pages = pages.upgrade().ok_or("Aigent is closing")?;
-        let reader = reader().map_err(|error| in_words(&error))?;
-        answer(&pages, &reader, &input)
+        answer(&pages, &names()?, &input)
     }
 }
 
 /// An error for Claude, which has no journal: with its causes.
-fn in_words(error: &dyn Error) -> String {
+pub(crate) fn in_words(error: &dyn Error) -> String {
     let parts = [error.to_string()]
         .into_iter()
         .chain(loadable::causes(error));
     parts.collect::<Vec<_>>().join(": ")
 }
 
-/// The name of a project as one folder in the name of a page. What would end the folder or the quotes around it
-/// is written as in an address, and so is `%`, so that two projects never have the same one. Letters outside of
-/// ASCII stay as they are, for Claude to read them.
-fn folder_of(project: &str) -> String {
-    let mut folder = String::new();
-    for (at, letter) in project.char_indices() {
-        let is_hidden = at == 0 && letter == '.';
-        if is_hidden || matches!(letter, '/' | '%' | '`') || letter.is_control() {
-            let mut bytes = [0; 4];
-            let bytes = letter.encode_utf8(&mut bytes).bytes();
-            folder.extend(bytes.map(percent_encoding::percent_encode_byte));
-        } else {
-            folder.push(letter);
-        }
-    }
-    folder
-}
-
-impl Reader {
-    /// Of this name of a page whose it is, and the id it has there.
-    fn find(&self, name: &str) -> Result<(Scope, String), String> {
-        let Some(inner) = name.strip_prefix(OF_PROJECTS) else {
-            let workspace = Scope::Workspace(self.workspace.clone());
-            return Ok((workspace, name.to_string()));
-        };
-        let (folder, id) = inner.split_once('/').unwrap_or((inner, ""));
-        let wanted = percent_encoding::percent_decode_str(folder);
-        let wanted = wanted.decode_utf8_lossy();
-        let projects = self.projects.iter();
-        let same = projects.clone().find(|(_, it)| *it == wanted);
-        // No two names differ only in the case of letters of ASCII.
-        let similar = || {
-            let mut projects = projects;
-            projects.find(|(_, it)| it.eq_ignore_ascii_case(&wanted))
-        };
-        let (project, _) = same.or_else(similar).ok_or_else(|| {
-            format!("There is no project {wanted}, {LIST} says which there are")
-        })?;
-        Ok((Scope::Project(project.clone()), id.to_string()))
-    }
-
-    fn projects(&self) -> impl Iterator<Item = (&str, Scope)> {
-        let projects = self.projects.iter();
-        projects.map(|(id, name)| (name.as_str(), Scope::Project(id.clone())))
-    }
+/// The projects with whose pages they are.
+fn projects(names: &Names) -> impl Iterator<Item = (&str, Scope)> {
+    let projects = names.projects.iter();
+    projects.map(|(id, name)| (name.as_str(), Scope::Project(id.clone())))
 }
 
 /// How many of each group are taken, `most` of all together. Each gets as much as the others, and what a small
@@ -187,12 +132,8 @@ fn shares(counts: &[usize], most: usize) -> Vec<usize> {
     }
 }
 
-fn list(
-    pages: &LocalPages,
-    reader: &Reader,
-    _: &ListInput,
-) -> Result<String, String> {
-    let of_workspace = pages.search(&Scope::Workspace(reader.workspace.clone()), "");
+fn list(pages: &LocalPages, names: &Names, _: &ListInput) -> Result<String, String> {
+    let of_workspace = pages.search(&Scope::Workspace(names.workspace.clone()), "");
     let of_workspace = of_workspace.map_err(|error| in_words(&error))?;
     let mut written = vec!["# Workspace\n".to_string()];
     write_list(&mut written, "", &of_workspace, LISTED);
@@ -202,7 +143,7 @@ fn list(
         let listed = pages.search(&scope, "").map_err(|error| in_words(&error));
         (name.to_string(), listed)
     };
-    let projects: Vec<_> = reader.projects().map(listed).collect();
+    let projects: Vec<_> = projects(names).map(listed).collect();
     let counts = projects.iter();
     let counts: Vec<_> = counts
         .map(|(_, listed)| listed.as_ref().map_or(0, Vec::len))
@@ -214,7 +155,7 @@ fn list(
         written.push(format!("\n# Project {name}\n"));
         match listed {
             Ok(listed) => {
-                let prefix = format!("{OF_PROJECTS}{}/", folder_of(name));
+                let prefix = Names::prefix_of(name);
                 write_list(&mut written, &prefix, listed, share);
             }
             Err(why) => written.push(format!("_The pages cannot be read: {why}_")),
@@ -245,11 +186,16 @@ fn write_list(written: &mut Vec<String>, prefix: &str, pages: &[Page], most: usi
 
 fn read(
     pages: &LocalPages,
-    reader: &Reader,
+    names: &Names,
     input: &ReadInput,
 ) -> Result<String, String> {
     let name = input.page.trim();
-    let (scope, id) = reader.find(name)?;
+    let (scope, id) = names.find(name).map_err(|error| match error {
+        page::Error::NoProject(_) | page::Error::WhichProject(_) => {
+            format!("{error}, {LIST} says which there are")
+        }
+        error => in_words(&error),
+    })?;
     let content = pages.page(&scope, &id);
     let content = content.map_err(|error| in_words(&error))?;
     let mut text = page::markdown(&content);
@@ -270,7 +216,7 @@ fn read(
 
 fn search(
     pages: &LocalPages,
-    reader: &Reader,
+    names: &Names,
     input: &SearchInput,
 ) -> Result<String, String> {
     let query = input.query.to_lowercase();
@@ -278,13 +224,13 @@ fn search(
     if words.is_empty() {
         return Err("The query has no words".to_string());
     }
-    let workspace = Scope::Workspace(reader.workspace.clone());
+    let workspace = Scope::Workspace(names.workspace.clone());
     let listed = pages.search(&workspace, "");
     let listed = listed.map_err(|error| in_words(&error))?;
     let of_workspace = found_in(pages, &workspace, "", listed, &words);
     let of_project = |(name, scope): (&str, Scope)| match pages.search(&scope, "") {
         Ok(listed) => {
-            let prefix = format!("{OF_PROJECTS}{}/", folder_of(name));
+            let prefix = Names::prefix_of(name);
             found_in(pages, &scope, &prefix, listed, &words)
         }
         // Another project can have what is looked for.
@@ -293,7 +239,7 @@ fn search(
             Vec::new()
         }
     };
-    let of_projects: Vec<_> = reader.projects().map(of_project).collect();
+    let of_projects: Vec<_> = projects(names).map(of_project).collect();
 
     // Neither the workspace nor one large project pushes the others out.
     let counts: Vec<_> = of_projects.iter().map(Vec::len).collect();
@@ -494,48 +440,6 @@ mod tests {
         assert_eq!(part_of(&long, 2), "after");
         let longer = "x".repeat(LETTERS * 2);
         assert!(part_of(&longer, 1).chars().count() < LETTERS + 200);
-    }
-
-    #[test]
-    fn a_name_of_a_page_leads_to_one_project() {
-        let names = [
-            "Invoice export",
-            "projects",
-            "guides",
-            "guides/a",
-            "guides%2Fa",
-            "Faktury č. 5",
-            "..",
-            "`a`\nb",
-            "100 %",
-            "Ž",
-            "ž",
-        ];
-        let id = |name: &str| ProjectId::new(format!("of {name}"));
-        let reader = Reader {
-            workspace: WorkspaceId::new("w"),
-            projects: names.map(|it| (id(it), it.to_string())).to_vec(),
-        };
-        let mut folders = std::collections::HashSet::new();
-        for name in names {
-            let folder = folder_of(name);
-            assert!(!folder.contains(['/', '`', '\n']), "{folder}");
-            let page = format!("{OF_PROJECTS}{folder}/a/b.mdx");
-            let (scope, page) = reader.find(&page).unwrap();
-            assert_eq!(scope, Scope::Project(id(name)));
-            assert_eq!(page, "a/b.mdx");
-            assert!(folders.insert(folder), "{name}");
-        }
-        assert_eq!(folder_of("Faktury č. 5/b"), "Faktury č. 5%2Fb");
-        let of = |name: &str| reader.find(name).map(|(scope, _)| scope);
-        let export = Ok(Scope::Project(id("Invoice export")));
-        assert_eq!(of("projects/invoice EXPORT/a.mdx"), export);
-        assert_eq!(of("projects/Invoice%20export/a.mdx"), export);
-        let workspace = Ok(Scope::Workspace(WorkspaceId::new("w")));
-        assert_eq!(of("guides/a.mdx"), workspace);
-        for unknown in ["projects/a.mdx", "projects/nobody/a.mdx"] {
-            assert!(of(unknown).unwrap_err().contains("no project"));
-        }
     }
 
     #[test]

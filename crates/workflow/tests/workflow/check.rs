@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use workflow::{Engine as _, Error, Joint, LocalEngine};
 
-use crate::support::{World, shape, text, whole};
+use crate::support::{World, shape, start_with, text, whole};
 
 fn world() -> World {
     let world = World::new(&[
@@ -51,7 +51,7 @@ fn definition() -> Value {
 
 /// The problems as `step field: message`.
 fn problems(engine: &LocalEngine, world: &World, definition: &Value) -> Vec<String> {
-    let found = engine.check(&world.owner, definition).unwrap();
+    let found = engine.check(&world.workspace, definition).unwrap();
     found
         .into_iter()
         .map(|it| {
@@ -168,12 +168,12 @@ fn each_mistake_is_told_with_its_step_and_field() {
         (
             "/steps/1/settings/context/0/page",
             json!("nothing.mdx"),
-            "analysis settings/context/0: there is no page nothing.mdx",
+            "analysis settings/context/0/page: there is no page nothing.mdx",
         ),
         (
             "/steps/1/settings/context/0/section",
             json!("b"),
-            "analysis settings/context/0: the page about.mdx has no section b",
+            "analysis settings/context/0/page: the page about.mdx has no section b",
         ),
         (
             "/steps/1/record/key",
@@ -256,7 +256,7 @@ fn each_mistake_is_told_with_its_step_and_field() {
         let found = problems(&engine, &world, &changed);
         assert_eq!(found.len(), 1, "{place} {value}: {found:?}");
         assert!(found[0].starts_with(expected), "{place} {value}: {found:?}");
-        let refused = engine.save(&world.owner, None, &changed);
+        let refused = engine.save(&world.workspace, None, &changed);
         assert!(refused.is_err(), "{place} {value}");
     }
 
@@ -293,7 +293,7 @@ fn the_input_of_a_run_is_checked_before_it_begins() {
             "does not fit the schema id: /id: ",
         ),
     ] {
-        let error = world.start_with(&engine, &workflow, input).unwrap_err();
+        let error = start_with(&engine, &workflow, input).unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
     let mut without = definition();
@@ -302,9 +302,9 @@ fn the_input_of_a_run_is_checked_before_it_begins() {
     without.as_object_mut().unwrap().remove("input");
     let workflow = world.save(&engine, &without);
     let input = Some(json!({ "id": 1 }));
-    let error = world.start_with(&engine, &workflow, input).unwrap_err();
+    let error = start_with(&engine, &workflow, input).unwrap_err();
     assert!(error.to_string().contains("takes no input"), "{error}");
-    assert_eq!(engine.runs(&world.owner.workspace).unwrap().items, []);
+    assert_eq!(engine.runs(&world.workspace).unwrap().items, []);
 }
 
 #[test]
@@ -315,7 +315,7 @@ fn only_steps_that_can_give_something_are_offered() {
     let more = json!({ "id": "other", "brick": "fetch", "output": "titled",
         "settings": { "url": "https://example.com" } });
     definition["steps"].as_array_mut().unwrap().push(more);
-    engine.check(&world.owner, &definition).unwrap();
+    engine.check(&world.workspace, &definition).unwrap();
     let said = |definition: &Value, step: &str| -> Vec<String> {
         let joints = engine.joints(definition).into_iter();
         let of_step = joints.filter(|it| it.step == step);
@@ -365,9 +365,9 @@ fn a_run_that_costs_more_than_was_agreed_does_not_begin() {
     let definition = json!({ "name": "Test", "steps": [agent("a"), agent("b")] });
     let workflow = world.save(&engine, &definition);
     // The tests agree to ten dollars.
-    let error = world.start_with(&engine, &workflow, None).unwrap_err();
+    let error = start_with(&engine, &workflow, None).unwrap_err();
     assert!(matches!(error, Error::Dearer(_)), "{error}");
     assert!(error.to_string().contains("can cost 11.00 USD"), "{error}");
-    assert_eq!(engine.runs(&world.owner.workspace).unwrap().items, []);
+    assert_eq!(engine.runs(&world.workspace).unwrap().items, []);
     assert_eq!(engine.busy(), []);
 }

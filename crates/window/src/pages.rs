@@ -3,10 +3,10 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use diagnostics::CALL;
-use gpui_kit::{App, Context, Entity};
-use loadable::Loadable;
-use page::{Content, Page, Pages, Scope};
+use diagnostics::{CALL, Call};
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+use loadable::{Listing, Loadable};
+use page::{Content, NamedPage, Names, PROJECTS, Page, Pages, Scope};
 use serde_json::{Value, json};
 
 use crate::data::View;
@@ -14,9 +14,6 @@ use crate::{NoticeLevel, WindowState};
 
 /// The end of the names of pages.
 const PAGE: &str = ".mdx";
-
-/// The folder of the pages of projects, next to those of workspaces.
-const PROJECTS: &str = "projects";
 
 /// Where a link in a page leads.
 #[derive(Debug, PartialEq)]
@@ -119,6 +116,38 @@ impl WindowState {
             pages.show(workspace);
             pages.open(open, cx);
         });
+    }
+
+    /// Who the pages that can be chosen are of, and the version of their list. While it is the same, the last
+    /// answer of [`Self::list_pages`] holds. `None` when the window cannot show any.
+    #[must_use]
+    pub fn pages_to_choose(&self, cx: &App) -> Option<(usize, Names)> {
+        let workspace = self.data.workspace.as_ref()?.owner().clone();
+        let version = self.pages.as_ref()?.read(cx).version();
+        let projects = self.projects(cx).items().iter().filter(|it| !it.archived);
+        let projects = projects
+            .map(|it| (it.id.clone(), it.name.clone()))
+            .collect();
+        let names = Names {
+            workspace,
+            projects,
+        };
+        Some((version, names))
+    }
+
+    /// All pages of the workspace and of its projects, to choose one by its name. A project that cannot be read
+    /// is in the problems.
+    #[must_use]
+    pub fn list_pages(
+        &self,
+        cx: &App,
+    ) -> Option<Task<Result<Listing<NamedPage, page::Error>, page::Error>>> {
+        let (_, names) = self.pages_to_choose(cx)?;
+        let source = self.pages.as_ref()?.read(cx).source();
+        Some(cx.background_spawn(async move {
+            Call::new("page", "list_pages", names.workspace.as_str())
+                .observe(|| names.pages(source.as_ref()))
+        }))
     }
 
     /// For the journal.

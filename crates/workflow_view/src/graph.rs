@@ -312,7 +312,6 @@ mod tests {
             name: "Test".into(),
             description: String::new(),
             result: String::new(),
-            project: None,
             input: None,
             steps: vec![
                 step("start", &[]),

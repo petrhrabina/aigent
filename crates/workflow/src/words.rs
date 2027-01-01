@@ -35,7 +35,6 @@ pub(crate) fn workflow(id: WorkflowId, definition: &Definition) -> Workflow {
         name: definition.name.clone(),
         description: definition.description.clone(),
         result: results.join(", "),
-        project: None,
         input: definition.input.as_ref().map(|name| SchemaInfo {
             name: name.clone(),
             schema: Value::Null,

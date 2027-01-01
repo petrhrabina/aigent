@@ -207,12 +207,12 @@ impl Overview {
         });
         let runs = runs.map_or(&[][..], Loadable::items).iter().map(|run| {
             let id = run.id.clone();
-            let project = state.find_project(&run.project, cx);
             Activity {
                 time: run.started + run.elapsed,
                 title: run.workflow.name.clone(),
-                detail: project
-                    .map_or_else(String::new, |project| project.name.clone()),
+                detail: state
+                    .place_of_run(run, cx)
+                    .unwrap_or_else(|| "Workflow".to_string()),
                 icon: run_icon(run.state, cx).small().into_any_element(),
                 open: Box::new(move |state, cx| state.open_run(id.clone(), cx)),
             }

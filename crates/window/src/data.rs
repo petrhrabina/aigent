@@ -9,7 +9,6 @@ use git::{Change, Diff};
 use gpui_kit::{Entity, Subscription};
 use lsp::Utf16Position;
 use page::Scope;
-use project::ProjectId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thread::{Thread, ThreadId};
@@ -17,7 +16,7 @@ use transcript::FileEdit;
 use workflow::{BusyRun, RunId, WorkflowId};
 use workspace::{Workspace, WorkspaceId};
 use worktree::Loss;
-use worktree::{Worktree, WorktreeId};
+use worktree::Worktree;
 
 /// What the tab of the page in the center shows. Files and diffs have tabs next to it, a thread is
 /// in the panel on the right.
@@ -322,10 +321,6 @@ pub struct Desk {
     /// The tabs in the order they were seen, the last one first. The closed ones too.
     pub recent_tabs: Vec<EditorTab>,
 
-    /// What the next run of a workflow will work over.
-    pub run_project: Option<ProjectId>,
-    /// The worktree of the repository, `None` is the main folder.
-    pub run_worktree: Option<WorktreeId>,
     /// The run that is open on the page of its workflow.
     pub(crate) run: Option<RunId>,
 }
@@ -444,13 +439,6 @@ impl Desk {
         self.is_thread_open = false;
     }
 
-    /// The worktree is gone, or is about to go.
-    pub(crate) fn forget_worktree(&mut self, worktree: &Worktree) {
-        if self.run_worktree.as_ref() == Some(&worktree.id) {
-            self.run_worktree = None;
-        }
-    }
-
     /// Takes the tab out. One that was selected gives the selection to its neighbour on the left, and the last
     /// one to the page. Returns whether it was there.
     pub(crate) fn remove(&mut self, tab: &EditorTab) -> bool {
@@ -565,8 +553,6 @@ impl Data {
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
             "history": [self.back.len(), self.forward.len()],
-            "run_project": self.run_project.as_ref().map(ProjectId::as_str),
-            "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
             "parked": self.parked.len(),
         })
     }

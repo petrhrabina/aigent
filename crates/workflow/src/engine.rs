@@ -17,8 +17,7 @@ use std::{
 use claude_agent::Message;
 use db::Database;
 use parking_lot::{Condvar, Mutex};
-use project::ProjectId;
-use record::{Owner, Records};
+use record::Records;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -31,6 +30,8 @@ use crate::{
     check::{Checked, check, joints},
     definition::{Definition, StepDefinition},
     fetch::Fetch,
+    given,
+    pages::{Given, Pages},
     run::Running,
     said,
     shape::Shape,
@@ -83,7 +84,7 @@ pub type Variables = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub struct LocalEngine {
     pub(crate) shared: Arc<Shared>,
     pub(crate) workspaces: workspace::LocalStore,
-    pub(crate) projects: project::LocalStore,
+    pages: Arc<Pages>,
     pub(crate) worktrees: worktree::LocalStore,
 }
 
@@ -96,19 +97,25 @@ impl LocalEngine {
     /// Fails when the schemas or the runs cannot be read.
     pub fn open(mut setup: Setup) -> Result<Self, Error> {
         let nobody: Variables = Box::new(|_| None);
+        let pages = Arc::new(Pages {
+            records: setup.records.clone(),
+            folder: setup.folders.pages.clone(),
+            workspaces: workspace::LocalStore::new(setup.database.clone()),
+            projects: project::LocalStore::new(setup.database.clone()),
+        });
         let agent = Agent {
             claude: setup.claude.clone(),
-            records: setup.records.clone(),
-            pages: setup.folders.pages.clone(),
+            pages: pages.clone(),
         };
         let fetch = Fetch {
             variables: std::mem::replace(&mut setup.variables, nobody),
         };
-        Self::with_bricks(vec![Box::new(agent), Box::new(fetch)], setup)
+        Self::with_bricks(vec![Box::new(agent), Box::new(fetch)], pages, setup)
     }
 
     fn with_bricks(
         bricks: Vec<Box<dyn Brick>>,
+        pages: Arc<Pages>,
         setup: Setup,
     ) -> Result<Self, Error> {
         let shared = Shared {
@@ -124,8 +131,8 @@ impl LocalEngine {
         };
         let engine = Self {
             shared: Arc::new(shared),
-            workspaces: workspace::LocalStore::new(setup.database.clone()),
-            projects: project::LocalStore::new(setup.database),
+            workspaces: workspace::LocalStore::new(setup.database),
+            pages,
             worktrees: setup.worktrees,
         };
         for problem in engine.load_schemas()? {
@@ -155,17 +162,17 @@ impl LocalEngine {
     pub(crate) fn keep(
         &self,
         id: Option<&WorkflowId>,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         definition: &Value,
     ) -> Result<WorkflowId, Error> {
-        let checked = self.can_run(definition, owner)?;
+        let checked = self.can_run(definition, workspace)?;
         let id = match id {
             Some(id) => self.shared.table.workflow(id)?.id,
             None => WorkflowId::new(Uuid::new_v4().to_string()),
         };
         self.shared.table.save_workflow(&WorkflowRow {
             id: id.clone(),
-            owner: owner.clone(),
+            workspace: workspace.clone(),
             name: checked.definition.name.trim().to_string(),
             definition: json_of(&checked.definition)?,
         })?;
@@ -179,19 +186,18 @@ impl LocalEngine {
     ) -> Result<RunId, Error> {
         let shared = &self.shared;
         let row = shared.table.workflow(&start.workflow)?;
-        let is_of_another = |it: &ProjectId| *it != start.project;
-        if row.owner.project.as_ref().is_some_and(is_of_another) {
-            return Err(Error::OfAnotherProject);
-        }
         if !cwd.is_dir() {
             return Err(Error::NoFolder(cwd));
         }
-        let owner = Owner {
-            workspace: row.owner.workspace,
-            project: Some(start.project.clone()),
-        };
-        let checked = self.can_run(&row.definition, &owner)?;
-        if let Some(problem) = checked.problem_of_input(start.input.as_ref()) {
+        let workspace = row.workspace;
+        let checked = self.can_run(&row.definition, &workspace)?;
+        let mut input = start.input.clone();
+        let schema = checked.definition.input.as_deref();
+        let schema = schema.map(|name| &checked.shape(name).value);
+        if let (Some(schema), Some(input)) = (schema, &mut input) {
+            given::fill(schema, input);
+        }
+        if let Some(problem) = checked.problem_of_input(input.as_ref()) {
             return Err(Error::WrongInput(problem));
         }
         // It could have been changed since the user was told the price.
@@ -199,13 +205,22 @@ impl LocalEngine {
         if most > start.max_cost_usd + CENT {
             return Err(Error::Dearer(most));
         }
+        // From here on the run has them, whatever happens to their templates and data.
+        let pages = match (schema, &input) {
+            (Some(schema), Some(input)) => {
+                let given = self.pages.given(&workspace, schema, input);
+                given.map_err(Error::WrongPage)?
+            }
+            _ => Given::default(),
+        };
 
         let mut live = shared.live.lock();
         if shared.is_ending() {
             return Err(Error::Ending);
         }
-        let is_same =
-            |it: &Live| it.workflow == start.workflow && it.project == start.project;
+        let is_same = |it: &Live| {
+            it.workflow == start.workflow && it.worktree == start.worktree
+        };
         if live.values().any(is_same) {
             return Err(Error::Running);
         }
@@ -215,44 +230,45 @@ impl LocalEngine {
         let lock = fs::create_dir_all(folder.join(EMPTY))
             .and_then(|()| lock(&folder))
             .map_err(|error| Error::NoRunFolder(Arc::new(error)))?;
-        shared.table.add_run(&RunRow {
+        let row_of_run = RunRow {
             id: id.clone(),
             workflow: start.workflow.clone(),
-            workspace: owner.workspace.clone(),
-            project: start.project.clone(),
+            workspace: workspace.clone(),
+            project: None,
             worktree: start.worktree.clone(),
             name: row.name.clone(),
             definition: json_of(&checked.definition)?,
-            input: start.input.clone(),
+            input: input.clone(),
             state: State::Running,
             started: SystemTime::now(),
             ended: None,
             is_archived: false,
             steps: checked.definition.steps.iter().map(waiting).collect(),
-        })?;
+        };
+        shared.table.add_run(&row_of_run, &pages.texts)?;
         let stop = Stop::default();
         let entry = Live {
             workflow: start.workflow.clone(),
-            workspace: owner.workspace.clone(),
-            project: start.project.clone(),
+            workspace: workspace.clone(),
             worktree: start.worktree.clone(),
             name: row.name,
             stop: stop.clone(),
         };
         live.insert(id.clone(), entry);
         drop(live);
-        shared.tell(&owner.workspace);
+        shared.tell(&workspace);
         tracing::info!(run = %id, workflow = %start.workflow, "a run of a workflow begins");
 
         let running = Running {
             shared: shared.clone(),
             id: id.clone(),
-            owner,
+            workspace,
             cwd,
             empty: folder.join(EMPTY),
             folder,
             checked,
-            input: start.input.clone(),
+            input,
+            pages,
             stop,
             lock,
         };
@@ -318,7 +334,7 @@ impl LocalEngine {
     pub(crate) fn carry_out(
         &self,
         step: &Value,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         cwd: &Path,
         input: Option<Value>,
     ) -> Result<Trial, Error> {
@@ -351,10 +367,11 @@ impl LocalEngine {
             settings: &step.settings,
             input: taken.as_ref(),
             output: &output,
-            owner,
+            workspace,
         };
         let cwd = cwd.to_path_buf();
-        let work = Work::new(input, cwd.clone(), cwd, Stop::default(), |_| {});
+        let work =
+            Work::new(input, Vec::new(), cwd.clone(), cwd, Stop::default(), |_| {});
         let (given, error) = match brick.run(&plan, &work) {
             Ok(given) => {
                 let problem = output.problem(&given);
@@ -378,18 +395,23 @@ impl LocalEngine {
     pub(crate) fn checked(
         &self,
         definition: &Value,
-        owner: &Owner,
+        workspace: &WorkspaceId,
     ) -> Result<Result<Checked, Vec<Problem>>, Error> {
         for problem in self.load_schemas()? {
             // It was told at the start, and what of it matters here is told by the check.
             tracing::debug!(%problem, "a schema of workflows has a problem");
         }
         let schema = |name: &str| self.shared.records.schema(name);
-        Ok(check(definition, owner, &self.shared.bricks, schema))
+        Ok(check(definition, workspace, &self.shared.bricks, schema))
     }
 
-    fn can_run(&self, definition: &Value, owner: &Owner) -> Result<Checked, Error> {
-        self.checked(definition, owner)?.map_err(Error::CannotRun)
+    fn can_run(
+        &self,
+        definition: &Value,
+        workspace: &WorkspaceId,
+    ) -> Result<Checked, Error> {
+        self.checked(definition, workspace)?
+            .map_err(Error::CannotRun)
     }
 
     /// Deletes what was said in old runs.

@@ -20,6 +20,7 @@ use workflow::{
     ClaudeSource, Engine as _, Error, Folders, LocalEngine, NewRun, Run, RunId,
     Setup, State, WorkflowId,
 };
+use workspace::WorkspaceId;
 
 /// Far more than it takes on a busy computer.
 const LIMIT: Duration = Duration::from_secs(60);
@@ -30,8 +31,7 @@ pub const SECRET: &str = "s3cr3t-0f-the-test";
 pub struct World {
     folder: TempDir,
     database: Database,
-    /// A project of a workspace.
-    pub owner: Owner,
+    pub workspace: WorkspaceId,
     /// How many times Claude was asked for.
     pub asked: Arc<Mutex<usize>>,
 }
@@ -72,13 +72,8 @@ impl World {
         let main = folder.path().canonicalize().unwrap().join("app");
         let workspaces = workspace::LocalStore::new(database.clone());
         let row = workspaces.add_as("app", &main).unwrap();
-        let projects = project::LocalStore::new(database.clone());
-        let project = projects.add(&main, "Returns", "").unwrap();
         Self {
-            owner: Owner {
-                workspace: row.id,
-                project: Some(project.id),
-            },
+            workspace: row.id,
             folder,
             database,
             asked: Arc::default(),
@@ -102,8 +97,46 @@ impl World {
         fs::write(path, template).unwrap();
     }
 
-    pub fn project(&self) -> ProjectId {
-        self.owner.project.clone().unwrap()
+    /// A page of each project.
+    pub fn page_of_projects(&self, name: &str, template: &str) {
+        fs::create_dir_all(self.root().join("pages/projects")).unwrap();
+        self.page(&format!("projects/{name}"), template);
+    }
+
+    pub fn projects(&self) -> project::LocalStore {
+        project::LocalStore::new(self.database.clone())
+    }
+
+    /// Makes a project of the workspace.
+    pub fn project(&self, name: &str, description: &str) -> ProjectId {
+        let added = self.projects().add(&self.cwd(), name, description);
+        added.unwrap().id
+    }
+
+    /// For whom the workspace writes records.
+    pub fn owner(&self) -> Owner {
+        Owner {
+            workspace: self.workspace.clone(),
+            project: None,
+        }
+    }
+
+    /// Changes the database as an older Aigent could have left it.
+    pub fn write(&self, sql: &str) {
+        let sql = sql.to_string();
+        let written = self.database.write(move |it| {
+            it.execute_batch(&sql)?;
+            Ok::<_, Error>(())
+        });
+        written.unwrap();
+    }
+
+    /// The only value that the query has, from the database itself.
+    pub fn read(&self, sql: &str) -> Option<String> {
+        let read = self
+            .database
+            .read(|it| it.query_row(sql, [], |row| row.get(0)));
+        read.unwrap()
     }
 
     /// The application starts.
@@ -154,34 +187,33 @@ impl World {
     }
 
     pub fn save(&self, engine: &LocalEngine, definition: &Value) -> WorkflowId {
-        engine.save(&self.owner, None, definition).unwrap()
-    }
-
-    pub fn start(&self, engine: &LocalEngine, workflow: &WorkflowId) -> RunId {
-        self.start_with(engine, workflow, None).unwrap()
-    }
-
-    pub fn start_with(
-        &self,
-        engine: &LocalEngine,
-        workflow: &WorkflowId,
-        input: Option<Value>,
-    ) -> Result<RunId, Error> {
-        engine.start(&NewRun {
-            workflow: workflow.clone(),
-            project: self.project(),
-            worktree: None,
-            input,
-            max_cost_usd: 10.0,
-        })
+        engine.save(&self.workspace, None, definition).unwrap()
     }
 
     /// Saves the steps as a workflow, runs it and waits for its end.
     pub fn run(&self, engine: &LocalEngine, steps: &Value) -> Run {
         let definition = json!({ "name": "Test", "steps": steps });
         let workflow = self.save(engine, &definition);
-        end_of(engine, &self.start(engine, &workflow))
+        end_of(engine, &start(engine, &workflow))
     }
+}
+
+pub fn start(engine: &LocalEngine, workflow: &WorkflowId) -> RunId {
+    start_with(engine, workflow, None).unwrap()
+}
+
+/// In the main folder.
+pub fn start_with(
+    engine: &LocalEngine,
+    workflow: &WorkflowId,
+    input: Option<Value>,
+) -> Result<RunId, Error> {
+    engine.start(&NewRun {
+        workflow: workflow.clone(),
+        worktree: None,
+        input,
+        max_cost_usd: 10.0,
+    })
 }
 
 pub fn end_of(engine: &LocalEngine, run: &RunId) -> Run {

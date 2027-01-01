@@ -1335,15 +1335,11 @@ fn a_deleted_worktree_leaves_the_workspaces_out_of_sight_too(
     test.write(README, "x", cx);
     test.act(cx, WindowState::new_workflow);
     test.open_worktree(cx);
-    test.act(cx, |state, cx| {
-        state.select_run_worktree(Some(worktree.id.clone()), cx);
-    });
     test.delete_worktree(cx);
     let name = test.workspaces(cx)[0].name.clone();
     assert_eq!(test.asked(cx), Some(vec![format!("{README} in {name}")]));
     test.answer(Answer::Discard, cx);
     assert_eq!(test.open_files(cx), 0);
-    assert_eq!(test.read(cx, |state| state.run_worktree.clone()), None);
     // The repository is in sight now. A workflow is in no folder.
     test.read(cx, |state| {
         let kinds: Vec<_> = state.tabs.iter().map(|it| it.kind).collect();
@@ -2501,5 +2497,55 @@ fn changes_of_a_conversation_are_gathered(cx: &mut TestAppContext) {
     assert_eq!(count(cx), 4);
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     assert_eq!(count(cx), 6);
+    test.capture.expect_errors(&[]);
+}
+
+/// The same workflow in the tab of the repository and in that of its worktree.
+#[gpui_kit::test]
+fn a_run_works_in_the_folder_of_its_tab(cx: &mut TestAppContext) {
+    let test = start("state-run-here", cx);
+    test.stop_threads(cx);
+    let context = WorkflowId::new("context");
+    // The answer is how many of them run then.
+    let begin = |cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| {
+            state.ask_to_start(context.clone(), cx);
+            let started = state.start_run(context.clone(), None, 100.0, cx);
+            started.unwrap().detach();
+        });
+        test.look(cx, |state, cx| {
+            let runs = state.runs_of(&context, cx).into_iter();
+            runs.filter(|it| it.state == State::Running).count()
+        })
+    };
+    let open = |cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| state.open_workflow(context.clone(), cx));
+        test.read_with(cx, |state, cx| state.open_run_id(cx).cloned())
+    };
+    assert_eq!(begin(cx), 1);
+    let main = open(cx).unwrap();
+    assert_eq!(begin(cx), 1, "it runs here already");
+
+    let worktree = test.open_worktree(cx);
+    // The run of the repository is not what is going on here, and does not stand in the way.
+    assert_ne!(open(cx), Some(main.clone()));
+    assert_eq!(begin(cx), 2);
+    let here = open(cx).unwrap();
+    assert_ne!(here, main);
+    test.read_with(cx, |state, cx| {
+        let run = state.find_run(&here, cx).unwrap();
+        assert_eq!(run.worktree.as_ref(), Some(&worktree.id));
+        assert_eq!(run.project, None);
+        let folder = worktree.cwd.file_name().unwrap().to_string_lossy();
+        let place = state.place_of_run(run, cx);
+        assert_eq!(place.as_deref(), Some(folder.as_ref()));
+        // An old one still says its project.
+        let all = state.runs_of(&context, cx);
+        let old = all.iter().find(|it| it.project.is_some()).unwrap();
+        let old = state.place_of_run(old, cx);
+        assert_eq!(old.as_deref(), Some("Mermaid diagrams in the chat"));
+    });
+    test.select_workspace(0, cx);
+    assert_eq!(open(cx), Some(main));
     test.capture.expect_errors(&[]);
 }

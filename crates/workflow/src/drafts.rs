@@ -5,8 +5,6 @@ use std::time::Duration;
 use diagnostics::{Call, SLOW, note};
 use gpui_kit::{AppContext, Context, Task};
 use loadable::Loadable;
-use project::ProjectId;
-use record::Owner;
 use serde_json::{Value, json};
 use workspace::WorkspaceId;
 
@@ -19,13 +17,6 @@ const CHECK_DELAY: Duration = Duration::from_millis(400);
 
 /// In how many of the last runs an input is looked for.
 const TRIED: usize = 5;
-
-fn owner_of(draft: &Draft) -> Owner {
-    Owner {
-        workspace: draft.workspace.clone(),
-        project: draft.project.clone(),
-    }
-}
 
 impl Workflows {
     // What there is
@@ -61,7 +52,7 @@ impl Workflows {
     /// Begins a new workflow. The answer is the number of the draft.
     pub fn begin(&mut self, workspace: WorkspaceId, cx: &mut Context<Self>) -> u32 {
         note("new workflow", "");
-        let mut draft = Draft::new(workspace, None, None);
+        let mut draft = Draft::new(workspace, None);
         draft.begin(empty());
         self.add(draft, cx)
     }
@@ -74,8 +65,7 @@ impl Workflows {
         cx: &mut Context<Self>,
     ) -> u32 {
         note("edit workflow", &workflow);
-        let project = self.project_of(&workflow);
-        let draft = Draft::new(workspace, Some(workflow.clone()), project);
+        let draft = Draft::new(workspace, Some(workflow.clone()));
         let number = self.add(draft, cx);
         self.load(number, workflow, |definition| definition, cx);
         number
@@ -89,8 +79,7 @@ impl Workflows {
         cx: &mut Context<Self>,
     ) -> u32 {
         note("copy workflow", &workflow);
-        let project = self.project_of(&workflow);
-        let number = self.add(Draft::new(workspace, None, project), cx);
+        let number = self.add(Draft::new(workspace, None), cx);
         let copy = |mut definition: Value| {
             let name = definition["name"].as_str().unwrap_or_default();
             definition["name"] = json!(format!("{name} copy"));
@@ -110,10 +99,6 @@ impl Workflows {
     pub fn close_drafts(&mut self, cx: &mut Context<Self>) {
         self.drafts.0.clear();
         cx.notify();
-    }
-
-    fn project_of(&self, workflow: &WorkflowId) -> Option<ProjectId> {
-        self.find(workflow).and_then(|it| it.project.clone())
     }
 
     fn add(&mut self, draft: Draft, cx: &mut Context<Self>) -> u32 {
@@ -215,7 +200,7 @@ impl Workflows {
         let Some(definition) = draft.definition.ready().cloned() else {
             return;
         };
-        let owner = owner_of(draft);
+        let workspace = draft.workspace.clone();
         // A new one takes the place of the last, whose answer would be old.
         draft.checking = Some(cx.spawn(async move |this, cx| {
             if let Some(pause) = pause {
@@ -227,7 +212,7 @@ impl Workflows {
                     ..Call::new("workflow", "check", "")
                 }
                 .observe(|| {
-                    let problems = engine.check(&owner, &definition)?;
+                    let problems = engine.check(&workspace, &definition)?;
                     Ok::<_, Error>((problems, engine.joints(&definition)))
                 })
             });
@@ -282,7 +267,8 @@ impl Workflows {
             return Some(Task::ready(false));
         }
         draft.is_saving = true;
-        let (owner, workflow) = (owner_of(draft), draft.workflow.clone());
+        let (workspace, workflow) =
+            (draft.workspace.clone(), draft.workflow.clone());
         let (params, saved) = (format!("{workflow:?}"), definition.clone());
         let saving = self.change(
             "The workflow was not saved",
@@ -290,7 +276,7 @@ impl Workflows {
             SLOW,
             params,
             move |engine| {
-                let id = engine.save(&owner, workflow.as_ref(), &definition)?;
+                let id = engine.save(&workspace, workflow.as_ref(), &definition)?;
                 Ok((id, None))
             },
             cx,
@@ -331,14 +317,14 @@ impl Workflows {
         let Some(tried) = draft.step(step).cloned() else {
             return;
         };
-        let owner = owner_of(draft);
+        let workspace = draft.workspace.clone();
         let trying = cx.background_spawn(async move {
             let brick = tried["brick"].as_str().unwrap_or_default().to_string();
             Call {
                 limit: PATIENCE,
                 ..Call::new("workflow", "try_step", &brick)
             }
-            .observe(|| engine.try_step(&owner, &tried, input.as_ref()))
+            .observe(|| engine.try_step(&workspace, &tried, input.as_ref()))
         });
         draft.trial = Some((step, Loadable::Loading));
         draft.trying = Some(cx.spawn(async move |this, cx| {

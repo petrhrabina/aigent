@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use record::Records;
+use record::{Owner, Records};
 use serde_json::json;
 use tempfile::TempDir;
 use workspace::{LocalStore, Store as _};
@@ -33,13 +33,9 @@ impl World {
         LocalStore::new(self.table.0.clone())
     }
 
-    fn workspace(&self, name: &str) -> Owner {
+    fn workspace(&self, name: &str) -> WorkspaceId {
         let cwd = Path::new("/code").join(name);
-        let row = self.workspaces().add_as(name, &cwd).unwrap();
-        Owner {
-            workspace: row.id,
-            project: None,
-        }
+        self.workspaces().add_as(name, &cwd).unwrap().id
     }
 }
 
@@ -51,10 +47,10 @@ fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-fn workflow(owner: &Owner, id: &str) -> WorkflowRow {
+fn workflow(workspace: &WorkspaceId, id: &str) -> WorkflowRow {
     WorkflowRow {
         id: WorkflowId::new(id),
-        owner: owner.clone(),
+        workspace: workspace.clone(),
         name: format!("Workflow {id}"),
         definition: json!({ "steps": [] }),
     }
@@ -72,12 +68,12 @@ fn step(name: &str, state: State) -> StepRow {
     }
 }
 
-fn run(owner: &Owner, id: &str, started: u64) -> RunRow {
+fn run(workspace: &WorkspaceId, id: &str, started: u64) -> RunRow {
     RunRow {
         id: RunId::new(id),
         workflow: WorkflowId::new("w"),
-        workspace: owner.workspace.clone(),
-        project: ProjectId::new("p"),
+        workspace: workspace.clone(),
+        project: None,
         worktree: None,
         name: "Research".to_string(),
         definition: json!({ "instructions": "secret" }),
@@ -110,15 +106,12 @@ fn a_workflow_is_kept_changed_and_removed() {
     table.save_workflow(&workflow(&other, "b")).unwrap();
     row.definition = json!({ "steps": [1] });
     table.save_workflow(&row).unwrap();
-    assert_eq!(table.workflows(&shop.workspace).unwrap(), [row.clone()]);
+    assert_eq!(table.workflows(&shop).unwrap(), [row.clone()]);
     assert_eq!(table.workflow(&row.id).unwrap(), row);
 
     // It cannot be taken to another workspace, nor be of none.
     assert!(table.save_workflow(&workflow(&other, "a")).is_err());
-    let nowhere = Owner {
-        workspace: WorkspaceId::new("nowhere"),
-        project: None,
-    };
+    let nowhere = WorkspaceId::new("nowhere");
     let error = table.save_workflow(&workflow(&nowhere, "c")).unwrap_err();
     assert!(matches!(error, Error::NoWorkspace(_)), "{error}");
 
@@ -137,8 +130,10 @@ fn a_run_is_kept_step_after_step() {
     let shop = world.workspace("shop");
     let table = &world.table;
     let mut row = run(&shop, "r", 10);
-    table.add_run(&row).unwrap();
-    table.add_run(&run(&shop, "newer", 20)).unwrap();
+    table.add_run(&row, &BTreeMap::new()).unwrap();
+    table
+        .add_run(&run(&shop, "newer", 20), &BTreeMap::new())
+        .unwrap();
     assert_eq!(table.run(&row.id).unwrap(), row);
     let refused = table.archive_run(&row.id).unwrap_err();
     assert!(matches!(refused, Error::NotEnded), "{refused}");
@@ -153,7 +148,7 @@ fn a_run_is_kept_step_after_step() {
     table.end_run(&row.id, State::Cancelled, at(15)).unwrap();
     table.archive_run(&row.id).unwrap();
     (row.state, row.ended, row.is_archived) = (State::Cancelled, Some(at(15)), true);
-    let runs = table.runs(&shop.workspace).unwrap();
+    let runs = table.runs(&shop).unwrap();
     assert_eq!(runs[0].id, RunId::new("newer"));
     row.steps[0].output = None;
     assert_eq!(runs[1], row, "the list has no outputs");
@@ -208,7 +203,7 @@ fn an_interrupted_run_says_so_on_a_step() {
     ] {
         let mut row = run(&shop, id, 10);
         row.steps = steps.into();
-        table.add_run(&row).unwrap();
+        table.add_run(&row, &BTreeMap::new()).unwrap();
         table.interrupt_run(&row.id, "It ended", at(30)).unwrap();
         let after = table.run(&row.id).unwrap();
         let known: Vec<_> = after.steps.iter().map(|it| it.state).collect();
@@ -227,23 +222,29 @@ fn a_page_reads_runs_and_nothing_private_of_them() {
     let world = World::new();
     let shop = world.workspace("shop");
     let row = run(&shop, "r", 0);
-    world.table.add_run(&row).unwrap();
+    world.table.add_run(&row, &BTreeMap::new()).unwrap();
     world.table.set_run_step(&row.id, &done("a")).unwrap();
     world.table.set_run_step(&row.id, &done("b")).unwrap();
     world.table.end_run(&row.id, State::Done, at(3600)).unwrap();
-    let workspace = shop.workspace.as_str();
+    let workspace = shop.as_str();
     let expected = [
         "r",
         "w",
         workspace,
-        "p",
+        "",
         "Research",
         "done",
         "1970-01-01 00:00:00",
         "1970-01-01 01:00:00",
         "0.5",
     ];
-    let mut queries = world.records().queries(shop.clone()).unwrap();
+    let mut queries = world
+        .records()
+        .queries(Owner {
+            workspace: shop.clone(),
+            project: None,
+        })
+        .unwrap();
     let runs = queries.rows("select * from runs", 9).unwrap().rows;
     let read: Vec<_> = runs[0].iter().map(ToString::to_string).collect();
     assert_eq!(
@@ -270,8 +271,10 @@ fn workflows_and_runs_wait_for_a_workspace_that_was_removed() {
     let shop = world.workspace("shop");
     let table = &world.table;
     table.save_workflow(&workflow(&shop, "w")).unwrap();
-    table.add_run(&run(&shop, "r", 10)).unwrap();
-    world.workspaces().remove(&shop.workspace).unwrap();
+    table
+        .add_run(&run(&shop, "r", 10), &BTreeMap::new())
+        .unwrap();
+    world.workspaces().remove(&shop).unwrap();
     assert!(table.workflow(&WorkflowId::new("w")).is_err());
     assert!(table.run(&RunId::new("r")).is_err());
     // It can end meanwhile.
@@ -280,7 +283,7 @@ fn workflows_and_runs_wait_for_a_workspace_that_was_removed() {
         .unwrap();
 
     let again = world.workspace("shop");
-    assert_eq!(table.workflows(&again.workspace).unwrap().len(), 1);
-    let runs = table.runs(&again.workspace).unwrap();
+    assert_eq!(table.workflows(&again).unwrap().len(), 1);
+    let runs = table.runs(&again).unwrap();
     assert_eq!(runs[0].state, State::Failed);
 }

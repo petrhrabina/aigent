@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 use jsonschema::{Validator, error::ValidationErrorKind};
 use serde_json::{Map, Value};
 
+/// The format of a text that is the name of a page.
+pub const PAGE: &str = "page";
+
 pub(crate) struct Shape {
     pub(crate) name: String,
     pub(crate) value: Value,
@@ -110,7 +113,7 @@ impl Shape {
 /// - Two sources with the same property would leave it to chance which one is meant.
 ///
 /// Types are compared through objects and lists, and so are lists of allowed values. Limits, such as
-/// `minimum` or `format`, are not: the value is checked by the whole schema before the step begins. A
+/// `minimum` or `format` but for that of a page, are not: the value is checked by the whole schema before the step begins. A
 /// keyword whose meaning depends on the value, such as `anyOf`, is refused where it would be compared.
 pub(crate) fn join(sources: &[&Shape], input: &Shape) -> Vec<String> {
     let mut problems = Vec::new();
@@ -184,7 +187,7 @@ pub(crate) fn gives(
 }
 
 /// Only for people, or the place of other schemas.
-const NOTES: [&str; 11] = [
+pub(crate) const NOTES: [&str; 11] = [
     "$comment",
     "$defs",
     "$id",
@@ -229,7 +232,7 @@ const COMPARED: [&str; 7] = [
 ];
 
 /// Deeper than this is only a schema that has itself inside.
-const DEEPEST: usize = 24;
+pub(crate) const DEEPEST: usize = 24;
 
 /// A part of a schema with the whole of it, where its references lead.
 #[derive(Clone, Copy)]
@@ -312,6 +315,12 @@ fn fits(given: Side, wanted: Side, depth: usize) -> Result<(), String> {
         return Err("it can be anything, its schema has to say a type".to_string());
     }
     given.check_clear()?;
+    if wanted.schema["format"] == PAGE && given.schema["format"] != PAGE {
+        return Err(
+            "it is a text, and a page is wanted, which only the input of a run has"
+                .to_string(),
+        );
+    }
 
     let unknown = || "its schema does not say a type".to_string();
     let given_types = types(given.schema).ok_or_else(unknown)?;

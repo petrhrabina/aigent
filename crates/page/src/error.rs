@@ -11,6 +11,12 @@ pub enum Error {
     /// No template is in this folder.
     #[error("The folder {0} does not exist")]
     NoFolder(String),
+    /// No project of the workspace has this name, or it is put away.
+    #[error("There is no project {0}")]
+    NoProject(String),
+    /// The name of a page of a project has to say which one.
+    #[error("{0} names no project, as projects/<project>/<page>.mdx does")]
+    WhichProject(String),
     /// The workspace of the project was removed.
     #[error("The workspace of the project does not exist")]
     NoWorkspace,

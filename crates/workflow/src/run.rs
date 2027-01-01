@@ -11,12 +11,14 @@ use std::{
 use fs::File;
 use record::Owner;
 use serde_json::{Map, Value};
+use workspace::WorkspaceId;
 
 use crate::{
     News, RunId, State,
     brick::{Plan, Work},
     check::Checked,
     definition::{RUN, StepDefinition},
+    pages::Given,
     said::Said,
     shared::{INTERRUPTED, Shared, waiting},
     stop::Stop,
@@ -29,7 +31,7 @@ const AT_ONCE: usize = 4;
 pub(crate) struct Running {
     pub(crate) shared: Arc<Shared>,
     pub(crate) id: RunId,
-    pub(crate) owner: Owner,
+    pub(crate) workspace: WorkspaceId,
     pub(crate) cwd: PathBuf,
     /// An empty folder for the steps that do not work in `cwd`.
     pub(crate) empty: PathBuf,
@@ -37,6 +39,7 @@ pub(crate) struct Running {
     pub(crate) folder: PathBuf,
     pub(crate) checked: Checked,
     pub(crate) input: Option<Value>,
+    pub(crate) pages: Given,
     pub(crate) stop: Stop,
     /// Held until the end.
     pub(crate) lock: File,
@@ -158,9 +161,9 @@ impl Running {
         }
         drop(self.lock);
         self.shared.forget(&self.id);
-        self.shared.tell(&self.owner.workspace);
+        self.shared.tell(&self.workspace);
         self.shared.changed.send(&News::Ended {
-            workspace: self.owner.workspace.clone(),
+            workspace: self.workspace.clone(),
             run: self.id.clone(),
         });
     }
@@ -172,7 +175,7 @@ impl Running {
             let error = error as &dyn std::error::Error;
             tracing::error!(run = %self.id, step = row.step, error, "a step is not saved");
         }
-        self.shared.tell(&self.owner.workspace);
+        self.shared.tell(&self.workspace);
         saved.is_ok()
     }
 
@@ -203,15 +206,23 @@ impl Running {
         Some(Value::Object(fields.collect::<Map<_, _>>()))
     }
 
+    /// The pages that the step takes from the input of the run.
+    fn pages_of(&self, step: &StepDefinition) -> Vec<(String, String)> {
+        let input = step.input.as_ref().map(|name| self.checked.shape(name));
+        let input = input.filter(|_| step.from.iter().any(|it| it == RUN));
+        input.map_or_default(|shape| self.pages.of(|it| shape.has(it)))
+    }
+
     fn carry_out(&self, index: usize, input: Option<Value>) -> Ended {
         let step = &self.checked.definition.steps[index];
         let shared = self.shared.clone();
-        let workspace = self.owner.workspace.clone();
+        let workspace = self.workspace.clone();
         let said = Work::keeping(Said::new(&self.folder, &step.id), move || {
             shared.tell(&workspace);
         });
         let work = Work::new(
             input,
+            self.pages_of(step),
             self.cwd.clone(),
             self.empty.clone(),
             self.stop.clone(),
@@ -257,7 +268,7 @@ impl Running {
             settings: &step.settings,
             input,
             output: shape,
-            owner: &self.owner,
+            workspace: &self.workspace,
         };
         let output = match brick.run(&plan, work) {
             Ok(output) => output,
@@ -289,7 +300,11 @@ impl Running {
         });
         let record = record::Record {
             kind: step.output.clone(),
-            owner: self.owner.clone(),
+            // A run has no project, so what it finds out is of the workspace.
+            owner: Owner {
+                workspace: self.workspace.clone(),
+                project: None,
+            },
             key,
             data: output.clone(),
             run: Some(self.id.to_string()),

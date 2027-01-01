@@ -341,10 +341,14 @@ mod tests {
         INSERT INTO workflow VALUES
             ('f', 'a', NULL, 'p', 'F', '{}'), ('g', NULL, '/gone', NULL, 'G', '{}');
         INSERT INTO run
-            (id, workflow, workspace, cwd, project, worktree, name, definition, state, started)
-            VALUES ('r', 'f', 'a', NULL, 'p', '/app/x', 'F', '{}', 'done', 1),
-                ('s', 'g', NULL, '/gone', 'q', NULL, 'G', '{}', 'done', 2);
-        INSERT INTO run_step (run, position, step, state) VALUES ('r', 0, 'one', 'done');
+            (id, workflow, workspace, cwd, project, worktree, name, definition, input, state, started,
+             ended, archived)
+            VALUES ('z', 'f', 'a', NULL, 'p', NULL, 'F', '{}', NULL, 'failed', 1, NULL, 0),
+                ('r', 'f', 'a', NULL, 'p', '/app/x', 'F', '{"a":1}', '{"b":2}', 'done', 1, 5, 1),
+                ('s', 'g', NULL, '/gone', 'q', NULL, 'G', '{}', NULL, 'done', 2, 3, 0);
+        INSERT INTO run_step (run, position, step, state, started, ended, cost_usd, output, error) VALUES
+            ('r', 0, 'one', 'done', 1, 2, 0.5, '{"c":3}', NULL), ('r', 1, 'two', 'failed', 2, 3, 0, NULL, 'no'),
+            ('s', 0, 'one', 'done', NULL, NULL, 0.25, NULL, NULL);
     "#;
 
     /// A database of the version before the main folder of a workspace was known, moved on.
@@ -359,12 +363,13 @@ mod tests {
             "json_array(conversation, workspace, cwd, project, placed, draft) FROM thread_meta",
             "json_array(kind, workspace, cwd, project, key, data, time) FROM record",
             "json_array(id, workspace, cwd, project, name, definition) FROM workflow",
-            "json_array(id, workflow, workspace, cwd, project, worktree, name, state) FROM run",
-            "json_array(run, position, step, state) FROM run_step",
+            "json_array(rowid, id, workflow, workspace, cwd, project, worktree, name, definition, input, state,
+                        started, ended, archived) FROM run",
+            "json_array(run, position, step, state, started, ended, cost_usd, output, error) FROM run_step",
             "json_array(id, name, cwd, position) FROM workspaces",
             "json_array(id, workspace, project, cwd, unread) FROM threads",
             "json_array(id, workspace, name) FROM projects",
-            "json_array(id, workflow, workspace, project, name, state) FROM runs",
+            "json_array(id, workflow, workspace, project, name, state, started, ended, cost_usd) FROM runs",
         ]
         .map(|it| format!("SELECT {it} ORDER BY 1"));
         let all = known.map(|sql| {
@@ -433,12 +438,39 @@ mod tests {
         run(&format!("{add} ('n', 'N', '/app', NULL, 1)")).unwrap();
         for table in ["record", "workflow", "run"] {
             let sql = format!("SELECT count(*) FROM {table} WHERE workspace = 'n'");
-            assert_eq!(read(&path, &sql), 1, "{table}");
+            let count = if table == "run" { 2 } else { 1 };
+            assert_eq!(read(&path, &sql), count, "{table}");
         }
         assert_eq!(
             read(&path, "SELECT count(*) FROM projects WHERE workspace = 'n'"),
             1
         );
+    }
+
+    #[test]
+    fn a_run_needs_no_project_and_its_steps_go_with_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("aigent.db");
+        moved_on(&path);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let add = "INSERT INTO run (id, workflow, workspace, name, definition, state, started)
+                   VALUES ('t', 'f', 'a', 'F', '{}', 'done', 9);
+                   INSERT INTO run_step (run, position, step, state) VALUES ('t', 0, 'one', 'done');";
+        connection.execute_batch(add).unwrap();
+        let seen =
+            "SELECT count(*) FROM runs WHERE project IS NULL AND workspace = 'a'";
+        assert_eq!(read(&path, seen), 1);
+        let steps = || read(&path, "SELECT count(*) FROM run_step");
+        assert_eq!(steps(), 4);
+        connection
+            .execute_batch("DELETE FROM run WHERE id = 'r'")
+            .unwrap();
+        assert_eq!(steps(), 2);
+        let index = "SELECT count(*) FROM sqlite_schema WHERE name = 'run_owner'";
+        assert_eq!(read(&path, index), 1);
     }
 
     #[test]

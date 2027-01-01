@@ -396,9 +396,6 @@ impl WindowState {
             loss,
             with_branch,
         } = agreed;
-        for desk in self.data.desks_mut() {
-            desk.forget_worktree(&worktree);
-        }
         if self.data.is_of(&workspace.id) {
             let mut all = self.workspaces(cx).items().iter();
             let main = all.find(|it| it.id == *workspace.owner()).cloned();

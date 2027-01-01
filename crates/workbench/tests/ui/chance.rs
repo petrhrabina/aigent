@@ -597,6 +597,12 @@ fn unsaved(test: &Test, cx: &TestAppContext) -> Vec<FileId> {
 /// application starts again over the same world.
 fn go(workspace: usize, steps: &[Step], done: &RefCell<Vec<Act>>) {
     let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    // One that asks for a page before its start and has another in the context.
+    let mut review = super::workflows::review();
+    review["steps"][0]["settings"]["context"] =
+        serde_json::json!([{ "page": "projects/Remove ACP/task.mdx" }]);
+    let aigent = workspace::WorkspaceId::new("aigent");
+    workflow::Engine::save(world.as_ref(), &aigent, None, &review).unwrap();
     let mut left = steps;
     let mut is_first = true;
     while is_first || !left.is_empty() {

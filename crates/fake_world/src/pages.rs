@@ -151,6 +151,11 @@ impl Pages {
         libraries.insert(scope, Arc::new(library));
     }
 
+    /// For who does not follow it.
+    pub fn page(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
+        self.library(scope)?.page(scope, id)
+    }
+
     /// Tells of it as the application does.
     pub fn write_template(
         &self,

@@ -70,7 +70,8 @@ struct RunRecord {
     id: RunId,
     simulation: Simulation,
     workspace: WorkspaceId,
-    project: ProjectId,
+    /// Only those from before have one.
+    project: Option<ProjectId>,
     worktree: Option<WorktreeId>,
     /// The time from the beginning of the world.
     started: Duration,
@@ -346,10 +347,20 @@ impl FakeWorld {
         workspace: Workspace,
         workflows: &[&str],
     ) {
-        let simulations = workflows
-            .iter()
-            .filter_map(|id| Simulation::find(id))
-            .collect();
+        let simulations = workflows.iter().filter_map(|id| {
+            let found = Simulation::find(id)?;
+            let data = self.data();
+            let is_taken = data
+                .simulations()
+                .any(|it| it.workflow.id == found.workflow.id);
+            // No two workflows have the same id, also in two workspaces.
+            Some(if is_taken {
+                found.with_id(format!("{id}-{}", workspace.id))
+            } else {
+                found
+            })
+        });
+        let simulations = simulations.collect();
         // A worktree has the pages of its repository.
         if !workspace.is_worktree() {
             self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());

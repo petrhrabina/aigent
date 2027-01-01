@@ -29,8 +29,6 @@ use futures::StreamExt as _;
 use futures::executor::block_on;
 use home::Home;
 use process::Environment;
-use project::Store as _;
-use record::Owner;
 use serde_json::json;
 use transcript::{ItemContent, ToolState};
 use workflow::{Engine as _, LocalEngine, NewRun, State};
@@ -519,17 +517,10 @@ fn an_agent_of_a_workflow_stays_in_its_folder() {
         "settings": { "instructions": "Look around", "model": "haiku", "folder": true,
             "tools": ["Read", "Write"] }
     }] });
-    let owner = Owner {
-        workspace: test.workspace.clone(),
-        project: None,
-    };
-    let workflow = engine.save(&owner, None, &definition).unwrap();
-    let main = home.workspaces.find(&test.workspace).unwrap().cwd;
-    let project = home.projects.add(&main, "Returns", "").unwrap().id;
+    let workflow = engine.save(&test.workspace, None, &definition).unwrap();
     let run = engine
         .start(&NewRun {
             workflow,
-            project,
             worktree: None,
             input: None,
             max_cost_usd: 1.0,

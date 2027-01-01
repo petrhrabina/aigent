@@ -295,7 +295,7 @@ fn claude_reads_the_pages_of_the_workspace_by_tools() {
         test.ask(&thread, r#"tool read_page {"page":"projects/prices.mdx"}"#);
     assert_eq!(
         nowhere,
-        "There is no project prices.mdx, list_pages says which there are (error)"
+        "projects/prices.mdx names no project, as projects/<project>/<page>.mdx does, list_pages says which there are (error)"
     );
     let long = test.ask(&thread, r#"tool read_page {"page":"long.mdx"}"#);
     assert!(long.contains("This is not all"), "{}", long.len());

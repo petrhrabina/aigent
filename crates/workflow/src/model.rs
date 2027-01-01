@@ -33,8 +33,6 @@ pub struct Workflow {
     pub description: String,
     /// What comes out of it in the end.
     pub result: String,
-    /// The only project that it runs over, `None` is any one of its workspace.
-    pub project: Option<ProjectId>,
     /// What it is given at the start of a run. The workflow of a [`Run`] has only the name of the schema.
     pub input: Option<SchemaInfo>,
     /// A step is always in the list after the steps it waits for.
@@ -90,8 +88,8 @@ pub struct Run {
     pub id: RunId,
     /// The workflow as it was when the run began.
     pub workflow: Arc<Workflow>,
-    /// Over which project.
-    pub project: ProjectId,
+    /// The project that it ran over. Only the runs from when they had one do.
+    pub project: Option<ProjectId>,
     /// `None` when it runs in the main folder.
     pub worktree: Option<WorktreeId>,
     /// When it began.
@@ -102,7 +100,7 @@ pub struct Run {
     pub expected: Option<Duration>,
     /// How far it is.
     pub state: State,
-    /// What it was given at the start. Only [`crate::Engine::run`] reads it.
+    /// What it was given at the start, a page by its name. Only [`crate::Engine::run`] reads it.
     pub input: Option<Value>,
     /// In the same order as `Workflow::steps`.
     pub steps: Vec<StepRun>,
@@ -199,7 +197,7 @@ pub struct Joint {
 pub struct BusyRun {
     /// Its id.
     pub run: RunId,
-    /// That of its project.
+    /// That of its workflow.
     pub workspace: WorkspaceId,
     /// Where it works, `None` is the main folder.
     pub worktree: Option<WorktreeId>,
@@ -375,11 +373,9 @@ impl Sum for Tokens {
 pub struct NewRun {
     /// Which workflow.
     pub workflow: WorkflowId,
-    /// Over which project.
-    pub project: ProjectId,
     /// Where, `None` is the main folder.
     pub worktree: Option<WorktreeId>,
-    /// What the workflow is given at the start, when it takes something.
+    /// What the workflow is given at the start, when it takes something. A page is there by its name.
     pub input: Option<Value>,
     /// The most that the user has agreed to pay. When the workflow can cost more by now, it is refused.
     pub max_cost_usd: f64,

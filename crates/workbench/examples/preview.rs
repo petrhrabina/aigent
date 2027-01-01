@@ -31,8 +31,8 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
     HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent,
-    Pixels, Point, Size, TaskExt, WindowBounds, WindowOptions, init, open_window,
-    platform, px, size,
+    Pixels, Point, SharedString, Size, TaskExt, WindowBounds, WindowOptions, init,
+    open_window, platform, px, size,
 };
 use lsp::Relation;
 use page::{Page, Scope};
@@ -290,6 +290,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("workflow-editor-agent", 0, |_, _| {}),
     ("workflow-editor-fetch", 0, |_, _| {}),
     ("workflow-start", 0, |_, _| {}),
+    ("workflow-start-page", 0, |_, _| {}),
     ("workflow-running", 0, |_, _| {}),
     ("workflow-step", 0, |_, _| {}),
     ("workflow-question", 0, |_, _| {}),
@@ -332,10 +333,7 @@ fn show_workflow(
         cx.run_until_parked();
     };
     let workspace = cx.update(|cx| state.read(cx).workspace.clone());
-    let owner = Owner {
-        workspace: workspace.expect("a workspace is selected").id,
-        project: None,
-    };
+    let workspace = workspace.expect("a workspace is selected").id;
     let definition = json!({ "name": "Issue review", "input": "issue_ref",
         "description": "Finds what is not clear in an issue", "steps": [
         { "id": "issue", "brick": "fetch", "from": ["run"], "input": "issue_ref",
@@ -347,15 +345,16 @@ fn show_workflow(
         { "id": "analysis", "brick": "agent", "from": ["issue"], "input": "issue",
             "output": "findings", "record": { "key": "title" }, "settings": {
                 "instructions": "Find the places by which nobody could begin to work.",
-                "context": [{ "page": "rules.mdx", "section": "writing" }],
+                "context": [{ "page": "testing.mdx", "section": "writing" },
+                    { "page": "projects/Remove ACP/findings.mdx" }],
                 "model": "sonnet", "effort": "medium", "max_cost_usd": 0.5 } }
     ] });
     let id = world
-        .save(&owner, None, &definition)
+        .save(&workspace, None, &definition)
         .expect("the workflow is right");
     act(cx, &|state, cx| {
         let workflows = state.workflows().expect("the mock runs them").clone();
-        let workspace = owner.workspace.clone();
+        let workspace = workspace.clone();
         workflows.update(cx, |it, cx| it.show(Some(workspace), cx));
     });
     match name {
@@ -370,12 +369,29 @@ fn show_workflow(
         "workflow-start" => {
             act(cx, &|state, cx| state.ask_to_start(id.clone(), cx));
         }
+        "workflow-start-page" => {
+            let definition = json!({ "name": "Code review", "input": "asked",
+                "description": "Reads the changes and says what does not fit the page",
+                "steps": [{ "id": "review", "brick": "agent", "from": ["run"],
+                    "input": "asked", "output": "findings", "settings": {
+                        "instructions": "Find what is not as the page wants it.",
+                        "model": "opus", "folder": true, "tools": ["Read", "Bash"] } }] });
+            let id = world.save(&workspace, None, &definition);
+            let id = id.expect("the workflow is right");
+            act(cx, &|state, cx| {
+                let workflows =
+                    state.workflows().expect("the mock runs them").clone();
+                workflows.update(cx, |it, cx| it.show(Some(workspace.clone()), cx));
+            });
+            act(cx, &|state, cx| state.ask_to_start(id.clone(), cx));
+            click(cx, SharedString::from("start/page").into());
+        }
         _ => {
             act(cx, &|state, cx| {
                 state.open_workflow(id.clone(), cx);
                 let input = Some(json!({ "number": 5 }));
                 let run = state.start_run(id.clone(), input, 1.0, cx);
-                run.expect("a project is there").detach();
+                run.expect("the mock runs them").detach();
             });
             world.skip(Duration::from_secs(3));
             act(cx, &|_, _| {});

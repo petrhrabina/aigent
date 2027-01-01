@@ -12,9 +12,7 @@ use diagnostics::Failure as _;
 use explorer::Files;
 use fake_world::FakeWorld;
 use page::{Block, Scope};
-use project::ProjectId;
 use project_rules::World;
-use record::Owner;
 use thread::{
     Chat, ChatOption, Conversations, Decision, Mode, ProfileId, RequestKind,
     SendMode, ThreadDetail, ThreadId, ThreadStatus,
@@ -51,14 +49,6 @@ fn talks(world: &FakeWorld) -> &dyn Conversations {
     world
 }
 
-/// What is for all projects of the workspace.
-fn of(workspace: &WorkspaceId) -> Owner {
-    Owner {
-        workspace: workspace.clone(),
-        project: None,
-    }
-}
-
 fn rules_of<'a>(world: &'a FakeWorld, workspace: &'a Workspace) -> World<'a> {
     World {
         talks: world,
@@ -67,12 +57,6 @@ fn rules_of<'a>(world: &'a FakeWorld, workspace: &'a Workspace) -> World<'a> {
         workspaces: world,
         workspace,
     }
-}
-
-fn project(world: &FakeWorld, of: &str, name: &str) -> ProjectId {
-    let projects = project::Store::list(world, &workspace(of).cwd).unwrap();
-    let project = projects.into_iter().find(|it| it.name == name);
-    project.unwrap().id
 }
 
 fn worktrees_of_aigent(world: &FakeWorld) -> Vec<Worktree> {
@@ -377,10 +361,8 @@ fn every_page_can_be_read_but_the_one_that_is_broken() {
 fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     let world = world();
     let engine: &dyn Engine = &world;
-    let research = project(&world, AIGENT, "Rewrite to GPUI");
     let new = |workflow: &str| NewRun {
         workflow: WorkflowId::new(workflow),
-        project: research.clone(),
         worktree: None,
         input: None,
         max_cost_usd: 100.0,
@@ -426,21 +408,28 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
             .iter()
             .any(|it| it.id == run && it.archived)
     );
-    // A workflow of another workspace cannot be run.
-    assert!(engine.start(&new("release")).is_err());
+    // In another folder it can run at the same time, but only in one of its repository.
+    let worktrees = worktrees_of_aigent(&world);
+    let there = worktrees.iter().find(|it| !it.missing).unwrap();
+    let there = |workflow: &str| NewRun {
+        worktree: Some(there.id.clone()),
+        ..new(workflow)
+    };
+    engine.start(&there("context")).unwrap();
+    assert!(refused(&there("context")));
+    assert!(refused(&there("release")));
 }
 
 #[test]
 fn what_is_written_down_is_what_runs() {
     let world = world();
     let engine: &dyn Engine = &world;
-    let research = project(&world, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
     let workspaces = repositories(&world);
     for workspace in &workspaces {
         for workflow in engine.workflows(&workspace.id).unwrap().items {
             let known = engine.definition(&workflow.id).unwrap();
-            let problems = engine.check(&of(&workspace.id), &known);
+            let problems = engine.check(&workspace.id, &known);
             assert_eq!(problems.unwrap(), [], "{}", workflow.name);
         }
     }
@@ -453,13 +442,12 @@ fn what_is_written_down_is_what_runs() {
             step("one", &[], "https://a.example"), step("two", &["one"], url) ] })
     };
     let save = |id: Option<&WorkflowId>, url: &str| {
-        engine.save(&of(&aigent()), id, &definition(url))
+        engine.save(&aigent(), id, &definition(url))
     };
     assert!(save(None, "file:///a").unwrap_err().is_refusal());
     let id = save(None, "https://b.example").unwrap();
     let mut new = NewRun {
         workflow: id.clone(),
-        project: research,
         worktree: None,
         input: None,
         max_cost_usd: 0.0,

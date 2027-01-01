@@ -18,6 +18,7 @@ use process::Environment;
 use serde_json::json;
 use terminal::Programs;
 use window::{LocalParts, Notice};
+use workflow::Engine as _;
 
 use super::changes::{name_the_user, without_git_settings};
 use super::claude::World;
@@ -682,6 +683,75 @@ fn a_project_is_made_described_and_put_away(cx: &mut TestAppContext) {
     assert!(!said.contains("In/out"), "{said}");
     test.expect_rest(cx);
     assert_eq!(test.take_told(), [""; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+/// A workflow checks the code against the page of a project, which is chosen before the start.
+#[gpui_kit::test]
+fn a_review_gets_the_page_of_a_project(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "a\n")]);
+    let schemas = paths::Directory::schema_directory().unwrap();
+    for (name, schema) in [
+        (
+            "asked",
+            json!({ "type": "object", "required": ["page"],
+                "properties": { "page": { "type": "string", "format": "page" } } }),
+        ),
+        (
+            "findings",
+            json!({ "type": "object", "required": ["title"],
+                "properties": { "title": { "type": "string" } } }),
+        ),
+    ] {
+        let path = schemas.join(format!("{name}.json"));
+        fs::write(path, schema.to_string()).unwrap();
+    }
+    let test = computer.start("journey-review", cx);
+    test.add_workspace(&cwd, cx);
+    test.command("New Project", cx);
+    test.write("Returns", cx);
+    test.press("tab", cx);
+    test.write("Goods that came back", cx);
+    test.click("submit-form", cx);
+    test.until_seen("About the project", cx);
+
+    let workspace = test.read(cx, |state| state.workspace.clone().unwrap().id);
+    let definition = json!({ "name": "Code review", "input": "asked", "steps": [{
+        "id": "review", "brick": "agent", "from": ["run"], "input": "asked",
+        "output": "findings", "record": {},
+        "settings": { "instructions": r#"json {"title":"All is well"}"#,
+            "model": "haiku", "folder": true, "tools": ["Read"] }
+    }] });
+    let engine = test.world.workflows().unwrap();
+    let workflow = engine.save(&workspace, None, &definition).unwrap();
+    test.act(cx, |state, cx| {
+        let workflows = state.workflows().unwrap().clone();
+        workflows.update(cx, |it, cx| it.show(Some(workspace.clone()), cx));
+    });
+    test.until("the workflow", cx, |it, cx| {
+        it.look(cx, |state, cx| state.find_workflow(&workflow, cx).is_some())
+    });
+    test.act(cx, |state, cx| state.ask_to_start(workflow.clone(), cx));
+    let field = SharedString::from("start/page");
+    test.click(field, cx);
+    test.write("returns", cx);
+    test.until_seen("Returns: About the project", cx);
+    test.click_label("Returns: About the project", cx);
+    test.click("confirm-start", cx);
+    test.until("the end of the run", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let run = state.shown_run(cx);
+            run.is_some_and(|it| it.state == workflow::State::Done)
+        })
+    });
+    let run = test.look(cx, |state, cx| state.shown_run(cx).unwrap().id.clone());
+    let run = engine.run(&run).unwrap();
+    let input = json!({ "page": "projects/Returns/project.mdx" });
+    assert_eq!(run.input, Some(input));
+    let prompt = run.steps[0].calls[0].prompt.as_deref().unwrap();
+    assert!(prompt.contains("Goods that came back"), "{prompt}");
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 

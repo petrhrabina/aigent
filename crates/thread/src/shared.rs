@@ -13,9 +13,8 @@ use claude_agent::{
 };
 use crossbeam_channel::Sender;
 use futures::executor::block_on_stream;
-use page::LocalPages;
+use page::{LocalPages, Names};
 use parking_lot::Mutex;
-use project::Store as _;
 use serde_json::json;
 use workspace::{LocalStore, WorkspaceId};
 use worktree::{Folder, Tenant, repository};
@@ -23,7 +22,7 @@ use worktree::{Folder, Tenant, repository};
 use crate::accounts::{Account, Accounts, Known, profile_over};
 use crate::choices;
 use crate::claude::{Fault, within};
-use crate::page_tools::{self, Reader};
+use crate::page_tools;
 use crate::queue::{Next, Queued, joined};
 use crate::table::{Meta, Table};
 use crate::talk::{self, NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
@@ -566,11 +565,14 @@ impl Shared {
         }
         if let Some(pages) = &self.pages {
             let (shared, talk) = (self.this.clone(), Arc::downgrade(talk));
-            let reader = move || match (shared.upgrade(), talk.upgrade()) {
-                (Some(shared), Some(talk)) => shared.reader(&talk),
-                _ => Err(Error::Gone),
+            let names = move || match (shared.upgrade(), talk.upgrade()) {
+                (Some(shared), Some(talk)) => {
+                    let names = shared.names(&talk);
+                    names.map_err(|error| page_tools::in_words(&error))
+                }
+                _ => Err(Error::Gone.to_string()),
             };
-            options.tools = page_tools::tools(pages, reader);
+            options.tools = page_tools::tools(pages, names);
             options.allowed_tools = page_tools::names();
         }
         let opened = account_of(talk).call(OPENING, move |claude| {
@@ -627,17 +629,11 @@ impl Shared {
     }
 
     /// Whose pages the thread reads now: those of its repository and of its projects that are not put away.
-    fn reader(&self, talk: &Talk) -> Result<Reader, Error> {
+    fn names(&self, talk: &Talk) -> Result<Names, page::Error> {
         let workspace = talk.state.lock().workspace.clone();
         let database = &self.table.0;
-        let main = LocalStore::new(database.clone()).find(&workspace)?.cwd;
-        let projects = project::LocalStore::new(database.clone()).list(&main)?;
-        let projects = projects.into_iter().filter(|it| !it.archived);
-        let projects = projects.map(|it| (it.id, it.name)).collect();
-        Ok(Reader {
-            workspace,
-            projects,
-        })
+        let projects = project::LocalStore::new(database.clone());
+        Names::of(&LocalStore::new(database.clone()), &projects, &workspace)
     }
 
     /// Sends the messages of the queue whose time has come.

@@ -34,7 +34,6 @@ keeper       = { workspace = true }
 loadable     = { workspace = true }
 page         = { workspace = true }
 process      = { workspace = true }
-percent-encoding = { workspace = true }
 project      = { workspace = true }
 settings     = { workspace = true }
 transcript   = { workspace = true }

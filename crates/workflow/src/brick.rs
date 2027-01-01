@@ -4,8 +4,8 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use parking_lot::Mutex;
-use record::Owner;
 use serde_json::Value;
+use workspace::WorkspaceId;
 
 use crate::{BrickInfo, said::Said, shape::Shape, stop::Stop};
 
@@ -16,7 +16,7 @@ pub(crate) struct Plan<'a> {
     pub(crate) settings: &'a Value,
     pub(crate) input: Option<&'a Shape>,
     pub(crate) output: &'a Shape,
-    pub(crate) owner: &'a Owner,
+    pub(crate) workspace: &'a WorkspaceId,
 }
 
 /// What is wrong with a setting: its path, such as `context/0/page`, and why.
@@ -39,7 +39,9 @@ pub(crate) trait Brick: Send + Sync {
 pub(crate) struct Work {
     /// It fits the schema of the input.
     pub(crate) input: Option<Value>,
-    /// The folder of the project that the run is for.
+    /// The pages that the input names, by these names and in Markdown.
+    pub(crate) pages: Vec<(String, String)>,
+    /// The folder that the run works in.
     pub(crate) cwd: PathBuf,
     /// An empty one, for a step that has no business in `cwd`.
     pub(crate) empty: PathBuf,
@@ -53,6 +55,7 @@ pub(crate) struct Work {
 impl Work {
     pub(crate) fn new(
         input: Option<Value>,
+        pages: Vec<(String, String)>,
         cwd: PathBuf,
         empty: PathBuf,
         stop: Stop,
@@ -60,6 +63,7 @@ impl Work {
     ) -> Self {
         Self {
             input,
+            pages,
             cwd,
             empty,
             stop,

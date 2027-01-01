@@ -33,7 +33,7 @@ pub fn folder_of(project: &ProjectId) -> String {
 }
 
 /// The project whose folder it is.
-pub fn project_of(folder: &str) -> Option<ProjectId> {
+pub(crate) fn project_of(folder: &str) -> Option<ProjectId> {
     let project = folder.strip_prefix('/')?;
     (!project.contains('/')).then(|| ProjectId::new(project))
 }

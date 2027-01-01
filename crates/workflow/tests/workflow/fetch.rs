@@ -12,7 +12,9 @@ use std::{
 use serde_json::{Value, json};
 use workflow::{Engine as _, Error, State};
 
-use crate::support::{SECRET, World, end_of, shape, states, text, texts, whole};
+use crate::support::{
+    SECRET, World, end_of, shape, start_with, states, text, texts, whole,
+};
 
 /// Answers by the path of the request, and remembers whole requests.
 struct Server {
@@ -123,7 +125,7 @@ fn chosen_parts_of_the_answer_are_the_output() {
     let definition = json!({ "name": "Test", "input": "id", "steps": [step] });
     let workflow = world.save(&engine, &definition);
     let input = Some(json!({ "id": "a/../b?c=1&d" }));
-    let run = world.start_with(&engine, &workflow, input).unwrap();
+    let run = start_with(&engine, &workflow, input).unwrap();
     let row = end_of(&engine, &run);
     let expected = json!({ "title": "Crash", "labels": ["bug", "ui"], "votes": 42 });
     assert_eq!(row.steps[0].output, Some(expected), "{row:?}");
@@ -144,7 +146,7 @@ fn chosen_parts_of_the_answer_are_the_output() {
     assert!(request.ends_with(sent), "{request}");
 
     let input = Some(json!({ "id": ".." }));
-    let run = world.start_with(&engine, &workflow, input).unwrap();
+    let run = start_with(&engine, &workflow, input).unwrap();
     let error = end_of(&engine, &run).steps[0].error.clone().unwrap();
     assert_eq!(error, "id cannot be ..");
 }
@@ -277,7 +279,7 @@ fn a_step_is_tried_before_it_is_right() {
     let server = Server::with(TICKET);
     let trial = |settings: Value| {
         let step = fetch(&settings, "ticket");
-        engine.try_step(&world.owner, &step, None)
+        engine.try_step(&world.workspace, &step, None)
     };
     // At first only the address is known.
     let first = trial(json!({ "url": server.url })).unwrap();
@@ -292,8 +294,8 @@ fn a_step_is_tried_before_it_is_right() {
 
     let agent = json!({ "id": "a", "brick": "agent", "output": "any",
         "settings": { "instructions": "echo", "model": "haiku" } });
-    let paid = engine.try_step(&world.owner, &agent, None);
+    let paid = engine.try_step(&world.workspace, &agent, None);
     assert!(matches!(paid, Err(Error::Paid(_))));
     assert_eq!(*world.asked.lock().unwrap(), 0);
-    assert_eq!(engine.runs(&world.owner.workspace).unwrap().items, []);
+    assert_eq!(engine.runs(&world.workspace).unwrap().items, []);
 }

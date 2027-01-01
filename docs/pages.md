@@ -126,7 +126,7 @@ Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude
 - `threads` zná jen threads, u kterých si Aigent něco pamatuje: ty, které v něm něco dělaly, a nepřečtené, rozepsané nebo s volbami. Jména nemá, ta drží Claude Code.
 - `project` v `threads` je projekt, do kterého thread zařadil uživatel. Thread ve worktree patří k projektu své složky a tady ho nemá.
 - `projects` má i archivované projekty.
-- `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`.
+- `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`. `project` mají jen běhy z doby, kdy běh ještě projekt měl.
 - Ano a ne je v SQL `1` a `0`. Seznam a objekt je text v JSON, projde ho `json_each`.
 - **Vzhled hodnot dělá SQL:** `printf('%,.2f', price)`, `date(day)`, `strftime('%d.%m.%Y', day)`, `iif(active, 'ano', 'ne')`. Sloupec, ve kterém jsou jen čísla, je zarovnaný doprava.
 

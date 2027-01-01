@@ -30,7 +30,6 @@ use process::Environment;
 use project::ProjectId;
 use project::Store as _;
 use project_rules::add;
-use record::Owner;
 use stand_in::StandIn;
 use window::LocalParts;
 use workflow::{Engine as _, NewRun, RunId, State};
@@ -429,10 +428,6 @@ fn a_run_works_in_a_worktree_of_its_repository() {
     let test = world.open();
     let parts = test.parts.with_workflows().unwrap();
     let engine = parts.workflows().unwrap();
-    let owner = Owner {
-        workspace: test.workspace.id.clone(),
-        project: None,
-    };
     let schemas = paths::Directory::schema_directory().unwrap();
     let schema =
         r#"{ "type": "object", "properties": { "title": { "type": "string" } } }"#;
@@ -441,15 +436,11 @@ fn a_run_works_in_a_worktree_of_its_repository() {
         "id": "load", "brick": "fetch", "output": "page",
         "settings": { "url": "http://localhost:1/" }
     }] });
-    let workflow = engine.save(&owner, None, &definition).unwrap();
-    let create =
-        |main: &Path, name: &str| parts.projects().add(main, name, "").unwrap().id;
-    let own = create(&test.main, "Returns");
+    let workflow = engine.save(&test.workspace.id, None, &definition).unwrap();
     let worktree = add(parts.worktrees(), &test.main, "returns").unwrap();
-    let start = |project: &ProjectId, worktree: Option<&Worktree>| {
+    let start = |worktree: Option<&Worktree>| {
         engine.start(&NewRun {
             workflow: workflow.clone(),
-            project: project.clone(),
             worktree: worktree.map(|it| it.id.clone()),
             input: None,
             max_cost_usd: 0.0,
@@ -460,13 +451,10 @@ fn a_run_works_in_a_worktree_of_its_repository() {
 
     let elsewhere = world.root.join("other");
     parts.workspaces().add(&elsewhere).unwrap();
-    let foreign = create(&elsewhere, "Elsewhere");
     let theirs = add(parts.worktrees(), &elsewhere, "theirs").unwrap();
-    let told = refused(start(&foreign, None));
-    assert_eq!(told, "The project belongs to another workspace");
-    let told = refused(start(&own, Some(&theirs)));
+    let told = refused(start(Some(&theirs)));
     assert!(told.contains("does not exist"), "{told}");
-    let run = start(&own, Some(&worktree)).unwrap();
+    let run = start(Some(&worktree)).unwrap();
     assert_eq!(
         engine.run(&run).unwrap().worktree,
         Some(worktree.id.clone())
@@ -475,10 +463,12 @@ fn a_run_works_in_a_worktree_of_its_repository() {
 
     // The folder it would work in is that of the worktree.
     fs::remove_dir_all(&worktree.cwd).unwrap();
-    let told = refused(start(&own, Some(&worktree)));
+    let told = refused(start(Some(&worktree)));
     assert!(told.contains(worktree.cwd.to_str().unwrap()), "{told}");
-    parts.projects().set_archived(&own, true).unwrap();
-    assert_eq!(refused(start(&own, None)), "The project is archived");
+    // It does not work in the main folder instead, that one is asked for.
+    let main = start(None).unwrap();
+    assert_eq!(engine.run(&main).unwrap().worktree, None);
+    until(|| engine.run(&main).unwrap().state != State::Running);
 }
 
 #[test]
