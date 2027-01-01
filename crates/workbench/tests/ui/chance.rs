@@ -34,11 +34,13 @@ const EXPECTED: [&str; 5] = [
     "rollback.mdx cannot be read: stream did not contain valid UTF-8",
 ];
 
-/// The platform of the tests panics when it is asked for these, they are of macOS: Finder, the Dock and the
-/// hiding of applications. By the name of the action and by the label in a menu.
-const OF_MACOS: [&str; 14] = [
+/// The platform of the tests panics when it is asked for these, they are of macOS: Finder, the Dock, the size
+/// of the window and the hiding of applications. By the name of the action and by the label in a menu.
+const OF_MACOS: [&str; 16] = [
     "aigent::Minimize",
     "Minimize",
+    "aigent::ZoomWindow",
+    "Zoom",
     "aigent::HideAigent",
     "aigent::HideOthers",
     "aigent::ShowOthers",
@@ -245,7 +247,7 @@ fn possible(
         };
         [with(MouseButton::Right, 1), with(MouseButton::Left, 2)]
     });
-    let others = others.collect();
+    let others: Vec<_> = others.filter(|it| !zooms_window(it, test, cx)).collect();
     let texts = [
         "a",
         "x y",
@@ -289,6 +291,22 @@ fn possible(
         ("size", 2, sizes.to_vec()),
         ("zoom", 1, [0.5, 1., 1.5, 3.].map(Act::Zoom).to_vec()),
     ]
+}
+
+/// Whether the kit would zoom the window by it: by two clicks on the title bar, but not on a Mac, where the
+/// system does it. The platform of the tests panics when it is asked for that.
+fn zooms_window(act: &Act, test: &Test, cx: &mut TestAppContext) -> bool {
+    let Act::Click { at, count: 2, .. } = act else {
+        return false;
+    };
+    cx.update_window(test.window, |_, window, _| {
+        let mut elements = window.elements().into_iter();
+        elements.any(|it| {
+            let id = it.path().last().map_or_default(ElementId::to_string);
+            id == "title-bar" && it.bounds().contains(at)
+        })
+    })
+    .unwrap()
 }
 
 /// A click on each element that is drawn and can be asked for, with the last part of its id.
