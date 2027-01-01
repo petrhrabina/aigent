@@ -92,8 +92,8 @@ mode = "plan"
   Thread si svůj text drží i po restartu, také když se preset v souboru změní nebo zmizí. Text není v logu ani v deníku.
 - Režim `bypassPermissions` preset mít nesmí, Claude by se na nic neptal.
 - Chybný preset okno ohlásí i s řádkem a vynechá, ostatní platí.
-- Když vlastní presety nemají `Auto` a `default-preset` nenapíšeš, začínají nové threads bez presetu. Stejně tak
-  s `default-preset = ""`.
+- Když vlastní presety nemají `Auto` a `default-preset` nenapíšeš, začínají nové threads bez presetu. Totéž udělá
+  `default-preset = ""`.
 - Vlastní presety se čtou jen z `~/.aigent/settings.toml`. Soubor ve složce projektu se nečte, cizí repozitář tedy žádný
   nepřidá.
 - Změna souboru změní hned tlačítka, ne threads, které už jsou.
