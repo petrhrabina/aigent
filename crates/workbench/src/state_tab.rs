@@ -22,6 +22,9 @@ pub(crate) const WIDTH: Rems = rems(12.5);
 /// How thick the line of the state on the bottom edge is.
 const LINE: Pixels = px(2.);
 
+/// A tab scrolled to the edge of its row can be this far beyond it, as the kit rounds how far it scrolls.
+const ROUNDING: Pixels = px(0.1);
+
 /// What is seen on a tab.
 pub(crate) struct Look {
     pub(crate) id: SharedString,
@@ -105,6 +108,8 @@ pub(crate) struct Strip<T> {
     scroll: ScrollHandle,
     /// For which tab, for how many of them and in how large a window it was scrolled the last time.
     revealed: Option<(Option<T>, usize, Pixels, Pixels)>,
+    /// Which tab was the selected one in the last frame.
+    index: Option<usize>,
 }
 
 impl<T: PartialEq> Strip<T> {
@@ -112,11 +117,14 @@ impl<T: PartialEq> Strip<T> {
         Self {
             scroll: ScrollHandle::new(),
             revealed: None,
+            index: None,
         }
     }
 
     /// Scrolls the row so that the selected tab is seen. Only when another one was selected, a tab was added
     /// or the window or its letters have another size, or the row would run away under the user's hand.
+    ///
+    /// One that is whole stays so, whatever grows beside the row or in it, such as the name of a branch.
     pub(crate) fn reveal(
         &mut self,
         selected: Option<T>,
@@ -124,15 +132,25 @@ impl<T: PartialEq> Strip<T> {
         window: &Window,
     ) {
         let width = window.viewport_size().width;
-        let now = (selected, tabs.len(), width, window.rem_size());
-        if self.revealed.as_ref() == Some(&now) {
-            return;
-        }
-        let index = tabs.iter().position(|it| Some(it) == now.0.as_ref());
-        if let Some(index) = index {
+        let index = tabs.iter().position(|it| Some(it) == selected.as_ref());
+        let now = Some((selected, tabs.len(), width, window.rem_size()));
+        let was_whole = self.index.is_some_and(|it| self.is_whole(it));
+        if let Some(index) = index
+            && (was_whole || self.revealed != now)
+        {
             self.scroll.scroll_to_item(index);
         }
-        self.revealed = Some(now);
+        self.revealed = now;
+        self.index = index;
+    }
+
+    /// Was the tab whole in the last frame, and has the user not scrolled it away since?
+    fn is_whole(&self, index: usize) -> bool {
+        let (row, offset) = (self.scroll.bounds(), self.scroll.offset().x);
+        self.scroll.bounds_for_item(index).is_some_and(|tab| {
+            tab.left() + offset >= row.left() - ROUNDING
+                && tab.right() + offset <= row.right() + ROUNDING
+        })
     }
 
     /// The tabs next to each other. When they do not fit, they scroll.

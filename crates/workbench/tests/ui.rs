@@ -49,8 +49,8 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Modifiers,
-    Render, SharedString, TestAppContext, VisualTestContext, WindowBounds,
-    WindowOptions, px,
+    Render, ScrollDelta, SharedString, TestAppContext, VisualTestContext,
+    WindowBounds, WindowOptions, point, px,
 };
 use page::{Page, Scope};
 use search::{Contents, Names, Query, State};
@@ -439,6 +439,17 @@ impl<B> Test<B> {
             thread.unwrap().id.clone()
         })
     }
+
+    /// Is the tab of the thread whole in its row, or at least partly beyond the edge?
+    fn is_tab_whole(&self, thread: &ThreadId, cx: &mut TestAppContext) -> bool {
+        let id = tab_id("thread-tab", thread);
+        cx.update_window(self.window, |_, window, _| {
+            let strip = window.find("thread-tabs").bounds();
+            let tab = window.find(id).bounds();
+            strip.left() <= tab.left() && tab.right() <= strip.right()
+        })
+        .unwrap()
+    }
 }
 
 impl Test {
@@ -815,24 +826,46 @@ fn strip_of_thread_tabs_scrolls_to_the_opened_one(cx: &mut TestAppContext) {
         assert_eq!(state.shown_thread(), Some(&tabs.last().unwrap().id));
         (tabs[0].id.clone(), tabs.last().unwrap().id.clone())
     });
-    // Is the tab whole in the bar, or at least partly beyond its edge?
-    let is_whole = |thread: &ThreadId, cx: &mut TestAppContext| {
-        let id = tab_id("thread-tab", thread);
-        cx.update_window(test.window, |_, window, _| {
-            let (strip, tab) = (
-                window.find("thread-tabs").bounds(),
-                window.find(id).bounds(),
-            );
-            strip.left() <= tab.left() && tab.right() <= strip.right()
-        })
-        .unwrap()
-    };
-    assert!(is_whole(&newest, cx) && !is_whole(&oldest, cx));
+    assert!(test.is_tab_whole(&newest, cx) && !test.is_tab_whole(&oldest, cx));
     // The button of a new thread stays in sight even when the tabs do not fit.
     assert_eq!(test.count("new-thread", cx), 1);
 
     test.act(cx, |state, cx| state.open_thread(oldest.clone(), cx));
-    assert!(is_whole(&oldest, cx) && !is_whole(&newest, cx));
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&newest, cx));
+    test.capture.expect_errors(&[]);
+}
+
+/// The branch is known only after the thread of a worktree is open, and the name of a new thread only after
+/// its first message. Both take place in the row.
+#[gpui_kit::test]
+fn the_open_tab_stays_whole_when_its_row_changes(cx: &mut TestAppContext) {
+    let test = open("ui-thread-strip-changes", 0, cx);
+    test.resize(1440., 900., cx);
+    let oldest = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    let working = test.thread("Mermaid", cx);
+    test.act(cx, |state, cx| state.open_thread(working.clone(), cx));
+    assert!(test.is_tab_whole(&working, cx), "the branch pushed it out");
+
+    test.click("new-thread", cx);
+    let new = test.read(cx, |state| state.shown_thread().cloned());
+    let new = new.unwrap();
+    assert!(test.is_tab_whole(&new, cx));
+    let name = "A name that is much longer than that of a new thread";
+    Conversations::retitle(&*test.world, &new, name).unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&new, cx), "its name pushed it out");
+
+    // A change does not take the user back from the tabs that they went to look at.
+    let delta = ScrollDelta::Pixels(point(px(5000.), px(0.)));
+    cx.update_window(test.window, |_, window, cx| {
+        window.scroll("thread-tabs", delta, cx);
+    })
+    .unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&new, cx));
+    Conversations::retitle(&*test.world, &oldest, "Another").unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&new, cx));
     test.capture.expect_errors(&[]);
 }
 
