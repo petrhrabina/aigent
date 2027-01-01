@@ -22,30 +22,6 @@ const withChanges = (messages: readonly SessionMessage[], entries: readonly Sess
 };
 
 /**
- * Says by `is_mid_turn` which messages Claude has read in the middle of a turn. Claude Code keeps them as attachments and the SDK returns them like any other, though the turn goes on over them.
- */
-const withMidTurn = (messages: readonly SessionMessage[], entries: readonly SessionStoreEntry[]): readonly SessionMessage[] => {
-  const attachmentSchema = z.object({ type: z.literal('queued_command'), source_uuid: z.string() });
-
-  const ids = new Set(
-    entries.flatMap(({ attachment }) => {
-      const { data } = attachmentSchema.safeParse(attachment);
-
-      return data === undefined ? [] : [data.source_uuid];
-    }),
-  );
-
-  // A turn that was stopped before it read the message has left the attachment too.
-  for (const { type, uuid } of entries) {
-    if (type === 'user' && uuid !== undefined) {
-      ids.delete(uuid);
-    }
-  }
-
-  return messages.map((message) => (ids.has(message.uuid) ? { ...message, is_mid_turn: true } : message));
-};
-
-/**
  * Reads what each subagent of a stored conversation said, in the order of `listSubagents`.
  */
 export const readSubagents = async (id: unknown, options: unknown): Promise<unknown> => {
@@ -77,11 +53,14 @@ export const readSubagents = async (id: unknown, options: unknown): Promise<unkn
  * Reads a stored conversation from its first message, also over compactions.
  *
  * Claude Code cuts the chain of messages at a compaction, so the SDK returns only what came after. Here each compaction is linked to the last message before it, unless a fork has moved that one behind.
+ *
+ * `is_mid_turn` marks the messages that Claude has read in the middle of a turn, over which the turn goes on. Claude Code keeps them as attachments and the SDK returns them like any other. A turn that was stopped before it read the message leaves the attachment too, but then the message has an entry of its own and is not marked.
  */
 export const readHistory = async (id: unknown, options: unknown): Promise<unknown> => {
   const pageSchema = z.object({ dir: z.string().optional(), limit: z.number().optional(), offset: z.number().default(0) });
   const segmentSchema = z.object({ tailUuid: z.string() });
   const metadataSchema = z.looseObject({ preservedSegment: segmentSchema.optional(), preservedMessages: z.unknown().optional() });
+  const attachmentSchema = z.object({ type: z.literal('queued_command'), source_uuid: z.string() });
   const boundarySchema = z.object({ subtype: z.literal('compact_boundary'), logicalParentUuid: z.string().optional(), compactMetadata: metadataSchema.default({}) });
   const sessionId = z.uuid().parse(id);
   const { dir, limit, offset } = pageSchema.parse(options ?? {});
@@ -112,6 +91,10 @@ export const readHistory = async (id: unknown, options: unknown): Promise<unknow
   const messages = await getSessionMessages(sessionId, { ...where, sessionStore: store });
 
   const entries = batches.flat();
+  const attached = new Set(entries.map(({ attachment }) => attachmentSchema.safeParse(attachment).data?.source_uuid));
+  const own = new Set(entries.filter(({ type }) => type === 'user').map(({ uuid }) => uuid));
+  const page = messages.slice(offset, limit === undefined ? undefined : offset + limit);
+  const marked = page.map((message) => (attached.has(message.uuid) && !own.has(message.uuid) ? { ...message, is_mid_turn: true } : message));
 
-  return withChanges(withMidTurn(messages.slice(offset, limit === undefined ? undefined : offset + limit), entries), entries);
+  return withChanges(marked, entries);
 };

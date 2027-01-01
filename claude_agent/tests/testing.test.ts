@@ -265,8 +265,11 @@ describe('control', () => {
       { type: 'assistant' },
       { type: 'result', user_message_uuid: '1', user_message_uuids: ['1', '2'] },
     ]);
+  });
 
-    // Without a tool it has a turn of its own.
+  test('a message for the turn has a turn of its own when no tool runs', async () => {
+    const claude = createClaude();
+
     expect(await claude.say('echo hi', { priority: 'next', uuid: '3' })).toMatchObject([{ command_uuid: '3', state: 'started' }, ...answerOf('hi')]);
   });
 

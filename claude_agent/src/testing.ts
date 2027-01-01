@@ -250,17 +250,11 @@ export class StandInClaude {
 
   readonly #parts: StandInParts;
 
-  /**
-   * What has not begun yet.
-   */
-  #queued: readonly Queued[] = [];
+  #unstarted: readonly Queued[] = [];
 
   readonly #session: string;
 
-  /**
-   * The messages that the turn has answered so far.
-   */
-  #taken: readonly string[] = [];
+  #midTurnIds: readonly string[] = [];
 
   #turns: Promise<unknown> = Promise.resolve();
 
@@ -309,7 +303,7 @@ export class StandInClaude {
       const decision = await this.#ask({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: randomUUID(), permission_suggestions: [] });
       const { behavior, message, updatedInput } = StandInClaude.#decisionSchema.parse(decision);
 
-      this.#takeIn();
+      this.#readMidTurn();
 
       return this.#say(behavior === 'allow' ? `ran ${String(updatedInput?.command)}` : `denied: ${String(message)}`);
     },
@@ -337,14 +331,16 @@ export class StandInClaude {
       const change = isAllowed ? StandInClaude.#change(name, input) : undefined;
 
       this.#emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !isAllowed }] }, parent_tool_use_id: null, ...(change !== undefined && { tool_use_result: change }) });
-      this.#takeIn();
+      this.#readMidTurn();
 
       return this.#say(`${name}: ${text}`);
     },
     when: (value) => {
       const [file = '', ...messages] = value.split(' ');
 
-      void this.#sendOnce(file, z.array(fieldsSchema).parse(JSON.parse(messages.join(' '))));
+      const sent: unknown = JSON.parse(messages.join(' '));
+
+      void this.#sendOnce(file, z.array(fieldsSchema).parse(sent));
 
       return this.#say('waiting');
     },
@@ -428,7 +424,7 @@ export class StandInClaude {
 
         const queued = { id: uuid, priority, text: message.content };
 
-        this.#queued = [...this.#queued, queued];
+        this.#unstarted = [...this.#unstarted, queued];
         this.#turns = this.#turns.then(async () => this.#play(queued));
         break;
       }
@@ -465,7 +461,7 @@ export class StandInClaude {
   }
 
   #begin(queued: Queued): void {
-    this.#queued = this.#queued.filter((other) => other !== queued);
+    this.#unstarted = this.#unstarted.filter((other) => other !== queued);
 
     if (queued.priority === 'next') {
       this.#tellFate(queued, 'started');
@@ -541,7 +537,7 @@ export class StandInClaude {
       case 'interrupt': {
         this.#interruption.resolve(undefined);
 
-        return isForAll === true ? { still_queued: [], cancelled: this.#takeBack(() => true) } : { still_queued: this.#queued.map(({ id }) => id) };
+        return isForAll === true ? { still_queued: [], cancelled: this.#takeBack(() => true) } : { still_queued: this.#unstarted.map(({ id }) => id) };
       }
 
       case 'mcp_status': {
@@ -575,16 +571,17 @@ export class StandInClaude {
   }
 
   async #play(queued: Queued): Promise<void> {
-    // It was taken back, or an earlier turn has taken it in.
-    if (!this.#queued.includes(queued)) {
+    const isTakenBackOrRead = !this.#unstarted.includes(queued);
+
+    if (isTakenBackOrRead) {
       return;
     }
 
     const { id, priority, text } = queued;
     const [word = '', ...rest] = text.split(' ');
-    const result = (): Fields => ({ type: 'result', num_turns: 1, duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0.01, usage: {}, modelUsage: {}, permission_denials: [], ...(id !== undefined && { user_message_uuid: id, user_message_uuids: [id, ...this.#taken] }) });
+    const result = (): Fields => ({ type: 'result', num_turns: 1, duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0.01, usage: {}, modelUsage: {}, permission_denials: [], ...(id !== undefined && { user_message_uuid: id, user_message_uuids: [id, ...this.#midTurnIds] }) });
 
-    this.#taken = [];
+    this.#midTurnIds = [];
     this.#begin(queued);
 
     this.#interruption = Promise.withResolvers();
@@ -628,9 +625,9 @@ export class StandInClaude {
   }
 
   #takeBack(isMeant: (queued: Queued) => boolean): readonly string[] {
-    const taken = this.#queued.filter((queued) => isMeant(queued));
+    const taken = this.#unstarted.filter((queued) => isMeant(queued));
 
-    this.#queued = this.#queued.filter((queued) => !taken.includes(queued));
+    this.#unstarted = this.#unstarted.filter((queued) => !taken.includes(queued));
 
     for (const queued of taken) {
       this.#tellFate(queued, 'cancelled');
@@ -639,13 +636,14 @@ export class StandInClaude {
     return taken.flatMap(({ id }) => id ?? []);
   }
 
-  /**
-   * Reads the messages that were to be read in the middle of the turn.
-   */
-  #takeIn(): void {
-    for (const queued of this.#queued.filter(({ priority }) => priority === 'next')) {
+  #readMidTurn(): void {
+    for (const queued of this.#unstarted) {
+      if (queued.priority !== 'next') {
+        continue;
+      }
+
       this.#begin(queued);
-      this.#taken = [...this.#taken, ...(queued.id === undefined ? [] : [queued.id])];
+      this.#midTurnIds = [...this.#midTurnIds, ...(queued.id === undefined ? [] : [queued.id])];
     }
   }
 
