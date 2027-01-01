@@ -655,3 +655,108 @@ fn a_change_above_what_is_in_sight_does_not_move_it(cx: &mut TestAppContext) {
     assert_eq!(sight(cx).0, before + height * 4.);
     test.capture.expect_errors(&[]);
 }
+
+/// A save by itself is due some time after the last letter, and only for a text that is unsaved.
+#[gpui_kit::test]
+fn a_save_is_due_after_the_last_letter_of_an_unsaved_text(cx: &mut TestAppContext) {
+    let test = Test::plain("disk-autosave", cx);
+    let open = test.open("one\n", cx);
+    assert_eq!(
+        cx.read(|cx| open.document.read(cx).path().to_string()),
+        FILE
+    );
+    let due = std::rc::Rc::new(Cell::new(0));
+    let _told = cx.update(|cx| {
+        let due = due.clone();
+        cx.subscribe(&open.document, move |_, _: &document::SaveDue, _| {
+            due.set(due.get() + 1);
+        })
+    });
+    let delay = Duration::from_millis(500);
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(delay * 2);
+        cx.run_until_parked();
+    };
+    open.document
+        .update(cx, |document, cx| document.set_autosave(Some(delay), cx));
+    wait(cx);
+    assert_eq!(due.get(), 0, "nothing is unsaved");
+    test.write(&open, "x", cx);
+    wait(cx);
+    assert_eq!(due.get(), 1);
+    test.capture.expect_errors(&[]);
+}
+
+impl Test {
+    /// The same, where the folder is a repository whose last commit has the file with this text.
+    fn committed(name: &str, content: &str, cx: &mut TestAppContext) -> Self {
+        let mut test = Self::plain(name, cx);
+        fs::write(test.file(), content).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = Environment::inherited().command("git");
+            let who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+            let status = git.current_dir(&test.cwd).args(who).args(args).status();
+            assert!(status.unwrap().success(), "{args:?}");
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "--no-gpg-sign", "--message", "first"]);
+        let open_files = OpenFiles::default();
+        let repositories = git::LocalRepositories::new(
+            Watches::new().unwrap(),
+            open_files.clone(),
+            Environment::inherited(),
+        );
+        let copies = LocalCopies::new(
+            test.folders.clone(),
+            Watches::new().unwrap(),
+            open_files,
+        )
+        .with_repositories(Arc::new(repositories));
+        test.copies = Arc::new(copies);
+        test.events = RefCell::new(test.copies.news());
+        test
+    }
+
+    /// Lets the pause after the last change pass, until the marks are these.
+    fn wait_for_marks(
+        &self,
+        open: &Open,
+        marks: &[(char, Range<usize>)],
+        cx: &mut TestAppContext,
+    ) {
+        self.wait_for(open, cx, "marks", |cx| {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+            cx.read(|cx| open.document.read(cx).marked_changes(cx)) == marks
+        });
+    }
+}
+
+/// The lines that differ from the last commit are marked, and the user goes from one to another.
+#[gpui_kit::test]
+fn the_lines_that_differ_from_the_last_commit_are_marked(cx: &mut TestAppContext) {
+    let content = "one\ntwo\nthree\nfour\n";
+    let test = Test::committed("disk-changes", content, cx);
+    let open = test.open(content, cx);
+    test.wait_for_marks(&open, &[], cx);
+    test.caret(&open, 3, cx);
+    test.write(&open, "x", cx);
+    test.wait_for_marks(&open, &[('~', 0..5)], cx);
+    // Another change of one line, before the first one is compared again.
+    test.run(Undo, cx);
+    test.caret(&open, "one\ntwo\nthree".len(), cx);
+    test.write(&open, "x", cx);
+    test.wait_for_marks(&open, &[('~', 8..15)], cx);
+    test.caret(&open, 3, cx);
+    test.write(&open, "x", cx);
+    test.wait_for_marks(&open, &[('~', 0..5), ('~', 9..16)], cx);
+    let near = |line, is_next, cx: &TestAppContext| {
+        cx.read(|cx| open.document.read(cx).change_near(line, is_next, cx))
+    };
+    assert_eq!(near(1, false, cx), Some(0));
+    assert_eq!(near(1, true, cx), Some(2));
+    assert_eq!(near(3, true, cx), Some(0));
+    assert_eq!(near(0, false, cx), Some(2));
+    test.capture.expect_errors(&[]);
+}
