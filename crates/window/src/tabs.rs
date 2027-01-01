@@ -9,7 +9,7 @@ use worktree::WorktreeId;
 
 use crate::WindowState;
 use crate::data::{
-    EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, View,
+    EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, TabOf, View,
 };
 
 /// How many places the history keeps.
@@ -65,21 +65,28 @@ impl WindowState {
         }
     }
 
-    /// Tells the parts over which folders the window works, when they are others.
-    pub(crate) fn tell_folders(&mut self) {
+    /// Tells the parts over which folders the window works, when they are others: those of the workspace in
+    /// sight, as a tab can be of another folder than the tools work over. What serves the rest can end.
+    pub(crate) fn tell_folders(&mut self, cx: &mut Context<Self>) {
         let main = self.data.workspace.as_ref().map(|it| it.cwd.clone());
-        // A tab can be of another folder than the tools work over.
-        let of_tab = self.data.active_tab().map(|it| it.cwd.clone());
-        let all = main.into_iter().chain(self.data.cwd()).chain(of_tab);
+        let of_tabs = self.data.tabs.iter().map(|it| it.cwd.clone());
+        let all = main.into_iter().chain(self.data.cwd()).chain(of_tabs);
         let mut folders = Vec::new();
         for folder in all {
             if !folders.contains(&folder) {
                 folders.push(folder);
             }
         }
-        if folders != self.told_folders {
-            self.folders.watch(&folders);
-            self.told_folders = folders;
+        if folders == self.told_folders {
+            return;
+        }
+        self.folders.watch(&folders);
+        let before = std::mem::replace(&mut self.told_folders, folders);
+        let new = self.told_folders.iter().filter(|it| !before.contains(it));
+        if let Some(documents) = &self.documents {
+            for folder in new {
+                documents.update(cx, |it, cx| it.return_to_servers(folder, cx));
+            }
         }
     }
 
@@ -100,28 +107,15 @@ impl WindowState {
         self.search_elsewhere(cx);
     }
 
-    /// The files of another workspace. Nobody is asked here any more, see [`Leaving`].
+    /// Closes the files of all workspaces. Nobody is asked here any more, see [`Leaving`].
     pub(crate) fn forget_tabs(&mut self, cx: &mut Context<Self>) {
-        self.data.tabs.clear();
+        for desk in self.data.desks_mut() {
+            desk.clear_tabs();
+        }
         if let Some(documents) = &self.documents {
             documents.update(cx, Documents::close_all);
         }
-        self.diffs.clear();
-        self.data.edits.clear();
         self.close_draft(None, cx);
-        self.data.tab = None;
-    }
-
-    /// After a switch of the workspace nothing of the previous one may stay, but for its tabs.
-    pub(crate) fn forget_code(&mut self, cx: &mut Context<Self>) {
-        let data = &mut self.data;
-        data.root = None;
-        data.root_cwd = None;
-        data.throw_away = None;
-        data.back.clear();
-        data.forward.clear();
-        data.location = Location::default();
-        self.forget_places(cx);
     }
 
     // The tabs of the center
@@ -245,42 +239,58 @@ impl WindowState {
     /// Closes the tab. When its text is not saved, the user is asked first.
     pub fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         self.note("close tab", index);
-        if let Some(tab) = self.data.tabs.get(index).cloned() {
-            self.leave(Leaving::Tab(tab), cx);
+        let tab = self.data.tabs.get(index).cloned();
+        if let (Some(workspace), Some(tab)) = (&self.data.workspace, tab) {
+            let workspace = workspace.id.clone();
+            self.leave(Leaving::Tab(TabOf { workspace, tab }), cx);
         }
     }
 
-    pub(crate) fn remove_tab(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
-        let Some(index) = self.data.tabs.iter().position(|it| it == tab) else {
+    /// Takes the tab out of its workspace, whether that is in sight or not.
+    pub(crate) fn remove_tab(&mut self, of: &TabOf, cx: &mut Context<Self>) {
+        let TabOf { workspace, tab } = of;
+        let desk = self.data.desk_mut(workspace);
+        if !desk.is_some_and(|it| it.remove(tab)) {
             return;
-        };
-        self.data.tabs.remove(index);
+        }
+        self.close_unheld(tab, cx);
+        let selected = self.data.tab.filter(|_| self.data.is_of(workspace));
+        match selected {
+            // It can be another one now.
+            Some(index) => self.show_tab(index, None, cx),
+            None => self.changed(cx),
+        }
+    }
+
+    /// Whether some workspace has the tab, in sight or not.
+    #[must_use]
+    pub fn has_tab(&self, tab: &EditorTab) -> bool {
+        self.data.desks().any(|it| it.tabs.contains(tab))
+    }
+
+    /// Closes what was open for the tab, unless another workspace shows it too: one folder can be in two of
+    /// them.
+    pub(crate) fn close_unheld(&self, tab: &EditorTab, cx: &mut Context<Self>) {
+        if self.has_tab(tab) {
+            return;
+        }
         if let (Some(documents), Some(file)) = (&self.documents, tab.file()) {
             documents.update(cx, |it, cx| it.close(&file, cx));
-        }
-        self.diffs.remove(tab);
-        if let TabKind::Edit(number) = tab.kind {
-            self.data.edits.remove(&number);
         }
         if let TabKind::Workflow(number) = tab.kind {
             self.close_draft(Some(number), cx);
         }
-        let Some(selected) = self.data.tab else {
-            // The tab of the page is selected, and it stays so.
-            self.changed(cx);
-            return;
-        };
-        // A selected tab that is closed gives the selection to its neighbour on the left.
-        let next = if selected >= index {
-            selected.saturating_sub(1)
-        } else {
-            selected
-        };
-        self.after_tabs_changed(next, cx);
     }
 
-    /// Shows the tab, if it is still there.
+    /// Shows the tab, if it is still there. One that is only in a workspace out of sight brings that here.
     pub(crate) fn select(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
+        if !self.data.tabs.contains(tab) {
+            let mut parked = self.data.parked.iter();
+            let holder = parked.find(|it| it.tabs.contains(tab));
+            if let Some(workspace) = holder.and_then(|it| it.workspace.clone()) {
+                self.show_workspace(workspace, cx);
+            }
+        }
         if let Some(index) = self.data.tabs.iter().position(|it| it == tab) {
             self.show_tab(index, None, cx);
         }
@@ -332,7 +342,8 @@ impl WindowState {
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         self.note("go back", "");
         if let Some(location) = self.data.back.pop() {
-            self.data.forward.push(self.place_now(cx));
+            let here = self.place_now(cx);
+            self.data.forward.push(here);
             self.travel(location, cx);
         }
     }
@@ -341,7 +352,8 @@ impl WindowState {
     pub fn go_forward(&mut self, cx: &mut Context<Self>) {
         self.note("go forward", "");
         if let Some(location) = self.data.forward.pop() {
-            self.data.back.push(self.place_now(cx));
+            let here = self.place_now(cx);
+            self.data.back.push(here);
             self.travel(location, cx);
         }
     }

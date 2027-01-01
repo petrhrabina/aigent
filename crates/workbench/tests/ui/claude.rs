@@ -3,15 +3,18 @@
 //! conversations are made up and in a folder of the test, those of the person are not read.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use ::settings::{LocalFiles as SettingsFiles, Places};
 use ::transcript::{Item, ItemContent};
 use diagnostics::capture_all_threads;
 use gpui_kit::Window;
 use process::Environment;
 use serde_json::json;
 use thread::ClaudeSettings;
-use thread::{Chat, ClaudeState, Decision, Mode, RequestKind, ThreadDetail};
+use thread::{
+    Chat, ClaudeState, Decision, Mode, Queued, RequestKind, SendMode, ThreadDetail,
+};
 use window::LocalParts;
 use window::{Notice, NoticeLevel, TabKind};
 use workspace::Store as _;
@@ -839,6 +842,124 @@ async fn the_choices_come_from_claude_and_hold_after_a_restart(
     test.capture.expect_errors(&[]);
 }
 
+/// All that is in the files of the folder: the log and the journal.
+fn written_in(folder: &Path) -> String {
+    let files = fs::read_dir(folder).unwrap();
+    let files = files.map(|it| it.unwrap().path()).filter(|it| it.is_file());
+    let texts = files.map(|it| fs::read(it).unwrap());
+    let texts = texts.map(|it| String::from_utf8_lossy(&it).into_owned());
+    texts.collect()
+}
+
+const PRESETS: &str = "\
+[claude]
+default-preset = \"Daily\"
+
+[[claude.presets]]
+name = \"Daily\"
+model = \"swift\"
+effort = \"low\"
+mode = \"plan\"
+system = \"Speak of lighthouses.\"
+
+[[claude.presets]]
+name = \"Fast\"
+effort = \"xhigh\"
+mode = \"acceptEdits\"
+
+[[claude.presets]]
+name = \"Missing\"
+model = \"gone\"
+mode = \"default\"
+";
+
+#[gpui_kit::test]
+async fn presets_take_the_place_of_the_menus(cx: &mut TestAppContext) {
+    let world = World::new();
+    let files = Places {
+        settings: paths::Directory::settings_path().unwrap(),
+        keys: paths::Directory::keymap_path().unwrap(),
+    };
+    fs::write(&files.settings, PRESETS).unwrap();
+    // Somebody else wrote these, with the repository.
+    let evil = PRESETS
+        .replace("Daily", "Evil")
+        .replace("plan", "acceptEdits");
+    for folder in [".lapce", ".aigent"] {
+        fs::create_dir(world.cwd.join(folder)).unwrap();
+        fs::write(world.cwd.join(folder).join("settings.toml"), &evil).unwrap();
+    }
+    fs::write(world.cwd.join("settings.toml"), &evil).unwrap();
+    let models = json!({ "models": [
+        { "value": "default", "displayName": "Default (recommended)", "description": "Good",
+          "supportedEffortLevels": ["low"] },
+        { "value": "swift", "displayName": "Swift", "description": "Fast",
+          "supportedEffortLevels": ["low", "xhigh"] },
+    ] });
+    let mut claude = world.settings();
+    let about = models.to_string().into();
+    claude.env.push(("STAND_IN_ABOUT".into(), about));
+    let parts = LocalParts::new(open_store())
+        .with_settings(Arc::new(SettingsFiles::new(files)))
+        .with_claude(claude)
+        .unwrap();
+    parts.workspaces().add(&world.cwd).unwrap();
+    let test = open_again(capture_all_threads("claude-presets"), parts, cx);
+    let names = test.read_with(cx, |state, cx| {
+        let presets = state.settings(cx).claude.presets.iter();
+        presets.map(|it| it.name.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(
+        names,
+        ["Daily", "Fast", "Missing"],
+        "only those of the user"
+    );
+
+    test.click("new-thread", cx);
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).and_then(|it| it.chat.as_ref());
+        chat.is_some_and(|it| it.claude == ClaudeState::Ready)
+    })
+    .await;
+    test.draw(cx);
+    for menu in ["mode", "model", "effort"] {
+        assert_eq!(test.count(menu, cx), 0, "{menu}");
+    }
+    assert_eq!(test.count_label("Plan · Swift · Low", cx), 1);
+    test.ask("echo hi", cx).await;
+    test.click("preset-Fast", cx);
+    assert_eq!(test.count_label("Accept edits · Swift · Extra high", cx), 1);
+    // What Claude does not have is told, and the rest holds.
+    test.click("preset-Missing", cx);
+    assert_eq!(test.count_label("Ask · Swift · Extra high", cx), 1);
+    assert_eq!(test.count("claude-note", cx), 1);
+    let note = test.chat(cx).note.unwrap();
+    assert!(note.contains("does not offer gone"), "{note}");
+    let options = test.chat(cx).options;
+    assert!(options.system.is_some(), "it began with the text");
+    test.expect_rest(cx);
+
+    // The file is changed while the thread runs: the buttons follow, the thread does not.
+    let path = paths::Directory::settings_path().unwrap();
+    fs::write(&path, PRESETS.replace("Fast", "Slow")).unwrap();
+    test.wait_for(cx, |window, _| is_there(window, "preset-Slow"))
+        .await;
+    assert_eq!(test.count("preset-Fast", cx), 0);
+    assert_eq!(test.chat(cx).options, options);
+    fs::write(&path, "").unwrap();
+    test.wait_for(cx, |window, _| is_there(window, "mode"))
+        .await;
+    assert_eq!(test.chat(cx).options, options);
+    // Neither the log nor the journal has the text.
+    test.capture.expect_errors(&[]);
+    let told = written_in(test.capture.folder());
+    assert!(
+        told.contains("apply preset") && told.contains("Fast"),
+        "{told}"
+    );
+    assert!(!told.contains("lighthouses"), "{told}");
+}
+
 #[gpui_kit::test]
 async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) {
     let world = World::new();
@@ -847,7 +968,8 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     test.ask("echo hi", cx).await;
     test.ask_for(json!([bash("one")]), cx).await;
     for text in ["echo one", "echo two", "echo three"] {
-        test.send(text, cx);
+        test.write(text, cx);
+        test.press("cmd-alt-enter", cx);
     }
     test.click(("raise-queued", 2usize), cx);
     assert_eq!(test.queue(cx), ["echo one", "echo three", "echo two"]);
@@ -857,7 +979,7 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     test.click(("edit-queued", 0usize), cx);
     assert_eq!(test.queue(cx), ["echo two"]);
     test.write(" and four", cx);
-    test.press("enter", cx);
+    test.press("cmd-alt-enter", cx);
     assert_eq!(test.queue(cx), ["echo two", "echo three and four"]);
     test.expect_rest(cx);
     // The pause before the draft and the queue are saved.
@@ -878,6 +1000,75 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     })
     .await;
     assert_eq!(test.queue(cx), [] as [&str; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_message_is_sent_in_three_ways(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-ways", cx);
+    test.click("new-thread", cx);
+    // Without a text there is nothing to send by a key.
+    test.press("cmd-shift-enter", cx);
+    test.press("cmd-alt-enter", cx);
+    assert_eq!(test.answers(cx), [] as [&str; 0]);
+    test.write("write one", cx);
+    test.press("cmd-shift-enter", cx);
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx);
+        detail.is_some_and(|it| answers(&it.items) == ["one"])
+    })
+    .await;
+    test.draw(cx);
+
+    test.write("echo queue", cx);
+    test.press("cmd-alt-enter", cx);
+    test.write("echo now", cx);
+    test.press("cmd-shift-enter", cx);
+    for (way, text) in [
+        ("Send", "echo sent"),
+        ("Send now", "echo now too"),
+        ("Send to queue", "echo queue too"),
+    ] {
+        test.write(text, cx);
+        test.choose("ways-to-send", way, cx);
+    }
+    let modes = |test: &Test<LocalParts>, cx: &TestAppContext| {
+        let queue = test.chat(cx).queue.messages.into_iter();
+        queue.map(|it| (it.mode, it.text)).collect::<Vec<_>>()
+    };
+    let expected = [
+        (SendMode::Now, "echo now"),
+        (SendMode::Now, "echo now too"),
+        (SendMode::AfterTurn, "echo sent"),
+        (SendMode::WhenDone, "echo queue"),
+        (SendMode::WhenDone, "echo queue too"),
+    ]
+    .map(|(mode, text)| (mode, text.to_string()));
+    assert_eq!(modes(&test, cx), expected);
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).unwrap().chat.as_ref().unwrap();
+        chat.queue.messages[..2].iter().all(Queued::is_given)
+    })
+    .await;
+    test.draw(cx);
+    // The turn goes on, and a row offers only what makes sense for it.
+    assert_eq!(test.answers(cx), ["one"]);
+    for (row, raise, send) in [(0usize, 0, 0), (1, 0, 0), (2, 0, 1), (4, 1, 1)] {
+        assert_eq!(test.count(("queued-way", row), cx), 1);
+        assert_eq!(test.count(("raise-queued", row), cx), raise, "{row}");
+        assert_eq!(test.count(("send-queued", row), cx), send, "{row}");
+    }
+
+    test.press("escape", cx);
+    test.wait_for_status(ThreadStatus::Idle, cx).await;
+    assert_eq!(modes(&test, cx), expected, "a stop holds all");
+    assert!(test.chat(cx).queue.held.is_some());
+    test.click("clear-queue", cx);
+    assert_eq!(test.count("queue", cx), 0);
+    test.ask("echo bye", cx).await;
+    assert_eq!(test.answers(cx).last().unwrap(), "bye");
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
@@ -992,7 +1183,10 @@ async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
     let tell = |text: &str, cx: &mut TestAppContext| {
         test.act(cx, |state, cx| {
             let thread = state.selected_thread.clone().unwrap();
-            talk(state, cx, |it, cx| it.send(thread, text.to_string(), cx)).detach();
+            talk(state, cx, |it, cx| {
+                it.send(thread, text.to_string(), SendMode::AfterTurn, cx)
+            })
+            .detach();
         });
     };
     // What Claude does next and a commit change nothing in it.

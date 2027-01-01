@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Color, plain};
+use crate::{Color, Preset, plain};
 
 /// The font of the system, by the name that the kit has for it.
 const SYSTEM_FONT: &str = ".SystemUIFont";
@@ -152,7 +152,32 @@ pub struct FileSettings {
 pub struct ClaudeSettings {
     /// Empty is the one that is found.
     pub program: String,
+    /// The name of the one that new threads start with, empty is none.
+    pub default_preset: String,
+    /// Those that the user has written, in their order.
+    pub presets: Vec<Preset>,
 }
+
+impl ClaudeSettings {
+    /// What a new thread starts with.
+    #[must_use]
+    pub fn preset_of_new(&self) -> Option<&Preset> {
+        let name = self.default_preset.trim();
+        self.presets.iter().find(|it| it.name == name)
+    }
+
+    /// An error when the preset of new threads is not there.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let is_there =
+            self.default_preset.trim().is_empty() || self.preset_of_new().is_some();
+        is_there.then_some(()).ok_or_else(|| {
+            format!("{DEFAULT_PRESET} names no preset that can be used")
+        })
+    }
+}
+
+/// The setting that names one of the others.
+pub(crate) const DEFAULT_PRESET: &str = "claude.default-preset";
 
 /// The plugins, which start the language servers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -199,7 +224,12 @@ impl Settings {
         setting.check(&value)?;
         let mut values = self.values();
         setting.put(&mut values, value);
-        serde_json::from_value(values).map_err(|error| error.to_string())
+        let settings: Self =
+            serde_json::from_value(values).map_err(|error| error.to_string())?;
+        if key == DEFAULT_PRESET {
+            settings.claude.check()?;
+        }
+        Ok(settings)
     }
 
     /// The keys of those that are not as by default.

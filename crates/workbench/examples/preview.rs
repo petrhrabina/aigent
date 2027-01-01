@@ -44,7 +44,8 @@ use stand_in::StandIn;
 use terminal::{Program, Programs};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use thread::{
-    ChatOption, Conversations, Mode, ProfileId, ThreadId, ThreadStatus, Threads,
+    ChatOption, Conversations, Mode, ProfileId, SendMode, ThreadId, ThreadStatus,
+    Threads,
 };
 use transcript::Item;
 use window::LocalParts;
@@ -83,9 +84,13 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         let thread = open_thread(state, ThreadStatus::Working, cx);
         // Claude is working, so the message stays in the queue.
         talk(state, cx, |it, cx| {
-            it.send(thread, "And add a header".into(), cx)
+            it.send(thread, "And add a header".into(), SendMode::AfterTurn, cx)
         })
         .detach();
+    }),
+    // `main` writes a message and opens the menu.
+    ("thread-ways-to-send", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Working, cx);
     }),
     ("thread-idle", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
@@ -105,9 +110,13 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Idle, cx);
     }),
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
+    // `write_presets` writes them before these are prepared.
+    ("presets-thread", 0, |state, cx| state.create_thread(cx)),
+    // `show_page_of_settings` opens the page of this one.
+    ("presets-settings", 0, |state, cx| state.open_settings(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
     ("settings", 0, |state, cx| state.open_settings(cx)),
-    // `show_plugins` opens the page of these.
+    // `show_page_of_settings` opens the page of these.
     ("plugins", 0, |state, cx| state.open_settings(cx)),
     ("plugins-no-folder", 0, |state, cx| state.open_settings(cx)),
     // The colours of the editor, of a diff and of a terminal are those of the theme too.
@@ -227,6 +236,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Failed, cx);
         state.toggle_bottom(cx);
     }),
+    // `give_states` makes a workspace in each state.
+    ("workspace-tabs", 4, |_, _| {}),
     // The tabs in all states, `finish_unseen` makes the one that "finished unseen".
     ("status-threads", 0, |state, cx| {
         // Fewer tabs, so that all the states fit next to each other.
@@ -436,7 +447,12 @@ fn finish_unseen(
                 .clone()
                 .expect("the new thread is open");
             talk(state, cx, |it, cx| {
-                it.send(new, "Write the release notes".into(), cx)
+                it.send(
+                    new,
+                    "Write the release notes".into(),
+                    SendMode::AfterTurn,
+                    cx,
+                )
             })
             .detach();
         });
@@ -452,6 +468,48 @@ fn finish_unseen(
     cx.advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     cx.update(|cx| state.update(cx, window::WindowState::close_thread_panel));
+    // The notification would cover the tabs.
+    cx.run_until_parked();
+    cx.advance_clock(Duration::from_secs(10));
+}
+
+/// A thread fails in the first workspace, one waits in the second, the folder of the third is missing, in the
+/// fourth one has finished unseen, and in a new one Claude works.
+fn give_states(
+    cx: &mut HeadlessAppContext,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
+) {
+    cx.run_until_parked();
+    workspace::Store::add(world, "/code/shop".as_ref())
+        .expect("the folder is not a workspace yet");
+    let all = workspace::Store::list(world).expect("the mock world has a list");
+    world
+        .lose_folder(&all[2].id, true)
+        .expect("the mock world has this workspace");
+    for (index, statuses) in [
+        (1, &[ThreadStatus::Waiting][..]),
+        (3, &[ThreadStatus::Working, ThreadStatus::Idle]),
+        (5, &[ThreadStatus::Working]),
+    ] {
+        let profile = ProfileId::new("main");
+        let thread = Conversations::add(world, &all[index].id, &profile, None)
+            .expect("a thread can be made in any workspace");
+        for status in statuses {
+            world
+                .give_items(&thread.id, Vec::new(), *status)
+                .expect("the thread was just made");
+        }
+    }
+    cx.run_until_parked();
+    cx.update(|cx| {
+        state.update(cx, |state, cx| {
+            open_thread(state, ThreadStatus::Idle, cx);
+        });
+    });
+    // The notifications would cover the tabs.
+    cx.run_until_parked();
+    cx.advance_clock(Duration::from_secs(10));
 }
 
 /// The items in the picture of this name, and what is clicked in it.
@@ -502,11 +560,15 @@ fn give_items(
 }
 
 /// Clicks on the page of the plugins in the settings.
-fn show_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+fn show_page_of_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    page: &str,
+) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.draw(cx).clear(cx);
-        let position = window.find_by_label("Plugins").bounds().center();
+        let position = window.find_by_label(page).bounds().center();
         let down = MouseDownEvent {
             position,
             click_count: 1,
@@ -522,6 +584,32 @@ fn show_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     })
     .expect("the window is still open");
 }
+
+const PRESETS: &str = r#"
+[claude]
+default-preset = "Daily"
+
+[[claude.presets]]
+name   = "Daily"
+model  = "opus"
+effort = "medium"
+mode   = "acceptEdits"
+system = "Be brief."
+
+[[claude.presets]]
+name = "Plan"
+mode = "plan"
+
+[[claude.presets]]
+name  = "Quick questions"
+model = "haiku"
+mode  = "default"
+
+[[claude.presets]]
+name   = "Deep"
+model  = "fable"
+effort = "max"
+"#;
 
 /// The file that both the user and another program change.
 const CHANGED: &str = "crates/mermaid/src/theme.rs";
@@ -637,9 +725,16 @@ const REAL: &[(&str, Folder, Prepare)] = &[
         |state, cx| {
             open_first_thread(state, cx);
             let thread = state.selected_thread.clone().expect("it is open");
-            for text in ["Then write the release notes", "And run all the tests"] {
-                talk(state, cx, |it, cx| it.send(thread.clone(), text.into(), cx))
-                    .detach();
+            for (text, mode) in [
+                ("Keep the names of the files", SendMode::Now),
+                ("Then write the release notes", SendMode::AfterTurn),
+                ("And run all the tests", SendMode::WhenDone),
+                ("And say what has failed", SendMode::WhenDone),
+            ] {
+                talk(state, cx, |it, cx| {
+                    it.send(thread.clone(), text.into(), mode, cx)
+                })
+                .detach();
             }
             // It holds in the picture that Claude changes files without a question.
             let mode = ChatOption::Mode(Mode::AcceptEdits);
@@ -968,11 +1063,13 @@ fn with_claude(world: LocalParts, folder: &Path, kind: &Folder) -> LocalParts {
     let workspaces = world.workspaces().list().expect("it was added");
     let talks = world.conversations().expect("it has a profile");
     let thread = talks
-        .add(&workspaces[0].id, &ProfileId::new("main"))
+        .add(&workspaces[0].id, &ProfileId::new("main"), None)
         .expect("a thread can be made")
         .id;
     let ask = |text: &str, wanted: ThreadStatus| {
-        talks.send(&thread, text).expect("Claude starts");
+        talks
+            .send(&thread, text, SendMode::AfterTurn)
+            .expect("Claude starts");
         for _ in 0..1000 {
             let detail = talks.read(&thread).expect("it was made");
             if detail.thread.status == wanted {
@@ -1168,9 +1265,19 @@ fn main() {
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
             );
         }
+        if name.starts_with("presets") {
+            world.write_settings(PRESETS);
+            cx.run_until_parked();
+        }
         cx.update(|cx| state.update(cx, prepare));
+        if name == "presets-settings" {
+            show_page_of_settings(&mut cx, window, "Claude Code");
+        }
         if name.starts_with("plugins") {
-            show_plugins(&mut cx, window);
+            show_page_of_settings(&mut cx, window, "Plugins");
+        }
+        if name == "workspace-tabs" {
+            give_states(&mut cx, &state, &world);
         }
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &world);
@@ -1198,6 +1305,16 @@ fn main() {
                     state.close_terminal(id, cx);
                 });
             });
+        }
+        if name == "thread-ways-to-send" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.input("And add a header", cx);
+                window.draw(cx).clear(cx);
+                window.click("ways-to-send", cx);
+            })
+            .expect("the window is still open");
         }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &world, items);

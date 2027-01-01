@@ -17,7 +17,7 @@ use project_rules::World;
 use record::Owner;
 use thread::{
     Chat, ChatOption, Conversations, Decision, Mode, Place, ProfileId, RequestKind,
-    ThreadDetail, ThreadId, ThreadStatus, place,
+    SendMode, ThreadDetail, ThreadId, ThreadStatus, place,
 };
 use transcript::{ItemContent, Outcome, ToolState};
 use workflow::{Engine, NewRun, News, State, WorkflowId};
@@ -108,7 +108,7 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
 
 fn new_thread(world: &FakeWorld) -> ThreadId {
     talks(world)
-        .add(&aigent(), &ProfileId::new("main"))
+        .add(&aigent(), &ProfileId::new("main"), None)
         .unwrap()
         .id
 }
@@ -187,7 +187,7 @@ fn each_worktree_of_the_world_has_one_main_thread() {
     }
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
     let error = talks(&world)
-        .of_worktree(&aigent(), &missing.id, &main)
+        .of_worktree(&aigent(), &missing.id, &main, None)
         .unwrap_err();
     assert!(error.is_refusal(), "{error}");
 }
@@ -196,10 +196,16 @@ fn each_worktree_of_the_world_has_one_main_thread() {
 fn answer_grows_and_the_queue_follows_it() {
     let world = world();
     let id = new_thread(&world);
-    assert!(talks(&world).send(&id, "  ").is_err());
-    talks(&world).send(&id, "Fix the total\nplease").unwrap();
-    talks(&world).send(&id, "And the invoices").unwrap();
-    talks(&world).send(&id, "Not this one").unwrap();
+    assert!(talks(&world).send(&id, "  ", SendMode::AfterTurn).is_err());
+    talks(&world)
+        .send(&id, "Fix the total\nplease", SendMode::AfterTurn)
+        .unwrap();
+    talks(&world)
+        .send(&id, "And the invoices", SendMode::WhenDone)
+        .unwrap();
+    talks(&world)
+        .send(&id, "Not this one", SendMode::WhenDone)
+        .unwrap();
     let queued = chat(&world, &id).1.queue.messages;
     talks(&world).raise_queued(&id, queued[1].id).unwrap();
     assert_eq!(
@@ -236,6 +242,42 @@ fn answer_grows_and_the_queue_follows_it() {
 }
 
 #[test]
+fn the_three_ways_to_send_differ() {
+    let world = world();
+    let id = new_thread(&world);
+    let send = |text: &str, mode| talks(&world).send(&id, text, mode).unwrap();
+    send("Fix the total", SendMode::AfterTurn);
+    send("Last", SendMode::WhenDone);
+    send("One", SendMode::AfterTurn);
+    send("Two", SendMode::AfterTurn);
+    send("In the middle", SendMode::Now);
+    let state = chat(&world, &id).1;
+    assert_eq!(queue(&state), ["In the middle", "One", "Two", "Last"]);
+    assert!(state.queue.messages[0].is_given());
+
+    world.skip(Duration::from_secs(120));
+    let (detail, state) = chat(&world, &id);
+    assert_eq!(queue(&state), [] as [&str; 0]);
+    let mut turns = vec![Vec::new()];
+    for item in &detail.items {
+        match &item.content {
+            ItemContent::User(text) => {
+                turns.last_mut().unwrap().push(text.as_str());
+            }
+            ItemContent::TurnEnd(_) => turns.push(Vec::new()),
+            _ => {}
+        }
+    }
+    let expected: [&[&str]; 4] = [
+        &["Fix the total", "In the middle"],
+        &["One\n\nTwo"],
+        &["Last"],
+        &[],
+    ];
+    assert_eq!(turns, expected);
+}
+
+#[test]
 fn the_mode_that_asks_waits_for_each_answer() {
     let world = world();
     let ask = || {
@@ -243,7 +285,9 @@ fn the_mode_that_asks_waits_for_each_answer() {
         talks(&world)
             .choose(&id, &ChatOption::Mode(Mode::Ask))
             .unwrap();
-        talks(&world).send(&id, "Fix it").unwrap();
+        talks(&world)
+            .send(&id, "Fix it", SendMode::AfterTurn)
+            .unwrap();
         world.skip(Duration::from_secs(60));
         let (detail, chat) = chat(&world, &id);
         assert_eq!(detail.thread.status, ThreadStatus::Waiting);
@@ -287,8 +331,12 @@ fn the_mode_that_asks_waits_for_each_answer() {
 fn stopped_and_failed_answers_keep_the_queue() {
     let world = world();
     let id = new_thread(&world);
-    talks(&world).send(&id, "Fix it").unwrap();
-    talks(&world).send(&id, "Next").unwrap();
+    talks(&world)
+        .send(&id, "Fix it", SendMode::AfterTurn)
+        .unwrap();
+    talks(&world)
+        .send(&id, "Next", SendMode::AfterTurn)
+        .unwrap();
     talks(&world).stop(&id).unwrap();
     assert!(talks(&world).stop(&id).is_err());
     world.skip(Duration::from_secs(60));
@@ -305,7 +353,9 @@ fn stopped_and_failed_answers_keep_the_queue() {
         ItemContent::TurnEnd(end) if end.outcome == Outcome::Stopped
     ));
 
-    talks(&world).send(&id, "Now fail").unwrap();
+    talks(&world)
+        .send(&id, "Now fail", SendMode::AfterTurn)
+        .unwrap();
     world.skip(Duration::from_secs(60));
     let (detail, state) = chat(&world, &id);
     assert_eq!(detail.thread.status, ThreadStatus::Failed);
@@ -472,10 +522,11 @@ fn broken_things_say_why() {
     let world = world();
     let empty = WorkspaceId::new("phpilot");
     let main = ProfileId::new("main");
-    assert_eq!(
-        loadable::causes(&talks(&world).threads(&empty, &main).unwrap_err()).len(),
-        2
-    );
+    // When the window reads them by itself, and when the user comes.
+    for _ in 0..2 {
+        let error = talks(&world).threads(&empty, &main).unwrap_err();
+        assert_eq!(loadable::causes(&error).len(), 2);
+    }
     assert!(talks(&world).threads(&empty, &main).is_ok());
     assert_eq!(
         Engine::workflows(&world, &empty).unwrap().items,
@@ -505,4 +556,30 @@ fn broken_things_say_why() {
     let builders = WorkspaceId::new("builders");
     let failed = Engine::runs(&world, &builders).unwrap().items.remove(0);
     assert_eq!(failed.failure().unwrap().0.name, "Publish");
+}
+
+/// The world goes on by the real time too, not only when a test moves it. Who reads first must not be the
+/// only one who learns of it, or a list would say for ever that Claude works.
+#[test]
+fn an_end_that_a_reading_has_found_is_told() {
+    let world = world();
+    let mut news = talks(&world).changed();
+    let (read, listed) = (new_thread(&world), new_thread(&world));
+    for id in [&read, &listed] {
+        talks(&world).send(id, "fail", SendMode::AfterTurn).unwrap();
+    }
+    while chat(&world, &read).0.thread.status == ThreadStatus::Working {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut ended = Vec::new();
+    while let Ok(news) = news.try_recv() {
+        if let thread::News::Listed { thread, was, .. } = news
+            && thread.status == ThreadStatus::Failed
+        {
+            assert_eq!(was, ThreadStatus::Working);
+            ended.push(thread.id);
+        }
+    }
+    // Also of the one that nobody has read.
+    assert_eq!(ended, [read, listed]);
 }

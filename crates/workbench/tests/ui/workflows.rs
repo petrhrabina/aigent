@@ -439,15 +439,28 @@ fn an_unsaved_workflow_is_asked_about(cx: &mut TestAppContext) {
         workflows.find(|it| it.name == "Notes").unwrap().id.clone()
     });
 
-    // The window and another workspace ask too.
+    // The window asks too, and another workspace only leaves it as it is.
     test.act(cx, |state, cx| state.edit_workflow(workflow.clone(), cx));
     test.fill("workflow-name", "Other", cx);
     test.act(cx, |state, cx| assert!(!state.close_window(cx)));
     test.click("cancel-close", cx);
-    test.act(cx, |state, cx| {
-        let next = state.workspaces(cx).items()[3].clone();
-        state.select_workspace(next, cx);
-    });
+    let go_to = |index: usize, cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| {
+            let next = state.workspaces(cx).items()[index].clone();
+            state.select_workspace(next, cx);
+        });
+    };
+    go_to(3, cx);
+    assert_eq!((tabs(cx), test.count("discard-files", cx)), (0, 0));
+    test.act(cx, |state, cx| assert!(!state.close_window(cx)));
+    assert_eq!(
+        test.count_label("Save Other in gpui before it is closed?", cx),
+        1
+    );
+    test.click("cancel-close", cx);
+    go_to(4, cx);
+    assert_eq!(test.definition(cx)["name"], "Other");
+    test.run(CloseTab, cx);
     test.click("discard-files", cx);
     assert_eq!(tabs(cx), 0);
     let kept = test.world.definition(&workflow).unwrap();

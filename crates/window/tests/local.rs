@@ -20,8 +20,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::thread::{
-    Conversations as _, LocalConversations, Place, ProfileId, Thread, ThreadId,
-    ThreadStatus, place,
+    Conversations as _, LocalConversations, Place, ProfileId, SendMode, Thread,
+    ThreadId, ThreadStatus, place,
 };
 use conversations::{Said, Stored, uuid};
 use db::Database;
@@ -369,11 +369,13 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     let main = ProfileId::new("main");
     let thread = test
         .talks()
-        .of_worktree(&test.workspace.id, &worktree.id, &main)
+        .of_worktree(&test.workspace.id, &worktree.id, &main, None)
         .unwrap()
         .id;
     test.talks().watch(Some(&thread));
-    test.talks().send(&thread, "write Working").unwrap();
+    test.talks()
+        .send(&thread, "write Working", SendMode::AfterTurn)
+        .unwrap();
     until(|| test.status(&thread) == ThreadStatus::Working);
     let process = *world.claude.starts().last().unwrap();
     let folder = Environment::inherited()
@@ -403,7 +405,10 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
         !asked.unwrap().status.success()
     });
     // There is nowhere to work any more.
-    let error = test.talks().send(&thread, "Go on").unwrap_err();
+    let error = test
+        .talks()
+        .send(&thread, "Go on", SendMode::AfterTurn)
+        .unwrap_err();
     assert!(error.is_refusal());
 }
 
@@ -461,18 +466,19 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     assert!(!look(&test.main), "the window works over it");
     assert!(look(&other), "it has ended and started again");
 
-    // An open document needs it.
+    // A document that is open there holds it no longer than the window does.
     let copies = LocalCopies::new(
         test.parts.folders().clone(),
         fs::Watches::new().unwrap(),
         buffer::OpenFiles::default(),
     );
-    let document = copies.open(&other, "a.txt").unwrap();
+    test.parts.folders().show(std::slice::from_ref(&other));
+    let _document = copies.open(&other, "a.txt").unwrap();
     thread::sleep(idle * 5);
-    assert!(!look(&other));
-    drop(document);
+    assert!(!look(&other), "the window works over it");
+    test.parts.folders().show(&[]);
     thread::sleep(idle * 5);
-    assert!(look(&other));
+    assert!(look(&other), "it has ended under the open document");
 }
 
 #[test]

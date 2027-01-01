@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use floem_rope::{Rope, RopeDelta};
 
-use crate::{NotServed, Question, ServedFolders, requests::ServersRpc, run::Use};
+use crate::{NotServed, Question, ServedFolders, requests::ServersRpc};
 
 /// Tells the servers of its folder of one open document until it is dropped. When they have ended, as
-/// with [`ServedFolders::close`], the next change or question starts others, which get the whole text.
+/// with [`ServedFolders::close`], the next change or question starts others, which get the whole text. Only in
+/// a folder that the window works over: elsewhere the document does without them.
 pub struct ToldDocument {
     folders: ServedFolders,
     cwd: PathBuf,
@@ -17,7 +18,7 @@ pub struct ToldDocument {
     text: Rope,
     rev: u64,
     /// `None` for a folder where none can start.
-    servers: Option<(ServersRpc, Use)>,
+    servers: Option<ServersRpc>,
 }
 
 impl ToldDocument {
@@ -73,14 +74,13 @@ impl ToldDocument {
     }
 
     fn running(&self) -> Option<&ServersRpc> {
-        let (servers, _) = self.servers.as_ref()?;
-        (!servers.has_ended()).then_some(servers)
+        self.servers.as_ref().filter(|it| !it.has_ended())
     }
 
     /// Tells the servers that run now, or start now, of the whole text.
     fn join(&mut self) {
         self.servers = match self.folders.join(&self.cwd) {
-            Ok(joined) => Some(joined),
+            Ok(joined) => joined,
             Err(NotServed::Folder { source, .. })
                 if source.kind() == ErrorKind::NotFound =>
             {
@@ -230,5 +230,33 @@ mod tests {
         let _answer = questions.hints().unwrap();
         b.ask(asked.recv().unwrap());
         assert_eq!(world.heard(), "a.rs 2 beta, b.rs 1 alpha");
+    }
+
+    /// As when Claude changes the files of a workspace where the user is not.
+    #[test]
+    fn a_document_out_of_sight_starts_no_servers_and_gets_them_in_sight() {
+        let world = World::new();
+        fs::create_dir(world.cwd()).unwrap();
+        world.folders.show(&[world.cwd()]);
+        let mut document = world.open("a.rs");
+        assert_eq!(world.heard(), "a.rs 1 alpha");
+        world.folders.show(&[]);
+        world.folders.close(&world.cwd());
+        document.changed(Vec::new(), "beta".into(), 2);
+
+        let (question, asked) = unbounded();
+        let path = world.cwd().join("a.rs");
+        let questions = LocalQuestions::new(world.cwd(), path, move |it| {
+            question.send(it).unwrap();
+            Ok(())
+        });
+        let _answer = questions.abilities().unwrap();
+        document.ask(asked.recv().unwrap());
+        assert!(!world.folders.is_running(&world.cwd()));
+
+        world.folders.show(&[world.cwd()]);
+        let _answer = questions.abilities().unwrap();
+        document.ask(asked.recv().unwrap());
+        assert_eq!(world.heard(), "a.rs 2 beta");
     }
 }

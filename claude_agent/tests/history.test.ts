@@ -92,6 +92,27 @@ test('what was said before compactions stays in its place', async () => {
   expect(await read([...once, compact('c2', 'a3'), summarize('c2'), say('user', 'q4', 'c2s')])).toEqual(['q1', 'a1', 'q2', 'a2', '(c1s)', 'q3', 'a3', '(c2s)', 'q4']);
 });
 
+const attached = { ...say('user', 'n1', 'a1'), type: 'attachment', message: undefined, attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'n1', source_uuid: idOf('own') } };
+
+const midTurn = [say('user', 'q1', null), say('assistant', 'a1', 'q1'), attached, say('assistant', 'a2', 'n1')];
+
+const readAgain = async (): Promise<unknown> => {
+  await using host = new Host();
+
+  return await host.request('sdk/call', { method: 'readHistory', args: [SESSION] });
+};
+
+test('a message that Claude has read inside of a turn is in its place under its own id', async () => {
+  expect(await read(midTurn)).toEqual(['q1', 'a1', 'n1', 'a2']);
+  expect(await readAgain()).toMatchObject({ result: [{ uuid: idOf('q1') }, {}, { type: 'user', uuid: idOf('own'), is_mid_turn: true }, { uuid: idOf('a2') }] });
+});
+
+test('a message that a stopped turn has not read begins a turn of its own', async () => {
+  await read([...midTurn, say('user', 'own', 'a2')]);
+
+  expect(JSON.stringify(await readAgain())).not.toContain('is_mid_turn');
+});
+
 test('a compaction that names a missing message is linked to the last kept one', async () => {
   expect(await read([...plain, compact('c1', 'gone', 'a2'), summarize('c1'), say('user', 'q3', 'c1s')])).toEqual(['q1', 'a1', 'q2', 'a2', '(c1s)', 'q3']);
 });

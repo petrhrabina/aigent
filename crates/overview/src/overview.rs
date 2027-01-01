@@ -1,5 +1,5 @@
-//! The first page of a workspace: counts, the worktrees in no project and the last activity, of what is
-//! offered. Without a workspace it leads to the first one.
+//! The first page of a workspace: the worktrees in no project and the last activity, of what is offered.
+//! Without a workspace it leads to the first one.
 
 use std::cmp::Reverse;
 use std::time::SystemTime;
@@ -17,17 +17,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, assets, div,
+    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
 use loadable::Loadable;
-use project::Project;
 use project_view::worktree_row;
-use thread::ThreadStatus;
 use ui::{ago, failed, loading, message, section};
 use window::{Panel, WindowState};
-use workflow::State;
+use workflow_view::run_icon;
 use workspace::Workspace;
 
 /// How many of the last events are shown.
@@ -52,48 +49,6 @@ impl Overview {
     pub fn new(state: Entity<WindowState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         Self { state }
-    }
-
-    fn cards(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let state = self.state.read(cx);
-        let projects = count(state.projects(cx), |it: &Project| !it.archived);
-        let threads = state.thread_list(cx);
-        let waiting = threads.map_or_default(|it| {
-            count(it, |thread| {
-                !thread.archived && thread.status == ThreadStatus::Waiting
-            })
-        });
-        let working = threads.map_or_default(|it| {
-            count(it, |thread| {
-                !thread.archived && thread.status == ThreadStatus::Working
-            })
-        });
-        let failed_runs = state.runs(cx).map_or_else(
-            || NOT_KNOWN.to_string(),
-            |it| count(it, |run| !run.archived && run.state == State::Failed),
-        );
-        let running = if state.running_run(cx).is_some() {
-            "a workflow is running"
-        } else {
-            "no workflow is running"
-        };
-
-        h_flex()
-            .w_full()
-            // Next to the panel of a thread they do not fit into one row.
-            .flex_wrap()
-            .items_stretch()
-            .gap_3()
-            .when(state.workspace.is_some(), |this| {
-                this.child(card("Projects", projects, "active", cx))
-            })
-            .when(state.offers_threads(), |this| {
-                this.child(card("Waiting for you", waiting, "threads", cx))
-                    .child(card("Working", working, "threads", cx))
-            })
-            .when(state.offers_workflows(), |this| {
-                this.child(card("Failed runs", failed_runs, running, cx))
-            })
     }
 
     /// The name, the folder and the state of git.
@@ -259,9 +214,7 @@ impl Overview {
                 title: run.workflow.name.clone(),
                 detail: project
                     .map_or_else(String::new, |project| project.name.clone()),
-                icon: Icon::new(assets::IconName::Workflow)
-                    .small()
-                    .into_any_element(),
+                icon: run_icon(run.state, cx).small().into_any_element(),
                 open: Box::new(move |state, cx| state.open_run(id.clone(), cx)),
             }
         });
@@ -297,53 +250,6 @@ impl Overview {
             }))
             .into_any_element()
     }
-}
-
-/// The number of items that meet the condition. A dash means there are no data.
-/// In place of a number that is not loaded.
-const NOT_KNOWN: &str = "–";
-
-fn count<T, E>(
-    items: &Loadable<Vec<T>, E>,
-    is_counted: impl Fn(&T) -> bool,
-) -> String {
-    items.ready().map_or_else(
-        || NOT_KNOWN.to_string(),
-        |items| {
-            items
-                .iter()
-                .filter(|item| is_counted(item))
-                .count()
-                .to_string()
-        },
-    )
-}
-
-/// A card with one number.
-fn card(
-    label: &'static str,
-    value: String,
-    detail: &'static str,
-    cx: &App,
-) -> impl IntoElement {
-    v_flex()
-        .id(label)
-        .test_support()
-        .min_w_40()
-        .flex_1()
-        .gap_1()
-        .p_4()
-        .rounded(cx.theme().radius_lg)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(message(label, cx))
-        .child(div().text_2xl().font_semibold().child(value))
-        .child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(detail),
-        )
 }
 
 impl Render for Overview {
@@ -384,7 +290,6 @@ impl Render for Overview {
                         state.update(cx, WindowState::retry_projects);
                     })
                 }))
-                .child(self.cards(cx))
                 .when(!loose.is_empty(), |this| {
                     let rows = loose
                         .into_iter()

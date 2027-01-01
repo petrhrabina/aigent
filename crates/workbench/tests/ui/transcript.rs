@@ -52,9 +52,17 @@ impl Test {
         items: Vec<Arc<Item>>,
         cx: &mut TestAppContext,
     ) {
-        self.world
-            .give_items(thread, items, ThreadStatus::Waiting)
-            .unwrap();
+        self.give_as(ThreadStatus::Waiting, thread, items, cx);
+    }
+
+    fn give_as(
+        &self,
+        status: ThreadStatus,
+        thread: &ThreadId,
+        items: Vec<Arc<Item>>,
+        cx: &mut TestAppContext,
+    ) {
+        self.world.give_items(thread, items, status).unwrap();
         cx.executor().advance_clock(STEP);
         self.draw(cx);
     }
@@ -133,6 +141,234 @@ fn a_stream_is_gathered_and_only_the_transcript_hears_of_it(
         assert_eq!(last.content, ItemContent::Assistant(content.clone()));
     });
     test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+/// A conversation with an answer that is being written below rows one can open. The glide goes by the
+/// clock of the test, so it stands still until that moves.
+struct Writing {
+    test: Test,
+    thread: ThreadId,
+    base: Vec<Arc<Item>>,
+}
+
+impl Writing {
+    fn open(name: &str, cx: &mut TestAppContext) -> Self {
+        let base: Vec<_> = (0..40)
+            .map(|ix| {
+                Arc::new(Item {
+                    id: ItemId::new(format!("t{ix}")),
+                    time: None,
+                    content: ItemContent::Thinking(format!("Thought {ix}")),
+                })
+            })
+            .collect();
+        let (test, thread) = open_items(name, base.clone(), cx);
+        let writing = Self { test, thread, base };
+        writing.write(1, cx);
+        writing.write(2, cx);
+        writing.frames(60, cx);
+        writing
+    }
+
+    fn items(&self, lines: usize) -> Vec<Arc<Item>> {
+        let lines: Vec<_> = (0..lines).map(|ix| format!("Line {ix}")).collect();
+        with_answer(&self.base, &lines.join("\n\n"))
+    }
+
+    /// So many lines of the answer have come.
+    fn write(&self, lines: usize, cx: &mut TestAppContext) {
+        let items = self.items(lines);
+        self.test
+            .give_as(ThreadStatus::Working, &self.thread, items, cx);
+    }
+
+    /// The display draws the window so many times, when it wants to.
+    fn frames(&self, count: usize, cx: &mut TestAppContext) {
+        for _ in 0..count {
+            cx.executor().advance_clock(Duration::from_millis(16));
+            cx.update_window(self.test.window, |_, window, cx| {
+                window.simulate_next_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    }
+
+    fn top(&self, cx: &mut TestAppContext) -> f32 {
+        self.test.bounds("answer-growing", cx).top().as_f32()
+    }
+
+    /// The first row that is drawn.
+    fn first(&self, cx: &mut TestAppContext) -> String {
+        let id = |ix: usize| SharedString::from(format!("thinking-t{ix}"));
+        let drawn = (0..40).find(|ix| self.test.count(id(*ix), cx) > 0);
+        id(drawn.unwrap()).to_string()
+    }
+}
+
+#[gpui_kit::test]
+fn a_written_answer_glides_to_its_end(cx: &mut TestAppContext) {
+    let writing = Writing::open("ui-glide", cx);
+    let test = &writing.test;
+    let (before, mark) = (writing.top(cx), test.bounds("working", cx));
+    let first = writing.first(cx);
+    let first_before = test.bounds(&first, cx);
+
+    // Nothing has moved yet but for a few milliseconds, and the rows that the list has left out are
+    // still there.
+    writing.write(5, cx);
+    assert!(
+        (writing.top(cx) - before).abs() <= 3.,
+        "{}",
+        writing.top(cx)
+    );
+    let moved = test.bounds(&first, cx).top() - first_before.top();
+    assert!(moved.abs() <= px(3.), "{moved:?}");
+    let mut tops = vec![writing.top(cx)];
+    for _ in 0..40 {
+        writing.frames(1, cx);
+        tops.push(writing.top(cx));
+        assert_eq!(test.bounds("working", cx), mark, "it stands still");
+    }
+    assert!(tops.is_sorted_by(|a, b| a >= b), "{tops:?}");
+    let steps = tops.windows(2).map(|it| it[0] - it[1]);
+    let most = steps.fold(0., f32::max);
+    let all = tops[0] - tops[40];
+    assert!(all > 60. && most < all / 5., "{most} of {all}");
+    assert_eq!(tops[30], tops[40], "it has settled");
+    assert_ne!(writing.first(cx), first);
+
+    // The end of the turn shows the rest at once, and then the window rests.
+    writing.write(14, cx);
+    writing.frames(3, cx);
+    let gliding = writing.top(cx);
+    let items = writing.items(14);
+    test.give_as(ThreadStatus::Waiting, &writing.thread, items, cx);
+    let end = writing.top(cx);
+    assert!(end < gliding);
+    test.expect_rest(cx);
+    assert!((writing.top(cx) - end).abs() < 0.1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_click_hits_what_is_drawn_while_it_glides(cx: &mut TestAppContext) {
+    let writing = Writing::open("ui-glide-click", cx);
+    let test = &writing.test;
+    let height = test.bounds("thinking-t39", cx).size.height.as_f32();
+    // Far enough that a row is drawn where another one belongs.
+    writing.write(5, cx);
+    writing.frames(2, cx);
+    let (at, below) = (
+        test.bounds("thinking-t38", cx).top(),
+        test.bounds("thinking-t39", cx).top(),
+    );
+    test.click("thinking-t38", cx);
+    let (now, grown) = (
+        test.bounds("thinking-t38", cx).top(),
+        test.bounds("thinking-t39", cx).top(),
+    );
+    let apart = (grown - now) - (below - at);
+    assert!(apart.as_f32() > height / 2., "it is open: {apart:?}");
+
+    test.capture.expect_errors(&[]);
+}
+
+/// The list itself does not draw such a row any more.
+#[gpui_kit::test]
+fn a_row_that_glides_out_of_sight_can_be_clicked(cx: &mut TestAppContext) {
+    let writing = Writing::open("ui-glide-above", cx);
+    let test = &writing.test;
+    let first = writing.first(cx);
+    let number: usize = first.trim_start_matches("thinking-t").parse().unwrap();
+    // The first one can be cut in half by the top of the panel.
+    let second = SharedString::from(format!("thinking-t{}", number + 1));
+    let third = format!("thinking-t{}", number + 2);
+    writing.write(6, cx);
+    let before = (
+        test.bounds(&second, cx).top(),
+        test.bounds(&third, cx).top(),
+    );
+    test.click(second.clone(), cx);
+    // It is open and stays where the user has opened it, and the one below it is lower.
+    let after = (
+        test.bounds(&second, cx).top(),
+        test.bounds(&third, cx).top(),
+    );
+    assert!(after.1 - after.0 > before.1 - before.0 + px(10.));
+    assert!((after.0 - before.0).abs() < px(1.), "{before:?} {after:?}");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn only_what_is_followed_and_in_sight_glides(cx: &mut TestAppContext) {
+    let writing = Writing::open("ui-glide-off", cx);
+    let test = &writing.test;
+    // At once where it belongs, and there is nothing more to draw for it.
+    let is_still = |lines: usize, cx: &mut TestAppContext| {
+        writing.write(lines, cx);
+        let top = writing.top(cx);
+        writing.frames(30, cx);
+        (writing.top(cx) - top).abs() < 0.1
+    };
+    assert!(!is_still(4, cx));
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    assert!(is_still(6, cx));
+    cx.update(|cx| cx.set_reduce_motion(false));
+    writing.write(7, cx);
+    writing.frames(60, cx);
+
+    // Another thread and back: the answer has grown meanwhile.
+    let other = test.read_with(cx, |state, cx| state.all_threads(cx)[1].id.clone());
+    test.act(cx, |state, cx| state.open_thread(other, cx));
+    test.world
+        .give_items(&writing.thread, writing.items(10), ThreadStatus::Working)
+        .unwrap();
+    test.act(cx, |state, cx| {
+        state.open_thread(writing.thread.clone(), cx);
+    });
+    let top = writing.top(cx);
+    writing.frames(30, cx);
+    assert!((writing.top(cx) - top).abs() < 0.1, "the first drawing");
+    // What comes first only says where the end is.
+    writing.write(11, cx);
+    assert!(!is_still(13, cx));
+
+    // Another workspace and back, where the same conversation is still open.
+    let workspaces = test.workspaces(cx);
+    let (here, there) = (workspaces[4].clone(), workspaces[1].clone());
+    test.act(cx, |state, cx| state.select_workspace(there, cx));
+    test.world
+        .give_items(&writing.thread, writing.items(15), ThreadStatus::Working)
+        .unwrap();
+    cx.executor().advance_clock(STEP);
+    test.draw(cx);
+    test.act(cx, |state, cx| state.select_workspace(here, cx));
+    let top = writing.top(cx);
+    writing.frames(30, cx);
+    assert!((writing.top(cx) - top).abs() < 0.1, "back in the workspace");
+    writing.write(16, cx);
+    assert!(!is_still(17, cx));
+
+    // Claude does not work.
+    for lines in [17, 18, 19] {
+        let items = writing.items(lines);
+        test.give_as(ThreadStatus::Waiting, &writing.thread, items, cx);
+    }
+    let top = writing.top(cx);
+    writing.frames(30, cx);
+    assert!((writing.top(cx) - top).abs() < 0.1, "Claude waits");
+
+    // The user reads what is above.
+    writing.write(20, cx);
+    writing.write(21, cx);
+    test.scroll(60., cx);
+    let top = writing.top(cx);
+    writing.write(24, cx);
+    writing.frames(30, cx);
+    assert!((writing.top(cx) - top).abs() < 0.1);
     test.capture.expect_errors(&[]);
 }
 

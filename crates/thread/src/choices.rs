@@ -10,6 +10,7 @@ use claude_agent::{About, PermissionMode};
 use db::Database;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use settings::SystemText;
 
 use crate::{ChatOptions, Error, Mode, Model};
 
@@ -53,10 +54,12 @@ pub(crate) fn written(options: &ChatOptions) -> Option<Value> {
         mode,
         model,
         effort,
+        system,
     } = options;
+    let system = system.as_ref().map(SystemText::as_str);
     let mode = MODES.iter().find(|(it, ..)| it == mode).map(|it| it.2);
     (*options != ChatOptions::default())
-        .then(|| json!({ "mode": mode, "model": model, "effort": effort }))
+        .then(|| json!({ "mode": mode, "model": model, "effort": effort, "system": system }))
 }
 
 pub(crate) fn read(written: &Value) -> ChatOptions {
@@ -67,7 +70,33 @@ pub(crate) fn read(written: &Value) -> ChatOptions {
             .unwrap_or_default(),
         model: text("model"),
         effort: text("effort"),
+        system: text("system").map(SystemText::new),
     }
+}
+
+/// The model that Claude Code means by this name: one of its own, or the whole name of it, or its short name
+/// where Claude Code has only the whole one. The default one is there by its own name only, or for the whole
+/// name of a model that is not in the list otherwise.
+pub(crate) fn model_named<'a>(models: &'a [Model], name: &str) -> Option<&'a Model> {
+    let others = || models.iter().filter(|it| it.value != Model::DEFAULT);
+    let is_resolved = |it: &&Model| it.resolved.as_deref() == Some(name);
+    let long = format!("claude-{name}-");
+    let is_long =
+        |it: &&Model| it.resolved.as_ref().is_some_and(|it| it.starts_with(&long));
+    models
+        .iter()
+        .find(|it| it.value == name)
+        .or_else(|| others().find(is_resolved))
+        .or_else(|| others().find(is_long))
+        .or_else(|| models.iter().find(|it| is_resolved(it) || is_long(it)))
+}
+
+/// The name under which Claude Code has the model in its list. One that is there only as the default one keeps
+/// its name, the default can be another tomorrow.
+pub(crate) fn listed_as(models: &[Model], name: &str) -> String {
+    let known = model_named(models, name);
+    let known = known.filter(|it| it.value != Model::DEFAULT);
+    known.map_or_else(|| name.to_string(), |it| it.value.clone())
 }
 
 /// What is known without a running Claude.
@@ -92,6 +121,7 @@ struct Stored {
 #[serde(default)]
 struct StoredModel {
     value: String,
+    resolved: Option<String>,
     name: String,
     description: String,
     efforts: Vec<String>,
@@ -119,6 +149,7 @@ impl Choices {
         };
         let models = stored.models.into_iter().map(|it| Model {
             value: it.value,
+            resolved: it.resolved,
             name: it.name,
             description: it.description,
             efforts: it.efforts,
@@ -134,6 +165,7 @@ impl Choices {
     pub fn save(&self, database: &Database) -> Result<(), Error> {
         let models = self.models.iter().map(|it| StoredModel {
             value: it.value.clone(),
+            resolved: it.resolved.clone(),
             name: it.name.clone(),
             description: it.description.clone(),
             efforts: it.efforts.clone(),
@@ -153,6 +185,7 @@ impl Choices {
             mode: Mode::Ask,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            system: None,
         }
     }
 }
@@ -180,6 +213,7 @@ pub(crate) fn models_of(
     let models: Vec<_> = models
         .map(|it| Model {
             value: it.value.clone(),
+            resolved: it.resolved_model.clone(),
             name: match it.display_name.as_str() {
                 "" => it.value.clone(),
                 name => name.to_string(),
@@ -190,7 +224,7 @@ pub(crate) fn models_of(
         })
         .collect();
     let is_there =
-        chosen.is_none_or(|chosen| models.iter().any(|it| it.value == chosen));
+        chosen.is_none_or(|chosen| model_named(&models, chosen).is_some());
     (models, is_there || about.models.is_empty())
 }
 
@@ -226,5 +260,28 @@ mod tests {
         let known = models_of(&about(ADDED), &[], None).0;
         let (values, is_there) = offered(&about(ADDED), &known);
         assert_eq!((&values[..], is_there), (&both[..], true));
+    }
+
+    /// Also those that were written before there was a text for the system prompt.
+    #[test]
+    fn what_was_chosen_is_written_and_read() {
+        assert_eq!(written(&ChatOptions::default()), None);
+        let options = ChatOptions {
+            mode: Mode::Plan,
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            system: Some(SystemText::new("Be brief.")),
+        };
+        assert_eq!(read(&written(&options).unwrap()), options);
+        let old = json!({ "mode": "plan", "model": "opus", "effort": "high" });
+        let expected = ChatOptions {
+            system: None,
+            ..options
+        };
+        assert_eq!(read(&old), expected);
+        // And the models of that time.
+        let old = json!({ "models": [{ "value": "opus", "name": "Opus" }] });
+        let stored: Stored = serde_json::from_value(old).unwrap();
+        assert_eq!(stored.models[0].resolved, None);
     }
 }

@@ -35,17 +35,18 @@ impl<B: 'static> Test<B> {
     /// Fails when a part of the element is out of the other one.
     fn expect_inside(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
         outer: Bounds<Pixels>,
         cx: &mut TestAppContext,
     ) {
-        let place = self.place_of(id, cx);
+        let id = id.into();
+        let place = self.place_of(id.clone(), cx);
         assert!(
             place.left() >= outer.left()
                 && place.right() <= outer.right()
                 && place.top() >= outer.top()
                 && place.bottom() <= outer.bottom(),
-            "{id} is at {place:?}, out of {outer:?}"
+            "{id:?} is at {place:?}, out of {outer:?}"
         );
     }
 
@@ -88,10 +89,53 @@ async fn a_question_of_claude_leaves_place_for_the_message(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_presets_stay_within_reach(cx: &mut TestAppContext) {
+    let test = open("sizes-presets", 0, cx);
+    let names = [
+        "Daily",
+        "Plan",
+        "A review of all that has changed since the last release of the application",
+        "Fast",
+        "Deep",
+    ];
+    let presets = names.map(|name| {
+        format!("[[claude.presets]]\nname = \"{name}\"\nmode = \"acceptEdits\"\n")
+    });
+    test.write_settings(&presets.concat(), cx);
+    test.click("new-thread", cx);
+    test.write("A message", cx);
+    for (width, height, zoom) in
+        [(1440., 900., 1.), (800., 500., 1.), (1440., 900., 1.5)]
+    {
+        test.resize(width, height, cx);
+        test.zoom(zoom, cx);
+        let panel = test.place_of("thread-panel", cx);
+        for name in names {
+            let id = gpui_kit::SharedString::from(format!("preset-{name}"));
+            test.expect_inside(id, panel, cx);
+        }
+        test.expect_inside("choices", panel, cx);
+        test.expect_inside("send-message", panel, cx);
+        test.expect_inside("ways-to-send", panel, cx);
+        let rows = ["choices", "send-message", "ways-to-send"];
+        let rows = rows.map(|id| test.place_of(id, cx).center().y);
+        assert!(
+            rows.iter().all(|it| (*it - rows[0]).abs() < px(4.)),
+            "{rows:?}"
+        );
+    }
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
 fn large_letters_push_nothing_out(cx: &mut TestAppContext) {
-    let test = open("sizes-letters", 0, cx);
-    let thread = test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone());
-    test.act(cx, |state, cx| state.open_thread(thread, cx));
+    let test = open("sizes-letters", 4, cx);
+    for _ in 0..8 {
+        test.click("new-thread", cx);
+    }
+    let thread = test
+        .read(cx, |state| state.shown_thread().cloned())
+        .unwrap();
     for (width, height, zoom) in
         [(1440., 900., 1.5), (1000., 700., 1.5), (720., 480., 1.)]
     {
@@ -101,21 +145,25 @@ fn large_letters_push_nothing_out(cx: &mut TestAppContext) {
         let panel = test.place_of("thread-panel", cx);
         test.expect_inside("close-thread-panel", panel, cx);
         let bar = test.place_of("title-bar", cx);
-        test.expect_inside("palette-field", bar, cx);
-        test.expect_inside("toggle-sidebar", bar, cx);
-    }
-    test.capture.expect_errors(&[]);
-}
-
-#[gpui_kit::test]
-fn the_cards_of_the_overview_stay_readable(cx: &mut TestAppContext) {
-    let test = open("sizes-cards", 0, cx);
-    let thread = test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone());
-    test.act(cx, |state, cx| state.open_thread(thread, cx));
-    test.resize(900., 600., cx);
-    for card in ["Projects", "Waiting for you", "Working", "Failed runs"] {
-        let place = test.place_of(card, cx);
-        assert!(place.size.width >= px(120.), "{card} is at {place:?}");
+        for id in [
+            "toggle-sidebar",
+            "add-workspace",
+            "open-palette",
+            "app-menu",
+        ] {
+            test.expect_inside(id, bar, cx);
+        }
+        // Both rows show the selected tab, the tabs of all do not fit.
+        let strip = test.place_of("workspace-tabs", cx);
+        test.expect_inside("workspace-tabs", bar, cx);
+        test.expect_inside(test.workspace_tab("gpui", cx), strip, cx);
+        let row = test.place_of("thread-row", cx);
+        test.expect_inside("thread-row", test.whole(cx), cx);
+        for id in ["root", "thread-tabs", "new-thread"] {
+            test.expect_inside(id, row, cx);
+        }
+        let strip = test.place_of("thread-tabs", cx);
+        test.expect_inside(tab_id("thread-tab", &thread), strip, cx);
     }
     test.capture.expect_errors(&[]);
 }

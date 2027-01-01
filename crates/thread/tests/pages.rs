@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use worktree::{New, Store as _, Worktree};
 
 use ::thread::{
-    ClaudeSettings, Conversations as _, ProfileId, ThreadId, ThreadStatus,
+    ClaudeSettings, Conversations as _, ProfileId, SendMode, ThreadId, ThreadStatus,
 };
 use home::Home;
 use page::{Folders, LocalPages, News, Scope, Source as _};
@@ -193,7 +193,10 @@ impl Test {
 impl Test {
     /// What Claude says to a message, which is a command of the stand-in.
     fn ask(&self, thread: &ThreadId, message: &str) -> String {
-        self.home.talks.send(thread, message).unwrap();
+        self.home
+            .talks
+            .send(thread, message, SendMode::AfterTurn)
+            .unwrap();
         let started = Instant::now();
         loop {
             let detail = self.home.talks.read(thread).unwrap();
@@ -244,7 +247,12 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     test.write_price(None, "Apple");
     test.wait_for_titles(&test.scope(), &["long", "Prices"]);
     let profile = ProfileId::new("main");
-    let thread = test.home.talks.add(&test.workspace, &profile).unwrap().id;
+    let thread = test
+        .home
+        .talks
+        .add(&test.workspace, &profile, None)
+        .unwrap()
+        .id;
     test.home.talks.watch(Some(&thread));
 
     // Exactly these need no permission.
@@ -308,7 +316,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     let inner = test
         .home
         .talks
-        .of_worktree(&test.workspace, &worktree, &profile)
+        .of_worktree(&test.workspace, &worktree, &profile, None)
         .unwrap();
     test.home.talks.watch(Some(&inner.id));
     let list = test.ask(&inner.id, "tool list_pages {}");

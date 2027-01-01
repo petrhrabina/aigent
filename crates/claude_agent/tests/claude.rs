@@ -1061,8 +1061,15 @@ mod control {
         block_on(async {
             let (session, mut events, _) = open(options()).await;
 
-            assert!(session.cancel("m1").await.unwrap());
+            assert!(!session.cancel("m1").await.unwrap());
             assert_eq!(last(&session, &mut events).await["message_uuid"], "m1");
+            session.send("hold").await.unwrap();
+
+            let waiting =
+                session.send_with("echo hi", Priority::Next).await.unwrap();
+
+            assert!(session.cancel(&waiting).await.unwrap());
+            assert!(!session.cancel(&waiting).await.unwrap());
         });
     }
 

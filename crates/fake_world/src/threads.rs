@@ -10,8 +10,9 @@ use git::Patch;
 use loadable::Listing;
 use project::ProjectId;
 use thread::{
-    ChatOption, Conversations, Decision, Error, News, Profile, ProfileId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, checked_title, main_thread,
+    ChatOption, Conversations, Decision, Error, News, Preset, Profile, ProfileId,
+    SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title,
+    main_thread,
 };
 use transcript::{FileEdit, Item};
 use workspace::{Workspace, WorkspaceId};
@@ -36,7 +37,11 @@ impl FakeWorld {
         items: Vec<Arc<Item>>,
         status: ThreadStatus,
     ) -> Result<(), Error> {
-        self.data().chat_mut(thread)?.give(items, status);
+        self.change_chat(thread, |chat, _| {
+            chat.give(items, status);
+            Ok(())
+        })?;
+        // Also when only the items are others.
         self.threads_changed.send(&News::Changed(thread.clone()));
         Ok(())
     }
@@ -51,32 +56,42 @@ impl FakeWorld {
         let clock = self.clock();
         let result = change(&mut data, clock);
         data.advance_chats(clock);
-        let after = data.threads.clone();
-        drop(data);
-        for (workspace, thread) in after {
-            let known = before.iter().find(|(_, it)| it.id == thread.id);
-            let Some((_, known)) = known else { continue };
-            if known.status == ThreadStatus::Working || *known != thread {
+        for (_, thread) in &before {
+            if thread.status == ThreadStatus::Working {
                 let thread = thread.id.clone();
                 self.threads_changed.send(&News::Changed(thread));
             }
-            if *known != thread {
-                self.threads_changed.send(&News::Listed {
-                    workspace,
-                    thread,
-                    was: known.status,
-                });
-            }
         }
+        self.tell_threads(&before, &data);
         result
     }
 
-    /// The data in which the conversations got as far as they should have.
+    /// The data in which the conversations got as far as they should have. What has changed by that is told, as
+    /// the next one would not find it any more.
     fn threads_now(&self) -> (MutexGuard<'_, Data>, Clock) {
         let mut data = self.answer();
+        let before = data.threads.clone();
         let clock = self.clock();
         data.advance_chats(clock);
+        self.tell_threads(&before, &data);
         (data, clock)
+    }
+
+    /// Tells of the threads that are another than they were. It is done before others get to the data, so that
+    /// the news come in the order of the changes.
+    fn tell_threads(&self, before: &[(WorkspaceId, Thread)], data: &Data) {
+        for (workspace, thread) in &data.threads {
+            let known = before.iter().find(|(_, it)| it.id == thread.id);
+            let Some((_, known)) = known.filter(|(_, it)| it != thread) else {
+                continue;
+            };
+            self.threads_changed.send(&News::Changed(thread.id.clone()));
+            self.threads_changed.send(&News::Listed {
+                workspace: workspace.clone(),
+                thread: thread.clone(),
+                was: known.status,
+            });
+        }
     }
 
     /// Changes a conversation and by it the thread in the list too.
@@ -159,6 +174,7 @@ impl Data {
         workspace: &WorkspaceId,
         profile: &ProfileId,
         cwd: &Path,
+        preset: Option<&Preset>,
     ) -> Thread {
         let thread = Thread {
             id: ThreadId::new(self.new_id("thread")),
@@ -172,7 +188,8 @@ impl Data {
             archived: false,
             unread: false,
         };
-        self.chats.insert(thread.id.clone(), Chat::empty());
+        self.chats
+            .insert(thread.id.clone(), Chat::with_preset(preset));
         self.threads.push((workspace.clone(), thread.clone()));
         thread
     }
@@ -219,8 +236,9 @@ impl FakeWorld {
             .insert(workspace.clone(), file.to_string());
     }
 
-    pub(crate) fn fail_threads_once(&self, workspace: &WorkspaceId) {
-        self.data().failing_threads.insert(workspace.clone());
+    /// The threads fail to load when the window reads them by itself, and once more when the user comes.
+    pub(crate) fn fail_threads(&self, workspace: &WorkspaceId) {
+        self.data().failing_threads.insert(workspace.clone(), 2);
     }
 }
 
@@ -240,7 +258,10 @@ impl Conversations for FakeWorld {
     ) -> Result<Listing<Thread, Error>, Error> {
         let (mut data, _) = self.threads_now();
         data.known_workspace(workspace)?;
-        if data.failing_threads.remove(workspace) {
+        if let Some(left) = data.failing_threads.get_mut(workspace)
+            && *left > 0
+        {
+            *left -= 1;
             return Err(Error::claude(
                 "The threads cannot be loaded",
                 Error::claude(
@@ -293,10 +314,11 @@ impl Conversations for FakeWorld {
         &self,
         workspace: &WorkspaceId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let mut data = self.answer();
         let cwd = data.known_workspace(workspace)?.cwd.clone();
-        Ok(data.new_thread(workspace, profile, &cwd))
+        Ok(data.new_thread(workspace, profile, &cwd, preset))
     }
 
     fn of_worktree(
@@ -304,6 +326,7 @@ impl Conversations for FakeWorld {
         _: &WorkspaceId,
         id: &WorktreeId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let (mut data, _) = self.threads_now();
         let worktree = data
@@ -321,7 +344,7 @@ impl Conversations for FakeWorld {
             return Err(Error::NoWorktreeFolder);
         }
         let workspace = data.workspace_of_worktree(id)?;
-        Ok(data.new_thread(&workspace, profile, &worktree.cwd))
+        Ok(data.new_thread(&workspace, profile, &worktree.cwd, preset))
     }
 
     fn retitle(&self, id: &ThreadId, title: &str) -> Result<(), Error> {
@@ -401,8 +424,8 @@ impl Conversations for FakeWorld {
         threads
     }
 
-    fn send(&self, id: &ThreadId, text: &str) -> Result<(), Error> {
-        self.change_chat(id, |chat, clock| chat.send(text, clock))?;
+    fn send(&self, id: &ThreadId, text: &str, mode: SendMode) -> Result<(), Error> {
+        self.change_chat(id, |chat, clock| chat.send(text, mode, clock))?;
         self.data().drafts.remove(id);
         Ok(())
     }
@@ -427,8 +450,22 @@ impl Conversations for FakeWorld {
         })
     }
 
+    fn apply(&self, id: &ThreadId, preset: &Preset) -> Result<(), Error> {
+        self.change_chat(id, |chat, clock| {
+            chat.apply(preset, clock);
+            Ok(())
+        })
+    }
+
     fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String, Error> {
         self.change_chat(id, |chat, _| chat.take_queued(message))
+    }
+
+    fn clear_queue(&self, id: &ThreadId) -> Result<(), Error> {
+        self.change_chat(id, |chat, _| {
+            chat.clear_queue();
+            Ok(())
+        })
     }
 
     fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<(), Error> {

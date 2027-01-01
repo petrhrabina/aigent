@@ -2,9 +2,12 @@
 
 mod composer;
 mod context;
+mod glide;
 mod item;
 mod messages;
+mod names;
 mod output;
+mod presets;
 mod queue;
 mod request;
 mod rows;
@@ -30,7 +33,8 @@ use gpui_kit::{
     Styled, Task, WeakEntity, Window, assets, div,
 };
 use thread::{
-    Event, Place, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads, place,
+    Event, Place, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads,
+    place,
 };
 use ui::{Field, failed, loading, message, open_form};
 use window::WindowState;
@@ -77,7 +81,9 @@ impl ThreadView {
                 .placeholder("Message Claude, Shift+Enter breaks the line")
         });
         cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+            InputEvent::PressEnter { shift: false, .. } => {
+                this.send(SendMode::AfterTurn, window, cx);
+            }
             InputEvent::Change => {
                 this.keep_draft(cx);
                 // The send button changes by the text.
@@ -138,14 +144,16 @@ impl ThreadView {
             }
             return;
         };
-        if !std::mem::replace(&mut self.is_shown, true) {
-            self.wants_focus = true;
-        }
+        let was_shown = std::mem::replace(&mut self.is_shown, true);
         let detail = state.conversation(cx).filter(|it| it.thread.id == id);
         let status = detail.map(|it| it.thread.status);
         let has_chat = detail.is_some_and(|it| it.chat.is_some());
         let detail = detail.cloned();
 
+        if !was_shown {
+            self.wants_focus = true;
+            self.transcript.read(cx).rest();
+        }
         if self.thread.as_ref() != Some(&id) {
             self.show_thread(id, window, cx);
             self.wants_focus = true;
@@ -234,7 +242,7 @@ impl ThreadView {
         change(&self.state, cx, |it, cx| it.keep_draft(thread, text, cx));
     }
 
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send(&mut self, mode: SendMode, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().to_string();
         let Some(thread) = self.thread.clone().filter(|_| !text.trim().is_empty())
         else {
@@ -244,7 +252,7 @@ impl ThreadView {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.transcript.update(cx, Transcript::scroll_to_end);
         let sent = change(&self.state, cx, |it, cx| {
-            it.send(thread.clone(), text.clone(), cx)
+            it.send(thread.clone(), text.clone(), mode, cx)
         });
         let Some(sent) = sent else { return };
         cx.spawn_in(window, async move |this, cx| {

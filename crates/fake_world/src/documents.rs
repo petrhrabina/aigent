@@ -37,6 +37,10 @@ struct State {
     next_save: Option<Result<Saved, CopyError>>,
     /// The language server does not answer how a text is to be formatted.
     never_formats: bool,
+    /// How many times the language servers were asked what they can do.
+    greetings: usize,
+    /// How many times a diff was read.
+    patches: usize,
 }
 
 impl State {
@@ -69,6 +73,18 @@ impl Documents {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn greet(&self) {
+        self.state().greetings += 1;
+    }
+
+    pub(crate) fn patches(&self) -> usize {
+        self.state().patches
+    }
+
+    pub(crate) fn greetings(&self) -> usize {
+        self.state().greetings
     }
 
     /// `text` is that of the file in the world.
@@ -254,6 +270,7 @@ impl Documents {
 
     /// The texts that are open go before those of the disk.
     pub fn patch(&self, cwd: &Path, path: Option<&str>) -> Patch {
+        self.state().patches += 1;
         let state = self.state();
         let mut all = Patch::default();
         let tracked = state.git.iter().filter(|it| it.key.0 == cwd);

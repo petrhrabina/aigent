@@ -24,12 +24,7 @@ use crate::{
 pub(crate) struct Run {
     cwd: PathBuf,
     servers: ServersRpc,
-    /// Copied to whoever needs the servers to run.
-    uses: Use,
 }
-
-/// Held by an open document, whose servers must not end as idle ones.
-pub(crate) type Use = Arc<()>;
 
 /// Held by the thread of the servers. Its drop, after a panic too, tells the others.
 struct Alive(ServersRpc);
@@ -79,18 +74,7 @@ impl Run {
         Ok(Self {
             cwd: cwd.to_path_buf(),
             servers,
-            uses: Use::default(),
         })
-    }
-
-    /// Keeps the servers from an end as idle ones until it is dropped.
-    pub(crate) fn a_use(&self) -> Use {
-        self.uses.clone()
-    }
-
-    /// Whether a document of it is open.
-    pub(crate) fn is_used(&self) -> bool {
-        Arc::strong_count(&self.uses) > 1
     }
 
     pub(crate) fn cwd(&self) -> &Path {

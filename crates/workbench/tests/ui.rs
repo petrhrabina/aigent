@@ -44,12 +44,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diagnostics::{Capture, capture};
-use fake_world::FakeWorld;
+use fake_world::{FakeWorld, long_conversation};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, Modifiers,
-    Render, TestAppContext, VisualTestContext, WindowBounds, WindowOptions, px,
+    Render, ScrollDelta, SharedString, TestAppContext, VisualTestContext,
+    WindowBounds, WindowOptions, point, px,
 };
 use page::{Page, Scope};
 use search::{Contents, Names, Query, State};
@@ -88,8 +89,15 @@ impl Render for Counted {
     }
 }
 
+/// The workspace gpui, which is for tests of a window at rest: no thread of it works.
+const AT_REST: usize = 4;
+
 fn open(name: &str, workspace: usize, cx: &mut TestAppContext) -> Test {
     let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    if workspace == AT_REST {
+        // The tab of a workspace out of sight shows that Claude works too.
+        stop_threads(&world);
+    }
     let test = open_over(capture(name), world.clone(), world.parts(), cx);
     if workspace > 0 {
         test.act(cx, |state, cx| {
@@ -322,6 +330,37 @@ impl<B> Test<B> {
         labels
     }
 
+    /// What the window draws again and again, and why it does: the marks of work that are in sight, and what the
+    /// window holds for work.
+    fn what_moves(&self, cx: &mut TestAppContext) -> String {
+        let marks = cx.update_window(self.window, |_, window, _| {
+            let elements = window.elements().into_iter();
+            let ids =
+                elements.filter_map(|it| it.path().last().map(ToString::to_string));
+            let marks =
+                ids.filter(|id| id.starts_with("spinner-") || id == "working");
+            marks.collect::<Vec<_>>()
+        });
+        let marks = marks.unwrap();
+        let (threads, run) = self.look(cx, |state, cx| {
+            let threads = state.threads().map(|it| it.read(cx));
+            let here = threads.map_or_default(|it| it.list().items().to_vec());
+            let others = threads.map_or_default(Threads::elsewhere);
+            let others = others.iter().flat_map(|(_, it)| it.iter().cloned());
+            let listed = here.into_iter().chain(others);
+            let open = state.conversation(cx).map(|it| it.thread.clone());
+            let works = |it: &thread::Thread| it.status == ThreadStatus::Working;
+            let listed = listed
+                .filter(works)
+                .map(|it| format!("{} in a list", it.id));
+            let open = open.into_iter().filter(works);
+            let threads =
+                listed.chain(open.map(|it| format!("{} that is open", it.id)));
+            (threads.collect::<Vec<_>>(), state.running_run(cx).is_some())
+        });
+        format!("marks {marks:?}, threads at work {threads:?}, a run at work: {run}")
+    }
+
     /// Draws the frames that the window itself asks for, such as those of an animation, until it asks
     /// for none. Then the time moves and the window must not be drawn again.
     fn expect_rest(&self, cx: &mut TestAppContext) {
@@ -337,7 +376,11 @@ impl<B> Test<B> {
         let mut left = 600;
         while frame(cx) > 0 {
             left -= 1;
-            assert!(left > 0, "the window asks for frames for ever");
+            assert!(
+                left > 0,
+                "the window asks for frames for ever: {}",
+                self.what_moves(cx)
+            );
             cx.executor().advance_clock(Duration::from_millis(16));
         }
         // The pause before the layout is saved and the end of notifications are a part of settling.
@@ -378,12 +421,34 @@ impl<B> Test<B> {
         cx.read(|cx| editor.read(cx).selected_value().to_string())
     }
 
+    /// The id of the tab of the workspace with this name.
+    fn workspace_tab(&self, name: &str, cx: &TestAppContext) -> SharedString {
+        let workspaces = self.workspaces(cx);
+        let workspace = workspaces.iter().find(|it| it.name == name).unwrap();
+        format!("workspace-tab-{}", workspace.id).into()
+    }
+
+    fn shown_workspace(&self, cx: &TestAppContext) -> String {
+        self.read(cx, |state| state.workspace.clone().unwrap().name)
+    }
+
     fn thread(&self, title: &str, cx: &TestAppContext) -> ThreadId {
         self.read_with(cx, |state, cx| {
             let mut threads = state.all_threads(cx).iter();
             let thread = threads.find(|it| it.title.contains(title));
             thread.unwrap().id.clone()
         })
+    }
+
+    /// Is the tab of the thread whole in its row, or at least partly beyond the edge?
+    fn is_tab_whole(&self, thread: &ThreadId, cx: &mut TestAppContext) -> bool {
+        let id = tab_id("thread-tab", thread);
+        cx.update_window(self.window, |_, window, _| {
+            let strip = window.find("thread-tabs").bounds();
+            let tab = window.find(id).bounds();
+            strip.left() <= tab.left() && tab.right() <= strip.right()
+        })
+        .unwrap()
     }
 }
 
@@ -393,6 +458,15 @@ impl Test {
         self.world.skip(Duration::from_secs(60));
         cx.executor().advance_clock(Duration::from_millis(100));
         self.draw(cx);
+    }
+}
+
+/// Ends the work of Claude in all workspaces.
+fn stop_threads(world: &FakeWorld) {
+    for (_, thread) in Conversations::busy(world) {
+        if thread.status == ThreadStatus::Working {
+            Conversations::stop(world, &thread.id).unwrap();
+        }
     }
 }
 
@@ -743,7 +817,7 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
 #[gpui_kit::test]
 fn strip_of_thread_tabs_scrolls_to_the_opened_one(cx: &mut TestAppContext) {
     let test = open("ui-thread-strip", 0, cx);
-    // This many threads do not fit into the status bar.
+    // This many threads do not fit into the row.
     for _ in 0..16 {
         test.click("new-thread", cx);
     }
@@ -752,24 +826,46 @@ fn strip_of_thread_tabs_scrolls_to_the_opened_one(cx: &mut TestAppContext) {
         assert_eq!(state.shown_thread(), Some(&tabs.last().unwrap().id));
         (tabs[0].id.clone(), tabs.last().unwrap().id.clone())
     });
-    // Is the tab whole in the bar, or at least partly beyond its edge?
-    let is_whole = |thread: &ThreadId, cx: &mut TestAppContext| {
-        let id = tab_id("thread-tab", thread);
-        cx.update_window(test.window, |_, window, _| {
-            let (strip, tab) = (
-                window.find("thread-tabs").bounds(),
-                window.find(id).bounds(),
-            );
-            strip.left() <= tab.left() && tab.right() <= strip.right()
-        })
-        .unwrap()
-    };
-    assert!(is_whole(&newest, cx) && !is_whole(&oldest, cx));
+    assert!(test.is_tab_whole(&newest, cx) && !test.is_tab_whole(&oldest, cx));
     // The button of a new thread stays in sight even when the tabs do not fit.
     assert_eq!(test.count("new-thread", cx), 1);
 
     test.act(cx, |state, cx| state.open_thread(oldest.clone(), cx));
-    assert!(is_whole(&oldest, cx) && !is_whole(&newest, cx));
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&newest, cx));
+    test.capture.expect_errors(&[]);
+}
+
+/// The branch is known only after the thread of a worktree is open, and the name of a new thread only after
+/// its first message. Both take place in the row.
+#[gpui_kit::test]
+fn the_open_tab_stays_whole_when_its_row_changes(cx: &mut TestAppContext) {
+    let test = open("ui-thread-strip-changes", 0, cx);
+    test.resize(1440., 900., cx);
+    let oldest = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    let working = test.thread("Mermaid", cx);
+    test.act(cx, |state, cx| state.open_thread(working.clone(), cx));
+    assert!(test.is_tab_whole(&working, cx), "the branch pushed it out");
+
+    test.click("new-thread", cx);
+    let new = test.read(cx, |state| state.shown_thread().cloned());
+    let new = new.unwrap();
+    assert!(test.is_tab_whole(&new, cx));
+    let name = "A name that is much longer than that of a new thread";
+    Conversations::retitle(&*test.world, &new, name).unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&new, cx), "its name pushed it out");
+
+    // A change does not take the user back from the tabs that they went to look at.
+    let delta = ScrollDelta::Pixels(point(px(5000.), px(0.)));
+    cx.update_window(test.window, |_, window, cx| {
+        window.scroll("thread-tabs", delta, cx);
+    })
+    .unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&new, cx));
+    Conversations::retitle(&*test.world, &oldest, "Another").unwrap();
+    test.draw(cx);
+    assert!(test.is_tab_whole(&oldest, cx) && !test.is_tab_whole(&new, cx));
     test.capture.expect_errors(&[]);
 }
 
@@ -842,7 +938,7 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     assert!(test.read(cx, |state| state.is_sidebar_collapsed));
 
     // Without a prefix it finds a file in the folder that is worked over.
-    test.click("palette-field", cx);
+    test.click("open-palette", cx);
     test.write("mermaid theme", cx);
     test.wait_for_search(cx);
     test.press("enter", cx);
@@ -1126,33 +1222,49 @@ fn a_window_at_rest_is_not_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn workspaces_are_managed_from_the_switcher_and_the_palette(
-    cx: &mut TestAppContext,
-) {
+fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContext) {
     let test = open("ui-workspaces", 0, cx);
     let names = |cx: &TestAppContext| {
         let names = test.workspaces(cx).into_iter().map(|it| it.name);
         names.collect::<Vec<_>>().join(" ")
     };
-    let choose = |label: &str, cx: &mut TestAppContext| {
-        test.click("workspace-switcher", cx);
+    let open_menu = |name: &str, cx: &mut TestAppContext| {
+        let tab = test.workspace_tab(name, cx);
+        cx.update_window(test.window, |_, window, cx| window.right_click(tab, cx))
+            .unwrap();
+        test.draw(cx);
+    };
+    let choose = |name: &str, label: &str, cx: &mut TestAppContext| {
+        open_menu(name, cx);
         test.click_label(label, cx);
     };
-    choose("Add workspace…", cx);
+    test.click("add-workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
     test.draw(cx);
     assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui shop");
-    // The new one is selected and is the last, so it cannot go down.
-    test.click("workspace-switcher", cx);
-    assert_eq!(test.count_label("Move down", cx), 0);
+    // The new one is selected and is the last, so it cannot go to the right.
+    assert_eq!(test.shown_workspace(cx), "shop");
+    open_menu("shop", cx);
+    assert_eq!(test.count_label("Move right", cx), 0);
     test.press("escape", cx);
-    choose("Move up", cx);
-    choose("Rename shop…", cx);
+    choose("shop", "Move left", cx);
+    assert_eq!(names(cx), "aigent builders phpilot zed-fork shop gpui");
+    // The menu is of its own tab, also when another one is selected, and does not select it.
+    test.click(test.workspace_tab("gpui", cx), cx);
+    open_menu("aigent", cx);
+    assert_eq!(test.count_label("Move left", cx), 0);
+    test.press("escape", cx);
+    choose("shop", "Rename…", cx);
     test.press("cmd-a", cx);
     test.write("Shop", cx);
     test.click("submit-form", cx);
     assert_eq!(names(cx), "aigent builders phpilot zed-fork Shop gpui");
-    choose("Remove Shop from the list", cx);
+    choose("zed-fork", "Move right", cx);
+    assert_eq!(names(cx), "aigent builders phpilot Shop zed-fork gpui");
+    choose("zed-fork", "Move left", cx);
+    choose("Shop", "Remove from the list", cx);
+    assert_eq!(test.shown_workspace(cx), "gpui");
+    test.click(test.workspace_tab("aigent", cx), cx);
     assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui");
 
     let run = |command: &str, cx: &mut TestAppContext| {
@@ -1160,9 +1272,9 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
         test.write(command, cx);
         test.press("enter", cx);
     };
-    run("workspace down", cx);
+    run("move workspace right", cx);
     assert_eq!(names(cx), "builders aigent phpilot zed-fork gpui");
-    run("workspace up", cx);
+    run("move workspace left", cx);
     run("add workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
     test.draw(cx);
@@ -1183,6 +1295,123 @@ fn workspaces_are_managed_from_the_switcher_and_the_palette(
     assert!(names(cx).contains("builders"));
     test.click("end-threads", cx);
     assert_eq!(names(cx), "aigent phpilot zed-fork gpui Shop");
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_tab_of_a_workspace_says_what_its_threads_want(cx: &mut TestAppContext) {
+    let test = open("ui-workspace-tabs", 3, cx);
+    // What is drawn on the tab, and what a screen reader says.
+    let seen = |name: &str, spoken: &str, cx: &mut TestAppContext| {
+        let tab = test.workspace_tab(name, cx);
+        assert_eq!(test.count_label(spoken, cx), 1, "{spoken}");
+        (
+            test.count(SharedString::from(format!("line-{tab}")), cx),
+            test.count(SharedString::from(format!("spinner-{tab}")), cx),
+        )
+    };
+    assert_eq!(seen("aigent", "aigent, failed", cx), (1, 0));
+    assert_eq!(seen("builders", "builders, working", cx), (0, 1));
+    assert_eq!(seen("zed-fork", "zed-fork", cx), (0, 0));
+    assert_eq!(seen("gpui", "gpui", cx), (0, 0));
+
+    let busy = Conversations::busy(test.world.as_ref());
+    let builders = test.workspaces(cx)[1].id.clone();
+    let (_, thread) = busy.iter().find(|(of, _)| *of == builders).unwrap();
+    let give = |status: ThreadStatus, cx: &mut TestAppContext| {
+        let items = long_conversation(2);
+        test.world.give_items(&thread.id, items, status).unwrap();
+        test.draw(cx);
+    };
+    give(ThreadStatus::Waiting, cx);
+    assert_eq!(seen("builders", "builders, waits for you", cx), (1, 0));
+    give(ThreadStatus::Idle, cx);
+    assert_eq!(seen("builders", "builders, finished", cx), (1, 0));
+
+    // The selected one has its threads in the row below.
+    test.click(test.workspace_tab("aigent", cx), cx);
+    assert_eq!(test.shown_workspace(cx), "aigent");
+    assert_eq!(seen("aigent", "aigent", cx), (0, 0));
+    // One that is selected already is not loaded anew.
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.act(cx, WindowState::open_problems);
+    test.click(test.workspace_tab("aigent", cx), cx);
+    assert_eq!(test.read(cx, |it| it.view.clone()), View::Problems);
+
+    let phpilot = test.workspaces(cx)[2].id.clone();
+    test.world.lose_folder(&phpilot, true).unwrap();
+    test.draw(cx);
+    let spoken = "phpilot, its folder is missing";
+    assert_eq!(seen("phpilot", spoken, cx), (0, 0));
+    test.world.lose_folder(&phpilot, false).unwrap();
+    test.draw(cx);
+    assert_eq!(seen("phpilot", "phpilot", cx), (0, 0));
+
+    stop_threads(&test.world);
+    test.expect_rest(cx);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn keys_go_around_the_workspaces_and_the_threads(cx: &mut TestAppContext) {
+    let test = open("ui-steps", 4, cx);
+    test.press("cmd-alt-right", cx);
+    assert_eq!(test.shown_workspace(cx), "aigent");
+    test.press("cmd-alt-left", cx);
+    assert_eq!(test.shown_workspace(cx), "gpui");
+    test.press("cmd-alt-left", cx);
+    assert_eq!(test.shown_workspace(cx), "zed-fork");
+
+    let tabs = test.read_with(cx, |state, cx| {
+        let tabs = state.thread_tabs(cx).into_iter();
+        tabs.map(|it| it.id.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(tabs.len(), 2);
+    let shown = |cx: &TestAppContext| {
+        let shown = test.read(cx, |state| state.shown_thread().cloned());
+        tabs.iter().position(|it| Some(it) == shown.as_ref())
+    };
+    // None is open, so it begins at the end that is nearer.
+    test.press("cmd-alt-shift-left", cx);
+    assert_eq!(shown(cx), Some(1));
+    test.press("cmd-alt-shift-right", cx);
+    assert_eq!(shown(cx), Some(0));
+    test.press("cmd-alt-shift-right", cx);
+    test.press("cmd-alt-shift-right", cx);
+    assert_eq!(shown(cx), Some(0));
+
+    // Also from the editor, which has none of these keys.
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.run(workbench::actions::FocusEditor, cx);
+    test.press("cmd-alt-shift-left", cx);
+    assert_eq!(shown(cx), Some(1));
+    test.press("cmd-alt-right", cx);
+    assert_eq!(test.shown_workspace(cx), "gpui");
+    test.expect_rest(cx);
+
+    // With a single one there is nowhere to go.
+    for name in ["aigent", "builders", "phpilot", "zed-fork"] {
+        let mut others = test.workspaces(cx).into_iter();
+        let id = others.find(|it| it.name == name).unwrap().id;
+        test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    }
+    assert!(
+        !test
+            .commands("next workspace", cx)
+            .contains(&"Next Workspace".into())
+    );
+    test.capture.expect_errors(&[]);
+}
+
+/// Who clicks on a tab goes on writing where they were.
+#[gpui_kit::test]
+fn a_click_on_a_tab_leaves_the_editor_its_focus(cx: &mut TestAppContext) {
+    let test = open("ui-tab-focus", 0, cx);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.run(workbench::actions::FocusEditor, cx);
+    test.click(test.workspace_tab("aigent", cx), cx);
+    test.press("cmd-a", cx);
+    assert_ne!(test.selected(cx), "");
     test.capture.expect_errors(&[]);
 }
 

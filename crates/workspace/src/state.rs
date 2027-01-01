@@ -106,10 +106,12 @@ impl Workspaces {
         }));
     }
 
-    /// Reads it again after a failure.
+    /// Reads it again after a failure. A list that is here stays meanwhile.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         note("retry", "workspaces");
-        self.list = Loadable::Loading;
+        if self.list.error().is_some() {
+            self.list = Loadable::Loading;
+        }
         self.read(cx);
         cx.notify();
     }

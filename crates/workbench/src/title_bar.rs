@@ -1,18 +1,15 @@
 //! The title bar of the window. The application draws it, the system adds only its three buttons.
 
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Selectable, Sizable, StyledExt,
-    TitleBar,
+    ActiveTheme, Disableable, IconName, Selectable, Sizable, StyledExt, TitleBar,
     button::{Button, ButtonVariants},
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, App, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Rems, Size, StatefulInteractiveElement, Styled,
-    TestSupportExt, TitlebarOptions, Window, WindowOptions, assets, div, px, rems,
-    size,
+    Anchor, App, Entity, IntoElement, ParentElement, Pixels, Rems, Size, Styled,
+    TitlebarOptions, WindowOptions, assets, div, px, rems, size,
 };
 use window::{WindowPlace, WindowState};
 
@@ -20,15 +17,12 @@ use crate::actions::{
     GoBack, GoForward, OpenKeymapFile, OpenPalette, OpenSettings, OpenThemes,
     ToggleSidebar,
 };
-use crate::keymap;
 use crate::place::bounds_for;
 
 const NAME: &str = "Aigent";
 
 /// The place for the buttons of macOS.
 const WINDOW_BUTTONS: Pixels = px(80.);
-
-const PALETTE_WIDTH: Pixels = px(520.);
 
 /// That of the kit, but it grows with the letters.
 const HEIGHT: Rems = rems(2.125);
@@ -57,13 +51,13 @@ pub fn window_options(place: Option<&WindowPlace>, cx: &App) -> WindowOptions {
 }
 
 /// Above the sidebar the bar has its colour and width, so the two look like one, and in it are the
-/// switch of the sidebar and the arrows of the history. In the middle is the field that opens the
-/// palette, on the right the tasks of the Taskfile and the menu of the application.
+/// switch of the sidebar and the arrows of the history. Then come the `tabs` of workspaces, and on the right
+/// the button of the palette, the tasks of the Taskfile and the menu of the application.
 pub(crate) fn title_bar(
     state: &Entity<WindowState>,
-    window: &Window,
+    tabs: impl IntoElement,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement {
     let data = state.read(cx);
     let theme = cx.theme();
     let arrow = |id: &'static str,
@@ -100,6 +94,14 @@ pub(crate) fn title_bar(
         !data.forward.is_empty(),
     )
     .on_click(|_, window, cx| window.dispatch_action(Box::new(GoForward), cx));
+    let palette = Button::new("open-palette")
+        .ghost()
+        .xsmall()
+        .icon(IconName::Search)
+        .tooltip_with_action("Go to a file or run a command", &OpenPalette, None)
+        .on_click(|_, window, cx| {
+            window.dispatch_action(Box::new(OpenPalette), cx);
+        });
 
     TitleBar::new()
         .pl_0()
@@ -120,68 +122,17 @@ pub(crate) fn title_bar(
                 .child(div().text_sm().font_semibold().child(NAME))
                 .child(h_flex().gap_0p5().child(sidebar).child(back).child(forward)),
         )
-        .child(
-            h_flex()
-                .h_full()
-                .flex_1()
-                .min_w_0()
-                .justify_center()
-                .px_3()
-                .child(palette_field(state, window, cx)),
-        )
+        .child(tabs)
         .child(
             h_flex()
                 .h_full()
                 .flex_shrink_0()
                 .gap_1()
                 .pr_2()
+                .child(palette)
                 .when(data.offers_tasks(), |this| this.child(run_menu(state, cx)))
                 .when(data.offers_settings(cx), |this| this.child(app_menu())),
         )
-}
-
-/// The field in the middle of the bar: where the user is, and the key of the palette. A click opens
-/// it as its key does.
-fn palette_field(
-    state: &Entity<WindowState>,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let data = state.read(cx);
-    let theme = cx.theme();
-    let workspace = data.workspace.as_ref().map(|it| it.name.clone());
-    let project = data.current_project(cx).map(|it| it.name.clone());
-    let place = match (workspace, project) {
-        (Some(workspace), Some(project)) => format!("{workspace}  ›  {project}"),
-        (Some(workspace), None) => workspace,
-        (None, _) => "No workspace".to_string(),
-    };
-
-    h_flex()
-        .id("palette-field")
-        .test_support()
-        .w(PALETTE_WIDTH)
-        .max_w_full()
-        .h_6()
-        .gap_2()
-        .px_2()
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background)
-        .text_xs()
-        .text_color(theme.muted_foreground)
-        .cursor_pointer()
-        .hover(|this| this.border_color(theme.ring))
-        .child(Icon::new(IconName::Search).xsmall())
-        .child(div().flex_1().min_w_0().truncate().child(place))
-        .children(
-            keymap::key_of(&OpenPalette, None, window)
-                .map(|it| it.appearance(false)),
-        )
-        // A press in the bar would begin to move the window.
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPalette), cx))
 }
 
 /// The tasks of the Taskfile of the folder that is worked over. The selected one runs in a new

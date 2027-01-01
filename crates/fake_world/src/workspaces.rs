@@ -13,6 +13,26 @@ fn index_of(data: &Data, id: &WorkspaceId) -> Result<usize, Error> {
     found.ok_or_else(|| Error::Unknown(id.clone()))
 }
 
+impl FakeWorld {
+    /// The folder of the workspace is gone from the disk, or is there again.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unknown`] when there is no such workspace.
+    pub fn lose_folder(
+        &self,
+        id: &WorkspaceId,
+        is_missing: bool,
+    ) -> Result<(), Error> {
+        let mut data = self.data();
+        let index = index_of(&data, id)?;
+        data.workspaces[index].0.missing = is_missing;
+        drop(data);
+        self.workspaces_changed.send(&());
+        Ok(())
+    }
+}
+
 impl Store for FakeWorld {
     fn changed(&self) -> UnboundedReceiver<()> {
         self.workspaces_changed.subscribe()

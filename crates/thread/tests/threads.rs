@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use ::thread::{
     Chat, ClaudeSettings, ClaudeState, Conversations as _, Decision, Error, News,
-    Permission, ProfileId, Request, RequestKind, Thread, ThreadDetail, ThreadId,
-    ThreadStatus,
+    Permission, Preset, ProfileId, Request, RequestKind, SendMode, Thread,
+    ThreadDetail, ThreadId, ThreadStatus,
 };
 use conversations::{Said, Stored, uuid};
 use diagnostics::Failure as _;
@@ -118,8 +118,12 @@ impl Test {
 
     /// A new thread in sight, as the button makes it.
     fn create(&self) -> ThreadId {
-        let profile = ProfileId::new("main");
-        let thread = self.home.talks.add(&self.workspace, &profile).unwrap();
+        self.create_with(None)
+    }
+
+    fn create_with(&self, preset: Option<&Preset>) -> ThreadId {
+        let (talks, profile) = (&self.home.talks, ProfileId::new("main"));
+        let thread = talks.add(&self.workspace, &profile, preset).unwrap();
         self.home.talks.watch(Some(&thread.id));
         thread.id
     }
@@ -154,7 +158,11 @@ impl Test {
     }
 
     fn send(&self, id: &ThreadId, text: &str) {
-        self.home.talks.send(id, text).unwrap();
+        self.send_as(id, text, SendMode::AfterTurn);
+    }
+
+    fn send_as(&self, id: &ThreadId, text: &str, mode: SendMode) {
+        self.home.talks.send(id, text, mode).unwrap();
     }
 
     /// Sends a message and waits for the end of its turn.
@@ -295,7 +303,7 @@ fn a_message_is_answered_and_its_thread_is_listed() {
     }
     let other = test.create();
     assert_ne!(other, id);
-    refusal(test.home.talks.send(&other, " \n"));
+    refusal(test.home.talks.send(&other, " \n", SendMode::AfterTurn));
     refusal(test.home.talks.stop(&other));
 }
 
@@ -483,7 +491,11 @@ fn threads_and_their_history_are_read_without_claude_code() {
     test.home.talks.keep_draft(&fresh, "A new thing").unwrap();
 
     // Claude Code is asked for only now, and what was written is not lost by it.
-    let error = test.home.talks.send(&old, "Go on").unwrap_err();
+    let error = test
+        .home
+        .talks
+        .send(&old, "Go on", SendMode::AfterTurn)
+        .unwrap_err();
     assert_eq!(error.to_string(), "Claude cannot start");
     let detail = test.detail(&old);
     assert_eq!((detail.items.len(), detail.draft.as_str()), (4, "Go on"));
@@ -664,7 +676,10 @@ fn a_thread_is_renamed_archived_and_found_deleted() {
     fs::remove_file(world.stored.file(&world.cwd(), old.as_str())).unwrap();
     for error in [
         test.home.talks.read(&old).unwrap_err(),
-        test.home.talks.send(&old, "Go on").unwrap_err(),
+        test.home
+            .talks
+            .send(&old, "Go on", SendMode::AfterTurn)
+            .unwrap_err(),
         test.home.talks.retitle(&old, "Gone").unwrap_err(),
     ] {
         assert!(matches!(error, Error::Gone), "{error}");

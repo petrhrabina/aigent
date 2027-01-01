@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use proptest::prelude::*;
 
+use document::FileId;
 use window::EditorTab;
 
 use super::*;
@@ -486,8 +487,10 @@ fn expect_no_other_error(test: &Test) {
 fn let_work_end(test: &Test, cx: &mut TestAppContext) {
     let works = |cx: &TestAppContext| {
         test.look(cx, |state, cx| {
-            let mut threads = state.all_threads(cx).iter();
-            threads.any(|it| it.status == ThreadStatus::Working)
+            // The tab of a workspace out of sight has the wheel too.
+            let busy = Conversations::busy(test.world.as_ref());
+            let mut busy = busy.iter();
+            busy.any(|(_, it)| it.status == ThreadStatus::Working)
                 || state.running_run(cx).is_some()
         })
     };
@@ -500,14 +503,12 @@ fn let_work_end(test: &Test, cx: &mut TestAppContext) {
     }
 }
 
-/// The files whose text is only in the editor.
-fn unsaved(test: &Test, cx: &TestAppContext) -> Vec<EditorTab> {
+/// The files whose text is only in the editor, those of the workspaces out of sight too.
+fn unsaved(test: &Test, cx: &TestAppContext) -> Vec<FileId> {
     test.look(cx, |state, cx| {
-        let tabs = state.tabs.iter();
-        let tabs = tabs.filter(|tab| {
-            state.file_of(tab, cx).is_some_and(|it| it.state.is_unsaved)
-        });
-        tabs.cloned().collect()
+        let files = state.documents().unwrap().read(cx).files();
+        let files = files.filter(|(_, it)| it.state.is_unsaved);
+        files.map(|(id, _)| id.clone()).collect()
     })
 }
 
@@ -546,8 +547,14 @@ fn go_until_closed<'a>(
         let before = unsaved(test, cx);
         perform(&act, test, cx);
         let is_closed = cx.windows().is_empty();
-        let open = test.read(cx, |state| state.tabs.clone());
-        let mut lost = before.iter().filter(|it| is_closed || !open.contains(it));
+        let is_open = |file: &FileId| {
+            test.look(cx, |state, cx| {
+                // Without a tab nobody would be asked about it.
+                state.documents().unwrap().read(cx).file(file).is_some()
+                    && state.has_tab(&EditorTab::of(file.clone()))
+            })
+        };
+        let mut lost = before.iter().filter(|it| is_closed || !is_open(it));
         let lost = lost.next();
         assert!(
             lost.is_none() || act.can_close_unsaved(),

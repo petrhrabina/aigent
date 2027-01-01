@@ -366,6 +366,13 @@ impl Documents {
         }
     }
 
+    /// The window works over the folder again, so its open files need their language servers.
+    pub fn return_to_servers(&self, cwd: &Path, cx: &mut Context<Self>) {
+        for document in self.documents_in(cwd) {
+            document.update(cx, Document::return_to_servers);
+        }
+    }
+
     // Saving
 
     /// Saves the files, those that are open, and tells of each that was not saved by [`Event::NotSaved`].

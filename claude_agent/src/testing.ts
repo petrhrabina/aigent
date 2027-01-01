@@ -28,12 +28,20 @@ const textSchema = z.object({ text: z.string() });
 
 const textsSchema = z.array(textSchema).transform((blocks) => blocks.map(({ text }) => text).join(''));
 
+const controlSchema = z.looseObject({ subtype: z.string(), cancel_queued: z.boolean().optional(), message_uuid: z.string().optional(), mode: z.string().optional(), model: z.string().default('default') });
+
 const resultSchema = z.looseObject({ result: z.string().default(''), session_id: z.string(), total_cost_usd: z.number() });
 
 /**
  * What the sidecar wrote: an answer, a request or a notification.
  */
 export type Message = Readonly<z.output<typeof messageSchema>>;
+
+interface Queued {
+  readonly id: string | undefined;
+  readonly priority: string | undefined;
+  readonly text: string;
+}
 
 interface StandInParts {
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -192,21 +200,20 @@ export class Host implements AsyncDisposable {
  * - `flag NAME`, `env NAME`, `pid` and `priority` answer with what the program got
  * - `form` lets an MCP server ask the user and answers with what the user filled in
  * - `hold` works until it is interrupted
+ * - `when PATH JSON` answers with `waiting` and sends the messages, an array, outside of a turn once there is a file at the path
  * - `crash` ends the program
  *
- * A message with the priority `now` ends the turn that runs, which does not fail by it. `STAND_IN_ABOUT` in the environment is JSON of what it says about itself, and the model `refused` cannot be chosen.
+ * A message with the priority `now` ends the turn that runs, which does not fail by it. One with `next` goes into the turn after the next output of a tool of `run` or `use`, otherwise it has a turn of its own; either way `command_lifecycle` says when it begins and when it was taken back. `STAND_IN_ABOUT` in the environment is JSON of what it says about itself, and the model `refused` cannot be chosen.
  *
  * It escapes U+2028 and U+2029, because the SDK reads lines with `node:readline`, which would break them there.
  */
 export class StandInClaude {
-  static readonly #requestSchema = z.looseObject({ subtype: z.string(), mode: z.string().optional(), model: z.string().default('default') });
-
   static readonly #responseSchema = z.object({ request_id: z.string(), response: fieldsSchema.optional(), error: z.string().optional() });
 
   static readonly #contentSchema = z.object({ role: z.literal('user'), content: z.union([z.string(), textsSchema]) });
 
   static readonly #lineSchema = z.discriminatedUnion('type', [
-    z.object({ type: z.literal('control_request'), request_id: z.string(), request: StandInClaude.#requestSchema }),
+    z.object({ type: z.literal('control_request'), request_id: z.string(), request: controlSchema }),
     z.object({ type: z.literal('control_response'), response: StandInClaude.#responseSchema }),
     z.object({ type: z.literal('user'), message: StandInClaude.#contentSchema, priority: z.string().optional(), uuid: z.string().optional() }),
   ]);
@@ -243,7 +250,11 @@ export class StandInClaude {
 
   readonly #parts: StandInParts;
 
+  #unstarted: readonly Queued[] = [];
+
   readonly #session: string;
+
+  #midTurnIds: readonly string[] = [];
 
   #turns: Promise<unknown> = Promise.resolve();
 
@@ -292,6 +303,8 @@ export class StandInClaude {
       const decision = await this.#ask({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: randomUUID(), permission_suggestions: [] });
       const { behavior, message, updatedInput } = StandInClaude.#decisionSchema.parse(decision);
 
+      this.#readMidTurn();
+
       return this.#say(behavior === 'allow' ? `ran ${String(updatedInput?.command)}` : `denied: ${String(message)}`);
     },
     tool: async (value) => {
@@ -318,8 +331,18 @@ export class StandInClaude {
       const change = isAllowed ? StandInClaude.#change(name, input) : undefined;
 
       this.#emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !isAllowed }] }, parent_tool_use_id: null, ...(change !== undefined && { tool_use_result: change }) });
+      this.#readMidTurn();
 
       return this.#say(`${name}: ${text}`);
+    },
+    when: (value) => {
+      const [file = '', ...messages] = value.split(' ');
+
+      const sent: unknown = JSON.parse(messages.join(' '));
+
+      void this.#sendOnce(file, z.array(fieldsSchema).parse(sent));
+
+      return this.#say('waiting');
     },
     write: async (text) => {
       const event = (fields: Fields): void => {
@@ -399,7 +422,10 @@ export class StandInClaude {
           this.#interruption.resolve(undefined);
         }
 
-        this.#turns = this.#turns.then(async () => this.#play(message.content, priority, uuid));
+        const queued = { id: uuid, priority, text: message.content };
+
+        this.#unstarted = [...this.#unstarted, queued];
+        this.#turns = this.#turns.then(async () => this.#play(queued));
         break;
       }
 
@@ -432,6 +458,14 @@ export class StandInClaude {
     const { mcp_response: response } = StandInClaude.#replySchema.parse(reply);
 
     return response.result ?? { content: [{ text: String(response.error?.message) }], isError: true };
+  }
+
+  #begin(queued: Queued): void {
+    this.#unstarted = this.#unstarted.filter((other) => other !== queued);
+
+    if (queued.priority === 'next') {
+      this.#tellFate(queued, 'started');
+    }
   }
 
   #changeMode(mode: string): void {
@@ -478,10 +512,10 @@ export class StandInClaude {
     return own === undefined || models.some(({ value }) => value === own) ? about : { ...about, models: [...models, { value: own, displayName: own, description: 'Custom model', resolvedModel: own }] };
   }
 
-  #obey({ mode = 'default', model, subtype }: { readonly mode?: string | undefined; readonly model: string; readonly subtype: string }): Fields {
+  #obey({ cancel_queued: isForAll, message_uuid: message, mode = 'default', model, subtype }: z.output<typeof controlSchema>): Fields {
     switch (subtype) {
       case 'cancel_async_message': {
-        return { cancelled: true };
+        return { cancelled: this.#takeBack(({ id }) => id === message).length > 0 };
       }
 
       case 'get_context_usage': {
@@ -503,7 +537,7 @@ export class StandInClaude {
       case 'interrupt': {
         this.#interruption.resolve(undefined);
 
-        return { still_queued: [] };
+        return isForAll === true ? { still_queued: [], cancelled: this.#takeBack(() => true) } : { still_queued: this.#unstarted.map(({ id }) => id) };
       }
 
       case 'mcp_status': {
@@ -536,9 +570,19 @@ export class StandInClaude {
     this.#write({ ...message, uuid: randomUUID(), session_id: this.#session });
   }
 
-  async #play(text: string, priority: string | undefined, id: string | undefined): Promise<void> {
+  async #play(queued: Queued): Promise<void> {
+    const isTakenBackOrRead = !this.#unstarted.includes(queued);
+
+    if (isTakenBackOrRead) {
+      return;
+    }
+
+    const { id, priority, text } = queued;
     const [word = '', ...rest] = text.split(' ');
-    const result = { type: 'result', num_turns: 1, duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0.01, usage: {}, modelUsage: {}, permission_denials: [], ...(id !== undefined && { user_message_uuid: id, user_message_uuids: [id] }) };
+    const result = (): Fields => ({ type: 'result', num_turns: 1, duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0.01, usage: {}, modelUsage: {}, permission_denials: [], ...(id !== undefined && { user_message_uuid: id, user_message_uuids: [id, ...this.#midTurnIds] }) });
+
+    this.#midTurnIds = [];
+    this.#begin(queued);
 
     this.#interruption = Promise.withResolvers();
     this.#isCut = false;
@@ -546,15 +590,15 @@ export class StandInClaude {
     try {
       const fields = await this.#commands[word]?.(rest.join(' '), priority);
 
-      this.#emit({ ...result, subtype: 'success', is_error: false, ...fields });
+      this.#emit({ ...result(), subtype: 'success', is_error: false, ...fields });
     } catch (error) {
       if (this.#isCut) {
-        this.#emit({ ...result, subtype: 'success', is_error: false, result: '' });
+        this.#emit({ ...result(), subtype: 'success', is_error: false, result: '' });
 
         return;
       }
 
-      this.#emit({ ...result, subtype: 'error_during_execution', is_error: true, errors: [String(error)], ...(String(error).endsWith('interrupted') && { terminal_reason: 'aborted_streaming' }) });
+      this.#emit({ ...result(), subtype: 'error_during_execution', is_error: true, errors: [String(error)], ...(String(error).endsWith('interrupted') && { terminal_reason: 'aborted_streaming' }) });
     }
   }
 
@@ -568,6 +612,43 @@ export class StandInClaude {
     this.#emit({ type: 'assistant', message: { role: 'assistant', model: this.#model, content: [{ type: 'text', text }] }, parent_tool_use_id: null });
 
     return { result: text };
+  }
+
+  async #sendOnce(file: string, messages: readonly Fields[]): Promise<void> {
+    while (!existsSync(file)) {
+      await Bun.sleep(5);
+    }
+
+    for (const message of messages) {
+      this.#emit(message);
+    }
+  }
+
+  #takeBack(isMeant: (queued: Queued) => boolean): readonly string[] {
+    const taken = this.#unstarted.filter((queued) => isMeant(queued));
+
+    this.#unstarted = this.#unstarted.filter((queued) => !taken.includes(queued));
+
+    for (const queued of taken) {
+      this.#tellFate(queued, 'cancelled');
+    }
+
+    return taken.flatMap(({ id }) => id ?? []);
+  }
+
+  #readMidTurn(): void {
+    for (const queued of this.#unstarted) {
+      if (queued.priority !== 'next') {
+        continue;
+      }
+
+      this.#begin(queued);
+      this.#midTurnIds = [...this.#midTurnIds, ...(queued.id === undefined ? [] : [queued.id])];
+    }
+  }
+
+  #tellFate({ id }: Queued, state: string): void {
+    this.#emit({ type: 'command_lifecycle', command_uuid: id, state });
   }
 
   #write(message: Fields): void {

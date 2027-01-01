@@ -1,15 +1,15 @@
 //! What of the window is the same after the next start: its place, the sizes of its panels, which of
-//! them are open, the workspace, the worktree of the tools, the thread and the terminals.
+//! them are open, the last workspace, and of each one the worktree of the tools, the thread and the
+//! terminals.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use diagnostics::Call;
 use gpui_kit::{AppContext, Context, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{Data, Panel, PanelSizes, WindowPlace};
+use crate::data::{Data, Desk, Left, Panel, PanelSizes, WindowPlace};
 use crate::{Error, Store, WindowState, update};
 
 /// The pause after a change before it is saved. Dragging the edge of the window changes it with each
@@ -24,10 +24,11 @@ pub struct Layout {
     pub place: Option<WindowPlace>,
     /// The id of the last used workspace.
     pub(crate) workspace: Option<String>,
-    /// The folder of the worktree that the tools work over, `None` is the main one.
-    pub(crate) root: Option<PathBuf>,
-    /// The id of the thread in the panel.
-    pub(crate) thread: Option<String>,
+    /// By the id of the workspace.
+    pub(crate) left: BTreeMap<String, Left>,
+    /// What an older version has saved, which was so only of the last used workspace.
+    #[serde(flatten, skip_serializing)]
+    pub(crate) left_last: Left,
     pub(crate) panel: Panel,
     pub(crate) is_sidebar_collapsed: bool,
     pub(crate) is_bottom_open: bool,
@@ -59,11 +60,20 @@ impl Layout {
 impl Data {
     /// The state at the start.
     pub(crate) fn restored(layout: &Layout) -> Self {
+        let mut left = layout.left.clone();
+        if let Some(last) = &layout.workspace
+            && layout.left_last != Left::default()
+        {
+            let of_last = left.entry(last.clone());
+            of_last.or_insert_with(|| layout.left_last.clone());
+        }
         Self {
+            desk: Desk {
+                panel: layout.panel,
+                ..Desk::default()
+            },
+            left,
             last_workspace: layout.workspace.clone(),
-            last_thread: layout.thread.clone(),
-            wanted_root: layout.root.clone(),
-            panel: layout.panel,
             is_sidebar_collapsed: layout.is_sidebar_collapsed,
             is_bottom_open: layout.is_bottom_open,
             panel_sizes: layout.sizes,
@@ -73,16 +83,21 @@ impl Data {
     }
 
     fn layout(&self, terminals: BTreeMap<String, terminal::Layout>) -> Layout {
+        let mut left = self.left.clone();
+        left.extend(self.desks().filter_map(|desk| {
+            let id = desk.workspace.as_ref()?.id.to_string();
+            let (thread, root) = (desk.last_thread.clone(), desk.root_folder());
+            Some((id, Left { thread, root }))
+        }));
+        // Most have neither.
+        left.retain(|_, it| *it != Left::default());
         Layout {
             place: self.place.clone(),
             workspace: self.last_workspace.clone(),
-            thread: self.last_thread.clone(),
-            root: self.root_folder(),
-            panel: match self.panel {
-                // Neither a project is open after a start nor a list of places.
-                Panel::Project | Panel::ProjectPages | Panel::Places => Panel::Main,
-                panel => panel,
-            },
+            left,
+            left_last: Left::default(),
+            // Neither a project is open after a start nor a list of places.
+            panel: self.panel.of_new(),
             is_sidebar_collapsed: self.is_sidebar_collapsed,
             is_bottom_open: self.is_bottom_open,
             sizes: self.panel_sizes,

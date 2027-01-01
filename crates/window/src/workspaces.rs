@@ -9,8 +9,23 @@ use workspace::{Error, Event, Workspace, WorkspaceId, Workspaces};
 
 use loadable::Loadable;
 
-use crate::data::{Leaving, Panel, View};
+use crate::data::Leaving;
 use crate::{NoticeLevel, WindowState, update};
+
+/// The index after this one or before it, around at the ends. Without one it begins at the nearer end.
+pub(crate) fn stepped(
+    now: Option<usize>,
+    count: usize,
+    is_next: bool,
+) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (now, is_next) {
+        (Some(now), true) if now < last => now + 1,
+        (Some(now), false) if now > 0 => now - 1,
+        (_, true) => 0,
+        (_, false) => last,
+    })
+}
 
 impl WindowState {
     /// Draws the list, and does what its changes mean for the window.
@@ -21,9 +36,12 @@ impl WindowState {
         cx.observe(workspaces, |this, _, cx| this.changed(cx))
             .detach();
         cx.subscribe(workspaces, |this, _, event, cx| match event {
-            Event::Listed => this.keep_workspace_selected(cx),
+            Event::Listed => {
+                this.keep_workspace_selected(cx);
+                this.tell_workspaces(cx);
+            }
             Event::Added(workspace) => {
-                this.leave(Leaving::Workspace(workspace.clone()), cx);
+                this.switch_to(workspace.clone(), cx);
             }
             Event::Removed(workspace) => this.on_removed(workspace.clone(), cx),
             Event::Failed { what, error } => this.report(what, error, cx),
@@ -57,34 +75,54 @@ impl WindowState {
         self.workspaces.update(cx, Workspaces::retry);
     }
 
-    /// Works over another workspace. Asks first when something would be lost.
+    /// Works over another workspace. The one of now stays as it is until the user returns to it.
     pub fn select_workspace(
         &mut self,
         workspace: Workspace,
         cx: &mut Context<Self>,
     ) {
         self.note("select workspace", &workspace.id);
-        self.leave(Leaving::Workspace(workspace), cx);
+        self.switch_to(workspace, cx);
     }
 
-    /// Shows the workspace, or loads it anew when it is the shown one. Then its files stay open.
+    /// To the next workspace of the list or to the one before. After the last one is the first.
+    pub fn step_workspace(&mut self, is_next: bool, cx: &mut Context<Self>) {
+        self.note("step workspace", if is_next { "next" } else { "previous" });
+        let shown = self.data.workspace.as_ref().map(|it| &it.id);
+        let workspaces = self.workspaces(cx).items();
+        let now = workspaces.iter().position(|it| Some(&it.id) == shown);
+        let next = stepped(now, workspaces.len(), is_next);
+        let next = next.filter(|next| Some(*next) != now);
+        if let Some(next) = next.and_then(|it| workspaces.get(it)).cloned() {
+            self.select_workspace(next, cx);
+        }
+    }
+
+    /// Shows the workspace, unless the user has to answer a question about the one of now.
+    fn switch_to(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        if self.is_leaving() {
+            tracing::debug!("the workspace stays until a question has its answer");
+            return;
+        }
+        self.show_workspace(workspace, cx);
+    }
+
+    /// Shows the workspace as it was left, or loads it anew when it is the shown one. Then only its files
+    /// stay open.
     pub(crate) fn show_workspace(
         &mut self,
         workspace: Workspace,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.data.workspace.as_ref();
-        if shown.is_some_and(|it| it.id == workspace.id) {
-            let (tab, root) = (self.data.tab, self.data.root_folder());
-            self.leave_workspace(cx);
-            self.data.tab = tab;
-            self.data.wanted_root = root;
-        } else {
-            self.leave_workspace(cx);
-            self.forget_tabs(cx);
-        }
         self.data.last_workspace = Some(workspace.id.to_string());
-        self.data.workspace = Some(workspace);
+        self.data.go_to(Some(workspace));
+        self.work_over_desk(cx);
+    }
+
+    /// The parts of the application work over what is in sight now.
+    fn work_over_desk(&mut self, cx: &mut Context<Self>) {
+        self.is_travelling = false;
+        self.forget_places(cx);
         self.show_projects(cx);
         self.show_workflows(cx);
         self.show_changes(cx);
@@ -92,29 +130,23 @@ impl WindowState {
         self.show_tasks(cx);
         self.show_files(cx);
         self.show_threads(cx);
-    }
-
-    /// Nothing of the previous workspace may stay in sight, but for its tabs.
-    fn leave_workspace(&mut self, cx: &mut Context<Self>) {
-        self.data.workspace = None;
-        self.data.project = None;
-        self.data.run_project = None;
-        self.data.run_worktree = None;
-        self.set_view(View::Overview);
-        if matches!(self.data.panel, Panel::Project | Panel::ProjectPages) {
-            self.data.panel = Panel::Main;
+        // The language servers have to know of its folders before its files ask them.
+        self.changed(cx);
+        let workspace = self.data.workspace.as_ref();
+        if workspace.is_some_and(|it| !it.missing) {
+            self.load_tab(cx);
         }
-        self.forget_thread(cx);
-        self.forget_code(cx);
     }
 
     /// Is called with a new list. At the start it selects the last used workspace, later it takes
-    /// over what has changed about the selected one, and leaves it when it is gone.
+    /// over what has changed about those that are open, and leaves one that is gone.
     pub(crate) fn keep_workspace_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(workspaces) = self.workspaces.read(cx).list().ready() else {
+        let Some(workspaces) = self.workspaces.read(cx).list().ready().cloned()
+        else {
             // A list that cannot be read says nothing about the selected one.
             return;
         };
+        self.renew_parked(&workspaces, cx);
         let shown = self.data.workspace.as_ref();
         let wanted = match shown {
             Some(shown) => Some(shown.id.as_str()),
@@ -135,23 +167,57 @@ impl WindowState {
                 self.look_at_files(cx);
             }
             // The user is asked before a workspace is removed, so nobody should come here.
-            _ if self.has_unsaved(cx) => {
+            _ if shown.is_some_and(|it| self.would_lose(&it.id, cx)) => {
                 tracing::warn!(
                     "the workspace is not in the list, its unsaved files stay"
                 );
             }
             Some(next) => self.show_workspace(next, cx),
             None => {
-                self.leave_workspace(cx);
-                self.forget_tabs(cx);
-                self.show_projects(cx);
-                self.show_workflows(cx);
-                self.show_changes(cx);
-                self.forget_search(cx);
-                self.show_tasks(cx);
-                self.show_files(cx);
-                self.show_threads(cx);
                 self.data.last_workspace = None;
+                self.data.go_to(None);
+                self.work_over_desk(cx);
+            }
+        }
+        self.forget_gone(&workspaces, cx);
+    }
+
+    /// The workspaces out of sight can have another name, and their folder can have gone or come back.
+    fn renew_parked(&mut self, workspaces: &[Workspace], cx: &mut Context<Self>) {
+        let mut has_moved = false;
+        for desk in &mut self.data.parked {
+            let known = desk.workspace.as_mut();
+            if let Some(known) = known
+                && let Some(now) = workspaces.iter().find(|it| it.id == known.id)
+            {
+                has_moved |= known.missing != now.missing;
+                known.clone_from(now);
+            }
+        }
+        if has_moved {
+            self.look_at_files(cx);
+        }
+    }
+
+    /// Drops all that was kept of the workspaces that are not in the list. One with a text that is nowhere else
+    /// stays: the user was not asked about it, and is at the end of the window.
+    fn forget_gone(&mut self, workspaces: &[Workspace], cx: &mut Context<Self>) {
+        let is_here = |id: &str| workspaces.iter().any(|it| it.id.as_str() == id);
+        self.data.left.retain(|id, _| is_here(id));
+        let parked = self.data.parked.iter();
+        let gone = parked.filter_map(|it| it.workspace.as_ref());
+        let gone = gone.filter(|it| !is_here(it.id.as_str()));
+        // One after another: two of them can have the same text.
+        for workspace in gone.map(|it| it.id.clone()).collect::<Vec<_>>() {
+            if self.would_lose(&workspace, cx) {
+                tracing::warn!(
+                    workspace = workspace.as_str(),
+                    "a workspace out of sight is not in the list, its unsaved files stay"
+                );
+                continue;
+            }
+            for tab in self.data.take_parked(&workspace) {
+                self.close_unheld(&tab, cx);
             }
         }
     }

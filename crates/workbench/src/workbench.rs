@@ -1,5 +1,5 @@
-//! The window of the application: the title bar, the sidebar, the center with tabs, the bottom
-//! panel, the panel of a thread and the status bar.
+//! The window of the application: the title bar with the tabs of workspaces, the sidebar, the row with the
+//! tabs of threads, the center with tabs, the bottom panel, the panel of a thread and the status bar.
 
 pub mod actions;
 mod center;
@@ -14,10 +14,13 @@ mod panels;
 mod place;
 mod question;
 mod setup;
+mod state_tab;
 mod status_bar;
 mod terminals;
 mod thread_panel;
+mod thread_tabs;
 mod title_bar;
+mod workspace_tabs;
 
 use lsp::SymbolsOf;
 use std::rc::Rc;
@@ -39,8 +42,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
-    StyleRefinement, Styled, Task, Window, div, px,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, StyleRefinement,
+    Styled, Task, Window, div, px,
 };
 use lsp_view::ProblemsView;
 use overview::Overview;
@@ -59,14 +62,17 @@ use workspace::WorkspaceId;
 
 use actions::{
     AddWorkspace, CloseTab, GoBack, GoForward, MoveWorkspaceDown, MoveWorkspaceUp,
-    NewProject, NewThread, OpenCommands, OpenHelp, OpenPalette, OpenPlaces,
-    OpenTasks, OpenThemes, OpenThreads, RemoveWorkspace, RenameWorkspace,
-    RestartServers, Save, SaveAll, ShowChanges, ShowExplorer, ShowOverview,
-    ShowPages, ShowProblems, ShowSearch, ShowWorkflows, ToggleBottom,
-    ToggleFormatOnSave, ToggleSidebar, ToggleThreadPanel, is_offered,
+    NewProject, NewThread, NextThread, NextWorkspace, OpenCommands, OpenHelp,
+    OpenPalette, OpenPlaces, OpenTasks, OpenThemes, OpenThreads, PreviousThread,
+    PreviousWorkspace, RemoveWorkspace, RenameWorkspace, RestartServers, Save,
+    SaveAll, ShowChanges, ShowExplorer, ShowOverview, ShowPages, ShowProblems,
+    ShowSearch, ShowWorkflows, ToggleBottom, ToggleFormatOnSave, ToggleSidebar,
+    ToggleThreadPanel, is_offered,
 };
 use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use palette::{Mode, Palette};
+use state_tab::Strip;
+use workspace_tabs::rename_workspace;
 
 pub use setup::{command_keys, set_version};
 pub use title_bar::window_options;
@@ -143,10 +149,8 @@ pub struct Workbench {
     question: Option<(Question, DialogId)>,
     /// The same of the question before changes are thrown away.
     throwing_away: Option<(ThrowAway, DialogId)>,
-    /// The scroll of the tabs of threads in the status bar.
-    thread_scroll: ScrollHandle,
-    /// For which thread and for how many tabs the bar was scrolled the last time.
-    revealed: (Option<ThreadId>, usize),
+    workspace_strip: Strip<WorkspaceId>,
+    thread_strip: Strip<ThreadId>,
     is_sidebar_collapsed: bool,
     /// The wait until the width of the sidebar is still again.
     sidebar_moving: Option<Task<()>>,
@@ -244,8 +248,8 @@ impl Workbench {
             has_threads: false,
             question: None,
             throwing_away: None,
-            thread_scroll: ScrollHandle::new(),
-            revealed: (None, 0),
+            workspace_strip: Strip::new(),
+            thread_strip: Strip::new(),
             is_sidebar_collapsed: state.read(cx).is_sidebar_collapsed,
             sidebar_moving: None,
             state,
@@ -398,23 +402,6 @@ impl Workbench {
         }
     }
 
-    /// Scrolls the bar of tabs so that the open thread is seen. Only when another one was opened or
-    /// a tab was added, or the bar would run away under the user's hand.
-    fn reveal_thread_tab(&mut self, cx: &App) {
-        let state = self.state.read(cx);
-        let tabs = state.thread_tabs(cx);
-        let shown = state.shown_thread().cloned();
-        let now = (shown, tabs.len());
-        if now == self.revealed {
-            return;
-        }
-        let index = tabs.iter().position(|it| Some(&it.id) == now.0.as_ref());
-        if let Some(index) = index {
-            self.thread_scroll.scroll_to_item(index);
-        }
-        self.revealed = now;
-    }
-
     fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.state
             .update(cx, |state, cx| state.open_panel(panel, cx));
@@ -455,6 +442,18 @@ impl Workbench {
                 )
             };
         }
+        macro_rules! step_action {
+            ($root:expr, $action:ty, $method:ident, $is_next:expr) => {
+                self.on::<$action>(
+                    $root,
+                    |this, _, cx| {
+                        this.state
+                            .update(cx, |state, cx| state.$method($is_next, cx));
+                    },
+                    cx,
+                )
+            };
+        }
         macro_rules! panel_action {
             ($root:expr, $action:ty, $panel:expr) => {
                 self.on::<$action>(
@@ -483,6 +482,10 @@ impl Workbench {
         let root = state_action!(root, ShowOverview, go_home);
         let root = state_action!(root, ShowProblems, open_problems);
         let root = state_action!(root, AddWorkspace, choose_workspace);
+        let root = step_action!(root, NextWorkspace, step_workspace, true);
+        let root = step_action!(root, PreviousWorkspace, step_workspace, false);
+        let root = step_action!(root, NextThread, step_thread, true);
+        let root = step_action!(root, PreviousThread, step_thread, false);
         let root = state_action!(root, Save, save_file);
         let root = state_action!(root, SaveAll, save_all_files);
         let root = panel_action!(root, ShowExplorer, Panel::FileExplorer);
@@ -549,7 +552,9 @@ impl Workbench {
         let root = self.on::<RenameWorkspace>(
             root,
             |this, window, cx| {
-                sidebar::rename_workspace(this.state.clone(), window, cx);
+                if let Some(workspace) = this.state.read(cx).workspace.clone() {
+                    rename_workspace(this.state.clone(), workspace, window, cx);
+                }
             },
             cx,
         );
@@ -665,7 +670,8 @@ impl Render for Workbench {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
-        self.reveal_thread_tab(cx);
+        self.reveal_workspace_tab(window, cx);
+        self.reveal_thread_tab(window, cx);
         let state = self.state.read(cx);
         let is_bottom_seen = state.is_bottom_seen(cx);
         let is_thread_open = state.is_thread_open;
@@ -742,7 +748,11 @@ impl Render for Workbench {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground);
         self.with_actions(root, cx)
-            .child(title_bar::title_bar(&self.state, window, cx))
+            .child(title_bar::title_bar(
+                &self.state,
+                self.workspace_tabs(cx),
+                cx,
+            ))
             .child(
                 h_flex()
                     .w_full()
@@ -750,7 +760,14 @@ impl Render for Workbench {
                     .min_h_0()
                     .overflow_hidden()
                     .child(self.sidebar(window))
-                    .child(div().h_full().flex_1().min_w_0().child(content)),
+                    .child(
+                        v_flex()
+                            .h_full()
+                            .flex_1()
+                            .min_w_0()
+                            .children(self.thread_row(cx))
+                            .child(div().w_full().flex_1().min_h_0().child(content)),
+                    ),
             )
             .child(self.status_bar(file, cx))
             .children(palette)

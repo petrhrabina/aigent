@@ -1,6 +1,7 @@
 //! The list of the items of a conversation. It draws only those in sight and follows the end while the
 //! user is there.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -11,6 +12,7 @@ use gpui_kit::component::{
     marker::{Marker, MarkerContent, MarkerLoadingStyle},
     message_scroller::{MessageScroller, MessageScrollerState},
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, AppContext, Context, Empty, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement,
@@ -21,6 +23,7 @@ use transcript::{Item, ItemId};
 use ui::{forget_old_pictures, message};
 use window::WindowState;
 
+use crate::glide::{DrawRow, Glide, Gliding, GlidingRow};
 use crate::item::{ItemView, chevron};
 use crate::output::OnToggle;
 use crate::rows::{Row, rows};
@@ -39,6 +42,7 @@ pub(crate) struct Transcript {
     is_waiting: bool,
     /// Something was opened or closed and is not drawn yet, so nobody knows what the end is.
     is_settling: bool,
+    glide: Rc<RefCell<Glide>>,
 }
 
 impl Transcript {
@@ -54,7 +58,13 @@ impl Transcript {
             is_working: false,
             is_waiting: false,
             is_settling: false,
+            glide: Rc::default(),
         }
+    }
+
+    /// It was not in sight, and comes back as it is now.
+    pub(crate) fn rest(&self) {
+        self.glide.borrow_mut().rest();
     }
 
     /// Another conversation takes the place of this one.
@@ -63,6 +73,7 @@ impl Transcript {
         self.views.clear();
         self.rows.clear();
         self.open_turns.clear();
+        self.rest();
         self.scroller.update(cx, |it, cx| it.reset(0, cx));
         forget_old_pictures(cx);
         cx.notify();
@@ -75,9 +86,10 @@ impl Transcript {
 
     /// What the user has opened stays where it is and grows down, also at the end.
     fn stay(&mut self, cx: &mut Context<Self>) {
+        let drawn = self.glide.borrow().top();
         self.scroller.update(cx, |scroller, cx| {
             if scroller.is_following_tail() {
-                let top = scroller.logical_scroll_top();
+                let top = drawn.unwrap_or_else(|| scroller.logical_scroll_top());
                 scroller.scroll_to_offset(top, cx);
             }
         });
@@ -105,6 +117,13 @@ impl Transcript {
             self.cwd = detail.thread.cwd.as_path().into();
         }
         self.follow(cx);
+        // Comparing all of a long conversation is not for each step of an answer.
+        if !self.glide.borrow().is_live()
+            && !self.items.is_empty()
+            && self.items != detail.items
+        {
+            self.glide.borrow_mut().wake();
+        }
         self.items.clone_from(&detail.items);
         let has_state = (is_working, is_waiting);
         if (self.is_working, self.is_waiting) != has_state {
@@ -176,6 +195,8 @@ impl Transcript {
                 is_open,
             }) => Self::steps(turn.clone(), *count, *is_open, cx),
             Some(Row::Working) => div()
+                .id("working")
+                .test_support()
                 .px_3()
                 .child(
                     Marker::new()
@@ -185,6 +206,15 @@ impl Transcript {
                 )
                 .into_any_element(),
             None => Empty.into_any_element(),
+        }
+    }
+
+    /// By it a row is known in the next frame. The mark of work has none, it stands still.
+    fn name(&self, ix: usize) -> Option<String> {
+        match self.rows.get(ix)? {
+            Row::Item(ix) => Some(self.items[*ix].id.to_string()),
+            Row::Steps { turn, .. } => Some(format!("steps-{turn}")),
+            Row::Working => None,
         }
     }
 
@@ -265,13 +295,39 @@ impl Render for Transcript {
             return message("Nothing has been written here yet.", cx);
         }
         let this = cx.entity();
-        MessageScroller::new(
+        let count = self.rows.len();
+        // The space around a row is a part of it, because the glide draws some rows without the list.
+        let draw: DrawRow = Rc::new(move |ix, _, cx| {
+            let row = this.update(cx, |this, cx| this.row(ix, cx));
+            div()
+                .w_full()
+                .when(ix == 0, Styled::pt_2)
+                .when(ix + 1 == count, Styled::pb_2)
+                .child(div().w_full().min_w_0().pb(px(10.)).child(row))
+                .into_any_element()
+        });
+        let (this, glide) = (cx.entity(), self.glide.clone());
+        let none = || StyleRefinement::default().px(px(0.)).py(px(0.));
+        let list = MessageScroller::new(
             "transcript",
             self.scroller.clone(),
-            move |ix, _, cx| this.update(cx, |this, cx| this.row(ix, cx)),
+            move |ix, window, cx| GlidingRow {
+                glide: glide.clone(),
+                ix,
+                name: this.read(cx).name(ix),
+                row: draw(ix, window, cx),
+                draw: draw.clone(),
+            },
         )
-        .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(10.)))
-        .size_full()
+        .with_list_style(none())
+        .with_row_style(none())
+        .size_full();
+        Gliding {
+            glide: self.glide.clone(),
+            scroller: self.scroller.clone(),
+            is_written: self.is_working,
+            list: list.into_any_element(),
+        }
         .into_any_element()
     }
 }

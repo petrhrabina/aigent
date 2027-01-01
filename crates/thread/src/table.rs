@@ -12,10 +12,11 @@ use project::ProjectId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use workspace::WorkspaceId;
 
-use crate::{Error, ThreadId};
+use crate::{Error, SendMode, ThreadId};
 
 /// The view of the threads that pages read.
 const THREADS: &str = "threads";
@@ -41,7 +42,39 @@ pub(crate) struct Meta {
     /// How Claude works in it, when that was chosen. The shape is up to whoever writes it.
     pub(crate) options: Option<Value>,
     /// The messages that wait until Claude finishes.
-    pub(crate) queue: Vec<String>,
+    pub(crate) queue: Vec<Waiting>,
+}
+
+/// A message of the queue.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Stored")]
+pub(crate) struct Waiting {
+    pub(crate) text: String,
+    pub(crate) mode: SendMode,
+}
+
+/// The forms it can have in the database.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Stored {
+    /// From when there was one way only, and that one waited for the end of all.
+    Text(String),
+    Whole {
+        text: String,
+        mode: SendMode,
+    },
+}
+
+impl From<Stored> for Waiting {
+    fn from(stored: Stored) -> Self {
+        match stored {
+            Stored::Text(text) => Self {
+                text,
+                mode: SendMode::WhenDone,
+            },
+            Stored::Whole { text, mode } => Self { text, mode },
+        }
+    }
 }
 
 impl Meta {
@@ -76,6 +109,7 @@ impl Table {
     /// Keeps it in place of what was known. When it says nothing, there is no record of it.
     pub(crate) fn set(&self, meta: &Meta) -> Result<(), Error> {
         let meta = meta.clone();
+        let queue = json!(meta.queue).to_string();
         let has_changed = self.0.write(move |it| {
             let id = meta.thread.as_str();
             let before = in_view(it, id)?;
@@ -103,7 +137,7 @@ impl Table {
                     meta.draft,
                     meta.created.and_then(milliseconds),
                     meta.options.as_ref().map(Value::to_string),
-                    Value::from(meta.queue.clone()).to_string(),
+                    queue,
                     meta.project.as_ref().map(ProjectId::as_str),
                     meta.is_placed,
                 ],

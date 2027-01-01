@@ -9,7 +9,7 @@ use gpui_kit::{App, Context, Entity};
 use language::Language;
 use serde_json::{Value, json};
 
-use crate::data::EditorTab;
+use crate::data::{EditorTab, TabOf};
 use crate::{NoticeLevel, WindowState};
 
 impl WindowState {
@@ -24,8 +24,14 @@ impl WindowState {
             Event::NotOpened(error) => {
                 this.report("The file cannot be opened", error, cx);
             }
-            Event::NotSaved { file, error } => Self::tell_not_saved(file, error, cx),
+            Event::NotSaved { file, error } => this.tell_not_saved(file, error, cx),
             Event::NoColours(error) => this.report("No colours", error, cx),
+            // The answer for a file that is out of sight by now leads nowhere.
+            Event::Show { from, .. } | Event::Choose { from, .. }
+                if !this.has_tab_of(from) =>
+            {
+                tracing::debug!(path = from.path, "the user has gone elsewhere");
+            }
             Event::Show { from, path, at } => this.show_place(from, path, *at, cx),
             Event::Choose { from, found } => {
                 let title = "Definitions".to_string();
@@ -46,22 +52,47 @@ impl WindowState {
                 let title = "The action was not done";
                 Self::show(NoticeLevel::Warning, title, why.clone(), cx);
             }
-            Event::OpenedBehind(file) => {
-                let tab = EditorTab::of(file.clone());
-                if !this.data.tabs.contains(&tab) {
-                    this.data.tabs.push(tab);
-                    this.changed(cx);
-                }
-            }
+            Event::OpenedBehind(file) => this.add_behind(file, cx),
             Event::GivenUp(file) => {
-                this.remove_tab(&EditorTab::of(file.clone()), cx);
+                let tab = EditorTab::of(file.clone());
+                let desks = this.data.desks().filter(|it| it.tabs.contains(&tab));
+                let holders =
+                    desks.filter_map(|it| Some(it.workspace.as_ref()?.id.clone()));
+                for workspace in holders.collect::<Vec<_>>() {
+                    let tab = tab.clone();
+                    this.remove_tab(&TabOf { workspace, tab }, cx);
+                }
             }
         })
         .detach();
     }
 
+    fn has_tab_of(&self, file: &FileId) -> bool {
+        self.data.tabs.contains(&EditorTab::of(file.clone()))
+    }
+
+    /// Gives a tab to a file that was opened to be edited. The user can have left the workspace of the edit
+    /// meanwhile.
+    fn add_behind(&mut self, file: &FileId, cx: &mut Context<Self>) {
+        let tab = EditorTab::of(file.clone());
+        let over = self.data.desks().position(|it| it.is_over(&file.cwd));
+        // Without a tab nobody would know of the text, so one of no known folder is here.
+        let desk = self.data.desks_mut().nth(over.unwrap_or_default());
+        if let Some(desk) = desk
+            && !desk.tabs.contains(&tab)
+        {
+            desk.tabs.push(tab);
+            self.changed(cx);
+        }
+    }
+
     /// The document has written it to the log. What the user can do is above its text.
-    fn tell_not_saved(file: &FileId, error: &NotSaved, cx: &mut Context<Self>) {
+    fn tell_not_saved(
+        &self,
+        file: &FileId,
+        error: &NotSaved,
+        cx: &mut Context<Self>,
+    ) {
         let (level, message) = match error {
             NotSaved::Refused => (
                 NoticeLevel::Warning,
@@ -75,7 +106,8 @@ impl WindowState {
             NotSaved::Failed(error) => (NoticeLevel::Error, error.to_string()),
         };
         let tab = EditorTab::of(file.clone());
-        Self::show(level, &format!("{} was not saved", tab.name()), message, cx);
+        let name = self.with_workspace(tab.name().to_string(), &tab);
+        Self::show(level, &format!("{name} was not saved"), message, cx);
     }
 
     fn tell_edited(what: &str, files: usize, opened: usize, cx: &mut Context<Self>) {
@@ -163,12 +195,18 @@ impl WindowState {
         }
     }
 
-    /// For the journal of problems: the files whose text is not simply that of the disk.
+    /// For the journal of problems: the files whose text is not simply that of the disk, and of those that are
+    /// only in workspaces out of sight the number of the unsaved ones.
     pub(crate) fn documents_snapshot(&self, cx: &App) -> Value {
         let Some(documents) = &self.documents else {
             return Value::Null;
         };
-        let files = documents.read(cx).files().filter(|(_, it)| {
+        let (here, elsewhere): (Vec<_>, Vec<_>) = documents
+            .read(cx)
+            .files()
+            .partition(|(id, _)| self.has_tab_of(id));
+        let elsewhere = elsewhere.iter().filter(|(_, it)| it.state.is_unsaved);
+        let files = here.into_iter().filter(|(_, it)| {
             let is_plain = DocumentState {
                 has_changes: it.state.has_changes,
                 ..DocumentState::default()
@@ -179,6 +217,7 @@ impl WindowState {
             .map(|(file, it)| (file.path.clone(), format!("{:?}", it.state).into()));
         json!({
             "states": Value::Object(states.collect()),
+            "unsaved_elsewhere": elsewhere.count(),
             "active": self.active_file(cx).map(|it| it.document.status()),
         })
     }

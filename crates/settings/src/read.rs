@@ -4,9 +4,9 @@
 use serde_json::Value;
 use toml_edit::ImDocument;
 
-use crate::model::{DEFAULTS, Settings};
+use crate::model::{DEFAULT_PRESET, DEFAULTS, Settings};
 use crate::plain::plain;
-use crate::{Problem, SETTINGS, Setting, line_of, syntax};
+use crate::{Kind, Problem, SETTINGS, Setting, line_of, presets, syntax};
 
 impl Settings {
     /// The settings of the text over the default ones. In place of a value that cannot be used is that
@@ -18,6 +18,7 @@ impl Settings {
         };
         let (mut values, last) = (DEFAULTS.values(), self.values());
         let mut problems = Vec::new();
+        let mut default_preset = None;
         for (section, item) in document.iter() {
             let span = document.key(section).and_then(toml_edit::Key::span);
             let at = span.or_else(|| item.span());
@@ -39,9 +40,25 @@ impl Settings {
                     wrong(span, format!("there is no setting {key}"));
                     continue;
                 };
-                let value = plain(item).unwrap_or(Value::Null);
-                match setting.check(&value) {
-                    Ok(()) => setting.put(&mut values, value),
+                if key == DEFAULT_PRESET {
+                    default_preset.clone_from(&span);
+                }
+                let value = if setting.kind == Kind::Presets {
+                    presets::read(item).map(|(presets, mistakes)| {
+                        for (at, message) in mistakes {
+                            wrong(at.or_else(|| span.clone()), message);
+                        }
+                        presets
+                    })
+                } else {
+                    Ok(plain(item).unwrap_or(Value::Null))
+                };
+                let checked = value.and_then(|value| {
+                    setting.check(&value)?;
+                    Ok(value)
+                });
+                match checked {
+                    Ok(value) => setting.put(&mut values, value),
                     Err(message) => {
                         wrong(span, message);
                         if let Some(value) = setting.value(&last) {
@@ -51,8 +68,15 @@ impl Settings {
                 }
             }
         }
-        match serde_json::from_value(values) {
-            Ok(settings) => (settings, problems),
+        match serde_json::from_value::<Self>(values) {
+            Ok(mut settings) => {
+                if let Err(message) = settings.claude.check() {
+                    let line = default_preset.map(|it| line_of(text, it.start));
+                    problems.push(Problem { line, message });
+                    settings.claude.default_preset.clear();
+                }
+                (settings, problems)
+            }
             Err(error) => {
                 problems.push(Problem::whole(error.to_string()));
                 (self.clone(), problems)

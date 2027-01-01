@@ -1,5 +1,5 @@
-//! The threads of the workspace in sight, and the conversation that is open, which follows Claude: it may say
-//! a word every few milliseconds.
+//! The threads of the workspace in sight and of the others, and the conversation that is open, which follows
+//! Claude: it may say a word every few milliseconds.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -18,8 +18,9 @@ use workspace::{Workspace, WorkspaceId};
 use worktree::{Worktree, WorktreeId};
 
 use crate::{
-    ChatOption, ClaudeState, Conversations, Decision, Error, News, Profile, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, begins_anew, main_thread,
+    Attention, ChatOption, ClaudeState, Conversations, Decision, Error, News,
+    Preset, Profile, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    attention, begins_anew, main_thread,
 };
 
 /// The changes of a conversation are gathered for this long, so a streamed answer is drawn 33 times a second
@@ -35,7 +36,7 @@ const TABS: usize = 20;
 /// What the threads say. That the list or the open thread are others is a `notify`.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// The list was read.
+    /// The list of the workspace in sight was read.
     Listed,
     /// A thread of any workspace has another state, name or time.
     Changed {
@@ -50,7 +51,12 @@ pub enum Event {
     /// window does not depend on them, and need not be drawn again.
     Said,
     /// The user has asked for this thread, a new one or that of a worktree.
-    Made(Thread),
+    Made {
+        /// Where it was made, which need not be in sight any more.
+        workspace: WorkspaceId,
+        /// The new one.
+        thread: Thread,
+    },
     /// Claude has ended before it took the message, so its text goes back to the user.
     Returned {
         /// The thread it was written in.
@@ -88,19 +94,40 @@ struct Open {
     is_stale: bool,
 }
 
-/// The threads of one workspace under one profile.
+/// A reading of a list that runs.
+struct Reading {
+    /// Another reading of the same list takes the place of this one.
+    number: u64,
+    /// What was told since it began. The list need not know of it yet.
+    heard: Vec<Thread>,
+}
+
+/// The threads of the workspaces under one profile. One of them is in sight.
 pub struct Threads {
     conversations: Arc<dyn Conversations>,
     profiles: Loadable<Vec<Profile>, Error>,
     reading_profiles: Option<Task<()>>,
     profile: Option<Profile>,
+    /// The one in sight.
     workspace: Option<WorkspaceId>,
-    list: Loadable<Vec<Thread>, Error>,
-    /// The reading of the list, while it runs.
+    /// All of them, as [`Self::know`] was told.
+    workspaces: Vec<Workspace>,
+    /// The whole list of each workspace that was read. One that has failed waits until it is asked for.
+    lists: HashMap<WorkspaceId, Loadable<Vec<Thread>, Error>>,
+    readings: HashMap<WorkspaceId, Reading>,
+    last_reading: u64,
+    /// Reads the list of the workspace in sight.
     listing: Option<Task<()>>,
-    elsewhere: Vec<(Workspace, Vec<Thread>)>,
-    reading_elsewhere: Option<Task<()>>,
+    /// Reads the lists of the others that nobody has read yet.
+    looking_around: Option<Task<()>>,
+    /// Reads the lists of the others for who has asked.
+    looking_elsewhere: Option<Task<()>>,
     open: Open,
+    /// The last conversation that was open in each workspace out of sight, so that it is here at once after a
+    /// return.
+    left: HashMap<WorkspaceId, ThreadDetail>,
+    /// What a new thread starts with.
+    preset: Option<Preset>,
     /// Those whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     /// The messages that are being written and wait for their pause.
@@ -130,11 +157,16 @@ impl Threads {
             reading_profiles: None,
             profile: None,
             workspace: None,
-            list: Loadable::Loading,
+            workspaces: Vec::new(),
+            lists: HashMap::new(),
+            readings: HashMap::new(),
+            last_reading: 0,
             listing: None,
-            elsewhere: Vec::new(),
-            reading_elsewhere: None,
+            looking_around: None,
+            looking_elsewhere: None,
             open: Open::default(),
+            left: HashMap::new(),
+            preset: None,
             starting: HashMap::new(),
             drafts: HashMap::new(),
         };
@@ -147,19 +179,26 @@ impl Threads {
     /// The threads of the workspace, the last used first, the archived ones too.
     #[must_use]
     pub fn list(&self) -> &Loadable<Vec<Thread>, Error> {
-        &self.list
+        let list = self.workspace.as_ref().and_then(|it| self.lists.get(it));
+        list.unwrap_or(&Loadable::Loading)
+    }
+
+    /// What the threads of any workspace want the user to know. `None` also when they were not read yet.
+    #[must_use]
+    pub fn attention_of(&self, workspace: &WorkspaceId) -> Option<Attention> {
+        attention(self.lists.get(workspace)?.items())
     }
 
     /// The thread with this id, when it is here.
     #[must_use]
     pub fn find(&self, id: &ThreadId) -> Option<&Thread> {
-        self.list.items().iter().find(|it| it.id == *id)
+        self.list().items().iter().find(|it| it.id == *id)
     }
 
     /// The main thread of a worktree.
     #[must_use]
     pub fn main_of(&self, worktree: &Worktree) -> Option<&Thread> {
-        main_thread(worktree, self.list.items())
+        main_thread(worktree, self.list().items())
     }
 
     /// The accounts of Claude Code.
@@ -174,10 +213,21 @@ impl Threads {
         self.profile.as_ref()
     }
 
-    /// The threads of the other workspaces, as [`Self::look_elsewhere`] has found them.
+    /// The threads of the other workspaces, of those whose list was read. See [`Self::look_elsewhere`].
     #[must_use]
-    pub fn elsewhere(&self) -> &[(Workspace, Vec<Thread>)] {
-        &self.elsewhere
+    pub fn elsewhere(&self) -> Vec<(&Workspace, &[Thread])> {
+        let others = self.others();
+        others
+            .filter_map(|it| {
+                let threads = self.lists.get(&it.id)?.ready()?;
+                Some((it, threads.as_slice()))
+            })
+            .collect()
+    }
+
+    fn others(&self) -> impl Iterator<Item = &Workspace> {
+        let workspaces = self.workspaces.iter();
+        workspaces.filter(|it| self.workspace.as_ref() != Some(&it.id))
     }
 
     /// The conversation that is open, or was the last time.
@@ -192,7 +242,7 @@ impl Threads {
     /// to know of them.
     #[must_use]
     pub fn tabs(&self) -> Vec<&Thread> {
-        let threads = self.list.items().iter();
+        let threads = self.list().items().iter();
         let mut tabs: Vec<_> = threads.filter(|it| !it.archived).collect();
         tabs.sort_by_key(|it| Reverse(it.modified));
         let mut index = 0;
@@ -210,7 +260,7 @@ impl Threads {
     /// How many threads that are not archived have no tab.
     #[must_use]
     pub fn without_tab(&self) -> usize {
-        let threads = self.list.items().iter();
+        let threads = self.list().items().iter();
         let open = threads.filter(|it| !it.archived).count();
         open - self.tabs().len()
     }
@@ -233,25 +283,47 @@ impl Threads {
 
     // What is in sight
 
-    /// The window shows another workspace now, `None` is none.
+    /// These are all the workspaces now. What was known of one that is gone is forgotten, and the lists of
+    /// the new ones are read in the background.
+    pub fn know(&mut self, workspaces: Vec<Workspace>, cx: &mut Context<Self>) {
+        self.workspaces = workspaces;
+        self.look_around(cx);
+        cx.notify();
+    }
+
+    /// The window shows another workspace now, `None` is none. What is known of its threads is here at once,
+    /// and they are read again. The conversation that was open there last is here too, until [`Self::open`]
+    /// reads it again or opens another.
     pub fn show(&mut self, workspace: Option<WorkspaceId>, cx: &mut Context<Self>) {
-        self.workspace = workspace;
+        let before = std::mem::replace(&mut self.workspace, workspace);
+        let detail = std::mem::take(&mut self.open.detail);
+        if let (Some(before), Loadable::Ready(detail)) = (before, detail) {
+            self.left.insert(before, detail);
+        }
         self.begin_anew(cx);
+        let workspace = self.workspace.as_ref();
+        if let Some(detail) = workspace.and_then(|it| self.left.remove(it)) {
+            self.open.detail = Loadable::Ready(detail);
+        }
     }
 
     /// Shows the threads of another account.
     pub fn select(&mut self, profile: Profile, cx: &mut Context<Self>) {
         note("select profile", &profile.id);
         self.profile = Some(profile);
+        self.lists.clear();
+        self.readings.clear();
+        self.left.clear();
+        self.looking_elsewhere = None;
         self.begin_anew(cx);
     }
 
     fn begin_anew(&mut self, cx: &mut Context<Self>) {
-        self.list = Loadable::Loading;
         self.listing = None;
         self.open(None, cx);
         self.open = Open::default();
         self.read_list(cx);
+        self.look_around(cx);
         cx.notify();
     }
 
@@ -262,7 +334,9 @@ impl Threads {
             return;
         }
         // The conversations mark it as read too, this is only sooner.
-        if let Loadable::Ready(threads) = &mut self.list
+        let list = self.workspace.as_ref();
+        if let Some(Loadable::Ready(threads)) =
+            list.and_then(|it| self.lists.get_mut(it))
             && let Some(id) = &thread
             && let Some(listed) = threads.iter_mut().find(|it| it.id == *id)
         {
@@ -291,11 +365,7 @@ impl Threads {
                 thread,
                 was,
             } => {
-                let profile = self.profile.as_ref().map(|it| &it.id);
-                if self.workspace.as_ref() == Some(&workspace)
-                    && profile == Some(&thread.profile)
-                {
-                    self.put(&thread);
+                if self.put(&workspace, &thread) {
                     cx.notify();
                 }
                 cx.emit(Event::Changed {
@@ -310,17 +380,26 @@ impl Threads {
         }
     }
 
-    /// Puts the thread into the list, in place of what was known of it.
-    fn put(&mut self, thread: &Thread) {
-        let Loadable::Ready(threads) = &mut self.list else {
-            return;
+    /// Puts the thread into the list of the workspace, in place of what was known of it. A list that was not
+    /// read stays so, as one with a single thread would pass for a whole one. Says whether a list has changed.
+    fn put(&mut self, workspace: &WorkspaceId, thread: &Thread) -> bool {
+        if self.profile.as_ref().map(|it| &it.id) != Some(&thread.profile) {
+            return false;
+        }
+        if let Some(reading) = self.readings.get_mut(workspace) {
+            reading.heard.retain(|it| it.id != thread.id);
+            reading.heard.push(thread.clone());
+        }
+        let Some(Loadable::Ready(threads)) = self.lists.get_mut(workspace) else {
+            return false;
         };
         match threads.iter_mut().find(|it| it.id == thread.id) {
-            Some(listed) if listed == thread => return,
+            Some(listed) if listed == thread => return false,
             Some(listed) => *listed = thread.clone(),
             None => threads.push(thread.clone()),
         }
         threads.sort_by_key(|it| Reverse(it.modified));
+        true
     }
 
     // Reading
@@ -361,10 +440,44 @@ impl Threads {
                 if this.profile.is_none() {
                     this.profile = this.profiles.items().first().cloned();
                     this.read_list(cx);
+                    this.look_around(cx);
                 }
                 cx.notify();
             });
         }));
+    }
+
+    /// A reading of the list begins now, in place of one that runs. Returns its number.
+    fn begin_reading(&mut self, workspace: &WorkspaceId) -> u64 {
+        self.last_reading += 1;
+        let (number, heard) = (self.last_reading, Vec::new());
+        self.readings
+            .insert(workspace.clone(), Reading { number, heard });
+        number
+    }
+
+    /// Takes the list that the reading has brought and returns its problems. What was told while it ran goes
+    /// over it, as the list can be older. When the list is the newer one, more news are on the way. `None`
+    /// when another reading has taken the place of this one.
+    fn end_reading(
+        &mut self,
+        workspace: &WorkspaceId,
+        number: u64,
+        read: Result<Listing<Thread, Error>, Error>,
+    ) -> Option<Result<Vec<Error>, Error>> {
+        let is_last =
+            (self.readings.get(workspace)).is_some_and(|it| it.number == number);
+        if !is_last {
+            return None;
+        }
+        let reading = self.readings.remove(workspace)?;
+        Some(read.map(|Listing { items, problems }| {
+            self.lists.insert(workspace.clone(), Loadable::Ready(items));
+            for thread in &reading.heard {
+                self.put(workspace, thread);
+            }
+            problems
+        }))
     }
 
     /// Reads the list again. The old one stays in sight meanwhile, unless it has failed.
@@ -374,28 +487,29 @@ impl Threads {
         else {
             return;
         };
-        if self.list.error().is_some() {
-            self.list = Loadable::Loading;
+        if self.list().error().is_some() {
+            self.lists.remove(&workspace);
         }
+        let number = self.begin_reading(&workspace);
         let params = format!("{workspace}, profile {profile}");
+        let asked = workspace.clone();
         let reading = self.ask(false, "threads", params, cx, move |it| {
-            it.threads(&workspace, &profile)
+            it.threads(&asked, &profile)
         });
         self.listing = Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             update(&this, cx, |this, cx| {
-                this.listing = None;
-                this.list = match read {
-                    Ok(Listing { items, problems }) => {
-                        tell_problems(problems, cx);
-                        Loadable::Ready(items)
-                    }
+                let Some(read) = this.end_reading(&workspace, number, read) else {
+                    return;
+                };
+                match read {
+                    Ok(problems) => tell_problems(problems, cx),
                     Err(error) => {
                         let (what, told) = ("Cannot load: threads", error.clone());
                         cx.emit(Event::Failed { what, error: told });
-                        Loadable::Failed(error)
+                        this.lists.insert(workspace, Loadable::Failed(error));
                     }
-                };
+                }
                 cx.emit(Event::Listed);
                 cx.notify();
             });
@@ -403,40 +517,100 @@ impl Threads {
         cx.notify();
     }
 
-    /// Reads the threads of other workspaces, for who wants to go there.
-    pub fn look_elsewhere(
+    /// Reads the threads of the other workspaces again, for who wants to go there.
+    pub fn look_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let others = self.others().map(|it| it.id.clone()).collect();
+        self.looking_elsewhere = Some(Self::read_others(others, true, cx));
+    }
+
+    /// Forgets the lists of workspaces that are gone, and reads those of the others that nobody has read yet.
+    /// Without the folder there is nothing to read them from.
+    fn look_around(&mut self, cx: &mut Context<Self>) {
+        let (shown, workspaces) = (self.workspace.as_ref(), &self.workspaces);
+        let is_here = |id: &WorkspaceId| {
+            shown == Some(id) || workspaces.iter().any(|it| it.id == *id)
+        };
+        self.lists.retain(|id, _| is_here(id));
+        self.readings.retain(|id, _| is_here(id));
+        self.left.retain(|id, _| is_here(id));
+        let unknown = self
+            .others()
+            .filter(|it| !it.missing && !self.lists.contains_key(&it.id));
+        let unknown = unknown.map(|it| it.id.clone()).collect();
+        self.looking_around = Some(Self::read_others(unknown, false, cx));
+    }
+
+    /// Reads the lists one after another. Of a failure the user gets to know only when they have asked.
+    fn read_others(
+        workspaces: Vec<WorkspaceId>,
+        is_asked: bool,
+        cx: &Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            for workspace in workspaces {
+                let mut begun = None;
+                update(&this, cx, |this, cx| {
+                    let Some(profile) = &this.profile else { return };
+                    let is_shown = this.workspace.as_ref() == Some(&workspace);
+                    // Another reading can have brought it meanwhile.
+                    if is_shown || !is_asked && this.lists.contains_key(&workspace) {
+                        return;
+                    }
+                    let (asked, profile) = (workspace.clone(), profile.id.clone());
+                    let params = format!("{asked}, profile {profile}");
+                    let number = this.begin_reading(&workspace);
+                    // A failure is a part of the answer, as it is not always a problem.
+                    let reading = this.ask(
+                        false,
+                        "threads_elsewhere",
+                        params,
+                        cx,
+                        move |it| Ok(it.threads(&asked, &profile)),
+                    );
+                    begun = Some((number, reading));
+                });
+                let Some((number, reading)) = begun else {
+                    continue;
+                };
+                let Ok(read) = reading.await else { continue };
+                update(&this, cx, |this, cx| {
+                    this.take_other(&workspace, number, read, is_asked, cx);
+                });
+            }
+        })
+    }
+
+    /// Takes what a reading of [`Self::read_others`] has brought.
+    fn take_other(
         &mut self,
-        workspaces: Vec<Workspace>,
+        workspace: &WorkspaceId,
+        number: u64,
+        read: Result<Listing<Thread, Error>, Error>,
+        is_asked: bool,
         cx: &mut Context<Self>,
     ) {
-        let profile = self.profile.as_ref().map(|it| it.id.clone());
-        let Some(profile) = profile.filter(|_| !workspaces.is_empty()) else {
-            self.elsewhere.clear();
+        let Some(read) = self.end_reading(workspace, number, read) else {
             return;
         };
-        let call = move |conversations: &dyn Conversations| {
-            let mut listing = Listing::default();
-            for workspace in workspaces {
-                match conversations.threads(&workspace.id, &profile) {
-                    Ok(threads) => {
-                        listing.problems.extend(threads.problems);
-                        listing.items.push((workspace, threads.items));
-                    }
-                    // The threads of the others are of use without them.
-                    Err(error) => listing.problems.push(error),
-                }
+        let problems = read.unwrap_or_else(|error| {
+            // What was known of it is of more use than the failure.
+            let list = self.lists.entry(workspace.clone());
+            list.or_insert_with(|| Loadable::Failed(error.clone()));
+            vec![error]
+        });
+        if is_asked {
+            tell_problems(problems, cx);
+        } else {
+            for error in problems {
+                // Who goes to the workspace is told.
+                tracing::info!(
+                    workspace = workspace.as_str(),
+                    error = &error as &dyn std::error::Error,
+                    "the threads of a workspace out of sight are not known"
+                );
             }
-            Ok(listing)
-        };
-        let reading = self.ask(false, "threads_elsewhere", String::new(), cx, call);
-        self.reading_elsewhere = Some(cx.spawn(async move |this, cx| {
-            let Ok(listing) = reading.await else { return };
-            update(&this, cx, |this, cx| {
-                tell_problems(listing.problems, cx);
-                this.elsewhere = listing.items;
-                cx.notify();
-            });
-        }));
+        }
+        cx.notify();
     }
 
     /// Reads the open conversation. What is already here of it stays in sight meanwhile.
@@ -448,8 +622,10 @@ impl Threads {
         if known.is_none_or(|detail| detail.thread.id != id) {
             self.open.detail = Loadable::Loading;
         }
-        // This read is newer than the one that waits, which could otherwise end after it.
+        // This read is newer than the one that waits, which could otherwise end after it, and than what was
+        // told till now.
         self.open.ticker = None;
+        self.open.is_stale = false;
         let reading =
             self.ask(false, "thread", id.to_string(), cx, move |it| it.read(&id));
         self.open.reading = Some(cx.spawn(async move |this, cx| {
@@ -507,7 +683,14 @@ impl Threads {
         cx: &mut Context<Self>,
     ) {
         match &read {
-            Ok(detail) => self.put(&detail.thread),
+            Ok(detail) => {
+                // What was told since the read began is in the list already, and can be newer than this.
+                if !self.open.is_stale
+                    && let Some(workspace) = self.workspace.clone()
+                {
+                    self.put(&workspace, &detail.thread);
+                }
+            }
             Err(error) => {
                 let (what, error) = ("Cannot load: thread", error.clone());
                 cx.emit(Event::Failed { what, error });
@@ -532,7 +715,7 @@ impl Threads {
         if self.profiles.error().is_some() {
             self.read_profiles(cx);
         }
-        if self.list.error().is_some() {
+        if self.list().error().is_some() {
             self.read_list(cx);
         }
         if self.open.detail.error().is_some() {
@@ -542,12 +725,27 @@ impl Threads {
 
     // Threads
 
+    /// What each thread that is made from now on starts with, `None` is as the last one was.
+    pub fn set_preset(&mut self, preset: Option<Preset>) {
+        self.preset = preset;
+    }
+
+    /// How the log calls it, its text is private.
+    fn preset_name(&self) -> String {
+        let name = self.preset.as_ref().map(|it| it.name.as_str());
+        name.map_or_default(|it| format!(", preset {it}"))
+    }
+
     /// Makes a thread in the main folder of the workspace. It is told of by [`Event::Made`].
     pub fn add(&mut self, cx: &mut Context<Self>) {
         note("create thread", "");
         let made = self.place().map(|(workspace, profile)| {
-            let params = format!("{workspace}, profile {profile}");
-            let call = move |it: &dyn Conversations| it.add(&workspace, &profile);
+            let params =
+                format!("{workspace}, profile {profile}{}", self.preset_name());
+            let preset = self.preset.clone();
+            let call = move |it: &dyn Conversations| {
+                it.add(&workspace, &profile, preset.as_ref())
+            };
             (params, call)
         });
         self.make("The thread was not created", "create_thread", made, cx);
@@ -557,9 +755,11 @@ impl Threads {
     pub fn open_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
         note("open worktree", &worktree);
         let made = self.place().map(|(workspace, profile)| {
-            let params = format!("{worktree}, profile {profile}");
+            let params =
+                format!("{worktree}, profile {profile}{}", self.preset_name());
+            let preset = self.preset.clone();
             let call = move |it: &dyn Conversations| {
-                it.of_worktree(&workspace, &worktree, &profile)
+                it.of_worktree(&workspace, &worktree, &profile, preset.as_ref())
             };
             (params, call)
         });
@@ -582,18 +782,16 @@ impl Threads {
         )>,
         cx: &mut Context<Self>,
     ) {
-        let Some((params, call)) = made else {
+        let (Some((params, call)), Some(workspace)) = (made, self.workspace.clone())
+        else {
             let error = Error::NothingSelected;
             cx.emit(Event::Failed { what, error });
             return;
         };
-        let done = |this: &mut Self, thread: Thread, cx: &mut Context<Self>| {
-            this.put(&thread);
-            cx.emit(Event::Made(thread));
-            // It need not know of the thread, and who opens it would leave it as one that is gone.
-            if this.listing.is_some() {
-                this.read_list(cx);
-            }
+        let done = move |this: &mut Self, thread: Thread, cx: &mut Context<Self>| {
+            // A reading that runs need not know of it, and who opens it would leave it as one that is gone.
+            this.put(&workspace, &thread);
+            cx.emit(Event::Made { workspace, thread });
         };
         self.change(what, operation, params, call, done, cx)
             .detach();
@@ -705,9 +903,11 @@ impl Threads {
         &mut self,
         thread: ThreadId,
         text: String,
+        mode: SendMode,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), Error>> {
-        note("send message", format!("{thread}, {} bytes", text.len()));
+        let size = text.len();
+        note("send message", format!("{thread}, {mode:?}, {size} bytes"));
         if begins_anew(&text) {
             self.keep_draft(thread, String::new(), cx);
             self.add(cx);
@@ -719,7 +919,7 @@ impl Threads {
             "The message was not sent",
             "send_message",
             thread.to_string(),
-            move |it| it.send(&thread, &text),
+            move |it| it.send(&thread, &text, mode),
             cx,
         )
     }
@@ -783,6 +983,25 @@ impl Threads {
         .detach();
     }
 
+    /// Chooses all that the preset names. Its text is private, the log has only the name.
+    pub fn apply(
+        &mut self,
+        thread: ThreadId,
+        preset: Preset,
+        cx: &mut Context<Self>,
+    ) {
+        let params = format!("{thread}, {}", preset.name);
+        note("apply preset", &params);
+        self.change_open(
+            "The preset does not hold",
+            "apply_preset",
+            params,
+            move |it| it.apply(&thread, &preset),
+            cx,
+        )
+        .detach();
+    }
+
     /// Takes a message out of the queue and returns its text, so that it can be edited.
     pub fn take_queued(
         &mut self,
@@ -799,6 +1018,19 @@ impl Threads {
             move |it| it.take_queued(&thread, message),
             cx,
         )
+    }
+
+    /// Takes all messages out of the queue.
+    pub fn clear_queue(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        note("clear queue", &thread);
+        self.change_open(
+            "The messages were not taken back",
+            "clear_queue",
+            thread.to_string(),
+            move |it| it.clear_queue(&thread),
+            cx,
+        )
+        .detach();
     }
 
     /// Moves a message of the queue before the one that is ahead of it.
@@ -820,7 +1052,7 @@ impl Threads {
         .detach();
     }
 
-    /// Sends a message of the queue at once. An answer that is being written ends by it.
+    /// Sends a message of the queue now, an answer that is being written takes it in.
     pub fn send_queued(
         &mut self,
         thread: ThreadId,

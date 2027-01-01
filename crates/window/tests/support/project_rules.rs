@@ -60,7 +60,8 @@ impl World<'_> {
 
     fn thread_of(&self, worktree: &Worktree) -> Result<Thread, Error> {
         let id = &self.workspace.id;
-        self.talks.of_worktree(id, &worktree.id, &main_profile())
+        self.talks
+            .of_worktree(id, &worktree.id, &main_profile(), None)
     }
 }
 
@@ -144,7 +145,7 @@ pub fn a_new_thread_moves_only_inside_its_workspace(
     world: World,
     other: &Workspace,
 ) {
-    let new = world.talks.add(&world.workspace.id, &main_profile());
+    let new = world.talks.add(&world.workspace.id, &main_profile(), None);
     let thread = new.unwrap().id;
     let place = || world.place_of(&thread);
     assert_eq!(place(), Place::Workspace);

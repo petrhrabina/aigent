@@ -53,11 +53,14 @@ export const readSubagents = async (id: unknown, options: unknown): Promise<unkn
  * Reads a stored conversation from its first message, also over compactions.
  *
  * Claude Code cuts the chain of messages at a compaction, so the SDK returns only what came after. Here each compaction is linked to the last message before it, unless a fork has moved that one behind.
+ *
+ * `is_mid_turn` marks the messages that Claude has read in the middle of a turn, over which the turn goes on. Claude Code keeps them as attachments and the SDK returns them like any other. A turn that was stopped before it read the message leaves the attachment too, but then the message has an entry of its own and is not marked.
  */
 export const readHistory = async (id: unknown, options: unknown): Promise<unknown> => {
   const pageSchema = z.object({ dir: z.string().optional(), limit: z.number().optional(), offset: z.number().default(0) });
   const segmentSchema = z.object({ tailUuid: z.string() });
   const metadataSchema = z.looseObject({ preservedSegment: segmentSchema.optional(), preservedMessages: z.unknown().optional() });
+  const attachmentSchema = z.object({ type: z.literal('queued_command'), source_uuid: z.string() });
   const boundarySchema = z.object({ subtype: z.literal('compact_boundary'), logicalParentUuid: z.string().optional(), compactMetadata: metadataSchema.default({}) });
   const sessionId = z.uuid().parse(id);
   const { dir, limit, offset } = pageSchema.parse(options ?? {});
@@ -87,5 +90,11 @@ export const readHistory = async (id: unknown, options: unknown): Promise<unknow
 
   const messages = await getSessionMessages(sessionId, { ...where, sessionStore: store });
 
-  return withChanges(messages.slice(offset, limit === undefined ? undefined : offset + limit), batches.flat());
+  const entries = batches.flat();
+  const attached = new Set(entries.map(({ attachment }) => attachmentSchema.safeParse(attachment).data?.source_uuid));
+  const own = new Set(entries.filter(({ type }) => type === 'user').map(({ uuid }) => uuid));
+  const page = messages.slice(offset, limit === undefined ? undefined : offset + limit);
+  const marked = page.map((message) => (attached.has(message.uuid) && !own.has(message.uuid) ? { ...message, is_mid_turn: true } : message));
+
+  return withChanges(marked, entries);
 };

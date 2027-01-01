@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use settings::{Kind, SETTINGS, Setting};
 use window::WindowState;
 
+use crate::presets;
+
 /// Gives a setting another value, `None` is its default.
 pub(crate) type Set = Rc<dyn Fn(&'static str, Option<Value>, &mut App)>;
 
@@ -164,6 +166,7 @@ impl Fields {
         &self,
         setting: &'static Setting,
         value: &Value,
+        state: &Entity<WindowState>,
         cx: &App,
     ) -> SettingItem {
         let key = setting.key;
@@ -220,6 +223,21 @@ impl Fields {
                 });
                 SettingItem::new(setting.title, choices(all.collect()))
             }
+            Kind::Preset => {
+                let presets = &state.read(cx).settings(cx).claude.presets;
+                let names = presets.iter().map(|it| it.name.as_str());
+                let names = [("", "None")]
+                    .into_iter()
+                    .chain(names.map(|name| (name, name)));
+                let names = names.map(|(name, label)| {
+                    (
+                        SharedString::from(name.to_string()),
+                        SharedString::from(label.to_string()),
+                    )
+                });
+                SettingItem::new(setting.title, choices(names.collect()))
+            }
+            Kind::Presets => return presets::item(setting, state, cx),
             Kind::Theme { is_dark } => {
                 let names = ui::theme_names(is_dark, cx).into_iter();
                 let names = names.map(|name| (name.clone(), name));

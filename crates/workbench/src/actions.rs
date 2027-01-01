@@ -29,6 +29,12 @@ actions!(
         RemoveWorkspace,
         MoveWorkspaceUp,
         MoveWorkspaceDown,
+        /// To the next tab of a workspace, after the last one is the first.
+        NextWorkspace,
+        PreviousWorkspace,
+        /// The same with the tabs of threads, the one it comes to is opened.
+        NextThread,
+        PreviousThread,
         GoBack,
         GoForward,
         ToggleSidebar,
@@ -169,14 +175,30 @@ pub(crate) fn commands() -> Vec<Command> {
             Box::new(RemoveWorkspace),
         ),
         (
-            "Move Workspace Up",
-            IconName::ArrowUp,
+            "Move Workspace Left",
+            IconName::ArrowLeft,
             Box::new(MoveWorkspaceUp),
         ),
         (
-            "Move Workspace Down",
-            IconName::ArrowDown,
+            "Move Workspace Right",
+            IconName::ArrowRight,
             Box::new(MoveWorkspaceDown),
+        ),
+        (
+            "Next Workspace",
+            IconName::ArrowRight,
+            Box::new(NextWorkspace),
+        ),
+        (
+            "Previous Workspace",
+            IconName::ArrowLeft,
+            Box::new(PreviousWorkspace),
+        ),
+        ("Next Thread", IconName::ArrowRight, Box::new(NextThread)),
+        (
+            "Previous Thread",
+            IconName::ArrowLeft,
+            Box::new(PreviousThread),
         ),
         ("Save File", IconName::Save, Box::new(Save)),
         ("Save All Files", IconName::SaveAll, Box::new(SaveAll)),
@@ -269,6 +291,14 @@ pub(crate) fn is_offered(
     }
     if is(&RenameWorkspace) || is(&RemoveWorkspace) {
         return workspace.is_some();
+    }
+    if is(&NextWorkspace) || is(&PreviousWorkspace) {
+        let others = state.workspaces(cx).items().iter();
+        return others.filter(|it| Some(&it.id) != workspace).count() > 0;
+    }
+    if is(&NextThread) || is(&PreviousThread) {
+        let tabs = state.thread_tabs(cx);
+        return tabs.iter().any(|it| Some(&it.id) != state.shown_thread());
     }
     if is(&GoBack) {
         return !state.back.is_empty();

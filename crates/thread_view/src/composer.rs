@@ -11,15 +11,30 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, InteractiveElement, IntoElement,
-    ParentElement, Styled, TestSupportExt, assets, div,
+    Action, Anchor, AnyElement, App, Context, Div, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Styled, TestSupportExt, actions, assets, div,
 };
 use thread::{
-    Chat, ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, ThreadId,
+    Chat, ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, SendMode,
+    ThreadId,
 };
 use ui::{failed, message};
 
-use crate::{ThreadView, context};
+use crate::names::{effort_name, model_name};
+use crate::{ThreadView, context, presets};
+
+/// Where the keys for the message work: in the field that it is written in.
+const CONTEXT: &str = "ThreadMessage";
+
+actions!(
+    thread,
+    [
+        /// Sends the message into the turn that runs, Claude reads it after the next step.
+        SendNow,
+        /// Sends the message when Claude has done all and wants nothing.
+        SendToQueue,
+    ]
+);
 
 /// One item of a menu with the options of Claude.
 struct Choice {
@@ -64,10 +79,17 @@ impl ThreadView {
             .children(self.request.clone())
             .children(
                 (!chat.queue.messages.is_empty())
-                    .then(|| Self::queue(&chat.queue, is_busy, cx)),
+                    .then(|| Self::queue(chat, is_busy, cx)),
             )
             .child(
                 v_flex()
+                    .key_context(CONTEXT)
+                    .on_action(cx.listener(|this, _: &SendNow, window, cx| {
+                        this.send(SendMode::Now, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SendToQueue, window, cx| {
+                        this.send(SendMode::WhenDone, window, cx);
+                    }))
                     .w_full()
                     .flex_shrink_0()
                     .rounded(cx.theme().radius)
@@ -88,7 +110,7 @@ impl ThreadView {
             )
     }
 
-    /// The mode is on the left, the context, the model, the effort and the send button on the right.
+    /// The mode, or the presets in place of all menus, is on the left, the context, the model, the effort and the send button on the right.
     fn toolbar(
         &self,
         thread: &ThreadId,
@@ -100,6 +122,10 @@ impl ThreadView {
         let options = &chat.options;
         let model = model_of(options, &chat.models);
         let is_starting = chat.claude == ClaudeState::Starting;
+        let presets = &self.state.read(cx).settings(cx).claude.presets;
+        let has_presets = !presets.is_empty();
+        let buttons = has_presets
+            .then(|| presets::buttons(&self.state, thread, chat, presets, cx));
         h_flex()
             .w_full()
             // In a narrow panel the right side goes below, the send button must not be out of it.
@@ -109,19 +135,30 @@ impl ThreadView {
             .p_2()
             .child(
                 h_flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .flex_wrap()
                     .gap_1()
-                    .child(self.mode(thread, options.mode, model, cx))
+                    .children(buttons)
+                    .when(!has_presets, |this| {
+                        this.child(self.mode(thread, options.mode, model, cx))
+                    })
                     .children(is_starting.then(|| message("Starting…", cx))),
             )
             .child(
                 h_flex()
                     .ml_auto()
+                    .min_w_0()
+                    .max_w_full()
                     .gap_1()
                     .children(
                         chat.context.as_ref().map(|it| context::number(it, cx)),
                     )
-                    .child(self.model(thread, options, chat))
-                    .children(self.effort(thread, options, model))
+                    .when(has_presets, |this| this.child(presets::now(chat, cx)))
+                    .when(!has_presets, |this| {
+                        this.child(self.model(thread, options, chat))
+                            .children(self.effort(thread, options, model))
+                    })
                     .when(is_busy, |this| {
                         this.child(
                             Button::new("stop-thread")
@@ -143,16 +180,69 @@ impl ThreadView {
                                 .when(has_text, ButtonVariants::primary)
                                 .icon(assets::IconName::SendHorizontal)
                                 .tooltip(if is_busy {
-                                    "Send after this answer (Enter)"
+                                    "Send after this turn (Enter)"
                                 } else {
                                     "Send (Enter)"
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.send(window, cx);
+                                    this.send(SendMode::AfterTurn, window, cx);
                                 })),
                         )
+                        .child(self.ways_to_send(cx))
                     }),
             )
+    }
+
+    /// The menu with all the ways to send the message and their keys.
+    fn ways_to_send(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let field = self.input.focus_handle(cx);
+        Button::new("ways-to-send")
+            .small()
+            .ghost()
+            .icon(assets::IconName::ChevronDown)
+            .tooltip("Choose when Claude gets the message")
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let way = |name: &'static str, about: &'static str| {
+                    PopupMenuItem::element(move |_, cx| {
+                        v_flex().py_1().child(name).child(message(about, cx))
+                    })
+                    .accessibility_label(name)
+                };
+                let by_key = |item: PopupMenuItem, action: Box<dyn Action>| {
+                    item.action(action)
+                };
+                let view = view.clone();
+                menu.action_context(field.clone())
+                    .item(
+                        way(
+                            "Send",
+                            "After this turn, in one message with the others (Enter)",
+                        )
+                        .on_click(move |_, window, cx| {
+                            let sent = view.update(cx, |this, cx| {
+                                this.send(SendMode::AfterTurn, window, cx);
+                            });
+                            if let Err(error) = sent {
+                                tracing::warn!(%error, "the panel of the message is gone");
+                            }
+                        }),
+                    )
+                    .item(by_key(
+                        way(
+                            "Send now",
+                            "After the next step of Claude, which goes on with its turn",
+                        ),
+                        Box::new(SendNow),
+                    ))
+                    .item(by_key(
+                        way(
+                            "Send to queue",
+                            "When all is done, also in the background, one after another",
+                        ),
+                        Box::new(SendToQueue),
+                    ))
+            })
     }
 
     fn mode(
@@ -193,11 +283,6 @@ impl ThreadView {
     ) -> impl IntoElement + use<> {
         let chosen = options.model.as_deref().unwrap_or(Model::DEFAULT);
         let known = chat.models.iter().find(|it| it.value == chosen);
-        let name = known.map_or(chosen, |it| short(&it.name));
-        let name = match chosen {
-            Model::DEFAULT => "Default".to_string(),
-            _ => name.to_string(),
-        };
         let does = match (known, chat.models.is_empty()) {
             (Some(model), _) => format!("Model: {}", model.description),
             (None, true) => {
@@ -213,7 +298,7 @@ impl ThreadView {
                 (it.value != Model::DEFAULT).then(|| it.value.clone()),
             ),
         });
-        let button = Button::new("model").label(name).tooltip(does);
+        let button = Button::new("model").label(model_name(chat)).tooltip(does);
         self.menu(button, thread, choices.collect(), Anchor::BottomRight)
     }
 
@@ -315,22 +400,6 @@ fn model_of<'a>(options: &ChatOptions, models: &'a [Model]) -> Option<&'a Model>
     models.iter().find(|it| it.value == chosen)
 }
 
-/// The name without a remark in brackets, such as that it is recommended.
-fn short(name: &str) -> &str {
-    name.split(" (").next().unwrap_or(name)
-}
-
-fn effort_name(effort: &str) -> String {
-    match effort {
-        "xhigh" => "Extra high".to_string(),
-        effort => {
-            let mut letters = effort.chars();
-            let first = letters.next().map(|it| it.to_uppercase().to_string());
-            first.unwrap_or_default() + letters.as_str()
-        }
-    }
-}
-
 /// Something about the Claude of the thread that the user should not miss.
 fn warning(id: &'static str, text: &str, cx: &App) -> AnyElement {
     h_flex()
@@ -356,18 +425,4 @@ pub(crate) fn card(cx: &App) -> Div {
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().muted)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{effort_name, short};
-
-    #[test]
-    fn names_from_claude_are_made_short_for_a_button() {
-        assert_eq!(short("Default (recommended)"), "Default");
-        assert_eq!(short("Opus"), "Opus");
-        assert_eq!(effort_name("low"), "Low");
-        assert_eq!(effort_name("xhigh"), "Extra high");
-        assert_eq!(effort_name(""), "");
-    }
 }

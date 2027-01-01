@@ -14,7 +14,7 @@ use workflow::{
 use workspace::WorkspaceId;
 use worktree::WorktreeId;
 
-use crate::data::{EditorTab, Leaving, TabKind, View};
+use crate::data::{Desk, EditorTab, Leaving, TabKind, View};
 use crate::{NoticeLevel, WindowState};
 
 /// The user wants to start a workflow and has to say with what, and to agree to its price.
@@ -31,21 +31,25 @@ impl WindowState {
             .detach();
         cx.subscribe(workflows, |this, _, event, cx| match event {
             Event::Started { workflow, run } => {
-                if this.data.view == View::Workflow(workflow.clone()) {
-                    this.set_run(Some(run.clone()), cx);
-                }
+                this.change_pages_of(workflow, cx, |desk| {
+                    desk.run = Some(run.clone());
+                });
             }
             Event::Ended { workspace, run } => {
                 this.report_ended_run(workspace, run, cx);
             }
             Event::Removed(workflow) => {
-                if this.data.view == View::Workflow(workflow.clone()) {
-                    this.set_view(View::Overview);
-                    this.set_run(None, cx);
-                    this.changed(cx);
+                this.change_pages_of(workflow, cx, |desk| {
+                    desk.set_view(View::Overview);
+                    desk.run = None;
+                });
+                this.changed(cx);
+            }
+            Event::Archived(run) => {
+                for desk in this.data.desks_mut() {
+                    desk.run.take_if(|it| it == run);
                 }
             }
-            Event::Archived(_) => {}
             Event::Unusable { name, why } => {
                 let title = format!("{name} was not saved");
                 Self::show(NoticeLevel::Warning, &title, why.clone(), cx);
@@ -56,11 +60,29 @@ impl WindowState {
         .detach();
     }
 
-    /// The window shows another workspace.
+    /// Changes what is open where the page of the workflow is, in sight or not.
+    fn change_pages_of(
+        &mut self,
+        workflow: &WorkflowId,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Desk),
+    ) {
+        let view = View::Workflow(workflow.clone());
+        for desk in self.data.desks_mut().filter(|it| it.view == view) {
+            change(desk);
+        }
+        self.set_run(self.data.run.clone(), cx);
+    }
+
+    /// The window shows another workspace, with the run that was open there.
     pub(crate) fn show_workflows(&self, cx: &mut Context<Self>) {
         let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let run = self.data.run.clone();
         if let Some(workflows) = &self.workflows {
-            workflows.update(cx, |it, cx| it.show(workspace, cx));
+            workflows.update(cx, |it, cx| {
+                it.show(workspace, cx);
+                it.open(run, cx);
+            });
         }
     }
 
@@ -279,7 +301,8 @@ impl WindowState {
     }
 
     /// The run that the page shows.
-    fn set_run(&self, run: Option<RunId>, cx: &mut Context<Self>) {
+    fn set_run(&mut self, run: Option<RunId>, cx: &mut Context<Self>) {
+        self.data.run.clone_from(&run);
         if let Some(workflows) = &self.workflows {
             workflows.update(cx, |it, cx| it.open(run, cx));
         }
@@ -359,12 +382,10 @@ impl WindowState {
                 let workflows = self.read_workflows(cx);
                 workflows.map_or_default(Workflows::busy)
             }
-            // They go on when the window shows something else. A worktree where one goes on is not
-            // removed at all.
-            Leaving::Tab(_)
-            | Leaving::Terminal(_)
-            | Leaving::Workspace(_)
-            | Leaving::RemovedWorktree(_) => return Vec::new(),
+            // A worktree where one goes on is not removed at all.
+            Leaving::Tab(_) | Leaving::Terminal(_) | Leaving::RemovedWorktree(_) => {
+                return Vec::new();
+            }
         };
         if let Leaving::RemovedWorkspace(id) = leaving {
             runs.retain(|it| it.workspace == *id);

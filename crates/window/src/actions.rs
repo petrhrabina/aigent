@@ -9,10 +9,9 @@ use crate::data::{Panel, View};
 use crate::{Error, WindowState};
 
 impl WindowState {
-    /// Shows a page. That selects its tab too, or the change would not be seen behind a file.
+    /// Shows a page in the workspace in sight.
     pub(crate) fn set_view(&mut self, view: View) {
-        self.data.view = view;
-        self.data.tab = None;
+        self.data.set_view(view);
     }
 
     /// The button "Retry" of an error in the selected tab.

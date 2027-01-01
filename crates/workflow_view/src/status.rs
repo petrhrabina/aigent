@@ -1,7 +1,9 @@
 //! The state of a run, for its page and for the lists of runs elsewhere.
 
-use gpui_kit::component::{Sizable, h_flex, spinner::Spinner, tag::Tag};
-use gpui_kit::{AnyElement, Div, IntoElement, ParentElement, Styled};
+use gpui_kit::component::{
+    ActiveTheme, Icon, Sizable, h_flex, spinner::Spinner, tag::Tag,
+};
+use gpui_kit::{AnyElement, App, Div, IntoElement, ParentElement, Styled, assets};
 use ui::{dollars, seconds};
 use workflow::{Run, State};
 
@@ -22,6 +24,18 @@ fn state_tag(state: State) -> AnyElement {
         .child(Spinner::new().xsmall())
         .child(tag)
         .into_any_element()
+}
+
+/// The icon of a run in a list, in the color of its state.
+pub fn run_icon(state: State, cx: &App) -> Icon {
+    let theme = cx.theme();
+    let color = match state {
+        State::Running | State::Waiting => theme.info,
+        State::Done => theme.success,
+        State::Failed => theme.danger,
+        State::Cancelled => theme.warning,
+    };
+    Icon::new(assets::IconName::Workflow).text_color(color)
 }
 
 /// The state, the time and the price of a run on one line.

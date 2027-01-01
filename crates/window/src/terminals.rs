@@ -87,7 +87,7 @@ impl WindowState {
     }
 
     /// Shows the terminal, of whatever workspace it is. Returns whether it is in sight: it can be closed
-    /// by now, and the user can be asked about unsaved files before the workspace changes.
+    /// by now, and while a question waits for its answer the workspace does not change.
     pub fn go_to_terminal(&mut self, id: Id, cx: &mut Context<Self>) -> bool {
         self.note("go to terminal", id);
         let Some(terminals) = self.terminals.clone() else {
@@ -183,8 +183,7 @@ impl WindowState {
                 terminals.of(id).map(|it| it.id).collect()
             }
             Leaving::RemovedWorktree(it) => terminals.inside(&it.worktree.cwd, cx),
-            // They go on when the window shows something else.
-            Leaving::Tab(_) | Leaving::Workspace(_) => Vec::new(),
+            Leaving::Tab(_) => Vec::new(),
         }
     }
 

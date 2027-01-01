@@ -23,6 +23,7 @@ use worktree::{Folder, Tenant, repository};
 use crate::choices::{self, Choices};
 use crate::claude::{Account, Fault, PROFILE, within};
 use crate::page_tools::{self, Reader};
+use crate::queue::{Next, Queued, joined};
 use crate::table::{Meta, Table};
 use crate::talk::{self, NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
 use crate::{
@@ -113,15 +114,27 @@ impl Shared {
         Ok(shared)
     }
 
-    /// Marks the thread in sight as read and closes the Claude of a thread that nobody looks at and that
-    /// has done nothing for long enough: each is a process of hundreds of megabytes. Returns when to look
-    /// again.
+    /// Lets the queues go on that have waited long enough, marks the thread in sight as read and closes the
+    /// Claude of a thread that nobody looks at and that has done nothing for long enough: each is a process
+    /// of hundreds of megabytes. Returns when to look again.
     fn tidy(&self) -> Option<Instant> {
         let watched = self.watched.lock().clone();
         let talks: Vec<_> = self.talks.lock().values().cloned().collect();
         let (now, mut next) = (Instant::now(), None);
         for talk in talks {
             let mut state = talk.state.lock();
+            if let Some(alarm) = state.alarm() {
+                next = Some(next.map_or(alarm, |next: Instant| next.min(alarm)));
+            } else if state.is_due() {
+                drop(state);
+                self.go_on_apart(&talk);
+                state = talk.state.lock();
+            } else if state.thread.status != state.status() {
+                // Only the time has passed, and the queue waits for the user now.
+                drop(state);
+                self.change(&talk, |_| {});
+                state = talk.state.lock();
+            }
             if watched.as_ref() == Some(&talk.id) {
                 state.quiet_since = None;
                 let is_unread = state.thread.unread;
@@ -213,7 +226,7 @@ impl Shared {
         let is_watched = self.watched.lock().as_ref() == Some(&talk.id);
         let mut state = talk.state.lock();
         let before = state.thread.clone();
-        let had_work = state.has_work();
+        let (had_work, alarm) = (state.has_work(), state.alarm());
         let result = change(&mut state);
 
         state.thread.status = state.status();
@@ -232,13 +245,14 @@ impl Shared {
             });
         }
         let is_unsaved = std::mem::take(&mut state.is_unsaved);
+        let is_later = state.alarm().is_some_and(|it| Some(it) != alarm);
         let may_rest = had_work && !state.has_work();
         drop(state);
 
         if is_unsaved {
             self.save(talk);
         }
-        if may_rest {
+        if may_rest || is_later {
             self.wake_keeper();
         }
         result
@@ -441,7 +455,9 @@ impl Shared {
         let id = talk.id.to_string();
         let mut options = Options {
             cwd: Some(cwd),
-            system_prompt: Some(SystemPrompt::ClaudeCode { append: None }),
+            system_prompt: Some(SystemPrompt::ClaudeCode {
+                append: chosen.system.as_ref().map(|it| it.as_str().to_string()),
+            }),
             include_partial_messages: true,
             asks_permission: true,
             // They are declined, but the user gets to know of it.
@@ -457,6 +473,9 @@ impl Shared {
         options
             .other
             .insert("forwardSubagentText".into(), json!(true));
+        // Without it nobody tells that all is done, also what Claude does by itself.
+        let states = json!({ "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1" });
+        options.other.insert("env".into(), states);
         match stored {
             Some(_) => options.resume = Some(id),
             None => {
@@ -479,10 +498,9 @@ impl Shared {
         let (session, events, about) =
             opened.map_err(|it| it.told("Claude cannot start"))?;
         let session = Arc::new(session);
-        let gone = self.learn_models(&about, chosen.model.as_deref());
-        if gone.is_some() {
-            let session = session.clone();
-            within(CALL, async move { session.set_model(None).await })
+        let (taken, mut notes) = self.learn_models(&about, &chosen);
+        if taken != chosen {
+            unchoose(&session, &chosen, &taken)
                 .map_err(|it| it.told("Claude cannot start"))?;
         }
         let mode = about.other.get("current_permission_mode");
@@ -493,20 +511,21 @@ impl Shared {
             state.session_number += 1;
             state.is_used = false;
             state.claude = ClaudeState::Ready;
-            if let Some(name) = gone {
-                state.options.model = None;
+            if taken != chosen {
+                state.options.model.clone_from(&taken.model);
+                state.options.effort.clone_from(&taken.effort);
                 state.is_unsaved = true;
-                state.note = Some(format!(
-                    "The model {name} is no longer offered, Claude uses the default one"
-                ));
             }
             // The settings of the organization can forbid a mode.
             if let Some(mode) = mode.filter(|it| *it != chosen.mode) {
-                state.note = Some(format!(
+                notes.push(format!(
                     "Claude did not take the mode {}, it works in {}",
                     chosen.mode.name(),
                     mode.name()
                 ));
+            }
+            if !notes.is_empty() {
+                state.note = Some(notes.join(". "));
             }
             state.mode_is(mode.unwrap_or(chosen.mode));
             state.session_number
@@ -554,26 +573,48 @@ impl Shared {
         Ok(Reader { workspace, project })
     }
 
-    /// Keeps what Claude Code has said it offers. Returns the name of the chosen model when it is not there
-    /// any more.
-    fn learn_models(&self, about: &About, chosen: Option<&str>) -> Option<String> {
+    /// Keeps what Claude Code has said it offers. Returns the options with what it takes of the chosen ones, and
+    /// what the user should know of the rest.
+    fn learn_models(
+        &self,
+        about: &About,
+        chosen: &ChatOptions,
+    ) -> (ChatOptions, Vec<String>) {
         let known = self.choices.lock().models.clone();
-        let (models, is_there) = choices::models_of(about, &known, chosen);
-        let chosen = chosen.filter(|_| !is_there);
+        let model = chosen.model.as_deref();
+        let (models, is_there) = choices::models_of(about, &known, model);
+        let (mut taken, mut notes) = (chosen.clone(), Vec::new());
+        taken.model = model
+            .filter(|_| is_there)
+            .map(|it| choices::listed_as(&models, it));
+        if let Some(name) = model.filter(|_| !is_there) {
+            let old = known.iter().find(|it| it.value == name);
+            let name = old.map_or(name, |it| &it.name);
+            let since = if old.is_some() { "no longer" } else { "not" };
+            notes.push(format!(
+                "The model {name} is {since} offered, Claude uses the default one"
+            ));
+        }
+        if let Err(Error::NotTaken { reason, .. }) = offered_effort(&taken, &models)
+        {
+            taken.effort = None;
+            notes.push(format!("Claude did not take the effort: {reason}"));
+        }
         let is_new = !models.is_empty() && *known != models;
-        if is_new || chosen.is_some() {
+        if is_new || taken != *chosen {
             self.know(|known| {
                 if is_new {
                     known.models = Arc::new(models);
                 }
-                if known.model.as_deref() == chosen {
-                    known.model = None;
+                if known.model == chosen.model {
+                    known.model.clone_from(&taken.model);
+                }
+                if known.effort == chosen.effort {
+                    known.effort.clone_from(&taken.effort);
                 }
             });
         }
-        let chosen = chosen?;
-        let old = known.iter().find(|it| it.value == chosen);
-        Some(old.map_or_else(|| chosen.to_string(), |it| it.name.clone()))
+        (taken, notes)
     }
 
     /// Changes what is known of the choices, also for the next start.
@@ -589,13 +630,146 @@ impl Shared {
         }
     }
 
+    /// Sends the messages of the queue whose time has come.
+    pub(crate) fn go_on(&self, talk: &Arc<Talk>) {
+        let next = self.change(talk, State::go_on);
+        self.follow(talk, next);
+    }
+
+    /// The same for who cannot wait for Claude.
+    fn go_on_apart(&self, talk: &Arc<Talk>) {
+        let (shared, known) = (self.this.clone(), talk.clone());
+        let going = thread::Builder::new()
+            .name("the queue of a thread".into())
+            .spawn(move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.go_on(&known);
+                }
+            });
+        if let Err(error) = going {
+            tracing::error!(
+                thread = talk.id.as_str(),
+                error = &error as &dyn std::error::Error,
+                "the queue cannot go on"
+            );
+            self.change(talk, |state| state.queue.hold(NOT_SENT));
+        }
+    }
+
+    /// Does what the queue wants, and what it wants after that.
+    fn follow(&self, talk: &Arc<Talk>, mut next: Option<Next>) {
+        while let Some(now) = next {
+            let sent = match now {
+                Next::Begin(messages) => {
+                    self.deliver_or_return(talk, &joined(&messages))
+                }
+                Next::HandOver { id, text } => self.hand_over(talk, id, text),
+            };
+            if let Err(error) = sent {
+                // It is in the queue again, which says why it waits.
+                tracing::warn!(
+                    thread = talk.id.as_str(),
+                    error = &error as &dyn std::error::Error,
+                    "a message of the queue was not sent"
+                );
+            }
+            next = self.change(talk, State::go_on);
+        }
+    }
+
+    /// Gives Claude Code a message for the turn that runs. It stays in the queue until Claude reads it.
+    fn hand_over(
+        &self,
+        talk: &Arc<Talk>,
+        id: u64,
+        text: String,
+    ) -> Result<(), Error> {
+        // What Claude Code says of it must not come before its name is known.
+        let _order = talk.order.lock();
+        let session = {
+            let state = talk.state.lock();
+            // It can be stopped or taken out just now.
+            let is_wanted = state.queue.held.is_none();
+            let is_here = state.queue.find(id).is_some();
+            state.session.clone().filter(|_| is_wanted && is_here)
+        };
+        let Some(session) = session else {
+            self.change(talk, |state| state.queue.given_back(id));
+            return Ok(());
+        };
+        let sent = within(CALL, async move {
+            session.send_with(text, Priority::Next).await
+        });
+        match sent {
+            Ok(name) => {
+                let is_held = self.change(talk, |state| {
+                    state.queue.given(id, name.clone());
+                    state.queue.held.is_some()
+                });
+                // The stop can have come before it.
+                if is_held {
+                    self.take_back(talk, id)?;
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.change(talk, |state| {
+                    state.queue.given_back(id);
+                    state.queue.hold(NOT_SENT);
+                });
+                Err(error.told("The message was not sent"))
+            }
+        }
+    }
+
+    /// Asks Claude Code to forget a message that it was handed. [`Talk::order`] has to be held, so that the
+    /// answer comes before what Claude Code says of it.
+    fn take_back(&self, talk: &Talk, id: u64) -> Result<(), Error> {
+        let (session, name) = {
+            let state = talk.state.lock();
+            let queued = state.queue.find(id).ok_or(Error::NotQueued)?;
+            let name = queued.given_as().map(str::to_string);
+            (state.session.clone(), name)
+        };
+        let Some((session, name)) = session.zip(name) else {
+            return Ok(());
+        };
+        let taken = within(CALL, async move { session.cancel(&name).await });
+        let is_back = match taken {
+            Ok(is_back) => is_back,
+            // It reads nothing any more.
+            Err(fault) if fault.is_end() => true,
+            Err(fault) => return Err(fault.told("The message was not taken back")),
+        };
+        if !is_back {
+            return Err(Error::AlreadyRead);
+        }
+        self.change(talk, |state| state.queue.given_back(id));
+        Ok(())
+    }
+
+    /// Takes a message out of the queue, also from Claude Code.
+    pub(crate) fn take_queued(&self, talk: &Talk, id: u64) -> Result<String, Error> {
+        let taken = self.change(talk, |state| {
+            let is_given = state.queue.find(id).is_some_and(Queued::is_given);
+            (!is_given).then(|| state.take_queued(id))
+        });
+        if let Some(taken) = taken {
+            return taken.ok_or(Error::NotQueued);
+        }
+        let _order = talk.order.lock();
+        self.take_back(talk, id)?;
+        let taken = self.change(talk, |state| state.take_queued(id));
+        taken.ok_or(Error::NotQueued)
+    }
+
+    /// Sends a message that begins a turn.
     pub(crate) fn deliver_or_return(
         &self,
         talk: &Arc<Talk>,
         text: &str,
-        priority: Option<Priority>,
     ) -> Result<(), Error> {
-        let sent = self.deliver(talk, text, priority);
+        let sent = self.deliver(talk, text);
         if sent.is_err() {
             self.change(talk, |state| {
                 let why = if state.is_cancelled {
@@ -609,12 +783,7 @@ impl Shared {
         sent
     }
 
-    fn deliver(
-        &self,
-        talk: &Arc<Talk>,
-        text: &str,
-        priority: Option<Priority>,
-    ) -> Result<(), Error> {
+    fn deliver(&self, talk: &Arc<Talk>, text: &str) -> Result<(), Error> {
         let mut is_repeated = false;
         loop {
             self.open(talk)?;
@@ -629,14 +798,7 @@ impl Shared {
             let sent = match session {
                 Some(session) => {
                     let text = text.to_string();
-                    within(CALL, async move {
-                        match priority {
-                            Some(priority) => {
-                                session.send_with(text, priority).await
-                            }
-                            None => session.send(text).await,
-                        }
-                    })
+                    within(CALL, async move { session.send(text).await })
                 }
                 None => Err(claude_agent::Error::Ended.into()),
             };
@@ -673,21 +835,12 @@ impl Shared {
                 }
                 let returned = state.hear(event);
                 // In the same change, so that nobody is told that the thread is done.
-                (returned, is_end.then(|| state.begin_next()).flatten())
+                (returned, state.go_on())
             });
             self.give_back(talk, returned);
             next
         };
-        if let Some(text) = next
-            && let Err(error) = self.deliver_or_return(talk, &text, None)
-        {
-            // It is in the queue again, which says why it waits.
-            tracing::warn!(
-                thread = talk.id.as_str(),
-                error = &error as &dyn std::error::Error,
-                "a message of the queue was not sent"
-            );
-        }
+        self.follow(talk, next);
         if is_end {
             self.learn_context(talk);
             self.refresh(talk);
@@ -791,6 +944,25 @@ impl Shared {
     }
 }
 
+/// Tells a Claude that has just started to forget those of the `chosen` options that it does not offer.
+fn unchoose(
+    session: &Arc<claude_agent::Session>,
+    chosen: &ChatOptions,
+    taken: &ChatOptions,
+) -> Result<(), Fault> {
+    let (session, has_model) = (session.clone(), taken.model.is_some());
+    let has_effort = taken.effort == chosen.effort;
+    within(CALL, async move {
+        if !has_model {
+            session.set_model(None).await?;
+        }
+        if has_effort {
+            return Ok(());
+        }
+        session.apply_settings(json!({ "effortLevel": null })).await
+    })
+}
+
 /// The options after the change. What the new model does not know goes back to its own.
 pub(crate) fn changed(
     mut options: ChatOptions,
@@ -805,9 +977,9 @@ pub(crate) fn changed(
             options.mode = *mode;
         }
         ChatOption::Model(model) => {
-            options.model = model.clone().filter(|it| it != Model::DEFAULT);
-            let value = options.model.as_deref().unwrap_or(Model::DEFAULT);
-            let model = models.iter().find(|it| it.value == value);
+            let model = model.as_deref().filter(|it| *it != Model::DEFAULT);
+            options.model = model.map(|it| choices::listed_as(models, it));
+            let model = model_of(&options, models);
             options.effort = options
                 .effort
                 .filter(|effort| model.is_none_or(|it| it.efforts.contains(effort)));
@@ -815,6 +987,51 @@ pub(crate) fn changed(
         ChatOption::Effort(effort) => options.effort.clone_from(effort),
     }
     Ok(options)
+}
+
+fn model_of<'a>(options: &ChatOptions, models: &'a [Model]) -> Option<&'a Model> {
+    let name = options.model.as_deref().unwrap_or(Model::DEFAULT);
+    choices::model_named(models, name)
+}
+
+fn offered_effort(options: &ChatOptions, models: &[Model]) -> Result<(), Error> {
+    let model = model_of(options, models);
+    match (&options.effort, model) {
+        (Some(effort), Some(model)) if !model.efforts.contains(effort) => {
+            Err(Error::NotTaken {
+                what: "effort",
+                reason: format!("{} does not have {effort}", model.name),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// An error when the running Claude has said that it does not offer what was chosen last. It takes any name of
+/// a model, and the next message would fail.
+pub(crate) fn offered(
+    options: &ChatOptions,
+    option: &ChatOption,
+    models: &[Model],
+) -> Result<(), Error> {
+    let model = model_of(options, models);
+    match option {
+        ChatOption::Model(Some(name)) if model.is_none() && !models.is_empty() => {
+            Err(Error::NotTaken {
+                what: option_name(option),
+                reason: format!("it does not offer {name}"),
+            })
+        }
+        ChatOption::Effort(_) => offered_effort(options, models),
+        ChatOption::Mode(Mode::Auto) => match model {
+            Some(model) if !model.has_auto => Err(Error::NotTaken {
+                what: option_name(option),
+                reason: format!("{} does not have it", model.name),
+            }),
+            _ => Ok(()),
+        },
+        ChatOption::Model(_) | ChatOption::Mode(_) => Ok(()),
+    }
 }
 
 pub(crate) fn option_name(option: &ChatOption) -> &'static str {

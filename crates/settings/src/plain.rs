@@ -23,6 +23,9 @@ pub(crate) fn plain(item: &Item) -> Option<Value> {
     if let Some(table) = item.as_table_like() {
         return Some(object(table));
     }
+    if let Some(tables) = item.as_array_of_tables() {
+        return Some(tables.iter().map(|it| object(it)).collect());
+    }
     plain_value(item.as_value()?)
 }
 
@@ -40,4 +43,19 @@ fn plain_value(value: &toml_edit::Value) -> Option<Value> {
         Toml::InlineTable(table) => object(table),
         Toml::Datetime(_) => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_list_of_tables_is_a_list() {
+        let text = "[[a.b]]\nx = 1\n[[a.b]]\ny = [true]\n[[a.b.c]]\n";
+        let expected =
+            json!({ "a": { "b": [{ "x": 1 }, { "y": [true], "c": [{}] }] } });
+        assert_eq!(values(text).unwrap(), expected);
+    }
 }

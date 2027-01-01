@@ -25,11 +25,13 @@ pub fn recorder(
     let mut lines = vec!["#!/bin/bash".to_owned()];
 
     if !variables.is_empty() {
-        // Only the values from this process, the SDK adds others under the same prefix.
+        // Only the values from this process, the SDK adds others under the same prefix. In a session of Claude Code
+        // the variable of the checkpoints has the value that the SDK gives it too, so it would be lost.
         lines.extend(
             env::vars()
                 .filter(|(name, _)| {
-                    name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE")
+                    (name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE"))
+                        && name != "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
                 })
                 .map(|(name, value)| {
                     format!("[ \"${name}\" = {} ] && unset {name}", quote(&value))

@@ -31,7 +31,7 @@ mod workspaces;
 mod worktrees;
 mod world;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -105,8 +105,10 @@ struct Data {
     layout: Option<Layout>,
     damaged_threads: HashMap<WorkspaceId, String>,
     next_commit: Option<git::Error>,
-    /// The workspaces whose next load of threads fails.
-    failing_threads: HashSet<WorkspaceId>,
+    /// The folders that the window works over.
+    watched_folders: Vec<PathBuf>,
+    /// The workspaces whose threads fail to load, and how many times yet.
+    failing_threads: HashMap<WorkspaceId, usize>,
     next_id: usize,
 }
 
@@ -210,6 +212,21 @@ impl FakeWorld {
     /// The plugins, which only change their states.
     pub fn plugins(&self) -> &Plugins {
         &self.plugins
+    }
+
+    /// The folders that the window works over, as it has told last.
+    pub fn watched_folders(&self) -> Vec<PathBuf> {
+        self.data().watched_folders.clone()
+    }
+
+    /// How many times a document has asked its language servers what they can do.
+    pub fn greetings(&self) -> usize {
+        self.documents.greetings()
+    }
+
+    /// How many times git has compared files for a diff.
+    pub fn patches(&self) -> usize {
+        self.documents.patches()
     }
 
     /// Says that something has happened to an open document.
@@ -468,7 +485,9 @@ impl Store for FakeWorld {
 /// Nothing serves its folders. The files and threads of one that is forgotten are left, as nobody asks for
 /// them.
 impl Folders for FakeWorld {
-    fn watch(&self, _: &[PathBuf]) {}
+    fn watch(&self, folders: &[PathBuf]) {
+        self.data().watched_folders = folders.to_vec();
+    }
 
     fn forget(&self, _: &Path) {}
 
