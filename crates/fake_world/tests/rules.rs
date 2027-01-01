@@ -557,3 +557,29 @@ fn broken_things_say_why() {
     let failed = Engine::runs(&world, &builders).unwrap().items.remove(0);
     assert_eq!(failed.failure().unwrap().0.name, "Publish");
 }
+
+/// The world goes on by the real time too, not only when a test moves it. Who reads first must not be the
+/// only one who learns of it, or a list would say for ever that Claude works.
+#[test]
+fn an_end_that_a_reading_has_found_is_told() {
+    let world = world();
+    let mut news = talks(&world).changed();
+    let (read, listed) = (new_thread(&world), new_thread(&world));
+    for id in [&read, &listed] {
+        talks(&world).send(id, "fail", SendMode::AfterTurn).unwrap();
+    }
+    while chat(&world, &read).0.thread.status == ThreadStatus::Working {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut ended = Vec::new();
+    while let Ok(news) = news.try_recv() {
+        if let thread::News::Listed { thread, was, .. } = news
+            && thread.status == ThreadStatus::Failed
+        {
+            assert_eq!(was, ThreadStatus::Working);
+            ended.push(thread.id);
+        }
+    }
+    // Also of the one that nobody has read.
+    assert_eq!(ended, [read, listed]);
+}

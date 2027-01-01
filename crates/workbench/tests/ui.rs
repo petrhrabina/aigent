@@ -330,6 +330,37 @@ impl<B> Test<B> {
         labels
     }
 
+    /// What the window draws again and again, and why it does: the marks of work that are in sight, and what the
+    /// window holds for work.
+    fn what_moves(&self, cx: &mut TestAppContext) -> String {
+        let marks = cx.update_window(self.window, |_, window, _| {
+            let elements = window.elements().into_iter();
+            let ids =
+                elements.filter_map(|it| it.path().last().map(ToString::to_string));
+            let marks =
+                ids.filter(|id| id.starts_with("spinner-") || id == "working");
+            marks.collect::<Vec<_>>()
+        });
+        let marks = marks.unwrap();
+        let (threads, run) = self.look(cx, |state, cx| {
+            let threads = state.threads().map(|it| it.read(cx));
+            let here = threads.map_or_default(|it| it.list().items().to_vec());
+            let others = threads.map_or_default(Threads::elsewhere);
+            let others = others.iter().flat_map(|(_, it)| it.iter().cloned());
+            let listed = here.into_iter().chain(others);
+            let open = state.conversation(cx).map(|it| it.thread.clone());
+            let works = |it: &thread::Thread| it.status == ThreadStatus::Working;
+            let listed = listed
+                .filter(works)
+                .map(|it| format!("{} in a list", it.id));
+            let open = open.into_iter().filter(works);
+            let threads =
+                listed.chain(open.map(|it| format!("{} that is open", it.id)));
+            (threads.collect::<Vec<_>>(), state.running_run(cx).is_some())
+        });
+        format!("marks {marks:?}, threads at work {threads:?}, a run at work: {run}")
+    }
+
     /// Draws the frames that the window itself asks for, such as those of an animation, until it asks
     /// for none. Then the time moves and the window must not be drawn again.
     fn expect_rest(&self, cx: &mut TestAppContext) {
@@ -345,7 +376,11 @@ impl<B> Test<B> {
         let mut left = 600;
         while frame(cx) > 0 {
             left -= 1;
-            assert!(left > 0, "the window asks for frames for ever");
+            assert!(
+                left > 0,
+                "the window asks for frames for ever: {}",
+                self.what_moves(cx)
+            );
             cx.executor().advance_clock(Duration::from_millis(16));
         }
         // The pause before the layout is saved and the end of notifications are a part of settling.

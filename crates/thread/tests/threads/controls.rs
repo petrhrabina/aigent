@@ -948,6 +948,33 @@ fn a_question_of_claude_holds_the_queue() {
     assert_eq!(test.last_answer(&id), "last");
 }
 
+/// Claude Code need not say that it has done all. The time alone ends the wait then, and nothing leaves.
+#[test]
+fn a_thread_that_waits_for_the_user_after_the_background_does_not_work() {
+    let world = World::new();
+    let test = world.open();
+    let id = test.create();
+    let task = json!({ "task_id": "t", "task_type": "shell" });
+    test.ask(&id, &format!("raw {}", tasks(&[task])));
+    let go = world.folder.path().join("go");
+    let messages = json!([tasks(&[])]);
+    test.ask(&id, &format!("when {} {messages}", go.display()));
+    test.ask(&id, "echo Shall I go on?");
+    test.send_as(&id, "echo last", SendMode::WhenDone);
+    while test.events.try_recv().is_ok() {}
+    fs::write(go, "").unwrap();
+    test.wait(&id, |it| it.thread.status == ThreadStatus::Working);
+    assert_eq!(test.next_state().status, ThreadStatus::Working);
+    test.wait(&id, |it| {
+        let chat = it.chat.as_ref().unwrap();
+        let hold = chat.queue.waits_for(&chat.queue.messages[0], &chat.moment);
+        hold == Some(Hold::Question)
+    });
+    test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
+    // The lists are told of it too.
+    assert_eq!(test.next_state().status, ThreadStatus::Idle);
+}
+
 #[test]
 fn after_a_stop_an_error_and_a_restart_the_queue_waits() {
     let world = World::new();

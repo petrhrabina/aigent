@@ -56,32 +56,42 @@ impl FakeWorld {
         let clock = self.clock();
         let result = change(&mut data, clock);
         data.advance_chats(clock);
-        let after = data.threads.clone();
-        drop(data);
-        for (workspace, thread) in after {
-            let known = before.iter().find(|(_, it)| it.id == thread.id);
-            let Some((_, known)) = known else { continue };
-            if known.status == ThreadStatus::Working || *known != thread {
+        for (_, thread) in &before {
+            if thread.status == ThreadStatus::Working {
                 let thread = thread.id.clone();
                 self.threads_changed.send(&News::Changed(thread));
             }
-            if *known != thread {
-                self.threads_changed.send(&News::Listed {
-                    workspace,
-                    thread,
-                    was: known.status,
-                });
-            }
         }
+        self.tell_threads(&before, &data);
         result
     }
 
-    /// The data in which the conversations got as far as they should have.
+    /// The data in which the conversations got as far as they should have. What has changed by that is told, as
+    /// the next one would not find it any more.
     fn threads_now(&self) -> (MutexGuard<'_, Data>, Clock) {
         let mut data = self.answer();
+        let before = data.threads.clone();
         let clock = self.clock();
         data.advance_chats(clock);
+        self.tell_threads(&before, &data);
         (data, clock)
+    }
+
+    /// Tells of the threads that are another than they were. It is done before others get to the data, so that
+    /// the news come in the order of the changes.
+    fn tell_threads(&self, before: &[(WorkspaceId, Thread)], data: &Data) {
+        for (workspace, thread) in &data.threads {
+            let known = before.iter().find(|(_, it)| it.id == thread.id);
+            let Some((_, known)) = known.filter(|(_, it)| it != thread) else {
+                continue;
+            };
+            self.threads_changed.send(&News::Changed(thread.id.clone()));
+            self.threads_changed.send(&News::Listed {
+                workspace: workspace.clone(),
+                thread: thread.clone(),
+                was: known.status,
+            });
+        }
     }
 
     /// Changes a conversation and by it the thread in the list too.

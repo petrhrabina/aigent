@@ -129,6 +129,11 @@ impl Shared {
                 drop(state);
                 self.go_on_apart(&talk);
                 state = talk.state.lock();
+            } else if state.thread.status != state.status() {
+                // Only the time has passed, and the queue waits for the user now.
+                drop(state);
+                self.change(&talk, |_| {});
+                state = talk.state.lock();
             }
             if watched.as_ref() == Some(&talk.id) {
                 state.quiet_since = None;
