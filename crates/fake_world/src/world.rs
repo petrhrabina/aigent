@@ -452,11 +452,11 @@ fn builders(world: &FakeWorld) {
     world.add_run("release", &interface, None, 28 * HOUR, None, true);
 }
 
-/// Without projects, workflows and threads, and those fail to load the first time.
+/// Without projects, workflows and threads, and those fail to load the first two times.
 fn phpilot(world: &FakeWorld) {
     let pages = real_pages(&PHPILOT, &[("Samples", "samples/README.md")]);
     let (phpilot, _) = workspace(world, ("phpilot", "main"), &[], &PHPILOT, pages);
-    world.fail_threads_once(&phpilot);
+    world.fail_threads(&phpilot);
 }
 
 fn zed_fork(world: &FakeWorld) {

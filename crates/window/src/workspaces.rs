@@ -21,7 +21,10 @@ impl WindowState {
         cx.observe(workspaces, |this, _, cx| this.changed(cx))
             .detach();
         cx.subscribe(workspaces, |this, _, event, cx| match event {
-            Event::Listed => this.keep_workspace_selected(cx),
+            Event::Listed => {
+                this.keep_workspace_selected(cx);
+                this.tell_workspaces(cx);
+            }
             Event::Added(workspace) => {
                 this.leave(Leaving::Workspace(workspace.clone()), cx);
             }

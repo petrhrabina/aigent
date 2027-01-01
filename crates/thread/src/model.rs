@@ -67,6 +67,19 @@ pub enum ThreadStatus {
     Failed,
 }
 
+/// What the user should know of some threads, the more serious the greater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Attention {
+    /// One has finished while the user was not looking at it.
+    Done,
+    /// Claude works in one.
+    Working,
+    /// One waits for an answer of the user.
+    Waiting,
+    /// The last answer in one has ended with an error.
+    Failed,
+}
+
 /// A thread with its conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadDetail {
@@ -141,6 +154,21 @@ pub fn main_thread<'a>(
         .max_by_key(|thread| thread.modified)
 }
 
+/// The most serious of what the threads want the user to know. Those that are put away want nothing.
+pub fn attention<'a>(
+    threads: impl IntoIterator<Item = &'a Thread>,
+) -> Option<Attention> {
+    let threads = threads.into_iter().filter(|it| !it.archived);
+    threads
+        .filter_map(|thread| match thread.status {
+            ThreadStatus::Idle => thread.unread.then_some(Attention::Done),
+            ThreadStatus::Working => Some(Attention::Working),
+            ThreadStatus::Waiting => Some(Attention::Waiting),
+            ThreadStatus::Failed => Some(Attention::Failed),
+        })
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +235,46 @@ mod tests {
         assert_eq!(main_thread(&worktree, &threads), Some(&threads[1]));
         threads[1].archived = true;
         assert_eq!(main_thread(&worktree, &threads), Some(&threads[0]));
+    }
+
+    #[test]
+    fn the_most_serious_state_wants_the_attention() {
+        use ThreadStatus::{Failed, Idle, Waiting, Working};
+        let of = |threads: &[(ThreadStatus, bool, bool)]| {
+            let threads = threads.iter().map(|(status, unread, archived)| Thread {
+                id: ThreadId::new("1"),
+                profile: ProfileId::new("main"),
+                title: "Thread".into(),
+                cwd: "/shop".into(),
+                project: None,
+                status: *status,
+                created: SystemTime::UNIX_EPOCH,
+                modified: SystemTime::UNIX_EPOCH,
+                archived: *archived,
+                unread: *unread,
+            });
+            attention(&threads.collect::<Vec<_>>())
+        };
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[(Idle, false, false)]), None);
+
+        // Each next one outweighs those before it, wherever it is in the list.
+        let mut threads = vec![(Idle, false, false)];
+        for (status, unread, expected) in [
+            (Idle, true, Attention::Done),
+            (Working, false, Attention::Working),
+            (Waiting, false, Attention::Waiting),
+            (Failed, false, Attention::Failed),
+        ] {
+            threads.push((status, unread, false));
+            assert_eq!(of(&threads), Some(expected));
+            threads.rotate_right(1);
+            assert_eq!(of(&threads), Some(expected));
+        }
+
+        // One that is put away is not in sight, so nobody could find it.
+        assert_eq!(of(&[(Failed, true, true), (Idle, true, true)]), None);
+        let with_archived = [(Failed, true, true), (Working, false, false)];
+        assert_eq!(of(&with_archived), Some(Attention::Working));
     }
 }

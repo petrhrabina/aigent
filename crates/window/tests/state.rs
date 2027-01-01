@@ -19,7 +19,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
 use project::ProjectId;
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
-use thread::{Conversations, ThreadId, ThreadStatus, Threads};
+use thread::{Attention, Conversations, ThreadId, ThreadStatus, Threads};
 use window::{
     Answer, CloseWindow, Layout, LocalStore, Notice, NoticeLevel, Panel, PanelSizes,
     Store, TabKind, View, WindowPlace, WindowState,
@@ -181,6 +181,65 @@ fn everything_of_the_first_workspace_is_loaded(cx: &mut TestAppContext) {
         assert_eq!(state.view, View::Overview);
     });
     test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn what_the_threads_of_all_workspaces_want_is_known_after_a_start(
+    cx: &mut TestAppContext,
+) {
+    let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    let capture = capture("state-attention");
+    let notices = Rc::new(RefCell::new(Vec::new()));
+    let state = cx.new(|cx| {
+        let diagnostics = capture.diagnostics.clone();
+        WindowState::new(world.parts(), diagnostics, Layout::default(), cx)
+    });
+    cx.update(|cx| {
+        let notices = notices.clone();
+        cx.subscribe(&state, move |_, notice: &Notice, _| {
+            notices.borrow_mut().push(notice.title.clone());
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    let test = Test {
+        capture,
+        world,
+        state,
+    };
+    let attention = |index: usize, cx: &TestAppContext| {
+        let id = test.workspaces(cx)[index].id.clone();
+        test.read_with(cx, |state, cx| state.attention_of(&id, cx))
+    };
+    assert_eq!(attention(1, cx), Some(Attention::Working));
+    assert_eq!(attention(4, cx), None);
+    // The threads of one workspace cannot be loaded and one of another is damaged. Nobody has asked for them.
+    assert_eq!(attention(2, cx), None);
+    assert_eq!(*notices.borrow(), [] as [String; 0]);
+    test.capture.expect_errors(&[]);
+
+    // The one that works ends out of sight.
+    let builders = test.workspaces(cx)[1].id.clone();
+    let busy = Conversations::busy(test.world.as_ref());
+    let (_, thread) = busy.iter().find(|(of, _)| *of == builders).unwrap();
+    for (status, expected) in [
+        (ThreadStatus::Waiting, Attention::Waiting),
+        (ThreadStatus::Idle, Attention::Done),
+    ] {
+        let items = long_conversation(3);
+        test.world.give_items(&thread.id, items, status).unwrap();
+        cx.run_until_parked();
+        assert_eq!(attention(1, cx), Some(expected));
+    }
+
+    // One that is added later is known too.
+    test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
+    test.select_workspace(0, cx);
+    let shop = test.workspaces(cx)[5].id.clone();
+    test.read_with(cx, |state, cx| {
+        let threads = state.threads().unwrap().read(cx);
+        assert!(threads.elsewhere().iter().any(|(it, _)| it.id == shop));
+    });
 }
 
 #[gpui_kit::test]

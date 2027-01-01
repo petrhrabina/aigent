@@ -472,10 +472,11 @@ fn broken_things_say_why() {
     let world = world();
     let empty = WorkspaceId::new("phpilot");
     let main = ProfileId::new("main");
-    assert_eq!(
-        loadable::causes(&talks(&world).threads(&empty, &main).unwrap_err()).len(),
-        2
-    );
+    // When the window reads them by itself, and when the user comes.
+    for _ in 0..2 {
+        let error = talks(&world).threads(&empty, &main).unwrap_err();
+        assert_eq!(loadable::causes(&error).len(), 2);
+    }
     assert!(talks(&world).threads(&empty, &main).is_ok());
     assert_eq!(
         Engine::workflows(&world, &empty).unwrap().items,

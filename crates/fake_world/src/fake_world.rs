@@ -31,7 +31,7 @@ mod workspaces;
 mod worktrees;
 mod world;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -105,8 +105,8 @@ struct Data {
     layout: Option<Layout>,
     damaged_threads: HashMap<WorkspaceId, String>,
     next_commit: Option<git::Error>,
-    /// The workspaces whose next load of threads fails.
-    failing_threads: HashSet<WorkspaceId>,
+    /// The workspaces whose threads fail to load, and how many times yet.
+    failing_threads: HashMap<WorkspaceId, usize>,
     next_id: usize,
 }
 

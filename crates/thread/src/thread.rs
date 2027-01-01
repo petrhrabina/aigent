@@ -2,7 +2,8 @@
 //! was said, its name and its archive, the application keeps what it does not know: the project, whether
 //! the user has seen it, the message that is being written and those that wait.
 //!
-//! [`Threads`] has the threads of the workspace in sight and the conversation that is open. It asks
+//! [`Threads`] has the threads of the workspaces, one of which is in sight, and the conversation that is
+//! open. What those of a workspace want the user to know says [`attention`]. It asks
 //! [`Conversations`], which are [`LocalConversations`] over the Claude Code of the person: the list and the
 //! stored conversations are read from its files, and an open thread has a session of its own. [`place`]
 //! says where a thread belongs.
@@ -43,8 +44,8 @@ pub use claude::ClaudeSettings;
 pub use error::Error;
 pub use local::{LocalConversations, Setup};
 pub use model::{
-    Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    checked_title, main_thread, place,
+    Attention, Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, attention, checked_title, main_thread, place,
 };
 pub use state::{Event, Threads};
 

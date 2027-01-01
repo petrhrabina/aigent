@@ -36,7 +36,11 @@ impl FakeWorld {
         items: Vec<Arc<Item>>,
         status: ThreadStatus,
     ) -> Result<(), Error> {
-        self.data().chat_mut(thread)?.give(items, status);
+        self.change_chat(thread, |chat, _| {
+            chat.give(items, status);
+            Ok(())
+        })?;
+        // Also when only the items are others.
         self.threads_changed.send(&News::Changed(thread.clone()));
         Ok(())
     }
@@ -219,8 +223,9 @@ impl FakeWorld {
             .insert(workspace.clone(), file.to_string());
     }
 
-    pub(crate) fn fail_threads_once(&self, workspace: &WorkspaceId) {
-        self.data().failing_threads.insert(workspace.clone());
+    /// The threads fail to load when the window reads them by itself, and once more when the user comes.
+    pub(crate) fn fail_threads(&self, workspace: &WorkspaceId) {
+        self.data().failing_threads.insert(workspace.clone(), 2);
     }
 }
 
@@ -240,7 +245,10 @@ impl Conversations for FakeWorld {
     ) -> Result<Listing<Thread, Error>, Error> {
         let (mut data, _) = self.threads_now();
         data.known_workspace(workspace)?;
-        if data.failing_threads.remove(workspace) {
+        if let Some(left) = data.failing_threads.get_mut(workspace)
+            && *left > 0
+        {
+            *left -= 1;
             return Err(Error::claude(
                 "The threads cannot be loaded",
                 Error::claude(

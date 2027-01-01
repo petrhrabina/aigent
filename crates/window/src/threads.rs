@@ -10,8 +10,8 @@ use loadable::Loadable;
 use project::{Project, ProjectId};
 use settings::Preferences;
 use thread::{
-    Error, Event, Place, Profile, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Threads, place,
+    Attention, Error, Event, Place, Profile, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Threads, place,
 };
 use workspace::{Workspace, WorkspaceId};
 use worktree::{Worktree, WorktreeId};
@@ -56,6 +56,15 @@ impl WindowState {
         }
     }
 
+    /// Lets the threads of all workspaces be known, not only of the one in sight.
+    pub(crate) fn tell_workspaces(&self, cx: &mut Context<Self>) {
+        let workspaces = self.workspaces(cx).ready().cloned();
+        // A list that cannot be read says nothing about those that are known.
+        if let (Some(threads), Some(workspaces)) = (&self.threads, workspaces) {
+            threads.update(cx, |it, cx| it.know(workspaces, cx));
+        }
+    }
+
     // What there is
 
     /// The threads with the open conversation. `None` when the window has no Claude.
@@ -88,6 +97,17 @@ impl WindowState {
     pub fn all_threads<'a>(&self, cx: &'a App) -> &'a [Thread] {
         let threads = self.read_threads(cx);
         threads.map_or(&[], |it| it.list().items())
+    }
+
+    /// The most serious of what the threads of any workspace want the user to know. `None` also before they
+    /// are read.
+    #[must_use]
+    pub fn attention_of(
+        &self,
+        workspace: &WorkspaceId,
+        cx: &App,
+    ) -> Option<Attention> {
+        self.read_threads(cx)?.attention_of(workspace)
     }
 
     /// The thread of the workspace with this id.
@@ -324,11 +344,8 @@ impl WindowState {
 
     /// Reads the threads of the other workspaces, for the palette. It is done each time that it opens.
     pub fn load_threads_elsewhere(&mut self, cx: &mut Context<Self>) {
-        let shown = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let mut others = self.workspaces(cx).items().to_vec();
-        others.retain(|it| Some(&it.id) != shown.as_ref());
         if let Some(threads) = &self.threads {
-            threads.update(cx, |it, cx| it.look_elsewhere(others, cx));
+            threads.update(cx, Threads::look_elsewhere);
         }
     }
 
