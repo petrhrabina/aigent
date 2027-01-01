@@ -10,5 +10,31 @@ exclude_globs = [
   "crates/fake_world/**",
 ]
 
-# Flags are joined by `|`, and `^` joins them the same when they are not the same flag.
-exclude_re = ["replace \\| with \\^"]
+# What no test can notice, each with its reason. They have no numbers of lines, which change, so one that would
+# leave out its neighbours too is not here.
+exclude_re = [
+  # Flags are joined by `|`, and `^` joins them the same when they are not the same flag.
+  'replace \| with \^',
+
+  # Only a word in the log is another one.
+  'replace match guard reason\.is_empty\(\) with (true|false) in Threads::answer$',
+  'replace match guard fault\.is_end\(\) with (true|false) in Shared::learn_context$',
+  # The same thread is put in the place of its copy.
+  'replace match guard listed == thread with false in Threads::put$',
+  # The number of a session grows at its end too, and nothing comes from one that has ended.
+  'replace \+= with \*= in Shared::open_session$',
+
+  # After the last line the kit gives the end of the text too.
+  'replace < with <= in range_of$',
+  # Only work in vain: a large file is compared in the background, equal texts are not shared, and the records
+  # of closed files are thrown away later.
+  'replace \|\| with && in Document::look_at_changes$',
+  'replace Disk::share with \(\)$',
+  'replace > with >= in Openings::folder$',
+  # A server may not offer what starts after the caret.
+  'replace > with < in Offered::kit_item$',
+  # What is offered is decided again with the answer.
+  'CompletionProvider for Provider>::is_completion_trigger -> bool with true$',
+  # There is no other provider that it could be told from.
+  'CodeActionProvider for Provider>::id -> SharedString with Default::default\(\)$',
+]
