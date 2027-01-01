@@ -461,18 +461,19 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
     assert!(!look(&test.main), "the window works over it");
     assert!(look(&other), "it has ended and started again");
 
-    // An open document needs it.
+    // A document that is open there holds it no longer than the window does.
     let copies = LocalCopies::new(
         test.parts.folders().clone(),
         fs::Watches::new().unwrap(),
         buffer::OpenFiles::default(),
     );
-    let document = copies.open(&other, "a.txt").unwrap();
+    test.parts.folders().show(std::slice::from_ref(&other));
+    let _document = copies.open(&other, "a.txt").unwrap();
     thread::sleep(idle * 5);
-    assert!(!look(&other));
-    drop(document);
+    assert!(!look(&other), "the window works over it");
+    test.parts.folders().show(&[]);
     thread::sleep(idle * 5);
-    assert!(look(&other));
+    assert!(look(&other), "it has ended under the open document");
 }
 
 #[test]
