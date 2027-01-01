@@ -13,6 +13,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # The tests are many large programs and the linker ran out of the disk. Nothing here needs these two.
+    - run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+        df -h /
+      if: inputs.builds == 'true'
+      shell: bash
     # The version is in rust-toolchain.toml.
     - run: rustup toolchain install
       shell: bash
