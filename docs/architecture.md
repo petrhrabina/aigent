@@ -11,15 +11,18 @@ přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, j
 
 | Pojem | Co to je |
 |---|---|
-| Workspace | codebase s hlavní složkou, má stránky, workflows, projekty a vlastní threads |
-| Project | dlouhodobý kontext práce, nezaniká |
-| Worktree | místo práce na projektu s vlastní složkou a větví, vzniká a zaniká, má jeden hlavní thread |
-| Thread | rozhovor s Claudem. Řadí se podle složky (`cwd`), odkaz na projekt platí, jen když složka není žádný worktree |
+| Workspace | složka, ve které se pracuje, se záložkou nahoře: repozitář, nebo jeho worktree. Má vlastní soubory, git, terminály a threads |
+| Repozitář | hlavní složka (`Workspace::owner`). Patří jí projekty, stránky, záznamy, workflows a běhy, její worktrees je mají společné |
+| Worktree | složka s vlastní větví, vzniká a zaniká. Otevřený worktree je workspace |
+| Project | větší celek práce: jméno, popis a stránky o něm. Je v panelu Pages, threads ani běhy nemá |
+| Thread | rozhovor s Claudem ve složce. Je v záložce otevřeného worktree, ve kterém běží, jinak u repozitáře (`thread::home`) |
 | Agent | agent uvnitř workflow, řídí ho program |
+| Běh | jeden průchod workflow. Pracuje ve složce záložky, ze které se spustil |
 | Draft | `workflow::Draft`: workflow otevřené v editoru, žije jako jeho záložka (`TabKind::Workflow`) |
-| View | co ukazuje záložka stránky (`window::View`): přehled, projekt, stránka dokumentace, workflow, problémy, nastavení |
-| Root | worktree nebo hlavní složka, nad kterou pracují nástroje. Následuje otevřený thread, záložka souboru má vlastní `cwd` |
-| Preset | pojmenovaná volba modelu, úsilí a režimu Clauda. Profil je složka Claude Code a její presety, v threadech `thread::Profile` |
+| View | co ukazuje záložka stránky (`window::View`): přehled, stránka dokumentace, workflow, problémy, nastavení |
+| Panel | co je vlevo vedle lišty ikon (`window::Panel`): soubory, hledání, změny, reference, stránky, workflows |
+| Profile | složka Claude Code a presety, které se v ní nabízejí, z `settings.toml`. Thread si pamatuje svůj |
+| Preset | pojmenovaná volba modelu, úsilí a režimu Clauda |
 
 ## Jedna část
 
@@ -67,7 +70,7 @@ v [Události a příkazy](#události-a-příkazy).
 
 - `<část>` nezávisí na žádném `*_view`, na `ui`, `workbench` ani `app`.
 - `<část>_view` nezávisí na jiném `*_view`, stav jiné části čte z její entity. Výjimka jsou přehledy
-  (`sidebar`, `overview`, `project_view`), které skládají panely, řádky a ikony více částí.
+  (`sidebar`, `overview`), které skládají panely, řádky a ikony více částí.
 - `window` drží, co je otevřené, kde uživatel je, cestu zpět a otázky před zavřením. Spojuje entity
   částí a říká jim, nad čím pracují. `LocalParts` v něm skládá skutečné implementace.
 - `workbench` kreslí okno: záložky, panely, stavový řádek, paletu, menu a klávesy.
@@ -76,9 +79,10 @@ v [Události a příkazy](#události-a-příkazy).
 - Změna crate přeloží znovu všechny, které na něm stojí, i nepřímo. Kolik jich je, hlídá pravidlo
   `rebuild-count`: číslo v `xtask/rebuilds.txt` smí jen klesat.
 
-Nahoře v okně jsou dvě řady záložek: workspaces se stavem svých threads, pod nimi větev a threads vybraného
-workspace. Střed má vlastní pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka, je v panelu
-vpravo.
+Nahoře v okně jsou dvě řady záložek: workspaces se stavem svých threads, worktree hned za svým repozitářem, a pod
+nimi větev jako text a threads vybraného workspace. Na levém okraji je lišta ikon, která přepíná panely a je vidět,
+i když je panel schovaný. Střed má vlastní pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka,
+je v panelu vpravo.
 
 ## Události a příkazy
 
