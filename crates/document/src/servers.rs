@@ -209,6 +209,28 @@ impl Document {
         }));
     }
 
+    /// The folder came in sight again. Its servers can have ended meanwhile, and the question starts them. While
+    /// they go on, nothing is asked about the text again: others say that they have changed.
+    pub fn return_to_servers(&mut self, cx: &mut Context<Self>) {
+        if self.editor.is_none() || self.disk.too_large().is_some() {
+            return;
+        }
+        let asked = self.ask("abilities", |it| it.abilities(), cx);
+        self.servers.learning = Some(cx.spawn(async move |this, cx| {
+            let Ok(abilities) = asked.await else {
+                return;
+            };
+            let taken = this.update(cx, |this, cx| {
+                if this.servers.abilities != abilities {
+                    this.take_abilities(abilities, cx);
+                }
+            });
+            if let Err(error) = taken {
+                tracing::debug!(%error, "a document was closed before its servers");
+            }
+        }));
+    }
+
     fn take_abilities(&mut self, abilities: Abilities, cx: &mut Context<Self>) {
         let Some((editor, _)) = self.editor.clone() else {
             return;

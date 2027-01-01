@@ -500,26 +500,30 @@ fn two_workspaces_keep_what_is_their_own(cx: &mut TestAppContext) {
         test.write(&format!("draft of {name}"), cx);
     }
 
-    let mut expected = names.map(|name| format!("of {name}\n"));
-    for (from, to) in [(1, 0), (0, 1), (1, 0), (0, 1)] {
+    // Each has its text that is not saved, with the caret and the undo.
+    for (from, to) in [(1, 0), (0, 1)] {
         let name = names[from];
         is_in(name, cx);
         test.go_to_file("notes", "notes.md", cx);
-        assert_eq!(test.text(cx), expected[from]);
-        test.write("mine ", cx);
+        test.press("cmd-right", cx);
+        test.write(" mine", cx);
         go_to(names[to], cx);
-        // Without an answer the user stays, with the text.
-        assert_eq!(test.question(cx).unwrap().files, ["notes.md"]);
-        test.press("escape", cx);
+        is_in(names[to], cx);
+        assert!(test.question(cx).is_none());
+    }
+    for (from, to) in [(1, 0), (0, 1), (1, 0), (0, 1)] {
+        let name = names[from];
         is_in(name, cx);
         assert_eq!(test.tabs(cx), ["notes.md, not saved"]);
-        go_to(names[to], cx);
-        test.click("save-files", cx);
-        is_in(names[to], cx);
-        expected[from].insert_str(0, "mine ");
-        for (folder, text) in folders.iter().zip(&expected) {
-            assert_eq!(on_disk(folder, "notes.md"), *text);
+        assert_eq!(test.text(cx), format!("of {name} mine\n"));
+        test.click_center_tab(1, cx);
+        test.press("cmd-z", cx);
+        assert_eq!(test.text(cx), format!("of {name}\n"));
+        test.write(" mine", cx);
+        for (folder, name) in folders.iter().zip(names) {
+            assert_eq!(on_disk(folder, "notes.md"), format!("of {name}\n"));
         }
+        go_to(names[to], cx);
 
         let name = names[to];
         test.until("the thread", cx, |it, cx| {
@@ -529,13 +533,11 @@ fn two_workspaces_keep_what_is_their_own(cx: &mut TestAppContext) {
             });
             tabs == [format!("echo hello {name}")]
         });
-        assert_eq!(test.tabs(cx), [""; 0]);
         assert_eq!(test.terminals(cx).len(), 1, "{name}");
         assert!(test.screen(cx).contains(&format!("{name}-42")));
         let thread = test.thread(name, cx);
-        if test.look(cx, |state, _| state.shown_thread().is_none()) {
-            test.click(tab_id("thread-tab", &thread), cx);
-        }
+        let shown = test.look(cx, |state, _| state.shown_thread().cloned());
+        assert_eq!(shown, Some(thread));
         assert_eq!(test.answers(cx), [format!("hello {name}")]);
         assert_eq!(test.message(cx), format!("draft of {name}"));
         // The tools are over its folder.
@@ -1021,11 +1023,12 @@ fn what_fails_is_told_once_and_the_window_goes_on(cx: &mut TestAppContext) {
     test.press("cmd-shift-p", cx);
     test.press("cmd-a", cx);
     test.choose(":other", "other", cx);
-    // The editor has the only text of the file that went with the folder.
-    assert_eq!(test.question(cx).unwrap().files, ["a.md"]);
-    test.click("discard-files", cx);
     test.go_to_file("c.md", "c.md", cx);
     assert_eq!(test.text(cx), "c\n");
+    // The editor has the only text of the file that went with the folder.
+    test.act(cx, |state, cx| assert!(!state.close_window(cx)));
+    assert_eq!(test.question(cx).unwrap().files, ["a.md in shop"]);
+    test.press("escape", cx);
     test.expect_rest(cx);
     assert_eq!(test.take_told(), [""; 0]);
     test.capture.expect_errors(&[

@@ -294,12 +294,13 @@ impl WindowState {
             tracing::error!("a worktree is not removed before the user is asked");
             return;
         };
-        let id = removed.worktree.id;
-        if self.data.run_worktree.as_ref() == Some(&id) {
-            self.data.run_worktree = None;
-        }
+        let worktree = removed.worktree;
+        let id = worktree.id.clone();
         if self.data.root.as_ref() == Some(&id) {
             self.set_root(None, cx);
+        }
+        for desk in self.data.desks_mut() {
+            desk.forget_worktree(&worktree);
         }
         self.worktrees
             .update(cx, |it, cx| it.remove(&id, loss, with_branch, cx));

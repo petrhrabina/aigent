@@ -6,21 +6,15 @@ use std::sync::Arc;
 
 use diagnostics::Failure;
 use git::{Change, Changes, Diff, Event, Patch, Status};
-use gpui_kit::{App, AppContext, Context, Entity, Subscription};
+use gpui_kit::{App, AppContext, Context, Entity};
 use language::Language;
 use transcript::FileEdit;
 
-use crate::data::{EditorTab, TabKind, ThrowAway};
+use crate::data::{Desk, EditorTab, OpenDiff, TabKind, ThrowAway};
 use crate::{NoticeLevel, WindowState};
 
 /// The patch of a diff, with the error of git.
 type Shown = loadable::Loadable<Arc<Patch>, git::Error>;
-
-/// The diff of an open tab.
-pub(crate) struct OpenDiff {
-    diff: Entity<Diff>,
-    _watches: [Subscription; 2],
-}
 
 impl WindowState {
     /// Joins the changes to the window.
@@ -83,7 +77,7 @@ impl WindowState {
     /// The patch of the selected tab. `None` for a tab of another kind.
     #[must_use]
     pub fn active_diff<'a>(&self, cx: &'a App) -> Option<&'a Shown> {
-        let open = self.diffs.get(self.data.active_tab()?)?;
+        let open = self.data.diffs.get(self.data.active_tab()?)?;
         Some(open.diff.read(cx).patch())
     }
 
@@ -193,7 +187,7 @@ impl WindowState {
 
     /// Reads the diff of the tab again, or for the first time.
     pub(crate) fn load_diff(&mut self, tab: &EditorTab, cx: &mut Context<Self>) {
-        if !self.diffs.contains_key(tab) {
+        if !self.data.diffs.contains_key(tab) {
             let Some(diff) = self.new_diff(tab, cx) else {
                 return;
             };
@@ -214,9 +208,9 @@ impl WindowState {
                 diff,
                 _watches: watches,
             };
-            self.diffs.insert(tab.clone(), open);
+            self.data.diffs.insert(tab.clone(), open);
         }
-        if let Some(open) = self.diffs.get(tab) {
+        if let Some(open) = self.data.diffs.get(tab) {
             open.diff.clone().update(cx, Diff::look);
         }
     }
@@ -295,8 +289,8 @@ impl WindowState {
         }
         let selected = self.data.active_tab().cloned();
         let mut is_stale = stale.into_iter();
-        let (data, diffs) = (&mut self.data, &mut self.diffs);
-        data.tabs.retain(|tab| {
+        let Desk { tabs, diffs, .. } = &mut *self.data;
+        tabs.retain(|tab| {
             let is_kept = is_stale.next() != Some(true);
             if !is_kept {
                 diffs.remove(tab);

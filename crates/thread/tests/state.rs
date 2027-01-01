@@ -410,6 +410,45 @@ fn a_workspace_that_is_known_is_shown_at_once(cx: &mut TestAppContext) {
     }
 }
 
+/// The panel would blink with each look elsewhere.
+#[gpui_kit::test]
+fn the_open_conversation_is_here_at_once_after_a_return(cx: &mut TestAppContext) {
+    let (_, threads) = shown(cx);
+    know(&threads, &["shop"], cx);
+    let go_to = |name: &str, cx: &mut TestAppContext| {
+        let workspace = Some(WorkspaceId::new(name));
+        threads.update(cx, |it, cx| it.show(workspace, cx));
+        in_sight(&threads, cx)
+    };
+    open(&threads, "main-a", cx);
+    cx.run_until_parked();
+    assert_eq!(go_to("shop", cx), None);
+    cx.run_until_parked();
+    assert_eq!(go_to("app", cx).as_deref(), Some("main-a"));
+    // Another one is not shown in its place.
+    open(&threads, "main-b", cx);
+    assert_eq!(in_sight(&threads, cx), None);
+    cx.run_until_parked();
+    assert_eq!(go_to("shop", cx), None);
+
+    // What is gone is not kept, nor that of another account.
+    open(&threads, "main-a", cx);
+    cx.run_until_parked();
+    go_to("app", cx);
+    know(&threads, &[], cx);
+    assert_eq!(go_to("shop", cx), None);
+    know(&threads, &["shop"], cx);
+    go_to("app", cx);
+    open(&threads, "main-b", cx);
+    cx.run_until_parked();
+    go_to("shop", cx);
+    threads.update(cx, |it, cx| {
+        let work = it.profiles().items()[1].clone();
+        it.select(work, cx);
+    });
+    assert_eq!(go_to("app", cx), None);
+}
+
 #[gpui_kit::test]
 fn another_account_and_a_removal_forget_what_was_known(cx: &mut TestAppContext) {
     let (talks, threads) = shown(cx);

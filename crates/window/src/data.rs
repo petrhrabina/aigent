@@ -1,10 +1,12 @@
 //! The data of the application and questions about them.
 
 use document::FileId;
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
 
-use git::Change;
+use git::{Change, Diff};
+use gpui_kit::{Entity, Subscription};
 use lsp::Utf16Position;
 use page::Scope;
 use project::ProjectId;
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thread::{Thread, ThreadId};
 use transcript::FileEdit;
-use workflow::{BusyRun, WorkflowId};
+use workflow::{BusyRun, RunId, WorkflowId};
 use workspace::{Workspace, WorkspaceId};
 use worktree::Loss;
 use worktree::{Worktree, WorktreeId};
@@ -140,13 +142,19 @@ pub struct RunningProgram {
     pub name: String,
 }
 
-/// What the user has asked for that closes files or ends programs.
+/// A tab of a workspace, which need not be the one in sight.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TabOf {
+    pub workspace: WorkspaceId,
+    pub tab: EditorTab,
+}
+
+/// What the user has asked for that closes files or ends programs. A switch to another workspace does
+/// neither.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leaving {
-    Tab(EditorTab),
+    Tab(TabOf),
     Terminal(terminal::Id),
-    /// A switch to another workspace.
-    Workspace(Workspace),
     RemovedWorkspace(WorkspaceId),
     RemovedWorktree(RemovedWorktree),
     Window,
@@ -163,7 +171,7 @@ pub(crate) struct RemovedWorktree {
 /// Texts, the work of Claude or a program in a terminal would be lost, so the user is asked first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
-    /// The paths of the files.
+    /// The paths of the files. One that is only in a workspace out of sight has its name too.
     pub files: Vec<String>,
     /// The threads whose Claude would end in the middle of something.
     pub threads: Vec<Thread>,
@@ -259,26 +267,34 @@ pub struct PanelSizes {
     pub thread_width: Option<f32>,
 }
 
-/// What the window remembers of itself. The parts hold the rest.
+/// The diff of an open tab.
+pub(crate) struct OpenDiff {
+    pub diff: Entity<Diff>,
+    pub _watches: [Subscription; 2],
+}
+
+/// Where the user was in a workspace at the end of the last run.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Left {
+    /// The id of the thread in the panel, `None` when that was closed.
+    pub thread: Option<String>,
+    /// The folder of the worktree that the tools work over, `None` is the main one.
+    pub root: Option<PathBuf>,
+}
+
+/// What is open in one workspace, and where the user is in it. It stays as it is while another workspace is
+/// in sight.
 #[derive(Default)]
-pub struct Data {
-    /// The selected workspace. `None` until they are loaded or when there is none.
+pub struct Desk {
+    /// Whose it is. `None` until the workspaces are loaded or when there is none.
     pub workspace: Option<Workspace>,
-    /// The id of the workspace that was selected last, in the last run too.
-    pub(crate) last_workspace: Option<String>,
     /// The project the user has entered.
     pub project: Option<ProjectId>,
     /// What is in the tab of the page.
     pub view: View,
     /// What is in the sidebar.
     pub panel: Panel,
-    /// Whether the sidebar is hidden.
-    pub is_sidebar_collapsed: bool,
-    /// The bottom panel with the terminals.
-    pub is_bottom_open: bool,
-    /// What the user has dragged them to.
-    pub panel_sizes: PanelSizes,
-    pub(crate) place: Option<WindowPlace>,
     /// The way the user came here.
     pub back: Vec<Location>,
     /// Where they returned from.
@@ -303,12 +319,10 @@ pub struct Data {
     pub tabs: Vec<EditorTab>,
     /// The index of the selected one. `None` is the tab of the page.
     pub tab: Option<usize>,
+    /// The diffs of those tabs that were seen. One is read again only when its tab is in sight.
+    pub(crate) diffs: HashMap<EditorTab, OpenDiff>,
     /// The edits of Claude that have a tab, by the number in its kind.
     pub(crate) edits: HashMap<u32, FileEdit>,
-    /// What the user has to answer before changes are thrown away.
-    pub throw_away: Option<ThrowAway>,
-    /// What the user has to answer before unsaved files are closed.
-    pub question: Option<Question>,
     /// The line and the column the editor is to jump to once the file is loaded, from one.
     pub reveal: Option<Reveal>,
     /// How many characters from there it is to select.
@@ -320,9 +334,72 @@ pub struct Data {
     pub run_project: Option<ProjectId>,
     /// The worktree of that project, `None` is the main folder.
     pub run_worktree: Option<WorktreeId>,
+    /// The run that is open on the page of its workflow.
+    pub(crate) run: Option<RunId>,
 }
 
-impl Data {
+/// What the window remembers of itself. The parts hold the rest. The [`Desk`] in sight is read as if its
+/// fields were here.
+#[derive(Default)]
+pub struct Data {
+    pub(crate) desk: Desk,
+    /// Those of the workspaces out of sight where the user was, the last left one at the end.
+    pub(crate) parked: Vec<Desk>,
+    /// What the last run has left of the workspaces where the user was not yet in this one, by their ids.
+    pub(crate) left: BTreeMap<String, Left>,
+    /// The id of the workspace that was selected last, in the last run too.
+    pub(crate) last_workspace: Option<String>,
+    /// Whether the sidebar is hidden.
+    pub is_sidebar_collapsed: bool,
+    /// The bottom panel with the terminals.
+    pub is_bottom_open: bool,
+    /// What the user has dragged them to.
+    pub panel_sizes: PanelSizes,
+    pub(crate) place: Option<WindowPlace>,
+    /// What the user has to answer before changes are thrown away.
+    pub throw_away: Option<ThrowAway>,
+    /// What the user has to answer before unsaved files are closed.
+    pub question: Option<Question>,
+}
+
+impl Deref for Data {
+    type Target = Desk;
+
+    fn deref(&self) -> &Desk {
+        &self.desk
+    }
+}
+
+impl DerefMut for Data {
+    fn deref_mut(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
+}
+
+impl Panel {
+    /// What stays of it where nothing is open yet: neither a project nor a list of places.
+    pub(crate) fn of_new(self) -> Self {
+        match self {
+            Self::Project | Self::ProjectPages | Self::Places => Self::Main,
+            panel => panel,
+        }
+    }
+}
+
+impl Desk {
+    pub(crate) fn is_of(&self, workspace: &WorkspaceId) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(|it| it.id == *workspace)
+    }
+
+    /// Whether something is open from the folder, or the tools work over it.
+    pub(crate) fn is_over(&self, cwd: &Path) -> bool {
+        self.workspace.as_ref().is_some_and(|it| it.cwd == cwd)
+            || self.root_cwd.as_deref() == Some(cwd)
+            || self.tabs.iter().any(|it| it.cwd == cwd)
+    }
+
     /// The folder the tools work over: the selected worktree, or else the main folder.
     #[must_use]
     pub fn cwd(&self) -> Option<PathBuf> {
@@ -356,6 +433,140 @@ impl Data {
             .filter(|_| self.is_thread_open)
     }
 
+    /// Shows a page. That selects its tab too, or the change would not be seen behind a file.
+    pub(crate) fn set_view(&mut self, view: View) {
+        self.view = view;
+        self.tab = None;
+    }
+
+    pub(crate) fn set_thread(&mut self, thread: ThreadId) {
+        self.last_thread = Some(thread.to_string());
+        self.selected_thread = Some(thread);
+        self.is_thread_open = true;
+    }
+
+    /// Closes the panel of the thread and forgets which it was.
+    pub(crate) fn forget_thread(&mut self) {
+        if self.selected_thread.take().is_some() {
+            self.last_thread = None;
+        }
+        self.is_thread_open = false;
+    }
+
+    /// The worktree is gone, or is about to go.
+    pub(crate) fn forget_worktree(&mut self, worktree: &Worktree) {
+        if self.run_worktree.as_ref() == Some(&worktree.id) {
+            self.run_worktree = None;
+        }
+        if self.root_cwd.as_ref() == Some(&worktree.cwd) {
+            self.root = None;
+            self.root_cwd = None;
+        }
+    }
+
+    /// Takes the tab out. One that was selected gives the selection to its neighbour on the left, and the last
+    /// one to the page. Returns whether it was there.
+    pub(crate) fn remove(&mut self, tab: &EditorTab) -> bool {
+        let Some(index) = self.tabs.iter().position(|it| it == tab) else {
+            return false;
+        };
+        self.tabs.remove(index);
+        self.diffs.remove(tab);
+        if let TabKind::Edit(number) = tab.kind {
+            self.edits.remove(&number);
+        }
+        let selected = self.tab.filter(|_| !self.tabs.is_empty());
+        self.tab = selected.map(|it| {
+            if it >= index {
+                it.saturating_sub(1)
+            } else {
+                it
+            }
+        });
+        true
+    }
+
+    /// Takes all tabs out.
+    pub(crate) fn clear_tabs(&mut self) {
+        self.tabs.clear();
+        self.diffs.clear();
+        self.edits.clear();
+        self.tab = None;
+    }
+
+    /// Only the open files of it, for a workspace that is loaded anew.
+    fn only_files(self) -> Self {
+        Self {
+            panel: self.panel.of_new(),
+            wanted_root: self.root_folder(),
+            workspace: self.workspace,
+            tabs: self.tabs,
+            tab: self.tab,
+            diffs: self.diffs,
+            edits: self.edits,
+            recent_tabs: self.recent_tabs,
+            ..Self::default()
+        }
+    }
+}
+
+impl Data {
+    /// The desks of all workspaces, the one in sight is the first.
+    pub(crate) fn desks(&self) -> impl Iterator<Item = &Desk> {
+        std::iter::once(&self.desk).chain(&self.parked)
+    }
+
+    /// The same to be changed.
+    pub(crate) fn desks_mut(&mut self) -> impl Iterator<Item = &mut Desk> {
+        std::iter::once(&mut self.desk).chain(&mut self.parked)
+    }
+
+    pub(crate) fn desk_mut(&mut self, workspace: &WorkspaceId) -> Option<&mut Desk> {
+        self.desks_mut().find(|it| it.is_of(workspace))
+    }
+
+    /// Puts the desk of the workspace in sight, as it was left, and parks the one of now. One that is shown
+    /// already is made anew with its files. `None` is no workspace.
+    pub(crate) fn go_to(&mut self, workspace: Option<Workspace>) {
+        let before = std::mem::take(&mut self.desk);
+        let id = workspace.as_ref().map(|it| &it.id);
+        if id.is_some_and(|it| before.is_of(it)) {
+            self.desk = before.only_files();
+        } else {
+            let known = self
+                .parked
+                .iter()
+                .position(|desk| id.is_some_and(|it| desk.is_of(it)));
+            self.desk = if let Some(known) = known {
+                self.parked.remove(known)
+            } else {
+                let left = id.and_then(|it| self.left.remove(it.as_str()));
+                let Left { thread, root } = left.unwrap_or_default();
+                Desk {
+                    panel: before.panel.of_new(),
+                    last_thread: thread,
+                    wanted_root: root,
+                    ..Desk::default()
+                }
+            };
+            if before.workspace.is_some() {
+                self.parked.push(before);
+            }
+        }
+        // Its list is not here any more.
+        if self.desk.panel == Panel::Places {
+            self.desk.panel = Panel::Main;
+        }
+        self.desk.workspace = workspace;
+        self.throw_away = None;
+    }
+
+    /// Forgets the workspace out of sight, and returns the tabs that it had.
+    pub(crate) fn take_parked(&mut self, workspace: &WorkspaceId) -> Vec<EditorTab> {
+        let gone = self.parked.extract_if(.., |it| it.is_of(workspace));
+        gone.flat_map(|it| it.tabs).collect()
+    }
+
     /// What is added to a problem. Without the texts of documents and messages, those would flood
     /// the journal.
     pub fn snapshot(&self) -> Value {
@@ -374,6 +585,7 @@ impl Data {
             "history": [self.back.len(), self.forward.len()],
             "run_project": self.run_project.as_ref().map(ProjectId::as_str),
             "run_worktree": self.run_worktree.as_ref().map(WorktreeId::as_str),
+            "parked": self.parked.len(),
         })
     }
 }

@@ -815,6 +815,33 @@ impl Test {
         threads.into_iter().map(|it| it.title).collect()
     }
 
+    /// How many files are open, in whatever workspace.
+    fn open_files(&self, cx: &TestAppContext) -> usize {
+        self.read_with(cx, |state, cx| {
+            state.documents().unwrap().read(cx).files().count()
+        })
+    }
+
+    /// How many times the world has done it, by the log of the run.
+    fn calls(&self, operation: &str) -> usize {
+        let log = fs::read_to_string(self.capture.diagnostics.run_file()).unwrap();
+        let done = format!("{operation} is done");
+        log.lines().filter(|line| line.contains(&done)).count()
+    }
+
+    /// The titles of the notifications from now on.
+    fn notices(&self, cx: &mut TestAppContext) -> Rc<RefCell<Vec<String>>> {
+        let notices = Rc::new(RefCell::new(Vec::new()));
+        let told = notices.clone();
+        cx.update(|cx| {
+            cx.subscribe(&self.state, move |_, notice: &Notice, _| {
+                told.borrow_mut().push(notice.title.clone());
+            })
+            .detach();
+        });
+        notices
+    }
+
     /// Counts how many times the window was to be closed.
     fn count_closing(&self, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
         let count = Rc::new(Cell::new(0));
@@ -942,22 +969,23 @@ fn a_window_waits_for_the_save_under_way(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
+fn a_switch_asks_nothing_and_what_is_lost_is_asked_about_later(
+    cx: &mut TestAppContext,
+) {
     let test = start("state-switch", cx);
     let shown = |cx: &TestAppContext| {
-        test.read(cx, |state| state.workspace.clone().unwrap().id.to_string())
+        test.read(cx, |state| state.workspace.clone().unwrap().name)
     };
     test.open_unsaved(README, cx);
+    let of_aigent = test.cwd(cx);
     test.select_workspace(1, cx);
-    assert_eq!(shown(cx), "aigent");
-    test.answer(Answer::Cancel, cx);
-    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("aigent", 1));
-
-    // A new one is added, but the switch to it asks.
+    assert_eq!((test.asked(cx), shown(cx).as_str()), (None, "builders"));
+    assert_eq!(test.tabs(cx), [""; 0]);
+    // The same with one that is added.
     test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
-    assert_eq!(test.workspaces(cx).len(), 6);
-    test.answer(Answer::Cancel, cx);
-    assert_eq!(shown(cx), "aigent");
+    assert_eq!((test.asked(cx), shown(cx).as_str()), (None, "shop"));
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), ["README.md*"]);
 
     // The shown one is loaded anew with its files.
     test.select_workspace(0, cx);
@@ -965,29 +993,537 @@ fn another_workspace_waits_for_the_answer(cx: &mut TestAppContext) {
     assert_eq!(test.tabs(cx), ["README.md*"]);
     assert_eq!(test.read(cx, |state| state.tab), Some(0));
 
-    // Removing another one closes nothing, removing this one does.
+    // Out of sight the removal of a workspace asks about its own, and about no other.
     test.stop_threads(cx);
     let remove = |index: usize, cx: &mut TestAppContext| {
         let id = test.workspaces(cx)[index].id.clone();
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
     };
     remove(5, cx);
-    assert_eq!(test.asked(cx), None);
+    assert_eq!((test.asked(cx), test.workspaces(cx).len()), (None, 5));
+    test.select_workspace(1, cx);
+    test.open_unsaved(TASKS, cx);
     remove(0, cx);
-    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    let of_other = Some(vec!["README.md in aigent".to_string()]);
+    assert_eq!(test.asked(cx), of_other);
+    // Meanwhile no other workspace comes in the way of the question.
+    test.select_workspace(4, cx);
+    assert_eq!((test.asked(cx), shown(cx).as_str()), (of_other, "builders"));
     test.answer(Answer::Cancel, cx);
-    assert_eq!(shown(cx), "aigent");
+    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (5, 2));
     remove(0, cx);
     test.answer(Answer::Discard, cx);
-    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("builders", 0));
+    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (4, 1));
+    assert_eq!(shown(cx), "builders");
+    assert_eq!(test.tabs(cx), ["Taskfile.yml*"]);
+    let on_disk = test.world.file_on_disk(&of_aigent, README).unwrap();
+    assert!(!on_disk.starts_with('x'));
+    assert_eq!(parked(&test, cx), 0);
 
+    // After the one in sight is removed, another one is there as it was left.
+    test.select_workspace(3, cx);
+    remove(3, cx);
+    assert_eq!(shown(cx), "builders");
+    assert_eq!(test.tabs(cx), ["Taskfile.yml*"]);
+    test.capture.expect_errors(&[]);
+}
+
+/// How many workspaces are kept out of sight, as the journal says it.
+fn parked(test: &Test, cx: &TestAppContext) -> usize {
+    test.read(cx, |state| {
+        state.snapshot()["parked"]
+            .as_u64()
+            .unwrap()
+            .try_into()
+            .unwrap()
+    })
+}
+
+/// All that the user sees of what is open, but for what the parts load again.
+fn desk(test: &Test, cx: &TestAppContext) -> Value {
+    test.read(cx, |state| {
+        let mut seen = state.snapshot();
+        seen["places"] = format!("{:?} {:?}", state.back, state.forward).into();
+        seen["recent"] = format!("{:?}", state.recent_tabs).into();
+        seen.as_object_mut().unwrap().remove("parked");
+        seen
+    })
+}
+
+#[gpui_kit::test]
+fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
+    let test = start("state-there-and-back", cx);
+    let calls = |operation: &str| test.calls(operation);
+    let project = test.project("Remove ACP", cx);
+    let (worktree, thread) = test.read_with(cx, |state, cx| {
+        let worktree = state.worktrees(cx).items()[0].clone();
+        let main = state.main_thread_of(&worktree, cx).unwrap().id.clone();
+        (worktree, main)
+    });
     test.open_unsaved(README, cx);
-    test.select_workspace(1, cx);
+    test.act(cx, |state, cx| state.open_project(project, cx));
+    test.act(cx, WindowState::open_problems);
+    test.act(cx, WindowState::go_back);
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    test.act(cx, |state, cx| {
+        state.open_diff("docs/agent-panel.md".into(), cx);
+    });
+    test.act(cx, |state, cx| state.open_file(TASKS.into(), cx));
+    test.act(cx, |state, cx| state.select_tab(1, cx));
+    test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
+    let before = desk(&test, cx);
+    assert_eq!(before["root"], worktree.id.as_str());
+    assert_eq!(before["history"], json!([1, 1]));
+    assert_eq!(before["thread"], thread.as_str());
+    assert_eq!(before["tab"], 1);
+
+    test.select_workspace(4, cx);
+    test.read_with(cx, |state, cx| {
+        assert!(state.tabs.is_empty() && state.back.is_empty());
+        assert_eq!((state.root.clone(), state.shown_thread()), (None, None));
+        assert!(state.conversation(cx).is_none());
+    });
+    test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
+    let of_other = desk(&test, cx);
+    let (starts, diffs) = (calls("start_thread"), test.world.patches());
+
+    // Claude has said more meanwhile.
+    test.world
+        .give_items(&thread, long_conversation(3), ThreadStatus::Idle)
+        .unwrap();
+    cx.run_until_parked();
+    let workspace = test.workspaces(cx)[0].clone();
+    test.state.update(cx, |state, cx| {
+        state.select_workspace(workspace, cx);
+        // The thread is there at once, and nothing waits for the worktrees.
+        let detail = state.conversation(cx).expect("the panel does not blink");
+        assert_eq!(detail.thread.id, thread);
+        assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
+    });
+    cx.run_until_parked();
+    assert_eq!(desk(&test, cx), before);
+    assert_eq!(test.tabs(cx), ["README.md*", "docs/agent-panel.md", TASKS]);
+    assert!(
+        test.document(README, cx)
+            .read_with(cx, |it, _| it.state().is_unsaved)
+    );
+    test.read_with(cx, |state, cx| {
+        assert!(state.active_diff(cx).unwrap().ready().is_some());
+        let changes = state.changes().unwrap().read(cx);
+        assert_eq!(changes.cwd(), Some(worktree.cwd.as_path()));
+        let detail = state.conversation(cx).unwrap();
+        assert_eq!((&detail.thread.id, detail.items.len()), (&thread, 3));
+    });
+    // No Claude starts by a look, and git compares only the diff that is in sight.
+    assert_eq!(calls("start_thread"), starts);
+    assert_eq!(test.world.patches(), diffs + 1);
+
+    // A closed panel stays closed, with the thread selected.
+    test.act(cx, WindowState::close_thread_panel);
+    test.select_workspace(4, cx);
+    assert_eq!(desk(&test, cx), of_other);
+    test.select_workspace(0, cx);
+    test.read(cx, |state| {
+        assert_eq!((state.is_thread_open, state.shown_thread()), (false, None));
+        assert_eq!(state.selected_thread.as_ref(), Some(&thread));
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_end_asks_about_the_files_of_all_workspaces(cx: &mut TestAppContext) {
+    let test = start("state-close-all", cx);
+    test.stop_threads(cx);
+    let closing = test.count_closing(cx);
+    let notices = test.notices(cx);
+    let of_aigent = test.cwd(cx);
+    test.open_unsaved(README, cx);
+    test.select_workspace(4, cx);
+    test.open_unsaved(TASKS, cx);
+    let close = |cx: &mut TestAppContext| {
+        assert!(!test.state.update(cx, WindowState::close_window));
+        cx.run_until_parked();
+    };
+    close(cx);
+    // By the name that it has now.
+    test.answer(Answer::Cancel, cx);
+    let id = test.workspaces(cx)[0].id.clone();
+    test.act(cx, |state, cx| {
+        state.rename_workspace(id, "Editor".into(), cx).detach();
+    });
+    close(cx);
+    let both = vec![TASKS.to_string(), "README.md in Editor".to_string()];
+    assert_eq!(test.asked(cx), Some(both));
+    test.answer(Answer::Cancel, cx);
+
+    // One that is not saved is brought in sight, with its workspace.
+    test.act(cx, WindowState::save_file);
+    test.world
+        .end_next_save(Err(CopyError::Failed(document::Error::NotNow("no".into()))));
+    close(cx);
     test.answer(Answer::Save, cx);
-    assert_eq!((shown(cx).as_str(), test.tabs(cx).len()), ("phpilot", 0));
-    // The mock world has a workspace whose threads fail on the first load.
-    test.capture
-        .expect_errors(&["The threads cannot be loaded"]);
+    assert_eq!(closing.get(), 0);
+    assert_eq!(test.cwd(cx), of_aigent);
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    assert_eq!(test.read(cx, |state| state.tab), Some(0));
+    let told = "README.md in Editor was not saved".to_string();
+    assert!(notices.borrow().contains(&told), "{notices:?}");
+
+    test.select_workspace(4, cx);
+    close(cx);
+    test.answer(Answer::Save, cx);
+    assert_eq!((test.asked(cx), closing.get()), (None, 1));
+    let saved = test.world.file_on_disk(&of_aigent, README).unwrap();
+    assert!(saved.starts_with('x'));
+    assert!(test.state.update(cx, WindowState::close_window));
+    test.capture.expect_errors(&["a document was not saved"]);
+}
+
+#[gpui_kit::test]
+fn files_out_of_sight_are_saved_and_follow_the_disk(cx: &mut TestAppContext) {
+    let test = start("state-out-of-sight", cx);
+    let main = test.cwd(cx);
+    test.open_unsaved(README, cx);
+    test.act(cx, |state, cx| state.open_file(TASKS.into(), cx));
+    test.select_workspace(4, cx);
+    test.world.write_file(&main, TASKS, Some("another"));
+    cx.run_until_parked();
+    // The journal has no more paths than it has to.
+    test.act(cx, |state, cx| state.add_workspace(main.clone(), cx));
+    let problem = test.capture.diagnostics.problems().pop().unwrap();
+    let files = &problem.record["state"]["files"];
+    assert_eq!(files["states"], json!({}));
+    assert_eq!(files["unsaved_elsewhere"], 1);
+    assert!(test.read_with(cx, WindowState::has_unsaved_files));
+    test.act(cx, WindowState::save_all_files);
+    let saved = test.world.file_on_disk(&main, README).unwrap();
+    assert!(saved.starts_with('x'));
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), [README, TASKS]);
+    let now = test.document(TASKS, cx).read_with(cx, |it, _| it.text());
+    assert_eq!(now, "another");
+
+    // And by itself after a while, as a file in sight.
+    test.world.write_settings("[editor]\nautosave-delay = 1000");
+    cx.run_until_parked();
+    test.write(README, "y", cx);
+    test.select_workspace(4, cx);
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    cx.run_until_parked();
+    let saved = test.world.file_on_disk(&main, README).unwrap();
+    assert!(saved.starts_with("xy"), "{saved}");
+    test.capture.expect_errors(&[]);
+}
+
+/// A worktree can be a workspace of its own too.
+#[gpui_kit::test]
+fn one_folder_can_be_in_two_workspaces(cx: &mut TestAppContext) {
+    let test = start("state-one-folder", cx);
+    test.stop_threads(cx);
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    let root = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_root(root, cx));
+    test.world.write_file(&worktree.cwd, README, Some("one"));
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    test.act(cx, |state, cx| {
+        state.add_workspace(worktree.cwd.clone(), cx);
+    });
+    test.open_unsaved(README, cx);
+    assert_eq!((test.tabs(cx).len(), test.open_files(cx)), (1, 1));
+
+    // The other one still shows it, so nothing is lost and nothing is asked.
+    test.act(cx, |state, cx| state.close_tab(0, cx));
+    assert_eq!((test.asked(cx), test.open_files(cx)), (None, 1));
+    assert_eq!(test.tabs(cx), [""; 0]);
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    // At the end it is asked about once.
+    assert!(!test.state.update(cx, WindowState::close_window));
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.answer(Answer::Cancel, cx);
+
+    let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
+    test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    assert_eq!((test.asked(cx), test.open_files(cx)), (None, 1));
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    test.act(cx, |state, cx| state.close_tab(0, cx));
+    assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
+    test.answer(Answer::Discard, cx);
+    assert_eq!(test.open_files(cx), 0);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_removed_worktree_leaves_the_workspaces_out_of_sight_too(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-worktree-elsewhere", cx);
+    test.stop_threads(cx);
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    test.world.write_file(&worktree.cwd, README, Some("one"));
+    test.act(cx, |state, cx| {
+        state.add_workspace(worktree.cwd.clone(), cx);
+    });
+    test.open_unsaved(README, cx);
+    test.act(cx, WindowState::new_workflow);
+    test.select_workspace(0, cx);
+    let id = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_run_worktree(id, cx));
+    test.act(cx, |state, cx| state.remove_worktree(&worktree.id, cx));
+    let name = test.workspaces(cx)[5].name.clone();
+    assert_eq!(test.asked(cx), Some(vec![format!("{README} in {name}")]));
+    test.answer(Answer::Discard, cx);
+    assert_eq!(test.open_files(cx), 0);
+    assert_eq!(test.read(cx, |state| state.run_worktree.clone()), None);
+    test.select_workspace(5, cx);
+    // A workflow is in no folder.
+    test.read(cx, |state| {
+        let kinds: Vec<_> = state.tabs.iter().map(|it| it.kind).collect();
+        assert!(matches!(kinds[..], [TabKind::Workflow(_)]), "{kinds:?}");
+        assert_eq!(state.tab, Some(0));
+    });
+}
+
+#[gpui_kit::test]
+fn what_comes_late_finds_its_workspace(cx: &mut TestAppContext) {
+    let test = start("state-late", cx);
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    let (main, other) = (test.cwd(cx), test.workspaces(cx)[4].cwd.clone());
+    let documents = test.read(cx, |state| state.documents().unwrap().clone());
+    let tell = |event: document::Event, cx: &mut TestAppContext| {
+        documents.update(cx, |_, cx| cx.emit(event));
+        cx.run_until_parked();
+    };
+    let file = |cwd: &PathBuf, path: &str| FileId {
+        cwd: cwd.clone(),
+        path: path.into(),
+    };
+    let tasks = file(&main, TASKS);
+    test.select_workspace(4, cx);
+    tell(document::Event::OpenedBehind(tasks.clone()), cx);
+    tell(
+        document::Event::Show {
+            from: file(&main, README),
+            path: TASKS.into(),
+            at: lsp::Utf16Position { line: 0, column: 0 },
+        },
+        cx,
+    );
+    tell(
+        document::Event::Choose {
+            from: file(&main, README),
+            found: Vec::new(),
+        },
+        cx,
+    );
+    assert_eq!(test.tabs(cx), [""; 0], "{}", other.display());
+    assert_eq!(test.read(cx, |state| state.panel), Panel::Main);
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), [README, TASKS]);
+    assert_eq!(test.read(cx, |state| state.tab), Some(0));
+    test.select_workspace(4, cx);
+    tell(document::Event::GivenUp(tasks), cx);
+
+    // A thread that was to be made when the user left is open once they are back.
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), [README]);
+    let next = test.workspaces(cx)[4].clone();
+    test.act(cx, |state, cx| {
+        state.create_thread(cx);
+        state.select_workspace(next, cx);
+    });
+    assert_eq!(test.read(cx, |state| state.shown_thread().cloned()), None);
+    test.select_workspace(0, cx);
+    test.read_with(cx, |state, cx| {
+        let new = state.thread_tabs(cx).last().unwrap().id.clone();
+        assert_eq!(state.shown_thread(), Some(&new));
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_worktree_and_a_thread_that_are_gone_are_left_after_a_return(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-gone-root", cx);
+    test.stop_threads(cx);
+    let main = test.cwd(cx);
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    let root = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_root(root, cx));
+    let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    let root = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_root(root, cx));
+    test.select_workspace(4, cx);
+    // Another program removes the worktree, and the user looks at another account.
+    let loss = test.world.loss(&main, &worktree.id).unwrap();
+    test.world
+        .remove(&main, &worktree.id, &loss, false)
+        .unwrap();
+    for index in [1, 0] {
+        test.act(cx, |state, cx| {
+            let threads = state.threads().unwrap().read(cx);
+            let profile = threads.profiles().items()[index].clone();
+            state.select_profile(profile, cx);
+        });
+    }
+    test.select_workspace(0, cx);
+    test.read(cx, |state| {
+        assert_eq!((state.root.clone(), state.cwd()), (None, Some(main)));
+        assert_eq!(state.selected_thread, None);
+        assert!(!state.is_thread_open);
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn what_is_gone_meanwhile_is_not_looked_for(cx: &mut TestAppContext) {
+    let test = start("state-gone-meanwhile", cx);
+    test.stop_threads(cx);
+    let [aigent, gpui] = [0, 4].map(|index| test.workspaces(cx)[index].clone());
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    test.select_workspace(4, cx);
+
+    // The folder goes and comes back, and what has changed in it meanwhile nobody has told.
+    test.world.lose_folder(&aigent.id, true).unwrap();
+    cx.run_until_parked();
+    test.select_workspace(0, cx);
+    assert!(!test.read(cx, WindowState::offers_documents));
+    assert_eq!(test.tabs(cx), [README]);
+    test.select_workspace(4, cx);
+    test.world.lose_folder(&aigent.id, false).unwrap();
+    cx.run_until_parked();
+    test.select_workspace(0, cx);
+    assert!(test.read(cx, WindowState::offers_documents));
+
+    // Another program takes the workspace out of the list: a clean one is forgotten, and one with a text that is
+    // nowhere else is not.
+    let remove = |workspace: &Workspace, cx: &mut TestAppContext| {
+        workspace::Store::remove(test.world.as_ref(), &workspace.id).unwrap();
+        cx.run_until_parked();
+    };
+    test.write(README, "x", cx);
+    test.select_workspace(4, cx);
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    test.select_workspace(1, cx);
+    assert_eq!((test.open_files(cx), parked(&test, cx)), (2, 2));
+    remove(&gpui, cx);
+    assert_eq!((test.open_files(cx), parked(&test, cx)), (1, 1));
+    remove(&aigent, cx);
+    assert_eq!((test.open_files(cx), parked(&test, cx)), (1, 1));
+    assert!(!test.state.update(cx, WindowState::close_window));
+    let asked = vec!["README.md in aigent".to_string()];
+    assert_eq!(test.asked(cx), Some(asked));
+}
+
+/// The servers of the others can end, and a file that comes in sight again asks for them.
+#[gpui_kit::test]
+fn only_the_folders_in_sight_are_served(cx: &mut TestAppContext) {
+    let test = start("state-served", cx);
+    let main = test.cwd(cx);
+    let worktree =
+        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    test.open_unsaved("crates/mermaid/src/theme.rs", cx);
+    let root = Some(worktree.id.clone());
+    test.act(cx, |state, cx| state.select_root(root, cx));
+    test.act(cx, |state, cx| state.open_file(README.into(), cx));
+    test.act(cx, |state, cx| state.select_root(None, cx));
+    test.act(cx, WindowState::select_page_tab);
+    let of_aigent = [main, worktree.cwd];
+    assert_eq!(test.world.watched_folders(), of_aigent);
+
+    test.select_workspace(4, cx);
+    let other = test.cwd(cx);
+    assert_eq!(test.world.watched_folders(), [other]);
+    let asked = test.world.greetings();
+    test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
+    assert_eq!(test.world.greetings(), asked);
+    test.select_workspace(0, cx);
+    assert_eq!(test.world.watched_folders(), of_aigent);
+    assert_eq!(test.world.greetings(), asked + 1);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_run_and_a_draft_are_there_after_a_return(cx: &mut TestAppContext) {
+    let test = start("state-run-parked", cx);
+    test.select_workspace(1, cx);
+    let release = WorkflowId::new("release");
+    test.act(cx, |state, cx| {
+        state.open_workflow(release.clone(), cx);
+        state
+            .start_run(release.clone(), None, 100.0, cx)
+            .unwrap()
+            .detach();
+    });
+    let run = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| state.open_run_id(cx).cloned())
+    };
+    let started = run(cx);
+    assert!(started.is_some());
+    test.act(cx, WindowState::new_workflow);
+    let number = test.read_with(cx, |state, cx| state.active_draft(cx).unwrap().0);
+    let workflows = test.read(cx, |state| state.workflows().unwrap().clone());
+    workflows.update(cx, |it, cx| {
+        let name = workflow::Change::Set("name", Some("Mine".into()));
+        it.write(number, name, cx);
+    });
+    test.select_workspace(0, cx);
+    assert_eq!(run(cx), None);
+    test.select_workspace(1, cx);
+    assert_eq!(run(cx), started);
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.view, View::Workflow(release.clone()));
+        assert!(state.shown_run(cx).is_some());
+        assert_eq!(state.active_draft(cx).unwrap().1.name(), "Mine");
+    });
+    // Its page goes with it, also out of sight.
+    workflows.update(cx, |it, cx| it.remove(release.clone(), cx));
+    test.select_workspace(0, cx);
+    test.stop_threads(cx);
+    assert!(!test.state.update(cx, WindowState::close_window));
+    assert_eq!(test.asked(cx), Some(vec!["Mine in builders".to_string()]));
+    test.answer(Answer::Cancel, cx);
+    test.select_workspace(1, cx);
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+    assert_eq!(run(cx), None);
+}
+
+/// One that the user has not seen must not pass for a read one.
+#[gpui_kit::test]
+fn a_thread_of_another_workspace_opens_in_place_of_the_last_one(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-thread-elsewhere", cx);
+    let [last, wanted] = test.read_with(cx, |state, cx| {
+        let tabs = state.thread_tabs(cx);
+        [tabs[0].id.clone(), tabs[1].id.clone()]
+    });
+    test.act(cx, |state, cx| state.open_thread(last.clone(), cx));
+    test.act(cx, |state, cx| {
+        let send = |it: &mut Threads, cx: &mut Context<Threads>| {
+            it.send(last.clone(), "Fix the total".into(), cx)
+        };
+        talk(state, cx, send).detach();
+    });
+    test.select_workspace(4, cx);
+    test.world.skip(Duration::from_secs(60));
+    cx.run_until_parked();
+    let aigent = test.workspaces(cx)[0].clone();
+    test.act(cx, |state, cx| {
+        state.open_thread_in(aigent, wanted.clone(), cx);
+    });
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.shown_thread(), Some(&wanted));
+        assert_eq!(state.conversation(cx).unwrap().thread.id, wanted);
+        assert!(state.find_thread(&last, cx).unwrap().unread);
+    });
+    test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]
@@ -1662,6 +2198,78 @@ fn layout_is_saved_after_a_pause_and_comes_back(cx: &mut TestAppContext) {
         assert!(state.is_bottom_open && !state.is_sidebar_collapsed);
         assert_eq!(state.panel_sizes, sizes);
     });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn each_workspace_has_its_thread_and_worktree_after_a_restart(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-layout-of-each", cx);
+    let (worktree, thread) = test.read_with(cx, |state, cx| {
+        let worktree = state.worktrees(cx).items()[0].clone();
+        let main = state.main_thread_of(&worktree, cx).unwrap().id.clone();
+        (worktree, main)
+    });
+    let of_desk = |test: &Test, cx: &TestAppContext| {
+        test.read(cx, |state| {
+            (state.root.clone(), state.shown_thread().cloned())
+        })
+    };
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    test.select_workspace(1, cx);
+    let other = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    test.act(cx, |state, cx| state.open_thread(other.clone(), cx));
+    let of_builders = of_desk(&test, cx);
+    test.select_workspace(4, cx);
+    test.act(cx, |state, cx| state.save_layout(cx).detach());
+
+    // It is kept also for one where the user was not in the next run.
+    let Test { capture, world, .. } = test;
+    let layout = Layout::load(world.as_ref());
+    let test = start_with(capture, world, layout, cx);
+    test.select_workspace(3, cx);
+    test.act(cx, |state, cx| state.save_layout(cx).detach());
+    let Test { capture, world, .. } = test;
+    let layout = Layout::load(world.as_ref());
+    let test = start_with(capture, world, layout, cx);
+    assert_eq!(of_desk(&test, cx), (None, None));
+    test.select_workspace(0, cx);
+    assert_eq!(
+        of_desk(&test, cx),
+        (Some(worktree.id), Some(thread.clone()))
+    );
+    test.select_workspace(1, cx);
+    assert_eq!(of_desk(&test, cx), of_builders);
+    assert_eq!(of_builders.1, Some(other));
+    assert_eq!(test.calls("start_thread"), 2, "a restart starts no Claude");
+
+    // One that is removed leaves nothing behind, also when the user was not there in this run.
+    let Test { capture, world, .. } = test;
+    let layout = Layout::load(world.as_ref());
+    let test = start_with(capture, world, layout, cx);
+    test.stop_threads(cx);
+    let id = test.workspaces(cx)[0].id.clone();
+    test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    test.act(cx, |state, cx| state.save_layout(cx).detach());
+    let kept = serde_json::to_value(test.world.layout().unwrap()).unwrap();
+    let left = &kept["left"];
+    assert!(left["aigent"].is_null() && !left["builders"].is_null());
+
+    // The version before this has saved only those of the last workspace.
+    let folder = tempfile::tempdir().unwrap();
+    let database = Database::open(&folder.path().join("test.db")).unwrap();
+    let old = json!({
+        "workspace": "aigent", "thread": thread.as_str(), "root": worktree.cwd,
+        "panel": "FileExplorer",
+    });
+    database.set_state("layout", &old).unwrap();
+    let layout = Layout::load(&LocalStore::new(database));
+    let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    let test = start_with(test.capture, world, layout, cx);
+    assert_eq!(of_desk(&test, cx).1, Some(thread));
+    assert_eq!(test.read(cx, |state| state.cwd()), Some(worktree.cwd));
+    assert_eq!(test.read(cx, |state| state.panel), Panel::FileExplorer);
     test.capture.expect_errors(&[]);
 }
 

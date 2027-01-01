@@ -51,7 +51,12 @@ pub enum Event {
     /// window does not depend on them, and need not be drawn again.
     Said,
     /// The user has asked for this thread, a new one or that of a worktree.
-    Made(Thread),
+    Made {
+        /// Where it was made, which need not be in sight any more.
+        workspace: WorkspaceId,
+        /// The new one.
+        thread: Thread,
+    },
     /// Claude has ended before it took the message, so its text goes back to the user.
     Returned {
         /// The thread it was written in.
@@ -118,6 +123,9 @@ pub struct Threads {
     /// Reads the lists of the others for who has asked.
     looking_elsewhere: Option<Task<()>>,
     open: Open,
+    /// The last conversation that was open in each workspace out of sight, so that it is here at once after a
+    /// return.
+    left: HashMap<WorkspaceId, ThreadDetail>,
     /// Those whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     /// The messages that are being written and wait for their pause.
@@ -155,6 +163,7 @@ impl Threads {
             looking_around: None,
             looking_elsewhere: None,
             open: Open::default(),
+            left: HashMap::new(),
             starting: HashMap::new(),
             drafts: HashMap::new(),
         };
@@ -280,10 +289,19 @@ impl Threads {
     }
 
     /// The window shows another workspace now, `None` is none. What is known of its threads is here at once,
-    /// and they are read again.
+    /// and they are read again. The conversation that was open there last is here too, until [`Self::open`]
+    /// reads it again or opens another.
     pub fn show(&mut self, workspace: Option<WorkspaceId>, cx: &mut Context<Self>) {
-        self.workspace = workspace;
+        let before = std::mem::replace(&mut self.workspace, workspace);
+        let detail = std::mem::take(&mut self.open.detail);
+        if let (Some(before), Loadable::Ready(detail)) = (before, detail) {
+            self.left.insert(before, detail);
+        }
         self.begin_anew(cx);
+        let workspace = self.workspace.as_ref();
+        if let Some(detail) = workspace.and_then(|it| self.left.remove(it)) {
+            self.open.detail = Loadable::Ready(detail);
+        }
     }
 
     /// Shows the threads of another account.
@@ -292,6 +310,7 @@ impl Threads {
         self.profile = Some(profile);
         self.lists.clear();
         self.readings.clear();
+        self.left.clear();
         self.looking_elsewhere = None;
         self.begin_anew(cx);
     }
@@ -510,6 +529,7 @@ impl Threads {
         };
         self.lists.retain(|id, _| is_here(id));
         self.readings.retain(|id, _| is_here(id));
+        self.left.retain(|id, _| is_here(id));
         let unknown = self
             .others()
             .filter(|it| !it.missing && !self.lists.contains_key(&it.id));
@@ -751,7 +771,7 @@ impl Threads {
         let done = move |this: &mut Self, thread: Thread, cx: &mut Context<Self>| {
             // A reading that runs need not know of it, and who opens it would leave it as one that is gone.
             this.put(&workspace, &thread);
-            cx.emit(Event::Made(thread));
+            cx.emit(Event::Made { workspace, thread });
         };
         self.change(what, operation, params, call, done, cx)
             .detach();

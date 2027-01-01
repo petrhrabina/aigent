@@ -6,10 +6,13 @@ use document::DocumentState;
 use futures::future::join_all;
 use gpui_kit::{App, Context, Task};
 use thread::Thread;
+use workspace::WorkspaceId;
 use worktree::Loss;
 use worktree::Worktree;
 
-use crate::data::{Answer, EditorTab, Leaving, Question, RemovedWorktree, TabKind};
+use crate::data::{
+    Answer, Desk, EditorTab, Leaving, Question, RemovedWorktree, TabKind, TabOf,
+};
 use crate::{WindowState, update};
 
 /// Nothing of the window would be lost any more, so it can be closed.
@@ -28,9 +31,10 @@ impl WindowState {
         self.save_tabs(vec![tab], cx).detach();
     }
 
-    /// Saves all that is unsaved. A file that was removed under a clean text is left so.
+    /// Saves all that is unsaved, in the workspaces out of sight too. A file that was removed under a clean
+    /// text is left so.
     pub fn save_all_files(&mut self, cx: &mut Context<Self>) {
-        let unsaved = |tab: &&EditorTab| {
+        let is_unsaved = |tab: &EditorTab| {
             if let TabKind::Workflow(number) = tab.kind {
                 let draft = self.draft(number, cx);
                 return draft.is_some_and(Draft::is_unsaved);
@@ -38,8 +42,13 @@ impl WindowState {
             let file = self.file_of(tab, cx);
             file.is_some_and(|it| it.state.is_unsaved)
         };
-        let tabs = self.data.tabs.iter().filter(unsaved);
-        let tabs: Vec<_> = tabs.cloned().collect();
+        let mut tabs = Vec::new();
+        for tab in self.data.desks().flat_map(|it| &it.tabs) {
+            // One folder can be in two workspaces.
+            if is_unsaved(tab) && !tabs.contains(tab) {
+                tabs.push(tab.clone());
+            }
+        }
         self.note("save all files", tabs.len());
         self.save_tabs(tabs, cx).detach();
     }
@@ -104,11 +113,16 @@ impl WindowState {
         }
     }
 
+    /// Whether something waits for an answer or for a save, and must not find another workspace then.
+    pub(crate) fn is_leaving(&self) -> bool {
+        self.data.question.is_some() || self.leaving.is_some()
+    }
+
     /// Does what closes files or ends threads, once nothing would be lost by it: a save under way ends
     /// first, and the user is asked about the unsaved files, the threads where Claude works, the programs
     /// in terminals and the runs of workflows.
     pub(crate) fn leave(&mut self, leaving: Leaving, cx: &mut Context<Self>) {
-        if self.data.question.is_some() || self.leaving.is_some() {
+        if self.is_leaving() {
             tracing::debug!(?leaving, "another question waits for its answer");
             return;
         }
@@ -178,9 +192,12 @@ impl WindowState {
         {
             return self.go(leaving, cx);
         }
-        let files = asked.iter().map(|(tab, _)| match tab.kind {
-            TabKind::Workflow(_) => self.tab_name(tab, cx),
-            _ => tab.path.clone(),
+        let files = asked.iter().map(|(tab, _)| {
+            let name = match tab.kind {
+                TabKind::Workflow(_) => self.tab_name(tab, cx),
+                _ => tab.path.clone(),
+            };
+            self.with_workspace(name, tab)
         });
         let files: Vec<_> = files.collect();
         // The names of the threads are private.
@@ -271,42 +288,69 @@ impl WindowState {
         self.given_up_runs.clear();
     }
 
-    /// The tabs of files that it closes.
-    fn closed_by(&self, leaving: &Leaving) -> Vec<&EditorTab> {
-        let selected = self.data.workspace.as_ref().map(|it| &it.id);
-        let is_closed = |tab: &&EditorTab| match leaving {
-            Leaving::Tab(closed) => *tab == closed,
-            Leaving::Workspace(next) => selected != Some(&next.id),
-            Leaving::RemovedWorkspace(id) => selected == Some(id),
-            // The main folder can have a file of it open too, as its folder is mostly inside.
+    /// The tabs that it closes, in whatever workspace they are.
+    fn closed_by(&self, leaving: &Leaving) -> Vec<TabOf> {
+        let is_closed = |desk: &Desk, tab: &EditorTab| match leaving {
+            Leaving::Tab(closed) => {
+                desk.is_of(&closed.workspace) && *tab == closed.tab
+            }
+            Leaving::RemovedWorkspace(id) => desk.is_of(id),
+            // The main folder can have a file of it open too, as its folder is mostly inside. A workflow is
+            // in no folder.
             Leaving::RemovedWorktree(it) => {
-                tab.cwd.join(&tab.path).starts_with(&it.worktree.cwd)
+                !matches!(tab.kind, TabKind::Workflow(_))
+                    && tab.cwd.join(&tab.path).starts_with(&it.worktree.cwd)
             }
             Leaving::Window => true,
             Leaving::Terminal(_) => false,
         };
-        self.data.tabs.iter().filter(is_closed).collect()
+        let mut closed = Vec::new();
+        for desk in self.data.desks() {
+            let Some(workspace) = &desk.workspace else {
+                continue;
+            };
+            let tabs = desk.tabs.iter().filter(|tab| is_closed(desk, tab));
+            closed.extend(tabs.map(|tab| TabOf {
+                workspace: workspace.id.clone(),
+                tab: tab.clone(),
+            }));
+        }
+        closed
     }
 
-    /// The files whose text is nowhere else, with its number.
+    /// The files whose text is nowhere else, with its number. One that another workspace goes on showing is
+    /// not among them.
     fn at_risk(
         &self,
         leaving: &Leaving,
         cx: &Context<Self>,
     ) -> Vec<(EditorTab, u64)> {
-        let closed = self.closed_by(leaving).into_iter();
-        let at_risk = closed.filter_map(|tab| {
-            if let TabKind::Workflow(number) = tab.kind {
-                let draft = self.draft(number, cx)?;
-                let is_at_risk = draft.is_unsaved();
-                return is_at_risk.then(|| (tab.clone(), draft.revision()));
+        let closed = self.closed_by(leaving);
+        let mut at_risk: Vec<(EditorTab, u64)> = Vec::new();
+        for TabOf { tab, .. } in &closed {
+            let stays = || {
+                let all = self.data.desks().filter(|it| it.tabs.contains(tab));
+                all.count() > closed.iter().filter(|it| it.tab == *tab).count()
+            };
+            if let Some(revision) = self.only_here(tab, cx)
+                && at_risk.iter().all(|(it, _)| it != tab)
+                && !stays()
+            {
+                at_risk.push((tab.clone(), revision));
             }
-            let document = self.document_of(tab, cx)?;
-            let document = document.read(cx);
-            let is_at_risk = document.state().is_only_here;
-            is_at_risk.then(|| (tab.clone(), document.revision()))
-        });
-        at_risk.collect()
+        }
+        at_risk
+    }
+
+    /// The number of the text of the tab, when it is nowhere else.
+    fn only_here(&self, tab: &EditorTab, cx: &Context<Self>) -> Option<u64> {
+        if let TabKind::Workflow(number) = tab.kind {
+            let draft = self.draft(number, cx).filter(|it| it.is_unsaved())?;
+            return Some(draft.revision());
+        }
+        let document = self.document_of(tab, cx)?;
+        let document = document.read(cx);
+        document.state().is_only_here.then(|| document.revision())
     }
 
     /// The threads whose Claude it ends in the middle of something, but for those the user has given up.
@@ -319,10 +363,7 @@ impl WindowState {
                 threads.retain(|thread| thread.cwd.starts_with(&it.worktree.cwd));
                 threads
             }
-            // Claude goes on when the window shows something else.
-            Leaving::Tab(_) | Leaving::Terminal(_) | Leaving::Workspace(_) => {
-                Vec::new()
-            }
+            Leaving::Tab(_) | Leaving::Terminal(_) => Vec::new(),
         };
         threads.retain(|it| !self.given_up.contains(&it.id));
         threads.sort_by_key(|it| it.created);
@@ -335,9 +376,9 @@ impl WindowState {
         leaving: &Leaving,
         cx: &mut Context<Self>,
     ) -> Vec<impl Future + use<>> {
-        let closed = self.closed_by(leaving).into_iter();
-        let documents: Vec<_> =
-            closed.filter_map(|tab| self.document_of(tab, cx)).collect();
+        let closed = self.closed_by(leaving);
+        let documents = closed.iter().filter_map(|it| self.document_of(&it.tab, cx));
+        let documents: Vec<_> = documents.collect();
         let saves = documents
             .into_iter()
             .filter_map(|it| it.update(cx, |document, _| document.wait_for_save()));
@@ -351,8 +392,26 @@ impl WindowState {
     }
 
     /// Whether the workspace has a text that is nowhere else, so nothing may close it by itself.
-    pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
-        self.any_file(|it| it.is_only_here, cx) || self.has_unsaved_draft(cx)
+    pub(crate) fn would_lose(
+        &self,
+        workspace: &WorkspaceId,
+        cx: &Context<Self>,
+    ) -> bool {
+        let leaving = Leaving::RemovedWorkspace(workspace.clone());
+        !self.at_risk(&leaving, cx).is_empty()
+    }
+
+    /// The name of a tab with its workspace, when that is out of sight.
+    pub(crate) fn with_workspace(&self, name: String, tab: &EditorTab) -> String {
+        let mut desks = self.data.desks();
+        let holder = desks.find(|it| it.tabs.contains(tab));
+        let holder = holder.and_then(|it| it.workspace.as_ref());
+        match holder {
+            Some(workspace) if !self.data.is_of(&workspace.id) => {
+                format!("{name} in {}", workspace.name)
+            }
+            _ => name,
+        }
     }
 
     /// Whether the selected tab has something to save.
@@ -363,7 +422,7 @@ impl WindowState {
             || draft.is_some_and(|(_, it)| it.is_unsaved() && !it.is_saving)
     }
 
-    /// Whether some tab has something to save.
+    /// Whether some tab has something to save, in whatever workspace.
     #[must_use]
     pub fn has_unsaved_files(&self, cx: &App) -> bool {
         self.any_file(|it| it.is_unsaved, cx) || self.has_unsaved_draft(cx)
@@ -386,7 +445,6 @@ impl WindowState {
         match leaving {
             Leaving::Tab(tab) => self.remove_tab(&tab, cx),
             Leaving::Terminal(id) => self.end_terminal(id, cx),
-            Leaving::Workspace(workspace) => self.show_workspace(workspace, cx),
             Leaving::Window => {
                 // The end of the application asks once more, and finds nothing to lose.
                 self.forget_tabs(cx);
@@ -403,8 +461,7 @@ impl WindowState {
                 // All of its tabs and terminals: what is open there would start its language
                 // servers again.
                 self.close_given_up(&leaving, cx);
-                let closed = self.closed_by(&leaving).into_iter().cloned();
-                for tab in closed.collect::<Vec<_>>() {
+                for tab in self.closed_by(&leaving) {
                     self.remove_tab(&tab, cx);
                 }
                 self.delete_worktree(removed, cx);
@@ -414,8 +471,11 @@ impl WindowState {
 
     /// The user has given their texts up, so no one is asked about them again.
     fn close_given_up(&mut self, leaving: &Leaving, cx: &mut Context<Self>) {
-        for (tab, _) in self.at_risk(leaving, cx) {
-            self.remove_tab(&tab, cx);
+        let at_risk = self.at_risk(leaving, cx);
+        for closed in self.closed_by(leaving) {
+            if at_risk.iter().any(|(tab, _)| *tab == closed.tab) {
+                self.remove_tab(&closed, cx);
+            }
         }
         for terminal in self.terminals_closed_by(leaving, cx) {
             self.end_terminal(terminal, cx);

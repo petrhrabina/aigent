@@ -32,7 +32,7 @@ mod threads;
 mod workflows;
 mod workspaces;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,7 +59,7 @@ use workspace::Workspaces;
 use worktree::Worktrees;
 
 pub use data::{
-    Answer, Data, EditorTab, FilePlace, Location, Panel, PanelSizes, Question,
+    Answer, Data, Desk, EditorTab, FilePlace, Location, Panel, PanelSizes, Question,
     Reveal, RunningProgram, TabKind, ThrowAway, View, WindowPlace,
 };
 pub use error::Error;
@@ -150,7 +150,6 @@ pub struct WindowState {
     documents: Option<Entity<Documents>>,
     symbols: Entity<Symbols>,
     places: Entity<Places>,
-    diffs: HashMap<EditorTab, changes::OpenDiff>,
     diagnostics: Diagnostics,
     /// The partial failures of lists that the user has already seen.
     known_problems: HashSet<String>,
@@ -281,7 +280,6 @@ impl WindowState {
             documents,
             symbols,
             places,
-            diffs: HashMap::new(),
             diagnostics,
             known_problems: HashSet::new(),
             placing: None,
@@ -423,7 +421,7 @@ impl WindowState {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.remember_location();
         self.follow_search_panel(cx);
-        self.tell_folders();
+        self.tell_folders(cx);
         self.look_at_servers(cx);
         self.show_pages(cx);
         let mut snapshot = self.data.snapshot();

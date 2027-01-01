@@ -16,7 +16,7 @@ use crate::{
     listeners::{Listener, Listeners},
     plugins::PluginSource,
     requests::ServersRpc,
-    run::{Run, Use},
+    run::Run,
 };
 
 /// How long the servers of a folder stay after the window has left it. The user often comes back, and a
@@ -37,8 +37,8 @@ pub struct ServedFolders {
 struct Shared {
     /// By the folder, a main one or a worktree.
     runs: Mutex<HashMap<PathBuf, Arc<Run>>>,
-    /// The folders that the window works over.
-    shown: Mutex<HashSet<PathBuf>>,
+    /// The folders that the window works over. Until it has told, each is taken for one of them.
+    shown: Mutex<Option<HashSet<PathBuf>>>,
     /// Since when nobody needs them.
     quiet: Mutex<HashMap<PathBuf, Instant>>,
     listeners: RwLock<Vec<Hears>>,
@@ -108,10 +108,16 @@ impl ServedFolders {
         self.run(cwd).map(drop)
     }
 
-    /// The same for an open document: the servers do not end as idle ones while it has the [`Use`].
-    pub(crate) fn join(&self, cwd: &Path) -> Result<(ServersRpc, Use), NotServed> {
-        let run = self.run(cwd)?;
-        Ok((run.servers().clone(), run.a_use()))
+    /// The same for an open document. `None` when they do not run and the window does not work over the folder:
+    /// a file that another program changes out of sight is no reason to start them.
+    pub(crate) fn join(&self, cwd: &Path) -> Result<Option<ServersRpc>, NotServed> {
+        if let Some(servers) = self.running(cwd) {
+            return Ok(Some(servers));
+        }
+        if !self.is_shown(cwd) {
+            return Ok(None);
+        }
+        Ok(Some(self.run(cwd)?.servers().clone()))
     }
 
     fn run(&self, cwd: &Path) -> Result<Arc<Run>, NotServed> {
@@ -176,14 +182,15 @@ impl ServedFolders {
 
     /// The window works over these folders now.
     pub fn show(&self, folders: &[PathBuf]) {
-        *self.shared.shown.lock() = folders.iter().cloned().collect();
+        *self.shared.shown.lock() = Some(folders.iter().cloned().collect());
         self.wake();
     }
 
     /// Whether the window works over the folder.
     #[must_use]
     pub fn is_shown(&self, folder: &Path) -> bool {
-        self.shared.shown.lock().contains(folder)
+        let shown = self.shared.shown.lock();
+        shown.as_ref().is_none_or(|it| it.contains(folder))
     }
 
     /// A folder has started, which need not be shown.
@@ -204,14 +211,13 @@ impl Shared {
             let (shown, mut quiet) = (self.shown.lock(), self.quiet.lock());
             quiet.retain(|cwd, _| runs.contains_key(cwd));
             runs.retain(|cwd, run| {
-                if shown.contains(cwd) {
+                if shown.as_ref().is_some_and(|it| it.contains(cwd)) {
                     quiet.remove(cwd);
                     return true;
                 }
-                // A call that runs holds it too.
-                let is_used = run.is_used() || Arc::strong_count(run) > 1;
+                // A call that runs holds it. Nobody says when it ends, so it is looked at again.
+                let is_used = Arc::strong_count(run) > 1;
                 if is_used {
-                    // Nobody says when a document is closed, so it is looked at again.
                     quiet.remove(cwd);
                 }
                 let since = if is_used {
@@ -333,7 +339,7 @@ mod tests {
     fn a_folder_whose_servers_have_ended_by_themselves_starts_again() {
         let world = World::new(IDLE);
         let at = world.folder.path().join("a");
-        let (servers, _use) = world.folders.join(&at).unwrap();
+        let servers = world.folders.join(&at).unwrap().unwrap();
         // As if they had panicked: the thread ends and nobody was told.
         servers.shutdown();
         assert!(!world.folders.is_running(&at));
@@ -351,11 +357,15 @@ mod tests {
         assert!(world.heard.ends("ab"));
         assert!(world.folders.is_running(&at("a")), "it is shown");
 
-        let held = world.folders.join(&at("a")).unwrap();
-        world.folders.show(&[]);
+        // A document that is open there holds them no longer than the window does, and starts none.
+        let _servers = world.folders.join(&at("a")).unwrap().unwrap();
         std::thread::sleep(Duration::from_millis(100));
-        assert!(world.folders.is_running(&at("a")), "it is used");
-        drop(held);
+        assert!(world.folders.is_running(&at("a")), "it is shown");
+        world.folders.show(&[]);
         assert!(world.heard.ends("a"));
+        assert!(world.folders.join(&at("a")).unwrap().is_none());
+        assert!(!world.folders.is_running(&at("a")));
+        world.folders.show(&[at("a")]);
+        assert!(world.folders.join(&at("a")).unwrap().is_some());
     }
 }

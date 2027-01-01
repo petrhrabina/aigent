@@ -158,6 +158,7 @@ impl MockCopy {
 impl LanguageServers for MockCopy {
     fn abilities(&self) -> Result<Asked<Abilities>, CopyEnded> {
         self.update(|_| ())?;
+        self.documents.greet();
         if !serves(&self.key.1) {
             return ready(Abilities::default());
         }

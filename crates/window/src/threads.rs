@@ -35,7 +35,13 @@ impl WindowState {
                     this.report_thread(workspace, thread, cx);
                 }
             }
-            Event::Made(thread) => {
+            Event::Made { workspace, thread } if !this.data.is_of(workspace) => {
+                // The user has left the workspace meanwhile, and finds it there.
+                if let Some(desk) = this.data.desk_mut(workspace) {
+                    desk.set_thread(thread.id.clone());
+                }
+            }
+            Event::Made { thread, .. } => {
                 this.follow(&thread.cwd, cx);
                 this.select_thread(thread.id.clone(), cx);
                 this.start_thread(thread.id.clone(), cx);
@@ -49,11 +55,22 @@ impl WindowState {
         .detach();
     }
 
-    /// The window shows another workspace.
-    pub(crate) fn show_threads(&self, cx: &mut Context<Self>) {
+    /// The window shows another workspace, with the thread that was in the panel there. Its Claude does not
+    /// start by that.
+    pub(crate) fn show_threads(&mut self, cx: &mut Context<Self>) {
         let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
         if let Some(threads) = &self.threads {
             threads.update(cx, |it, cx| it.show(workspace, cx));
+        }
+        let Some(shown) = self.data.shown_thread().cloned() else {
+            return;
+        };
+        let list = self.thread_list(cx).and_then(Loadable::ready);
+        // A list that is not known yet says later that it is gone.
+        if list.is_some_and(|it| it.iter().all(|it| it.id != shown)) {
+            self.data.forget_thread();
+        } else {
+            self.look_at_thread(Some(shown), cx);
         }
     }
 
@@ -338,7 +355,10 @@ impl WindowState {
         if let Some(threads) = &self.threads {
             threads.update(cx, |it, cx| it.select(profile, cx));
         }
-        // The open thread belonged to the previous profile.
+        // The open threads belonged to the previous profile.
+        for desk in self.data.desks_mut() {
+            desk.forget_thread();
+        }
         self.forget_thread(cx);
         self.changed(cx);
     }
@@ -360,9 +380,16 @@ impl WindowState {
         cx: &mut Context<Self>,
     ) {
         let id = workspace.id.clone();
+        // The one that was in the panel there is not opened first, which would mark it as read.
+        if !self.is_leaving()
+            && !self.data.is_of(&id)
+            && let Some(desk) = self.data.desk_mut(&id)
+        {
+            desk.set_thread(thread.clone());
+        }
         self.select_workspace(workspace, cx);
-        // The user can be asked about unsaved files first, and stay.
-        if self.data.workspace.as_ref().is_some_and(|it| it.id == id) {
+        // While a question waits for its answer the user stays.
+        if self.data.is_of(&id) {
             self.open_thread(thread, cx);
         }
     }
@@ -443,18 +470,13 @@ impl WindowState {
 
     /// Shows the thread in the panel, as it is. Its Claude does not start by that.
     fn select_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
-        self.data.last_thread = Some(thread.to_string());
-        self.data.selected_thread = Some(thread.clone());
-        self.data.is_thread_open = true;
+        self.data.set_thread(thread.clone());
         self.look_at_thread(Some(thread), cx);
     }
 
     /// Closes the panel of the thread and forgets which it was.
     pub(crate) fn forget_thread(&mut self, cx: &mut Context<Self>) {
-        if self.data.selected_thread.take().is_some() {
-            self.data.last_thread = None;
-        }
-        self.data.is_thread_open = false;
+        self.data.forget_thread();
         self.look_at_thread(None, cx);
     }
 
