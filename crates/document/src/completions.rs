@@ -296,4 +296,50 @@ mod tests {
         assert_eq!(offered.chosen(chosen).unwrap().server, 2);
         assert_eq!(marked([0..2, 3..3], |_| true), None);
     }
+
+    #[test]
+    fn the_menu_says_what_the_server_said_of_an_item() {
+        let text = Rope::from("p");
+        let answer = Completions {
+            items: vec![
+                Completion {
+                    documentation: Some("Adds *one*.".to_string()),
+                    is_deprecated: true,
+                    is_snippet: true,
+                    is_indented: true,
+                    ..completion("push", "1")
+                },
+                completion("pop", "2"),
+            ],
+            is_incomplete: false,
+        };
+        let mut offered = Offered::new(&text, 1, answer, false);
+        let shown = offered.show(&text, 1);
+        assert_eq!(labels(&shown), ["pop", "push"]);
+        let (plain, push) = (&shown[0], &shown[1]);
+        assert_eq!(
+            push.documentation,
+            Some(lsp_types::Documentation::MarkupContent(markdown(
+                "Adds *one*.".to_string()
+            )))
+        );
+        assert_eq!(push.deprecated, Some(true));
+        assert_eq!(
+            push.insert_text_format,
+            Some(lsp_types::InsertTextFormat::SNIPPET)
+        );
+        assert_eq!(
+            push.insert_text_mode,
+            Some(lsp_types::InsertTextMode::AS_IS)
+        );
+        assert_eq!(plain.documentation, None);
+        assert_eq!(plain.deprecated, Some(false));
+        assert_eq!(
+            plain.insert_text_format,
+            Some(lsp_types::InsertTextFormat::PLAIN_TEXT)
+        );
+        assert_eq!(plain.insert_text_mode, None);
+        // A server that cannot say more of an item gets no marks to ask it by.
+        assert_eq!(push.additional_text_edits, None);
+    }
 }

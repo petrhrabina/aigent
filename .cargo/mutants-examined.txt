@@ -6,3 +6,7 @@ crates/document/src/document.rs
 crates/document/src/across.rs
 crates/document/src/autosave.rs
 crates/document/src/changes.rs
+
+# 2
+crates/document/src/comments.rs
+crates/document/src/completions.rs

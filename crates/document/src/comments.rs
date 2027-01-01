@@ -162,6 +162,7 @@ mod tests {
         }
         assert_eq!(toggled(";a", line), "a");
         assert_eq!(toggled("(*a*)", block), "a");
+        assert_eq!(toggled("(* *)", block), "");
         assert_eq!(toggled("  \n", block), "  \n");
     }
 
