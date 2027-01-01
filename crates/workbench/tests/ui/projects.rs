@@ -76,10 +76,11 @@ async fn a_worktree_is_a_workspace_from_its_start_to_its_end(
     test.run(NewProject, cx);
     test.write("Invoices", cx);
     test.click("submit-form", cx);
-    let project = test.read(cx, |state| state.project.clone()).unwrap();
-    // What the world does not have is not on the page.
-    assert_eq!(test.count("run-workflow", cx), 0);
-    assert_eq!(test.count("retry-context", cx), 0);
+    let project =
+        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
+    // The window has no pages, and the project is in the tree all the same.
+    assert_eq!(test.tree(cx), ["Projects", "Invoices", "No pages"]);
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
     test.wait_until(cx, WindowState::offers_worktrees).await;
     test.run(NewWorktree, cx);
     test.write("invoices", cx);
@@ -293,26 +294,5 @@ fn the_plus_offers_the_worktrees_that_are_not_open(cx: &mut TestAppContext) {
     });
     stop_threads(&test.world);
     test.expect_rest(cx);
-    test.capture.expect_errors(&[]);
-}
-
-#[gpui_kit::test]
-fn a_project_is_renamed_and_described_in_one_form(cx: &mut TestAppContext) {
-    let test = open("ui-edit-project", 0, cx);
-    let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[1].id.clone());
-    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
-    test.click("edit-project", cx);
-    test.press("cmd-a", cx);
-    test.write("Diagrams", cx);
-    test.press("tab", cx);
-    test.press("cmd-a", cx);
-    test.write("In the chat", cx);
-    test.click("submit-form", cx);
-    test.read_with(cx, |state, cx| {
-        let project = state.current_project(cx).unwrap();
-        assert_eq!(project.name, "Diagrams");
-        assert_eq!(project.description, "In the chat");
-    });
     test.capture.expect_errors(&[]);
 }

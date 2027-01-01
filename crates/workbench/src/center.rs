@@ -126,7 +126,6 @@ impl Workbench {
     ) -> impl IntoElement + use<> {
         let content = match &self.state.read(cx).view {
             View::Overview => kept(&self.overview, window),
-            View::Project => kept(&self.project, window),
             View::Page { .. } => self.page.draw(&self.state, cx),
             View::Workflow(_) => kept(&self.workflow, window),
             // The problems of the run come from any thread and tell nobody.
@@ -323,7 +322,6 @@ fn disk_mark(state: &DocumentState) -> &'static str {
 fn page_icon(view: &View) -> IconName {
     match view {
         View::Overview => IconName::LayoutDashboard,
-        View::Project => IconName::Layers,
         View::Page { .. } => IconName::BookOpen,
         View::Workflow(_) => IconName::Workflow,
         View::Problems => IconName::TriangleAlert,

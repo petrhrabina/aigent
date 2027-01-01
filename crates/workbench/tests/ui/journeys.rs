@@ -634,6 +634,57 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+/// From its first page to what Claude reads of it.
+#[gpui_kit::test]
+fn a_project_is_made_described_and_put_away(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "a\n")]);
+    let test = computer.start("journey-project", cx);
+    test.add_workspace(&cwd, cx);
+    let until_page = |text: &str, cx: &mut TestAppContext| {
+        test.until(text, cx, |it, cx| {
+            it.look(cx, |state, cx| {
+                let page = state.page(cx).and_then(|it| it.ready());
+                page.is_some_and(|it| page::markdown(it).contains(text))
+            })
+        });
+    };
+    test.command("New Project", cx);
+    test.write("Returns", cx);
+    test.press("tab", cx);
+    test.write("Goods that came back", cx);
+    test.click("submit-form", cx);
+    until_page("## Returns\n\nGoods that came back", cx);
+    test.until_seen("About the project", cx);
+
+    // The open page follows what is written about the project.
+    test.right_click_label("Returns", cx);
+    test.click_label("Rename and describe…", cx);
+    test.press("cmd-a", cx);
+    test.write("In/out", cx);
+    test.click("submit-form", cx);
+    until_page("## In/out", cx);
+
+    test.press("cmd-n", cx);
+    test.send(
+        r#"tool read_page {"page":"projects/In%2Fout/project.mdx"}"#,
+        cx,
+    );
+    test.until_said("Goods that came back", cx);
+
+    test.right_click_label("In/out", cx);
+    test.click_label("Archive…", cx);
+    test.click("ok", cx);
+    test.until_seen("No projects", cx);
+    test.send("tool list_pages {}", cx);
+    test.until_said("# Workspace", cx);
+    let said = test.answers(cx).pop().unwrap();
+    assert!(!said.contains("In/out"), "{said}");
+    test.expect_rest(cx);
+    assert_eq!(test.take_told(), [""; 0]);
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn the_settings_are_changed_broken_and_mended(cx: &mut TestAppContext) {
     let computer = Computer::new();

@@ -16,8 +16,8 @@ use project::ProjectId;
 use project_rules::World;
 use record::Owner;
 use thread::{
-    Chat, ChatOption, Conversations, Decision, Mode, Place, ProfileId, RequestKind,
-    SendMode, ThreadDetail, ThreadId, ThreadStatus, place,
+    Chat, ChatOption, Conversations, Decision, Mode, ProfileId, RequestKind,
+    SendMode, ThreadDetail, ThreadId, ThreadStatus,
 };
 use transcript::{ItemContent, Outcome, ToolState};
 use workflow::{Engine, NewRun, News, State, WorkflowId};
@@ -80,16 +80,11 @@ fn worktrees_of_aigent(world: &FakeWorld) -> Vec<Worktree> {
 }
 
 #[test]
-fn threads_are_in_all_places_and_survive_their_worktree() {
+fn threads_survive_their_worktree() {
     let world = world();
     let main = ProfileId::new("main");
     let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
     let worktrees = worktrees_of_aigent(&world);
-    let places: Vec<_> = threads.iter().map(|it| place(it, &worktrees)).collect();
-    assert!(places.iter().any(|it| matches!(it, Place::Workspace)));
-    assert!(places.iter().any(|it| matches!(it, Place::Project(_))));
-    assert!(places.iter().any(|it| matches!(it, Place::Worktree(..))));
-
     let worktree = worktrees[0].clone();
     let inside: Vec<_> = threads
         .iter()
@@ -102,14 +97,10 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
     let removed =
         worktree::Store::remove(&world, &main_folder, &worktree.id, &loss, false);
     removed.unwrap();
-    let worktrees = worktrees_of_aigent(&world);
-    for thread in talks(&world).threads(&aigent(), &main).unwrap().items {
-        if inside.contains(&thread.id) {
-            assert_eq!(
-                place(&thread, &worktrees),
-                Place::Project(worktree.project.clone().unwrap())
-            );
-        }
+    assert!(!worktrees_of_aigent(&world).contains(&worktree));
+    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    for id in inside {
+        assert!(threads.iter().any(|it| it.id == id), "{id}");
     }
 }
 
@@ -155,13 +146,6 @@ fn a_worktree_has_threads_of_its_own_which_survive_it() {
     let (world, workspace) = (world(), workspace(AIGENT));
     let rules = rules_of(&world, &workspace);
     project_rules::a_worktree_has_threads_of_its_own_which_survive_it(rules);
-}
-
-#[test]
-fn a_new_thread_moves_only_inside_its_workspace() {
-    let (world, own, other) = (world(), workspace(AIGENT), workspace("builders"));
-    let rules = rules_of(&world, &own);
-    project_rules::a_new_thread_moves_only_inside_its_workspace(rules, &other);
 }
 
 #[test]
@@ -363,24 +347,6 @@ fn stopped_and_failed_answers_keep_the_queue() {
     assert_eq!(detail.thread.status, ThreadStatus::Failed);
     assert_eq!(queue(&state), ["Next"]);
     assert!(state.queue.held.is_some());
-}
-
-#[test]
-fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
-    let world = world();
-    let acp = project(&world, AIGENT, "Remove ACP");
-    let context = page::Source::context(&world, &aigent(), &acp)
-        .unwrap()
-        .items;
-    let of_project: Vec<_> = context
-        .iter()
-        .map(|it| matches!(it.scope, Scope::Project(_)))
-        .collect();
-    assert!(of_project.is_sorted());
-    assert_eq!(of_project.iter().filter(|it| **it).count(), 2);
-    // Folders are walked through, but they are not in the context themselves.
-    assert!(context.iter().any(|it| it.page.id == "panels/projects.mdx"));
-    assert!(context.iter().all(|it| !it.page.is_folder));
 }
 
 /// The files of real projects were not written as templates.

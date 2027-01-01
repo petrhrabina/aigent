@@ -6,7 +6,7 @@ use std::sync::Arc;
 use diagnostics::CALL;
 use gpui_kit::{App, Context, Entity};
 use loadable::Loadable;
-use page::{Content, ContextPage, Page, Pages, Scope};
+use page::{Content, Page, Pages, Scope};
 use serde_json::{Value, json};
 
 use crate::data::View;
@@ -69,9 +69,6 @@ impl WindowState {
                 let title = "The pages are not complete";
                 Self::show(NoticeLevel::Warning, title, problem.to_string(), cx);
             }
-            page::Event::Incomplete(problem) => {
-                this.report_once("context of agents", problem, cx);
-            }
             page::Event::Failed { what, error } => this.report(what, error, cx),
         })
         .detach();
@@ -83,10 +80,11 @@ impl WindowState {
         self.pages.as_ref()
     }
 
-    /// Whether there is a workspace whose pages can be seen.
+    /// Whether there is a workspace whose pages and projects can be seen. The projects are there also when the
+    /// window cannot show pages.
     #[must_use]
     pub fn offers_pages(&self) -> bool {
-        self.pages.is_some() && self.data.workspace.is_some()
+        self.data.workspace.is_some()
     }
 
     /// The contents of the open page, `None` when none is open.
@@ -98,26 +96,27 @@ impl WindowState {
         self.pages.as_ref()?.read(cx).content()
     }
 
-    /// The pages that an agent working on the project gets.
+    /// The page that is in the center, `None` while something else is.
     #[must_use]
-    pub fn context<'a>(
-        &self,
-        cx: &'a App,
-    ) -> Option<&'a Loadable<Vec<ContextPage>, page::Error>> {
-        Some(self.pages.as_ref()?.read(cx).context())
+    pub fn page_in_sight(&self) -> Option<(&Scope, &str)> {
+        match &self.data.view {
+            View::Page { scope, id, .. } if self.data.tab.is_none() => {
+                Some((scope, id))
+            }
+            _ => None,
+        }
     }
 
     /// The pages follow what is in the window.
     pub(crate) fn show_pages(&self, cx: &mut Context<Self>) {
         let Some(pages) = &self.pages else { return };
         let workspace = self.data.workspace.as_ref().map(|it| it.owner().clone());
-        let project = self.data.project.clone();
         let open = match &self.data.view {
             View::Page { scope, id, .. } => Some((scope.clone(), id.clone())),
             _ => None,
         };
         pages.update(cx, |pages, cx| {
-            pages.show(workspace, project, cx);
+            pages.show(workspace);
             pages.open(open, cx);
         });
     }
@@ -131,7 +130,6 @@ impl WindowState {
         json!({
             "version": pages.version(),
             "open": pages.content().map(Loadable::status),
-            "context": pages.context().status(),
         })
     }
 

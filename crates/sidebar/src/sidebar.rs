@@ -1,10 +1,11 @@
 //! The sidebar: the rail with an icon for each panel, and the panel that is open next to it.
 //!
-//! `WindowState` has what is selected and the data, the panel keeps only the state of the trees and
-//! the switch of the archive. Workspaces and threads are not here: they have tabs, and the
-//! palette finds the archived threads.
+//! `WindowState` has what is selected and the data, the panel keeps only the state of the trees and the switch of
+//! the archive. A project is a folder in the tree of pages. Workspaces and threads are not here: they have tabs,
+//! and the palette finds the archived threads.
 
 mod items;
+mod projects;
 mod rail;
 mod section;
 mod sources;
@@ -12,7 +13,6 @@ mod tree_panel;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use explorer::Explorer;
@@ -25,17 +25,20 @@ use gpui_kit::{
     AnyElement, AnyView, App, AppContext, Context, Entity, EntityId, FocusHandle,
     Focusable, InteractiveElement, IntoElement, ParentElement, Rems, Render,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    assets, div, relative, rems,
+    assets, div, rems,
 };
 use lsp_view::PlacesPanel;
-use page::{Page, Scope};
+use page::Page;
+use project::{Project, ProjectId};
 use search_view::SearchPanel;
-use window::{Panel, View, WindowState};
+use window::{Panel, ShowProject, TabKind, View, WindowState};
 use workspace::WorkspaceId;
 
-use items::{action, active, placeholder, project_item};
-use section::{AddButton, ArchiveToggle, group_with_actions};
-use sources::{FileExplorerSource, PageSource};
+pub use projects::new_project;
+
+use items::{action, active, placeholder};
+use section::section;
+use sources::{FileExplorerSource, PageSource, folder_of, page_of, row_of};
 use tree_panel::{TreePanel, TreePanelEvent};
 
 /// That of the panel, without the rail.
@@ -70,11 +73,26 @@ pub struct SidebarPanel {
     loaded: HashMap<EntityId, usize>,
     /// Whether the list of projects has only the archived ones.
     is_archive: bool,
+    /// The projects that the tree was last made of.
+    shown_projects: Known,
+    /// The project that is to be unfolded.
+    wanted: Option<ProjectId>,
 }
 
 /// Who reads the pages, `None` when the window cannot show any.
 fn pages_of(state: &WindowState, cx: &App) -> Option<Arc<dyn page::Source>> {
     state.pages().map(|it| it.read(cx).source())
+}
+
+/// The projects as the tree needs them: `None` until they are read, or why they could not be.
+type Known = Result<Option<Vec<Project>>, String>;
+
+fn projects_of(state: &WindowState, cx: &App) -> Known {
+    let list = state.projects(cx);
+    match list.error() {
+        Some(error) => Err(error.to_string()),
+        None => Ok(list.ready().cloned()),
+    }
 }
 
 impl SidebarPanel {
@@ -108,7 +126,8 @@ impl SidebarPanel {
         let pages = cx.new(|cx| {
             let source = Arc::new(PageSource {
                 source: pages_of(state.read(cx), cx),
-                scope: None,
+                workspace: None,
+                projects: Vec::new(),
             });
             TreePanel::new("Search pages", source, window, cx).with_home("Overview")
         });
@@ -119,11 +138,23 @@ impl SidebarPanel {
             })
             .detach();
         }
-        cx.observe(&state, |this, _, cx| {
+        cx.observe_in(&state, window, |this, _, window, cx| {
             this.update_trees(cx);
+            this.unfold_wanted(window, cx);
             // The window keeps the sidebar as it was drawn until it is told of a change.
             cx.notify();
         })
+        .detach();
+
+        cx.subscribe_in(
+            &state,
+            window,
+            |this, _, show: &ShowProject, window, cx| {
+                this.wanted = Some(show.0.clone());
+                this.update_trees(cx);
+                this.unfold_wanted(window, cx);
+            },
+        )
         .detach();
 
         let search = state.read(cx).search().cloned();
@@ -143,6 +174,8 @@ impl SidebarPanel {
             pages,
             shown: None,
             is_archive: false,
+            shown_projects: Ok(None),
+            wanted: None,
         };
         panel.update_trees(cx);
         panel
@@ -152,7 +185,6 @@ impl SidebarPanel {
     /// open one.
     fn update_trees(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        let source = pages_of(state, cx);
         let workspace = state.workspace.as_ref().map(|it| it.owner().clone());
 
         // The Explorer follows its folder, which a worktree has of its own.
@@ -172,18 +204,19 @@ impl SidebarPanel {
         if self.shown != workspace {
             self.is_archive = false;
             let source = PageSource {
-                source,
-                scope: workspace.clone().map(Scope::Workspace),
+                source: pages_of(self.state.read(cx), cx),
+                workspace: workspace.clone(),
+                projects: Vec::new(),
             };
             self.pages
                 .update(cx, |tree, cx| tree.set_source(Arc::new(source), cx));
             self.loaded.remove(&self.pages.entity_id());
             self.shown = workspace;
+            self.show_projects(cx);
+        } else if projects_of(self.state.read(cx), cx) != self.shown_projects {
+            self.show_projects(cx);
         }
-
-        let is_overview = self.state.read(cx).view == View::Overview;
-        self.pages
-            .update(cx, |tree, cx| tree.set_home_open(is_overview, cx));
+        self.mark_open(cx);
 
         // A hidden tree is loaded when the user opens it.
         if let Some(tree) = self.open_tree(cx) {
@@ -199,6 +232,23 @@ impl SidebarPanel {
             tree.update(cx, TreePanel::open);
         }
         cx.notify();
+    }
+
+    /// Marks the rows of what is in the center, and no row when none leads to it.
+    fn mark_open(&self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let page = state.page_in_sight();
+        let page = page.map(|(scope, id)| row_of(scope, id));
+        let is_overview = state.view == View::Overview && state.tab.is_none();
+        let tab = state.active_tab().filter(|it| it.kind == TabKind::File);
+        let file = tab.filter(|it| Some(&it.cwd) == self.shown_cwd.as_ref());
+        let file = file.map(|it| it.path.clone());
+        self.pages.update(cx, |tree, cx| {
+            tree.set_home_open(is_overview, cx);
+            tree.set_open(page, cx);
+        });
+        self.file_explorer
+            .update(cx, |tree, cx| tree.set_open(file, cx));
     }
 
     fn on_tree_event(
@@ -217,10 +267,12 @@ impl SidebarPanel {
             TreePanelEvent::Open { id, .. } if *tree == self.file_explorer => {
                 state.open_file(id.clone(), cx);
             }
+            TreePanelEvent::RetrySection => state.retry_projects(cx),
             TreePanelEvent::Open { id, title } => {
-                if let Some(scope) = workspace.map(Scope::Workspace) {
+                if let Some(workspace) = &workspace {
+                    let (scope, id) = page_of(workspace, id);
                     let page = Page {
-                        id: id.clone(),
+                        id: id.to_string(),
                         title: title.clone(),
                         icon: None,
                         is_folder: false,
@@ -242,89 +294,48 @@ impl SidebarPanel {
         }
     }
 
-    /// The tree of the pages and below it the projects.
-    fn pages_and_projects(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let projects = self.state.clone();
-        let panel = cx.entity();
-        let projects = group_with_actions(
-            "Projects",
-            self.archive_toggle(cx),
-            AddButton {
-                id: "new-project",
-                tooltip: "New project",
-                create: Rc::new(move |window, cx| {
-                    // A new item would not be seen in the archive.
-                    panel.update(cx, |panel, cx| {
-                        panel.is_archive = false;
-                        cx.notify();
-                    });
-                    project_view::new_project(projects.clone(), window, cx);
-                }),
-            },
-            self.projects_menu(cx),
-        );
-        v_flex()
-            .size_full()
-            .gap_2()
-            .child(div().flex_1().min_h_0().child(self.pages.clone()))
-            .child(
-                div()
-                    .id("projects")
-                    .flex_shrink_0()
-                    .max_h(relative(0.5))
-                    .overflow_y_scroll()
-                    .border_t_1()
-                    .border_color(cx.theme().sidebar_border)
-                    .child(projects.render("projects-group", window, cx)),
-            )
-            .into_any_element()
-    }
-
-    fn archive_toggle(&self, cx: &Context<Self>) -> ArchiveToggle {
-        let panel = cx.entity();
-        ArchiveToggle {
-            id: "archived-projects",
-            is_on: self.is_archive,
-            toggle: Rc::new(move |cx| {
-                panel.update(cx, |this, cx| {
-                    this.is_archive = !this.is_archive;
-                    let state = this.state.read(cx);
-                    state.note("show archived projects", this.is_archive);
-                    cx.notify();
-                });
-            }),
-        }
-    }
-
-    /// The projects, only the archived ones when the switch is on.
-    fn projects_menu(&self, cx: &Context<Self>) -> SidebarMenu {
+    /// Shows the archived projects in place of the others, or the others again.
+    pub(crate) fn toggle_archive(&mut self, cx: &mut Context<Self>) {
+        self.is_archive = !self.is_archive;
         let state = self.state.read(cx);
-        let is_archive = self.is_archive;
-        let projects = state.projects(cx).filtered(|it| it.archived == is_archive);
-        let empty = if is_archive {
-            "No archived projects"
-        } else {
-            "No projects"
-        };
+        state.note("show archived projects", self.is_archive);
+        self.show_projects(cx);
+    }
 
-        SidebarMenu::new()
-            .children(placeholder(
-                &projects,
-                ("retry-projects", WindowState::retry_projects),
-                empty,
-                &self.state,
-                cx,
-            ))
-            .children(
-                projects
-                    .items()
-                    .iter()
-                    .map(|project| project_item(project, &self.state, cx)),
-            )
+    /// The pages of the projects that the section has now.
+    fn show_projects(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let list = state.projects(cx);
+        let projects = list.items().iter();
+        let projects = projects.filter(|it| it.archived == self.is_archive);
+        let source = PageSource {
+            source: pages_of(state, cx),
+            workspace: self.shown.clone(),
+            projects: projects
+                .map(|it| (it.id.clone(), it.name.clone()))
+                .collect(),
+        };
+        self.shown_projects = projects_of(state, cx);
+        let section = section(&self.state, &cx.entity(), self.is_archive, cx);
+        self.pages.update(cx, |tree, cx| {
+            tree.set_section(Arc::new(source), section, cx);
+        });
+    }
+
+    /// Unfolds the project that somebody wants to see, once it is in the list.
+    fn unfold_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(wanted) = &self.wanted else { return };
+        let Some(project) = self.state.read(cx).find_project(wanted, cx) else {
+            return;
+        };
+        let (folder, is_archived) = (folder_of(wanted), project.archived);
+        self.wanted = None;
+        if self.is_archive != is_archived {
+            self.is_archive = is_archived;
+            self.show_projects(cx);
+        }
+        self.pages
+            .update(cx, |tree, cx| tree.unfold(&folder, window, cx));
     }
 
     fn workflows_menu(&self, cx: &Context<Self>) -> SidebarMenu {
@@ -376,7 +387,7 @@ impl SidebarPanel {
                 self.changes.clone().map(IntoElement::into_any_element)
             }
             Panel::Places => Some(self.places.clone().into_any_element()),
-            Panel::Pages => Some(self.pages_and_projects(window, cx)),
+            Panel::Pages => Some(self.pages.clone().into_any_element()),
             Panel::Workflows => {
                 let menu = self.workflows_menu(cx);
                 let menu = div()

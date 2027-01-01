@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use project::{Project, ProjectId};
-use thread::{Conversations, Place, ProfileId, Thread, ThreadId, home, place};
+use thread::{Conversations, ProfileId, Thread, home};
 use workspace::{Workspace, WorkspaceId};
 use worktree::{New, Worktree};
 
@@ -50,13 +50,6 @@ impl World<'_> {
 
     fn worktrees(&self) -> Vec<Worktree> {
         self.worktrees.list(&self.workspace.cwd).unwrap()
-    }
-
-    fn place_of(&self, thread: &ThreadId) -> Place {
-        let threads = self.threads();
-        let thread = threads.iter().find(|it| it.id == *thread);
-        let thread = thread.expect("the thread is in the list");
-        place(thread, &self.worktrees())
     }
 
     /// The workspace in whose tab the thread is.
@@ -109,7 +102,6 @@ pub fn a_worktree_has_threads_of_its_own_which_survive_it(world: World) {
     is_refused(add(worktrees, main, "with space"));
     is_refused(add(worktrees, main, " "));
     let worktree = add(worktrees, main, "returns").unwrap();
-    assert_eq!(worktree.project, None);
     assert_eq!(worktree.branch, "returns");
     assert!(world.worktrees().contains(&worktree));
     is_refused(add(worktrees, main, "returns"));
@@ -131,8 +123,6 @@ pub fn a_worktree_has_threads_of_its_own_which_survive_it(world: World) {
     }
     assert_eq!(world.home_of(&inside), open.id);
     assert_eq!(world.home_of(&outside), world.workspace.id);
-    let place = Place::Worktree(None, worktree.id.clone());
-    assert_eq!(world.place_of(&inside.id), place);
 
     // Its own tab does not hold it.
     let loss = worktrees.loss(main, &worktree.id).unwrap();
@@ -141,27 +131,5 @@ pub fn a_worktree_has_threads_of_its_own_which_survive_it(world: World) {
     let removed = world.workspaces.remove(&open.id).unwrap();
     assert_eq!(removed.len(), 1, "the repository stays");
     assert_eq!(world.home_of(&inside), world.workspace.id);
-    assert_eq!(world.place_of(&inside.id), Place::Workspace);
-}
-
-pub fn a_new_thread_moves_only_inside_its_workspace(
-    world: World,
-    other: &Workspace,
-) {
-    let new = world.talks.add(&world.workspace.id, &main_profile(), None);
-    let thread = new.unwrap().id;
-    let place = || world.place_of(&thread);
-    assert_eq!(place(), Place::Workspace);
-    let project = world.create("Returns").unwrap().id;
-    let assign = |to: Option<ProjectId>| world.talks.move_to(&thread, to.as_ref());
-    assign(Some(project.clone())).unwrap();
-    assert_eq!(place(), Place::Project(project));
-    let elsewhere = World {
-        workspace: other,
-        ..world
-    };
-    let elsewhere = elsewhere.create("Returns").unwrap().id;
-    is_refused(assign(Some(elsewhere)));
-    assign(None).unwrap();
-    assert_eq!(place(), Place::Workspace);
+    assert!(world.threads().iter().any(|it| it.id == inside.id));
 }

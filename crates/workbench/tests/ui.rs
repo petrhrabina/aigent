@@ -17,6 +17,8 @@ mod claude;
 mod conversations;
 #[path = "ui/journeys.rs"]
 mod journeys;
+#[path = "ui/page_tree.rs"]
+mod page_tree;
 #[path = "ui/pages.rs"]
 mod pages;
 #[path = "ui/projects.rs"]
@@ -52,9 +54,9 @@ use gpui_kit::{
     Render, ScrollDelta, SharedString, TestAppContext, VisualTestContext,
     WindowBounds, WindowOptions, point, px,
 };
-use page::{Page, Scope};
+use page::{Page, Scope, Source as _};
 use search::{Contents, Names, Query, State};
-use thread::{Conversations, Mode, Place, ThreadId, ThreadStatus, Threads};
+use thread::{Conversations, Mode, ThreadId, ThreadStatus, Threads};
 use window::{Layout, Panel, Parts, TabKind, View, WindowPlace, WindowState};
 use workbench::Workbench;
 use workbench::actions::{
@@ -315,6 +317,16 @@ impl<B> Test<B> {
         self.draw(&mut cx);
     }
 
+    /// The menu of what has this text.
+    fn right_click_label(&self, label: &str, cx: &mut TestAppContext) {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        let found = cx.update(|window, _| window.find_by_label(label).bounds());
+        let (place, button) = (found.center(), gpui_kit::MouseButton::Right);
+        cx.simulate_mouse_down(place, button, Modifiers::default());
+        cx.simulate_mouse_up(place, button, Modifiers::default());
+        self.draw(&mut cx);
+    }
+
     /// How many elements with this text are drawn, items of an open menu too.
     fn count_label(&self, label: &str, cx: &mut TestAppContext) -> usize {
         cx.update_window(self.window, |_, window, _| {
@@ -541,7 +553,11 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
                 )
             });
         for project in projects {
-            test.act(cx, |state, cx| state.open_project(project.id, cx));
+            let scope = Scope::Project(project.id);
+            for page in test.world.search(&scope, "").unwrap() {
+                let scope = scope.clone();
+                test.act(cx, |state, cx| state.open_page(scope, page, cx));
+            }
         }
         // The palette opens the archived ones, so they have to draw too. One is enough.
         let archived = threads.iter().find(|it| it.archived).cloned();
@@ -587,19 +603,22 @@ fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     let window = test.window;
     let state = test.state.clone();
     cx.update_window(window, |_, window, cx| {
-        project_view::new_project(state, window, cx);
+        sidebar::new_project(state, window, cx);
     })
     .unwrap();
     test.draw(cx);
 
     // An empty name is refused and the form stays open.
     test.click("submit-form", cx);
-    assert_eq!(test.read(cx, |state| state.project.clone()), None);
+    assert_eq!(test.count("submit-form", cx), 1);
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
     test.write("Returns", cx);
     test.click("submit-form", cx);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.current_project(cx).unwrap().name, "Returns");
-        assert_eq!(state.view, View::Project);
+        let (scope, _) = state.page_in_sight().unwrap();
+        let projects = state.projects(cx).items();
+        let project = projects.iter().find(|it| it.name == "Returns").unwrap();
+        assert_eq!(*scope, Scope::Project(project.id.clone()));
     });
     // In a test the library warns that it has no icons and no font, those warnings do not belong
     // here.
@@ -628,8 +647,6 @@ fn failed_threads_are_loaded_by_retry(cx: &mut TestAppContext) {
 fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
     let test = open("ui-run", 0, cx);
     test.act(cx, |state, cx| {
-        let research = state.projects(cx).items()[2].id.clone();
-        state.open_project(research, cx);
         state.open_workflow(WorkflowId::new("statics"), cx);
     });
     let start = |cx: &mut TestAppContext| {
@@ -653,12 +670,9 @@ fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
 fn thread_that_cannot_be_archived_says_so(cx: &mut TestAppContext) {
     let test = open("ui-archive", 0, cx);
     let thread = test.read_with(cx, |state, cx| {
-        let threads = state.placed_threads(cx);
-        let threads = threads.ready().unwrap().iter();
-        let locked = threads.clone().find(|(it, _)| it.title.contains("locked"));
-        let (thread, place) = locked.unwrap();
-        assert_eq!(*place, Place::Workspace);
-        thread.id.clone()
+        let mut threads = state.thread_list(cx).unwrap().items().iter();
+        let locked = threads.find(|it| it.title.contains("locked"));
+        locked.unwrap().id.clone()
     });
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     test.click("archive-thread", cx);
@@ -726,6 +740,32 @@ fn the_keys_hold_after_the_panel_with_the_focus_is_closed(cx: &mut TestAppContex
     test.capture.expect_errors(&[]);
 }
 
+/// The dialog gives the focus back to an editor that is out of sight by then.
+#[gpui_kit::test]
+fn the_keys_hold_in_a_worktree_that_a_form_has_made(cx: &mut TestAppContext) {
+    let test = open("ui-form-focus", 0, cx);
+    test.activate(cx);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.write("mine ", cx);
+    for (branch, pause) in [("one", 0), ("two", 50), ("three", 1000)] {
+        test.add_from_menu("New worktree…", cx);
+        test.write(branch, cx);
+        test.click("submit-form", cx);
+        assert_eq!(test.shown_workspace(cx), branch);
+        cx.executor().advance_clock(Duration::from_millis(pause));
+        test.draw(cx);
+        test.press("cmd-p", cx);
+        assert_eq!(test.count("palette", cx), 1, "{branch}");
+        test.press("escape", cx);
+        test.act(cx, |state, cx| {
+            let first = state.workspaces(cx).items()[0].clone();
+            state.select_workspace(first, cx);
+        });
+        test.click_center_tab(1, cx);
+    }
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
     let test = open("ui-permission", 0, cx);
@@ -770,19 +810,6 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
     assert!(test.read(cx, |state| matches!(state.view, View::Page { .. })));
     test.click("home", cx);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
-
-    // The overview is of the workspace also for who comes from a project.
-    let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[0].clone());
-    test.click_label(&project.name, cx);
-    test.read(cx, |state| {
-        assert_eq!(state.view, View::Project);
-        assert_eq!(state.project.as_ref(), Some(&project.id));
-    });
-    test.click("home", cx);
-    test.read(cx, |state| {
-        assert_eq!((&state.view, &state.project), (&View::Overview, &None));
-    });
     test.capture.expect_errors(&[]);
 }
 
@@ -874,8 +901,6 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
         Some(mdx.clone())
     );
     assert_eq!(test.count("thread-panel", cx), 1);
-    // A thread without a project has only its name in the header.
-    assert_eq!(test.count("thread-project", cx), 0);
     // The page in the center stayed.
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
     assert_eq!(test.count("page-tab", cx), 1);
@@ -884,9 +909,7 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
     assert!(!test.read(cx, |state| state.is_thread_open));
     assert_eq!(test.count("thread-panel", cx), 0);
 
-    // A thread in a worktree of a project shows the project before the name.
     test.act(cx, |state, cx| state.open_thread(waiting.clone(), cx));
-    assert_eq!(test.count("thread-project", cx), 1);
     test.click("close-thread-panel", cx);
     assert_eq!(test.count("thread-panel", cx), 0);
 
@@ -1073,9 +1096,14 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.write(":rewrite to gpui", cx);
     test.press("enter", cx);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.current_project(cx).unwrap().name, "Rewrite to GPUI");
-        assert_eq!((&state.view, state.tab), (&View::Project, None));
+        // The center stays, the project is unfolded in the panel.
+        assert_eq!(
+            state.active_tab().unwrap().path,
+            "crates/mermaid/src/theme.rs"
+        );
+        assert_eq!(state.shown_panel(cx), Some(Panel::Pages));
     });
+    assert_eq!(test.count_label("No pages", cx), 1);
 
     // `/` runs a task of the Taskfile in the terminal.
     test.run(OpenPalette, cx);
@@ -1105,8 +1133,6 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.press("down", cx);
     test.press("enter", cx);
     assert!(is_open(cx));
-    // The jump to a project has left the panel hidden.
-    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
     test.write("show problems", cx);
     test.press("enter", cx);
     assert!(!is_open(cx));
@@ -1120,8 +1146,9 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.press("escape", cx);
     assert!(!is_open(cx));
     // The keys of the window hold after the palette is closed too.
-    test.press("cmd-b", cx);
     assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
+    test.press("cmd-b", cx);
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
     test.capture.expect_errors(&[]);
 }
 

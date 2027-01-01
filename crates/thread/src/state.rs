@@ -12,7 +12,6 @@ use futures::channel::oneshot;
 use futures::future::join_all;
 use gpui_kit::{AppContext, AsyncApp, Context, EventEmitter, Task, WeakEntity};
 use loadable::{Listing, Loadable};
-use project::ProjectId;
 use transcript::Item;
 use workspace::{Workspace, WorkspaceId};
 
@@ -890,26 +889,6 @@ impl Threads {
             "set_thread_archived",
             params,
             move |it| it.put_away(&thread, is_archived),
-            |this, (), cx| this.read_list(cx),
-            cx,
-        )
-        .detach();
-    }
-
-    /// Moves a thread to a project, `None` returns it to the workspace.
-    pub fn move_to(
-        &mut self,
-        thread: ThreadId,
-        project: Option<ProjectId>,
-        cx: &mut Context<Self>,
-    ) {
-        let params = format!("{thread} to {project:?}");
-        note("move thread", &params);
-        self.change(
-            "The thread was not moved",
-            "assign_thread",
-            params,
-            move |it| it.move_to(&thread, project.as_ref()),
             |this, (), cx| this.read_list(cx),
             cx,
         )

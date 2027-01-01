@@ -1,5 +1,5 @@
 //! What the window decides about threads: which one is in the panel, what the tools and the user learn of the
-//! others, and where they are among the projects and the worktrees.
+//! others, and in which worktree they are.
 //!
 //! The name of a thread is mostly the first message in it, so it is private and in no log.
 
@@ -9,11 +9,10 @@ use diagnostics::SHOWN;
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 use loadable::Loadable;
-use project::{Project, ProjectId};
 use settings::Preferences;
 use thread::{
-    Attention, Error, Event, Place, Profile, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Threads, closest, place,
+    Attention, Error, Event, Profile, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Threads, closest,
 };
 use workspace::{Workspace, WorkspaceId};
 
@@ -178,64 +177,6 @@ impl WindowState {
             .map_or_default(|it| it.busy(repository))
     }
 
-    /// The threads and their places. Without the worktrees a place would be wrong, so it waits for both.
-    #[must_use]
-    pub fn placed_threads<'a>(
-        &self,
-        cx: &'a App,
-    ) -> Loadable<Vec<(&'a Thread, Place)>, Error> {
-        let Some(threads) = self.read_threads(cx) else {
-            return Loadable::Loading;
-        };
-        match (threads.list(), self.worktrees(cx)) {
-            (Loadable::Failed(error), _) => Loadable::Failed(error.clone()),
-            (_, Loadable::Failed(error)) => Loadable::Failed(error.clone().into()),
-            (Loadable::Ready(threads), Loadable::Ready(worktrees)) => {
-                let placed = threads.iter().map(|it| (it, place(it, worktrees)));
-                Loadable::Ready(placed.collect())
-            }
-            _ => Loadable::Loading,
-        }
-    }
-
-    /// The threads of a project that are in the workspace and not archived.
-    #[must_use]
-    pub fn threads_of<'a>(
-        &self,
-        project: &ProjectId,
-        cx: &'a App,
-    ) -> Vec<(&'a Thread, Place)> {
-        let Loadable::Ready(threads) = self.placed_threads(cx) else {
-            return Vec::new();
-        };
-        threads
-            .into_iter()
-            .filter(|(thread, place)| {
-                !thread.archived && place.project() == Some(project)
-            })
-            .collect()
-    }
-
-    /// The project a thread belongs to: by the folder, or else by the link.
-    #[must_use]
-    pub fn project_of<'a>(
-        &self,
-        thread: &Thread,
-        cx: &'a App,
-    ) -> Option<&'a Project> {
-        let place = place(thread, self.worktrees(cx).items());
-        self.find_project(place.project()?, cx)
-    }
-
-    /// How many threads of a project wait for the user.
-    #[must_use]
-    pub fn waiting_in(&self, project: &ProjectId, cx: &App) -> usize {
-        self.threads_of(project, cx)
-            .iter()
-            .filter(|(thread, _)| thread.status == ThreadStatus::Waiting)
-            .count()
-    }
-
     /// For the journal.
     pub(crate) fn threads_snapshot(&self, cx: &App) -> serde_json::Value {
         self.read_threads(cx).map(|it| {
@@ -317,12 +258,8 @@ impl WindowState {
         });
     }
 
-    /// The button "Retry" of an error. The place of threads depends on the worktrees too, so the error can be
-    /// of both.
+    /// The button "Retry" of an error.
     pub fn retry_threads(&mut self, cx: &mut Context<Self>) {
-        if self.worktrees(cx).error().is_some() {
-            self.retry_worktrees(cx);
-        }
         if let Some(threads) = &self.threads {
             threads.update(cx, Threads::retry);
         }

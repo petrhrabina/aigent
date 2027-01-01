@@ -2,7 +2,6 @@
 //! changed, kept and told. The text of a message is in no log.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
 use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::thread;
@@ -16,6 +15,7 @@ use crossbeam_channel::Sender;
 use futures::executor::block_on_stream;
 use page::LocalPages;
 use parking_lot::Mutex;
+use project::Store as _;
 use serde_json::json;
 use workspace::{LocalStore, WorkspaceId};
 use worktree::{Folder, Tenant, repository};
@@ -207,7 +207,6 @@ impl Shared {
             profile: ProfileId::new(PROFILE),
             title: String::new(),
             cwd: cwd.to_path_buf(),
-            project: None,
             status: ThreadStatus::Idle,
             created: SystemTime::UNIX_EPOCH,
             modified: SystemTime::UNIX_EPOCH,
@@ -330,16 +329,6 @@ impl Shared {
             (thread.created, thread.modified) = (time, time);
             let talk = self.add(workspace, thread, true);
             restore(&mut talk.state.lock(), meta);
-        }
-
-        // A thread that the user has put nowhere is in the project of its folder, also of one that is
-        // gone.
-        for talk in self.talks_of(workspace) {
-            let mut state = talk.state.lock();
-            if !state.is_placed {
-                let of = closest(&state.thread.cwd, folders, |it| &it.cwd);
-                state.thread.project = of.and_then(|it| it.project.clone());
-            }
         }
 
         // Those that somebody has deleted meanwhile, such as Claude Code after a month.
@@ -550,33 +539,18 @@ impl Shared {
         Ok(())
     }
 
-    /// Whose pages the thread reads now: in a worktree those of its project, whatever the user has said of
-    /// the thread.
+    /// Whose pages the thread reads now: those of its repository and of its projects that are not put away.
     fn reader(&self, talk: &Talk) -> Result<Reader, Error> {
-        let (workspace, cwd, placed) = {
-            let state = talk.state.lock();
-            let placed = state.is_placed.then(|| state.thread.project.clone());
-            (state.workspace.clone(), state.thread.cwd.clone(), placed)
-        };
-        let main = LocalStore::new(self.table.0.clone()).find(&workspace)?;
-        let folders = self.worktrees.folders(&main.cwd)?;
-        let of_folder = closest(&cwd, &folders, |row| &row.cwd);
-        let of_folder = of_folder.and_then(|row| row.project.clone());
-        let project = match placed {
-            // Only a worktree that is still there goes before the word of the user.
-            Some(placed) => {
-                let now = repository::list(&main.cwd).map_err(|error| {
-                    Error::NoWorktrees(Arc::new(io::Error::other(error)))
-                })?;
-                if now.iter().any(|it| cwd.starts_with(&it.path)) {
-                    of_folder
-                } else {
-                    placed
-                }
-            }
-            None => of_folder,
-        };
-        Ok(Reader { workspace, project })
+        let workspace = talk.state.lock().workspace.clone();
+        let database = &self.table.0;
+        let main = LocalStore::new(database.clone()).find(&workspace)?.cwd;
+        let projects = project::LocalStore::new(database.clone()).list(&main)?;
+        let projects = projects.into_iter().filter(|it| !it.archived);
+        let projects = projects.map(|it| (it.id, it.name)).collect();
+        Ok(Reader {
+            workspace,
+            projects,
+        })
     }
 
     /// Keeps what Claude Code has said it offers. Returns the options with what it takes of the chosen ones, and
@@ -1060,8 +1034,6 @@ pub(crate) fn not_changed(what: &'static str, fault: Fault) -> Error {
 
 /// What was kept of a thread between two runs.
 fn restore(state: &mut State, meta: Meta) {
-    state.is_placed = meta.is_placed;
-    state.thread.project = meta.project;
     state.draft = meta.draft;
     state.options = meta.options.as_ref().map_or_default(choices::read);
     state.restore_queue(meta.queue);

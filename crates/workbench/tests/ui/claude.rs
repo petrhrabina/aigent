@@ -260,7 +260,6 @@ async fn claude_answers_and_the_window_rests_with_its_session(
     test.click("new-thread", cx);
     // The session is ready before the first message.
     assert_eq!(world.starts(), 1);
-    assert_eq!(test.count("move-thread", cx), 1);
 
     test.ask("echo hi there", cx).await;
     assert_eq!(test.answers(cx), ["hi there"]);

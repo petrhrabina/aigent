@@ -7,6 +7,7 @@ use page::Scope;
 use project::{Error, Project, ProjectId, Store, checked_name};
 use workspace::WorkspaceId;
 
+use crate::pages::page;
 use crate::{Data, FakeWorld};
 
 fn known<'a>(data: &'a mut Data, id: &ProjectId) -> Result<&'a mut Project, Error> {
@@ -89,6 +90,10 @@ impl Store for FakeWorld {
             }
         };
         let id = self.add_project(&workspace, name, description.trim());
+        // By the template that Aigent brings.
+        let about = format!("## {name}\n\n{}", description.trim());
+        let first = page("About the project", &about);
+        self.set_pages(Scope::Project(id.clone()), vec![first]);
         self.projects_changed.send(&());
         known(&mut self.data(), &id).cloned()
     }

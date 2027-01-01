@@ -3,17 +3,33 @@
 use std::path::{Path, PathBuf};
 use thread::{ThreadId, Threads};
 
-use gpui_kit::{App, Context, Entity, Task};
+use diagnostics::Call;
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
 use loadable::Loadable;
+use page::{Page, Scope};
 use project::{Project, ProjectId, Projects};
 use workspace::{Workspace, WorkspaceId, Workspaces};
 use worktree::{New, Worktree, WorktreeId, Worktrees};
 
 use crate::data::{Agreed, Leaving, RemovedWorktree, View};
-use crate::{NoticeLevel, WindowState};
+use crate::{NoticeLevel, WindowState, update};
+
+/// The page that is the first in the tree of this scope. A folder is there only with some page in it.
+fn first_page(
+    source: &dyn page::Source,
+    scope: &Scope,
+) -> Result<Option<Page>, page::Error> {
+    let mut folder = String::new();
+    loop {
+        match source.folder(scope, &folder)?.into_iter().next() {
+            Some(first) if first.is_folder => folder = first.id,
+            first => return Ok(first),
+        }
+    }
+}
 
 impl WindowState {
-    /// Draws the projects and enters one that the user has made.
+    /// Draws the projects and shows one that the user has made.
     pub(crate) fn follow_projects(
         projects: &Entity<Projects>,
         cx: &mut Context<Self>,
@@ -25,7 +41,7 @@ impl WindowState {
                 // The user could have switched the workspace meanwhile.
                 let workspace = this.data.workspace.as_ref();
                 if workspace.is_some_and(|it| it.main == project.main) {
-                    this.enter_project(project.id.clone(), cx);
+                    this.show_new_project(project.id.clone(), cx);
                 }
             }
             project::Event::Failed { what, error } => this.report(what, error, cx),
@@ -105,9 +121,6 @@ impl WindowState {
     pub fn title(&self, cx: &App) -> String {
         match &self.view {
             View::Overview => "Overview".into(),
-            View::Project => self
-                .current_project(cx)
-                .map_or_else(|| "Project".into(), |project| project.name.clone()),
             View::Page { title, .. } => {
                 match self.page(cx).and_then(Loadable::ready) {
                     Some(page) => page.title.clone(),
@@ -148,12 +161,6 @@ impl WindowState {
         }
     }
 
-    /// The project that the user has entered.
-    #[must_use]
-    pub fn current_project<'a>(&self, cx: &'a App) -> Option<&'a Project> {
-        self.find_project(self.data.project.as_ref()?, cx)
-    }
-
     /// The project of the workspace with this id.
     #[must_use]
     pub fn find_project<'a>(
@@ -175,6 +182,35 @@ impl WindowState {
     }
 
     // Projects
+
+    /// Unfolds it in the tree and opens its first page, when it has any.
+    fn show_new_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        self.show_project(project.clone(), cx);
+        let Some(pages) = &self.pages else { return };
+        let source = pages.read(cx).source();
+        let scope = Scope::Project(project);
+        let of_project = scope.clone();
+        let finding = cx.background_spawn(async move {
+            Call::new("page", "first_page", &format!("{scope:?}"))
+                .observe(|| first_page(source.as_ref(), &scope))
+        });
+        let here = self.data.location.clone();
+        cx.spawn(async move |this, cx| {
+            let found = finding.await;
+            update(&this, cx, |this, cx| match found {
+                // The user can have gone elsewhere meanwhile.
+                Ok(Some(page)) if this.data.location == here => {
+                    this.open_page(of_project, page, cx);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let title = "The page of the project cannot be shown";
+                    this.report(title, &error, cx);
+                }
+            });
+        })
+        .detach();
+    }
 
     /// Loads the projects again after they have failed.
     pub fn retry_projects(&mut self, cx: &mut Context<Self>) {

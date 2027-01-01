@@ -1,6 +1,5 @@
 //! The worktrees by git and the database.
 
-use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -11,7 +10,6 @@ use events::Sender;
 use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
-use project::ProjectId;
 use workspace::{Store as _, Workspace};
 
 use crate::repository::{self, Found, Head};
@@ -29,7 +27,7 @@ pub trait Tenant: Send + Sync {
     /// it can be.
     fn objection(&self, cwd: &Path) -> Option<String>;
 
-    /// Ends what works in `cwd`. Says whether something stays that belongs to the project by the folder.
+    /// Ends what works in `cwd`. Says whether something stays that is found by the folder.
     fn leave(&self, cwd: &Path) -> bool;
 }
 
@@ -168,14 +166,7 @@ impl Store for LocalStore {
         }
         self.watch.settle_for(main);
         let found = repository::list(main)?;
-        let folders = self.folders(main)?.into_iter();
-        let mut projects: HashMap<_, _> =
-            folders.map(|it| (it.cwd, it.project)).collect();
-        let worktrees = found.into_iter().map(|found| {
-            let project = projects.remove(&found.path).flatten();
-            worktree(found, project)
-        });
-        Ok(worktrees.collect())
+        Ok(found.into_iter().map(worktree).collect())
     }
 
     fn add(&self, new: &New) -> Result<Worktree, Error> {
@@ -192,12 +183,10 @@ impl Store for LocalStore {
         }
         // Before git makes it: the watch of the repository shows it while the hooks still run.
         let known = self.folders(main)?.into_iter();
-        let before = known.into_iter().find(|it| it.cwd == path);
+        let is_known = known.into_iter().any(|it| it.cwd == path);
         self.set(Folder {
             cwd: path.clone(),
             main: main.clone(),
-            // One that was here before has left its project to its threads.
-            project: before.as_ref().and_then(|it| it.project.clone()),
         })?;
         let from = new.from.as_deref().map(str::trim);
         let made = repository::add(
@@ -210,9 +199,8 @@ impl Store for LocalStore {
             &self.environment,
         );
         if let Err(error) = made {
-            match before {
-                Some(folder) => self.set(folder)?,
-                None => self.forget(&path)?,
+            if !is_known {
+                self.forget(&path)?;
             }
             return Err(error.into());
         }
@@ -265,7 +253,7 @@ fn id_of(path: &Path) -> WorktreeId {
     WorktreeId::new(path.to_string_lossy())
 }
 
-fn worktree(found: Found, project: Option<ProjectId>) -> Worktree {
+fn worktree(found: Found) -> Worktree {
     let folder = found.path.file_name().unwrap_or(found.path.as_os_str());
     let folder = folder.to_string_lossy().into_owned();
     let (name, branch) = match found.head {
@@ -274,7 +262,6 @@ fn worktree(found: Found, project: Option<ProjectId>) -> Worktree {
     };
     Worktree {
         id: id_of(&found.path),
-        project,
         name,
         branch,
         missing: found.is_missing,

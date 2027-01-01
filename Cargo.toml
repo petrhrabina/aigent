@@ -48,7 +48,6 @@ paths           = { path = "crates/paths" }
 plugin          = { path = "crates/plugin" }
 process         = { path = "crates/process" }
 project         = { path = "crates/project" }
-project_view    = { path = "crates/project_view" }
 pty             = { path = "crates/pty" }
 record          = { path = "crates/record" }
 release_channel = { path = "crates/release_channel" }

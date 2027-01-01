@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use db::{Changed, Database};
-use project::ProjectId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -30,10 +29,6 @@ pub(crate) struct Meta {
     pub(crate) workspace: Option<WorkspaceId>,
     /// The folder of the thread. A new workspace over it finds by it what was written there.
     pub(crate) cwd: PathBuf,
-    /// The project the user has put it in.
-    pub(crate) project: Option<ProjectId>,
-    /// The user has said where it belongs, so `project` holds also when it is `None`.
-    pub(crate) is_placed: bool,
     pub(crate) unread: bool,
     /// The message that is being written.
     pub(crate) draft: String,
@@ -80,8 +75,7 @@ impl From<Stored> for Waiting {
 impl Meta {
     /// Nothing is worth a record.
     fn is_empty(&self) -> bool {
-        !self.is_placed
-            && !self.unread
+        !self.unread
             && self.draft.is_empty()
             && self.options.is_none()
             && self.queue.is_empty()
@@ -97,8 +91,7 @@ impl Table {
     pub(crate) fn metas(&self) -> Result<Vec<Meta>, Error> {
         Ok(self.0.read(|it| {
             it.prepare(
-                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue,
-                     project, placed
+                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue
                  FROM thread_meta ORDER BY conversation",
             )?
             .query_map([], meta)?
@@ -113,22 +106,26 @@ impl Table {
         let has_changed = self.0.write(move |it| {
             let id = meta.thread.as_str();
             let before = in_view(it, id)?;
+            // An older version let the user put a thread in a project, and pages can read that. So such a
+            // row stays, and what it has of the project is never written.
             if meta.is_empty() {
-                it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
-                return Ok(before.is_some());
+                it.execute(
+                    "DELETE FROM thread_meta WHERE conversation = ?1 AND NOT placed",
+                    [id],
+                )?;
+                if in_view(it, id)?.is_none() {
+                    return Ok(before.is_some());
+                }
             }
             it.execute(
                 "INSERT INTO thread_meta
-                     (conversation, workspace, cwd, unread, draft, created, options, queue,
-                      project, placed)
-                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8,
-                     ?9, ?10)
+                     (conversation, workspace, cwd, unread, draft, created, options, queue)
+                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (conversation) DO UPDATE SET
                      workspace = excluded.workspace, cwd = excluded.cwd,
                      unread = excluded.unread, draft = excluded.draft,
                      created = excluded.created, options = excluded.options,
-                     queue = excluded.queue, project = excluded.project,
-                     placed = excluded.placed",
+                     queue = excluded.queue",
                 params![
                     id,
                     meta.workspace.as_ref().map(WorkspaceId::as_str),
@@ -138,8 +135,6 @@ impl Table {
                     meta.created.and_then(milliseconds),
                     meta.options.as_ref().map(Value::to_string),
                     queue,
-                    meta.project.as_ref().map(ProjectId::as_str),
-                    meta.is_placed,
                 ],
             )?;
             Ok::<_, Error>(before != in_view(it, id)?)
@@ -188,8 +183,6 @@ fn meta(row: &Row) -> rusqlite::Result<Meta> {
             .map(|it| SystemTime::UNIX_EPOCH + Duration::from_millis(it)),
         options: options.map(|it| from_json(6, &it)).transpose()?,
         queue: from_json(7, &queue)?,
-        project: row.get::<_, Option<String>>(8)?.map(ProjectId::new),
-        is_placed: row.get(9)?,
     })
 }
 

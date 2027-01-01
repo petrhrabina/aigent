@@ -171,8 +171,10 @@ impl Test<LocalParts> {
         })
         .await;
     }
+}
 
-    /// The names in the open tree of files, from the top.
+impl<B> Test<B> {
+    /// The names in the open tree, from the top.
     pub(super) fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| {
             let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
@@ -776,17 +778,19 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
             "Show Explorer",
             "Search in Files",
             "Show Changes",
+            "Show Pages",
             "Show Problems",
             "Toggle Sidebar",
             "Go to Workspace",
             "Add Workspace",
             "Rename Workspace",
             "Remove Workspace from the List",
-            "Go to File",
         ]
     );
-    // The list shows only so many, the last one is below them.
-    assert_eq!(test.commands("palette modes", cx), ["Show Palette Modes"]);
+    // The list shows only so many, the last ones are below them.
+    for below in ["Go to File", "Show Palette Modes"] {
+        assert_eq!(test.commands(below, cx), [below]);
+    }
 
     assert_eq!(test.count_label("Explorer", cx), 1);
     assert_eq!(test.count_label("Changes", cx), 1);
@@ -799,9 +803,9 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
     ] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
-    for hidden in ["Pages", "Workflows"] {
-        assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
-    }
+    // There the projects are, with pages or without.
+    assert_eq!(test.count_label("Pages", cx), 1);
+    assert_eq!(test.count_label("Workflows", cx), 0);
     let hidden = [
         "profile-switcher",
         "toggle-bottom",

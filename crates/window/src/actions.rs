@@ -7,6 +7,10 @@ use project::ProjectId;
 use crate::data::{Panel, View};
 use crate::{Error, WindowState};
 
+/// The tree of pages is to unfold this project.
+#[derive(Clone, Debug)]
+pub struct ShowProject(pub ProjectId);
+
 impl WindowState {
     /// Shows a page in the workspace in sight.
     pub(crate) fn set_view(&mut self, view: View) {
@@ -27,11 +31,10 @@ impl WindowState {
         self.changed(cx);
     }
 
-    /// Shows the overview of the workspace and leaves the project.
+    /// Shows the overview of the workspace.
     pub fn go_home(&mut self, cx: &mut Context<Self>) {
         self.note("go home", "");
         self.set_view(View::Overview);
-        self.data.project = None;
         self.changed(cx);
     }
 
@@ -63,22 +66,11 @@ impl WindowState {
 
     // Projects
 
-    /// Enters a project.
-    pub fn open_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
-        self.note("open project", &project);
-        self.enter_project(project, cx);
-    }
-
-    /// Sets the project and its page at once: the history would keep a place "a project with the overview
-    /// of the workspace", which does not exist.
-    pub(crate) fn enter_project(
-        &mut self,
-        project: ProjectId,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_view(View::Project);
-        self.data.project = Some(project);
-        self.changed(cx);
+    /// Shows the panel with the pages and unfolds those of the project. The center stays as it is.
+    pub fn show_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        self.note("show project", &project);
+        self.show_panel(Panel::Pages, true, cx);
+        cx.emit(ShowProject(project));
     }
 
     /// Tells the user that an action makes no sense without a workspace.

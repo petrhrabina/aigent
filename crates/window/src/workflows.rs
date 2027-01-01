@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, Task};
 use loadable::Loadable;
+use page::Scope;
 use project::ProjectId;
 use serde_json::Value;
 use workflow::{
@@ -207,7 +208,7 @@ impl WindowState {
         self.changed(cx);
     }
 
-    /// Prepares a run over the project of the workflow, over that the user is in, or else over the first
+    /// Prepares a run over the project of the workflow, over that whose page is open, or else over the first
     /// one.
     pub(crate) fn show_workflow(
         &mut self,
@@ -219,8 +220,15 @@ impl WindowState {
         };
         let of_workflow = self.find_workflow(&workflow, cx);
         let of_workflow = of_workflow.and_then(|it| it.project.as_ref());
+        let of_page = match &self.data.view {
+            View::Page {
+                scope: Scope::Project(project),
+                ..
+            } => Some(project),
+            _ => None,
+        };
         let project = of_workflow
-            .or(self.data.project.as_ref().filter(is_known))
+            .or(of_page.filter(is_known))
             .or(self.data.run_project.as_ref().filter(is_known))
             .cloned()
             .or_else(|| {

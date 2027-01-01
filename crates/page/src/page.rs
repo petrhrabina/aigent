@@ -24,7 +24,6 @@ mod template;
 mod templates;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use loadable::Listing;
 use project::ProjectId;
 use workspace::WorkspaceId;
 
@@ -59,15 +58,6 @@ pub struct Page {
     pub icon: Option<String>,
     /// It has pages in it and is none itself.
     pub is_folder: bool,
-}
-
-/// A page that an agent working on the project gets.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ContextPage {
-    /// Whose it is.
-    pub scope: Scope,
-    /// Never a folder.
-    pub page: Page,
 }
 
 /// What a source says by itself.
@@ -119,49 +109,4 @@ pub trait Source: Send + Sync {
     /// [`Error::NoPage`] when there is no such page. Fails when its template or the data cannot be
     /// read.
     fn follow(&self, scope: &Scope, id: &str) -> Result<Content, Error>;
-
-    /// What an agent working on a project gets: the pages of the workspace and then of the project.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the pages of the workspace or of the project cannot be read. A subfolder that cannot
-    /// be is a problem of the listing.
-    fn context(
-        &self,
-        workspace: &WorkspaceId,
-        project: &ProjectId,
-    ) -> Result<Listing<ContextPage, Error>, Error> {
-        let mut context = Listing::default();
-        for scope in [
-            Scope::Workspace(workspace.clone()),
-            Scope::Project(project.clone()),
-        ] {
-            let mut folders = vec![String::new()];
-            while let Some(folder) = folders.pop() {
-                let pages = match self.folder(&scope, &folder) {
-                    Ok(pages) => pages,
-                    // It was removed since its name was read.
-                    Err(Error::NoFolder(_)) if !folder.is_empty() => continue,
-                    // A subfolder that cannot be read must not hide the rest of the context.
-                    Err(error) if !folder.is_empty() => {
-                        context.problems.push(error);
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                let mut inner = Vec::new();
-                for page in pages {
-                    if page.is_folder {
-                        inner.push(page.id);
-                    } else {
-                        let scope = scope.clone();
-                        context.items.push(ContextPage { scope, page });
-                    }
-                }
-                // The stack is taken from its end, reversing keeps the order of the tree.
-                folders.extend(inner.into_iter().rev());
-            }
-        }
-        Ok(context)
-    }
 }

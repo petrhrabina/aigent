@@ -26,8 +26,6 @@ pub enum View {
     /// The first page of the workspace.
     #[default]
     Overview,
-    /// The project the user has entered.
-    Project,
     /// A page of the documentation.
     Page {
         /// Of the workspace or of a project.
@@ -219,8 +217,6 @@ pub struct ThrowAway {
 /// A place the arrows back and forward can return to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Location {
-    /// The project the user was in.
-    pub project: Option<ProjectId>,
     /// What was in the tab of the page.
     pub view: View,
     /// The place in a file that the user has jumped from.
@@ -294,8 +290,6 @@ pub(crate) struct Left {
 pub struct Desk {
     /// Whose it is. `None` until the workspaces are loaded or when there is none.
     pub workspace: Option<Workspace>,
-    /// The project the user has entered.
-    pub project: Option<ProjectId>,
     /// What is in the tab of the page.
     pub view: View,
     /// What is in the sidebar.
@@ -561,7 +555,6 @@ impl Data {
     pub fn snapshot(&self) -> Value {
         json!({
             "workspace": self.workspace.as_ref().map(|it| it.id.as_str()),
-            "project": self.project.as_ref().map(ProjectId::as_str),
             "view": format!("{:?}", self.view),
             "panel": format!("{:?}", self.panel),
             "sidebar_collapsed": self.is_sidebar_collapsed,

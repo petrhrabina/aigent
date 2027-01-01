@@ -37,6 +37,9 @@ struct Form<E> {
 }
 
 /// Opens a form. It closes only when the sending succeeds.
+///
+/// As the other dialogs here it opens after the event: a menu that has asked for it has the focus until then, and
+/// the keys would go back to the menu when it is not there any more.
 pub fn open_form<E: Failure>(
     title: &'static str,
     submit_label: &'static str,
@@ -45,8 +48,20 @@ pub fn open_form<E: Failure>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let form =
-        cx.new(|cx| Form::new(submit_label, fields, Box::new(submit), window, cx));
+    window.defer(cx, move |window, cx| {
+        show_form(title, submit_label, fields, Box::new(submit), window, cx);
+    });
+}
+
+fn show_form<E: Failure>(
+    title: &'static str,
+    submit_label: &'static str,
+    fields: Vec<Field>,
+    submit: Submit<E>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| Form::new(submit_label, fields, submit, window, cx));
     let first = form
         .read(cx)
         .fields
@@ -203,26 +218,28 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let go_back = focus_keeper(window, cx);
-    window.open_alert_dialog(cx, move |alert, window, _| {
-        let action = action.clone();
-        let (confirmed, cancelled) = (go_back.clone(), go_back.clone());
-        alert
-            .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
-            .confirm()
-            .title(title)
-            .description(description.clone())
-            .ok_text(ok)
-            .on_ok(move |_, window, cx| {
-                // Before the action, which can open something else.
-                confirmed(window, cx);
-                action(cx);
-                true
-            })
-            .on_cancel(move |_, window, cx| {
-                cancelled(window, cx);
-                true
-            })
+    window.defer(cx, move |window, cx| {
+        let go_back = focus_keeper(window, cx);
+        window.open_alert_dialog(cx, move |alert, window, _| {
+            let action = action.clone();
+            let (confirmed, cancelled) = (go_back.clone(), go_back.clone());
+            alert
+                .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
+                .confirm()
+                .title(title)
+                .description(description.clone())
+                .ok_text(ok)
+                .on_ok(move |_, window, cx| {
+                    // Before the action, which can open something else.
+                    confirmed(window, cx);
+                    action(cx);
+                    true
+                })
+                .on_cancel(move |_, window, cx| {
+                    cancelled(window, cx);
+                    true
+                })
+        });
     });
 }
 
@@ -233,13 +250,15 @@ pub fn tell(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let go_back = focus_keeper(window, cx);
-    window.open_alert_dialog(cx, move |alert, window, _| {
-        let go_back = go_back.clone();
-        alert
-            .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
-            .title(title)
-            .description(description.clone())
-            .on_close(move |_, window, cx| go_back(window, cx))
+    window.defer(cx, move |window, cx| {
+        let go_back = focus_keeper(window, cx);
+        window.open_alert_dialog(cx, move |alert, window, _| {
+            let go_back = go_back.clone();
+            alert
+                .width(DIALOG_WIDTH.to_pixels(window.rem_size()))
+                .title(title)
+                .description(description.clone())
+                .on_close(move |_, window, cx| go_back(window, cx))
+        });
     });
 }

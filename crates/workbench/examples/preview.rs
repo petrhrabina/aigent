@@ -30,9 +30,9 @@ use fake_world::FakeWorld;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
-    HeadlessAppContext, InputEvent as _, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, Size, TaskExt, WindowBounds, WindowOptions, init, open_window, platform,
-    px, size,
+    HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, Size, TaskExt, WindowBounds, WindowOptions, init, open_window,
+    platform, px, size,
 };
 use lsp::Relation;
 use page::{Page, Scope};
@@ -52,7 +52,7 @@ use window::LocalParts;
 use window::{Layout, Panel, Parts, WindowState};
 use workbench::Workbench;
 use workbench::actions::{
-    NewWorktree, OpenCommands, OpenPalette, OpenThemes, OpenThreads,
+    NewProject, NewWorktree, OpenCommands, OpenPalette, OpenThemes, OpenThreads,
 };
 use workflow::{Engine as _, WorkflowId};
 
@@ -63,7 +63,13 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
-    ("project", 0, |state, cx| open_project(state, 1, cx)),
+    ("project", 0, |state, cx| {
+        open_project(state, 1, cx);
+        open_project_page(state, 1, "task.mdx", cx);
+    }),
+    // `main` opens these two.
+    ("project-menu", 0, |state, cx| open_project(state, 1, cx)),
+    ("project-form", 0, |state, cx| open_project(state, 1, cx)),
     // With a thread of its own.
     ("worktree", 5, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
@@ -76,10 +82,6 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         state.delete_worktree(&workspace.expect("the worktree is open"), cx);
     }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
-    ("project-pages", 1, |state, cx| {
-        open_project(state, 0, cx);
-        state.open_panel(Panel::Pages, cx);
-    }),
     ("thread-waiting", 0, |state, cx| {
         open_thread(state, ThreadStatus::Waiting, cx);
     }),
@@ -238,7 +240,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Waiting, cx);
     }),
     ("thread-over-page-and-terminal", 0, |state, cx| {
-        open_project(state, 0, cx);
+        open_project_page(state, 0, "task.mdx", cx);
         open_thread(state, ThreadStatus::Failed, cx);
         state.toggle_bottom(cx);
     }),
@@ -405,7 +407,23 @@ fn open_project(
     cx: &mut Context<WindowState>,
 ) {
     let project = state.projects(cx).items()[index].id.clone();
-    state.open_project(project, cx);
+    state.show_project(project, cx);
+}
+
+fn open_project_page(
+    state: &mut WindowState,
+    index: usize,
+    id: &str,
+    cx: &mut Context<WindowState>,
+) {
+    let project = state.projects(cx).items()[index].id.clone();
+    let page = Page {
+        id: id.into(),
+        title: id.trim_end_matches(".mdx").into(),
+        icon: None,
+        is_folder: false,
+    };
+    state.open_page(Scope::Project(project), page, cx);
 }
 
 fn open_thread(
@@ -565,22 +583,25 @@ fn give_items(
     }
 }
 
-/// Clicks on the page of the plugins in the settings.
-fn show_page_of_settings(
+/// Clicks on what has this label.
+fn click_label(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    page: &str,
+    label: &str,
+    button: MouseButton,
 ) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.draw(cx).clear(cx);
-        let position = window.find_by_label(page).bounds().center();
+        let position = window.find_by_label(label).bounds().center();
         let down = MouseDownEvent {
+            button,
             position,
             click_count: 1,
             ..Default::default()
         };
         let up = MouseUpEvent {
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -693,19 +714,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
     }),
     ("real-page-project", Folder::Pages, |state, cx| {
         open_project(state, 0, cx);
-        state.open_panel(Panel::Pages, cx);
-        let project = state.projects(cx).items()[0].id.clone();
-        let page = Page {
-            id: "summary.mdx".into(),
-            title: "Summary".into(),
-            icon: None,
-            is_folder: false,
-        };
-        state.open_page(Scope::Project(project), page, cx);
-    }),
-    // What an agent gets is on the page of the project.
-    ("real-project-context", Folder::Pages, |state, cx| {
-        open_project(state, 0, cx);
+        open_project_page(state, 0, "summary.mdx", cx);
     }),
     // Its shell is an editor over the whole screen, see `real_parts`.
     ("real-terminal-vim", Folder::There, |state, cx| {
@@ -1105,6 +1114,7 @@ fn palette_of(name: &str) -> Option<Box<dyn Action>> {
         "palette-threads" => Some(Box::new(OpenThreads)),
         "palette-themes" => Some(Box::new(OpenThemes)),
         "worktree-form" => Some(Box::new(NewWorktree)),
+        "project-form" => Some(Box::new(NewProject)),
         _ => None,
     }
 }
@@ -1278,10 +1288,10 @@ fn main() {
         }
         cx.update(|cx| state.update(cx, prepare));
         if name == "presets-settings" {
-            show_page_of_settings(&mut cx, window, "Claude Code");
+            click_label(&mut cx, window, "Claude Code", MouseButton::Left);
         }
         if name.starts_with("plugins") {
-            show_page_of_settings(&mut cx, window, "Plugins");
+            click_label(&mut cx, window, "Plugins", MouseButton::Left);
         }
         if name == "workspace-tabs" {
             give_states(&mut cx, &state, &world);
@@ -1322,6 +1332,10 @@ fn main() {
                 window.click("ways-to-send", cx);
             })
             .expect("the window is still open");
+        }
+        if name == "project-menu" {
+            let project = "Mermaid diagrams in the chat";
+            click_label(&mut cx, window, project, MouseButton::Right);
         }
         if name == "worktree-menu" {
             cx.run_until_parked();

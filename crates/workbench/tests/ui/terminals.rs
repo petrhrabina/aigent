@@ -275,7 +275,7 @@ fn the_keys_come_back_to_the_terminal_after_a_dialog(cx: &mut TestAppContext) {
     for way in ["cancel-form", "close", "escape"] {
         let state = test.state.clone();
         cx.update_window(test.window, |_, window, cx| {
-            project_view::new_project(state, window, cx);
+            sidebar::new_project(state, window, cx);
         })
         .unwrap();
         test.draw(cx);

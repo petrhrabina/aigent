@@ -56,9 +56,6 @@ pub enum Error {
         /// Its words.
         reason: String,
     },
-    /// The project is of another workspace.
-    #[error("The project is in another workspace than the thread")]
-    Elsewhere,
     /// Claude needs its folder.
     #[error("The folder {} is not on the disk, Claude has nowhere to work", .0.display())]
     NoFolder(PathBuf),
@@ -78,9 +75,6 @@ pub enum Error {
         /// The words of Claude.
         source: Arc<dyn std::error::Error + Send + Sync>,
     },
-    /// Git does not say what worktrees there are.
-    #[error("The worktrees are not known")]
-    NoWorktrees(#[source] Arc<io::Error>),
     /// The system gives no more threads.
     #[error("{what}")]
     NoThread {
@@ -92,7 +86,7 @@ pub enum Error {
     /// The window has ended meanwhile.
     #[error("The change was interrupted")]
     Interrupted,
-    /// Of the project the thread is moved to.
+    /// The projects cannot be read, whose pages Claude reads too.
     #[error(transparent)]
     Project(#[from] project::Error),
     /// Of the worktree the thread is in.
@@ -125,7 +119,6 @@ impl diagnostics::Failure for Error {
             Self::Unknown(_)
             | Self::Gone
             | Self::Claude { .. }
-            | Self::NoWorktrees(_)
             | Self::NoThread { .. }
             | Self::Interrupted
             | Self::Database(_) => false,

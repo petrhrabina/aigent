@@ -248,7 +248,6 @@ impl WindowState {
     /// Keeps the place the user has just left. Is called after each change of the state.
     pub(crate) fn remember_location(&mut self) {
         let now = Location {
-            project: self.data.project.clone(),
             view: self.data.view.clone(),
             file: None,
         };
@@ -293,9 +292,7 @@ impl WindowState {
 
     fn travel(&mut self, location: Location, cx: &mut Context<Self>) {
         // A jump within the code leaves the page as it is, so there is nothing to keep out.
-        self.is_travelling = location.project != self.data.location.project
-            || location.view != self.data.location.view;
-        self.data.project = location.project;
+        self.is_travelling = location.view != self.data.location.view;
         self.set_view(location.view);
         self.changed(cx);
         if let Some(FilePlace { tab, line, column }) = location.file {
@@ -307,11 +304,8 @@ impl WindowState {
                 self.show_workflow(workflow, cx);
                 self.changed(cx);
             }
-            View::Overview
-            | View::Page { .. }
-            | View::Project
-            | View::Problems
-            | View::Settings => {}
+            View::Overview | View::Page { .. } | View::Problems | View::Settings => {
+            }
         }
     }
 

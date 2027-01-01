@@ -175,7 +175,7 @@ impl<B: 'static> Test<B> {
         .await;
     }
 
-    /// The titles of the pages in the open tree.
+    /// The titles of the pages of the workspace in the open tree.
     fn page_titles(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| titles_in(window))
             .unwrap()
@@ -189,11 +189,10 @@ impl<B: 'static> Test<B> {
 
 fn titles_in(window: &gpui_kit::Window) -> Vec<String> {
     let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
-    // The list of projects is below the tree.
-    let is_project = |id: &ElementId| *id == ElementId::from("projects");
-    let rows = rows.iter().filter(|row| !row.path().iter().any(is_project));
-    let labels = rows.filter_map(|row| row.label());
-    labels.map(std::string::ToString::to_string).collect()
+    let labels = rows.iter().filter_map(|row| row.label());
+    let labels = labels.map(std::string::ToString::to_string);
+    // The section with projects is below them.
+    labels.take_while(|it| it != "Projects").collect()
 }
 
 pub(super) fn table_of(state: &WindowState, cx: &App) -> usize {
@@ -394,34 +393,8 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-/// The page of the project is the only way to them.
 #[gpui_kit::test]
-fn a_project_lists_all_its_pages(cx: &mut TestAppContext) {
-    let disk = Disk::new();
-    let cwd = disk.folder("app", &["CLAUDE.md"]);
-    let folders = folders();
-    for number in 0..20 {
-        let path = folders.pages.join(format!("projects/links-{number}.mdx"));
-        fs::write(path, LINKS).unwrap();
-    }
-    let world = LocalParts::new(open_store());
-    let world = world.with_pages(folders).unwrap();
-    let workspace = world.workspaces().add(&cwd).unwrap();
-    let shop = world.projects().add(&workspace.cwd, "Shop", "");
-    let project = shop.unwrap().id;
-    let test = open_again(capture_all_threads("pages-many"), world, cx);
-    test.act(cx, |state, cx| state.open_project(project, cx));
-    for number in 0..20 {
-        let id = format!("From the project-links-{number}.mdx");
-        assert_eq!(test.count(SharedString::from(id), cx), 1, "{number}");
-    }
-    test.capture.expect_errors(&[]);
-}
-
-#[gpui_kit::test]
-async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
-    cx: &mut TestAppContext,
-) {
+async fn a_project_has_pages_of_its_own(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["CLAUDE.md"]);
     let folders = folders();
@@ -449,21 +422,17 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
     };
     test.settle(cx, |_, _, _| told() == 1).await;
 
-    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
-    let context = |state: &WindowState, cx: &App| -> Vec<String> {
-        let pages = state.context(cx).map_or(&[][..], Loadable::items).iter();
-        pages.map(|it| it.page.title.clone()).collect()
-    };
-    assert_eq!(test.read_with(cx, context), ["Links"]);
+    test.act(cx, |state, cx| state.show_project(project.clone(), cx));
+    assert_eq!(test.tree(cx), ["Links", "Projects", "Shop", "No pages"]);
     let owner = Owner {
         workspace: workspace.id,
         project: Some(project),
     };
     write_price(&records, owner, "Cake");
-    test.settle(cx, |_, state, cx| context(state, cx).len() == 2)
+    let title = "Prices of the project";
+    test.settle(cx, |window, _, _| window.try_find_by_label(title).is_some())
         .await;
-    test.draw(cx);
-    test.click("From the project-prices.mdx", cx);
+    test.click_label(title, cx);
     assert_eq!(
         test.read_with(cx, WindowState::title),
         "Prices of the project"

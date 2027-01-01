@@ -16,6 +16,7 @@ use document::{CopyError, DocumentOrigin, Saved};
 use fake_world::{FakeWorld, long_conversation};
 use git::Changed;
 use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
+use page::{Scope, Source as _};
 use project::ProjectId;
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
@@ -181,6 +182,14 @@ impl Test {
             project.unwrap().id.clone()
         })
     }
+
+    /// Opens the first page of a project.
+    fn open_project(&self, name: &str, cx: &mut TestAppContext) -> View {
+        let scope = Scope::Project(self.project(name, cx));
+        let page = self.world.folder(&scope, "").unwrap().remove(0);
+        self.act(cx, |state, cx| state.open_page(scope, page, cx));
+        self.read(cx, |state| state.view.clone())
+    }
 }
 
 /// Changes the threads as their view does.
@@ -200,7 +209,7 @@ fn everything_of_the_first_workspace_is_loaded(cx: &mut TestAppContext) {
         assert_eq!(state.workspace.as_ref().unwrap().name, "aigent");
         assert_eq!(state.projects(cx).items().len(), 4);
         assert_eq!(state.workflows().unwrap().read(cx).list().items().len(), 3);
-        assert!(state.placed_threads(cx).ready().is_some());
+        assert!(state.thread_list(cx).unwrap().ready().is_some());
         assert_eq!(state.view, View::Overview);
     });
     test.capture.expect_errors(&[]);
@@ -314,10 +323,13 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
             .create_project("Returns".into(), "No task yet".into(), cx)
             .detach();
     });
-    test.read_with(cx, |state, cx| {
-        assert_eq!(state.current_project(cx).unwrap().name, "Returns");
-        assert_eq!(state.view, View::Project);
-        assert_ne!(state.context(cx).unwrap().items(), []);
+    // Its first page is in the center, and the panel has the tree with it.
+    let scope = Scope::Project(test.project("Returns", cx));
+    test.read(cx, |state| {
+        let (of, id) = state.page_in_sight().unwrap();
+        assert_eq!((of, id), (&scope, "about-the-project.mdx"));
+        assert_eq!(state.panel, Panel::Pages);
+        assert!(!state.is_sidebar_collapsed);
     });
 
     // The rules refuse the same name, that is only a warning.
@@ -333,35 +345,8 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     test.act(cx, window::WindowState::go_home);
     test.read(cx, |state| {
         assert_eq!(state.view, View::Overview);
-        assert_eq!(state.project, None);
+        assert_eq!(state.page_in_sight(), None);
     });
-}
-
-#[gpui_kit::test]
-fn thread_moves_between_the_workspace_and_a_project(cx: &mut TestAppContext) {
-    let test = start("state-thread", cx);
-    let project = test.project("Rewrite to GPUI", cx);
-    let count = |cx: &TestAppContext| {
-        test.read_with(cx, |state, cx| state.threads_of(&project, cx).len())
-    };
-    let thread = test.read_with(cx, |state, cx| {
-        let mut threads = state.all_threads(cx).iter();
-        let thread = threads.find(|it| it.title.contains("mdx"));
-        thread.unwrap().id.clone()
-    });
-
-    let before = count(cx);
-    test.act(cx, |state, cx| {
-        talk(state, cx, |it, cx| {
-            it.move_to(thread.clone(), Some(project.clone()), cx);
-        });
-    });
-    assert_eq!(count(cx), before + 1);
-    test.act(cx, |state, cx| {
-        talk(state, cx, |it, cx| it.move_to(thread.clone(), None, cx));
-    });
-    assert_eq!(count(cx), before);
-    test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]
@@ -676,30 +661,25 @@ fn commit_takes_the_staged_files_and_closes_their_diffs(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn back_and_forward_return_to_the_places_with_their_project(
-    cx: &mut TestAppContext,
-) {
+fn back_and_forward_return_to_the_places(cx: &mut TestAppContext) {
     let test = start("state-history", cx);
-    let project = test.project("Remove ACP", cx);
-    let place = |cx: &TestAppContext| {
-        test.read(cx, |state| (state.project.clone(), state.view.clone()))
-    };
-    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
+    let place = |cx: &TestAppContext| test.read(cx, |state| state.view.clone());
+    let page = test.open_project("Remove ACP", cx);
     test.act(cx, window::WindowState::open_problems);
     test.act(cx, window::WindowState::go_home);
-    assert_eq!(place(cx), (None, View::Overview));
+    assert_eq!(place(cx), View::Overview);
 
     test.act(cx, window::WindowState::go_back);
-    assert_eq!(place(cx), (Some(project.clone()), View::Problems));
+    assert_eq!(place(cx), View::Problems);
     test.act(cx, window::WindowState::go_back);
-    assert_eq!(place(cx), (Some(project.clone()), View::Project));
+    assert_eq!(place(cx), page);
     test.act(cx, window::WindowState::go_back);
-    assert_eq!(place(cx), (None, View::Overview));
+    assert_eq!(place(cx), View::Overview);
     assert!(test.read(cx, |state| state.back.is_empty()));
     test.act(cx, window::WindowState::go_back);
 
     test.act(cx, window::WindowState::go_forward);
-    assert_eq!(place(cx), (Some(project), View::Project));
+    assert_eq!(place(cx), page);
     // A new place drops the way forward.
     test.act(cx, window::WindowState::go_home);
     assert!(test.read(cx, |state| state.forward.is_empty()));
@@ -713,8 +693,7 @@ fn back_and_forward_return_to_the_places_with_their_project(
 #[gpui_kit::test]
 fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
     let test = start("state-panel", cx);
-    let project = test.project("Remove ACP", cx);
-    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
+    let page = test.open_project("Remove ACP", cx);
     let history = test.read(cx, |state| state.back.len());
     let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     let panel = |cx: &TestAppContext| {
@@ -727,7 +706,7 @@ fn thread_opens_in_the_panel_and_the_page_stays(cx: &mut TestAppContext) {
     assert_eq!(panel(cx), (true, Some(thread.clone())));
     test.read_with(cx, |state, cx| {
         // A thread is no page: neither the center nor the history changed.
-        assert_eq!((&state.view, state.back.len()), (&View::Project, history));
+        assert_eq!((&state.view, state.back.len()), (&page, history));
         assert_eq!(state.conversation(cx).unwrap().thread.id, thread);
     });
 
@@ -1151,11 +1130,10 @@ fn desk(test: &Test, cx: &TestAppContext) -> Value {
 fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
     let test = start("state-there-and-back", cx);
     let calls = |operation: &str| test.calls(operation);
-    let project = test.project("Remove ACP", cx);
     let worktree = test.open_worktree(cx);
     let thread = test.thread_in(&worktree.cwd, cx);
     test.open_unsaved(README, cx);
-    test.act(cx, |state, cx| state.open_project(project, cx));
+    test.open_project("Remove ACP", cx);
     test.act(cx, WindowState::open_problems);
     test.act(cx, WindowState::go_back);
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));

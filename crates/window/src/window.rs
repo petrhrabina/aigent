@@ -58,6 +58,7 @@ use thread::{Conversations, ThreadId, Threads};
 use workspace::Workspaces;
 use worktree::Worktrees;
 
+pub use actions::ShowProject;
 pub use data::{
     Answer, Data, Desk, EditorTab, FilePlace, Location, Panel, PanelSizes, Question,
     Reveal, RunningProgram, TabKind, ThrowAway, View, WindowPlace,
@@ -178,6 +179,7 @@ pub struct WindowState {
 
 impl EventEmitter<Notice> for WindowState {}
 impl EventEmitter<CloseWindow> for WindowState {}
+impl EventEmitter<ShowProject> for WindowState {}
 impl EventEmitter<StartAsked> for WindowState {}
 
 /// From outside the data can only be read, the methods of `WindowState` alone change them.

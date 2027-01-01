@@ -68,7 +68,6 @@ const OWN_CRATES: &[&str] = &[
     "plugin",
     "process",
     "project",
-    "project_view",
     "pty",
     "record",
     "release_channel",

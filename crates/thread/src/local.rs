@@ -13,7 +13,6 @@ use git::Patch;
 use loadable::Listing;
 use page::LocalPages;
 use process::Environment;
-use project::ProjectId;
 use serde_json::json;
 use transcript::FileEdit;
 use uuid::Uuid;
@@ -26,7 +25,6 @@ use crate::presets::choices_of;
 use crate::shared::{
     CALL, READING, Shared, changed, not_changed, offered, option_name,
 };
-use crate::table::Meta;
 use crate::talk::{NEW_THREAD, Talk};
 use crate::{
     ChatOption, ChatOptions, ClaudeSettings, Conversations, Decision, Error, News,
@@ -58,7 +56,6 @@ pub struct Setup {
 pub struct LocalConversations {
     shared: Arc<Shared>,
     workspaces: workspace::LocalStore,
-    projects: project::LocalStore,
 }
 
 impl LocalConversations {
@@ -68,14 +65,10 @@ impl LocalConversations {
     ///
     /// Fails when the system does not give a thread that closes idle sessions.
     pub fn open(setup: Setup) -> Result<Self, Error> {
-        let (workspaces, projects) = (
-            workspace::LocalStore::new(setup.database.clone()),
-            project::LocalStore::new(setup.database.clone()),
-        );
+        let workspaces = workspace::LocalStore::new(setup.database.clone());
         Ok(Self {
             shared: Shared::start(setup)?,
             workspaces,
-            projects,
         })
     }
 
@@ -147,7 +140,6 @@ impl LocalConversations {
             let (is_free, is_same) = {
                 let state = talk.state.lock();
                 let is_free = state.is_blank()
-                    && !state.is_placed
                     && !state.thread.archived
                     && state.thread.cwd == cwd;
                 (is_free, state.made_with.as_ref() == preset)
@@ -351,36 +343,6 @@ impl Conversations for LocalConversations {
         if is_blank && is_archived {
             self.shared.talks.lock().remove(id);
         }
-        Ok(())
-    }
-
-    fn move_to(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let talk = self.shared.talk(id)?;
-        if let Some(project) = project {
-            let workspace = talk.state.lock().workspace.clone();
-            let main = self.projects.find(project)?.main;
-            if self.workspaces.find(&workspace)?.cwd != main {
-                return Err(Error::Elsewhere);
-            }
-        }
-        {
-            // The user is to know when it is not kept.
-            let _saving = talk.saving.lock();
-            let meta = Meta {
-                project: project.cloned(),
-                is_placed: true,
-                ..talk.state.lock().meta()
-            };
-            self.shared.table.set(&meta)?;
-        }
-        self.shared.change(&talk, |state| {
-            state.is_placed = true;
-            state.thread.project = project.cloned();
-        });
         Ok(())
     }
 

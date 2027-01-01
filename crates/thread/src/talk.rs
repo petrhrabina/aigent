@@ -65,8 +65,6 @@ pub(crate) struct Talk {
 pub(crate) struct State {
     pub workspace: WorkspaceId,
     pub thread: Thread,
-    /// The user has said in which project it is, or that it is in none.
-    pub is_placed: bool,
     /// Claude Code has no conversation of it on the disk yet.
     pub is_new: bool,
     /// The name the user gave it before there was a conversation to name.
@@ -131,7 +129,6 @@ impl Talk {
             state: Mutex::new(State {
                 workspace,
                 thread,
-                is_placed: false,
                 is_new,
                 title_to_give: None,
                 draft: String::new(),
@@ -278,9 +275,6 @@ impl State {
             thread: self.thread.id.clone(),
             workspace: Some(self.workspace.clone()),
             cwd: self.thread.cwd.clone(),
-            // That of the folder is not the thread's own.
-            project: self.thread.project.clone().filter(|_| self.is_placed),
-            is_placed: self.is_placed,
             unread: self.thread.unread,
             draft: self.written(),
             created: self.is_new.then_some(self.thread.created),
@@ -876,7 +870,6 @@ mod tests {
             profile: ProfileId::new("main"),
             title: NEW_THREAD.into(),
             cwd: PathBuf::from("/app"),
-            project: None,
             status: ThreadStatus::Idle,
             created: now,
             modified: now,

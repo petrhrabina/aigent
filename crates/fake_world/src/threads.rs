@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime};
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
 use loadable::Listing;
-use project::ProjectId;
 use thread::{
     ChatOption, Conversations, Decision, Error, News, Preset, Profile, ProfileId,
     SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title,
@@ -167,7 +166,6 @@ impl Data {
             profile: profile.clone(),
             title: NEW_THREAD.to_string(),
             cwd: cwd.to_path_buf(),
-            project: None,
             status: ThreadStatus::Idle,
             created: SystemTime::now(),
             modified: SystemTime::now(),
@@ -191,7 +189,6 @@ impl FakeWorld {
         workspace: &WorkspaceId,
         profile: &str,
         cwd: &str,
-        project: Option<&ProjectId>,
         title: &str,
         status: ThreadStatus,
         age: Duration,
@@ -205,7 +202,6 @@ impl FakeWorld {
             profile: ProfileId::new(profile),
             title: title.to_string(),
             cwd: cwd.into(),
-            project: project.cloned(),
             status,
             created: modified,
             modified,
@@ -332,27 +328,6 @@ impl Conversations for FakeWorld {
             ));
         }
         thread.archived = is_archived;
-        Ok(())
-    }
-
-    fn move_to(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let mut data = self.answer();
-        if let Some(project) = project {
-            let known = data.projects.iter().find(|it| it.id == *project);
-            let main = known
-                .ok_or_else(|| project::Error::Unknown(project.clone()))?
-                .main
-                .clone();
-            let workspace = data.thread_mut(id)?.0.clone();
-            if data.known_workspace(&workspace)?.cwd != main {
-                return Err(Error::Elsewhere);
-            }
-        }
-        data.thread_mut(id)?.1.project = project.cloned();
         Ok(())
     }
 

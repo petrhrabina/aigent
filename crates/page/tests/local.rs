@@ -42,12 +42,16 @@ fn prices(is_of_project: bool) -> String {
 const PRICE: &str = r#"{ "type": "object", "required": ["name", "price"], "properties": {
     "name": { "type": "string" }, "price": { "type": "number" } } }"#;
 
+/// The page that Aigent brings for projects.
+const OF_PROJECT: &str = "pages/projects/project.mdx";
+
 struct World {
     root: PathBuf,
     _folder: tempfile::TempDir,
 }
 
 struct Test {
+    database: Database,
     pages: Arc<LocalPages>,
     records: Records,
     projects: project::LocalStore,
@@ -121,7 +125,8 @@ impl World {
         let test = Test {
             pages,
             records,
-            projects: project::LocalStore::new(database),
+            projects: project::LocalStore::new(database.clone()),
+            database,
             main: workspace.cwd,
             workspace: workspace.id,
             news,
@@ -231,10 +236,6 @@ fn a_page_comes_with_its_first_record_and_follows_its_data() {
     let page = test.pages.follow(&scope, "prices.mdx").unwrap();
     let markdown = page::markdown(&page);
     assert!(markdown.contains("Cake") && !markdown.contains("Apple"));
-    let context = test.pages.context(&test.workspace, &project);
-    let context = context.unwrap().items;
-    assert_eq!(context.len(), 2);
-    assert_eq!(context[1].scope, scope);
 }
 
 #[test]
@@ -335,6 +336,50 @@ fn an_empty_home_gets_two_pages_and_only_once() {
     let test = world.open();
     assert_eq!(test.titles(), [] as [&str; 0]);
     assert!(!world.has("pages/workspace.mdx"));
+}
+
+#[test]
+fn a_page_of_a_project_comes_once_also_to_who_has_had_the_others() {
+    let world = World::new();
+    world.write("pages/mine.mdx", "Mine");
+    let test = world.open();
+    // So it is after a version that has known only the pages of a workspace.
+    test.database
+        .write(|it| {
+            let sql = "DELETE FROM ui_state WHERE key = 'default_project_pages'";
+            Ok::<_, db::Error>(it.execute(sql, [])?)
+        })
+        .unwrap();
+    assert!(test.database.state("default_pages").unwrap().is_some());
+    world.remove(OF_PROJECT);
+    drop(test);
+
+    let test = world.open();
+    assert_eq!(test.titles(), ["mine"]);
+    let main = &test.main;
+    let project = test.projects.add(main, "Returns", "Goods that came back");
+    let scope = Scope::Project(project.unwrap().id);
+    assert_eq!(test.titles_of(&scope), ["About the project"]);
+    let page = test.pages.follow(&scope, "project.mdx").unwrap();
+    let markdown = page::markdown(&page);
+    assert!(
+        markdown.contains("## Returns\n\nGoods that came back"),
+        "{markdown}"
+    );
+
+    // One that the user has deleted does not come back.
+    world.remove(OF_PROJECT);
+    drop(test);
+    let test = world.open();
+    assert!(!world.has(OF_PROJECT));
+    assert_eq!(test.titles_of(&scope), [] as [&str; 0]);
+}
+
+#[test]
+fn a_home_with_a_page_of_projects_gets_no_other() {
+    let world = World::with_prices();
+    world.open();
+    assert!(!world.has(OF_PROJECT));
 }
 
 #[test]

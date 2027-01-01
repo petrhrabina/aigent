@@ -7,7 +7,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     tooltip::Tooltip,
-    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -64,9 +63,8 @@ impl Workbench {
     fn thread_tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let data = self.state.read(cx);
         let tabs = data.thread_tabs(cx).into_iter().map(|thread| {
-            let project = data.project_of(thread, cx).map(|it| it.name.clone());
             let is_shown = data.shown_thread() == Some(&thread.id);
-            thread_tab(thread, project, is_shown, &self.state, cx).into_any_element()
+            thread_tab(thread, is_shown, &self.state, cx).into_any_element()
         });
         let hidden = data.threads().map_or(0, |it| it.read(cx).without_tab());
         let others = (hidden > 0).then(|| {
@@ -113,7 +111,6 @@ impl Workbench {
 
 fn thread_tab(
     thread: &Thread,
-    project: Option<String>,
     is_shown: bool,
     state: &Entity<WindowState>,
     cx: &App,
@@ -130,7 +127,6 @@ fn thread_tab(
         attention: attention([thread]),
         is_selected: is_shown,
     };
-    let project = project.map(SharedString::from);
     let (opening, opened) = (state.clone(), thread.id.clone());
     let (archiving, archived) = (state.clone(), thread.id.clone());
 
@@ -157,17 +153,7 @@ fn thread_tab(
                     }),
             )
         })
-        .tooltip(move |window, cx| {
-            let (title, project) = (title.clone(), project.clone());
-            Tooltip::element(move |_, cx| {
-                v_flex().child(title.clone()).children(project.clone().map(
-                    |project| {
-                        div().text_color(cx.theme().muted_foreground).child(project)
-                    },
-                ))
-            })
-            .build(window, cx)
-        })
+        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
         .on_click(move |_, _, cx| {
             opening.update(cx, |state, cx| state.toggle_thread(opened.clone(), cx));
         })

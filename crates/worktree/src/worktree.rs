@@ -2,7 +2,7 @@
 //! by Claude. One that is open is a workspace, see [`workspace::Workspace::is_worktree`].
 //!
 //! [`Worktrees`] has those of the repository in sight. It asks [`Store`], which is [`LocalStore`] in the
-//! application: what worktrees there are knows git, in which project each one is knows the database.
+//! application: what worktrees there are knows git, the folders of those that are gone knows the database.
 
 #![deny(missing_docs)]
 
@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use project::ProjectId;
 
 pub use error::Error;
 pub use local::{LocalStore, Tenant};
@@ -34,8 +33,6 @@ db::id! {
 pub struct Worktree {
     /// Its id.
     pub id: WorktreeId,
-    /// The project that an older version has made it for.
-    pub project: Option<ProjectId>,
     /// That of its branch, or of its folder when it is on none.
     pub name: String,
     /// The id of the commit when it is on no branch.
@@ -100,8 +97,7 @@ pub trait Store: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`Error::Git`] when git cannot list them, [`Error::Database`] when it is not known in what projects
-    /// they are.
+    /// [`Error::Git`] when git cannot list them.
     fn list(&self, main: &Path) -> Result<Vec<Worktree>, Error>;
 
     /// Makes a worktree with its folder. The hooks of the repository run and it takes as long as they

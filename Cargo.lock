@@ -8028,21 +8028,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "project_view"
-version = "0.4.6"
-dependencies = [
- "gpui-kit",
- "loadable",
- "page",
- "project",
- "thread",
- "thread_view",
- "ui",
- "window",
- "workflow_view",
-]
-
-[[package]]
 name = "proptest"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9627,7 +9612,6 @@ dependencies = [
  "lsp_view",
  "page",
  "project",
- "project_view",
  "search",
  "search_view",
  "thiserror 1.0.69",
@@ -10302,6 +10286,7 @@ dependencies = [
  "page",
  "parking_lot",
  "paths",
+ "percent-encoding",
  "process",
  "project",
  "record",
@@ -13076,7 +13061,6 @@ dependencies = [
  "plugin",
  "process",
  "project",
- "project_view",
  "proptest",
  "record",
  "search",
@@ -13185,7 +13169,6 @@ dependencies = [
  "loadable",
  "parking_lot",
  "process",
- "project",
  "rusqlite",
  "tempfile",
  "thiserror 1.0.69",

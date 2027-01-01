@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use futures::channel::mpsc::UnboundedReceiver;
-use project::ProjectId;
 use workflow::State;
 use worktree::{Error, Loss, LostFile, New, Store, Worktree, WorktreeId};
 
@@ -22,32 +21,26 @@ fn refused(reason: impl Into<String>) -> Error {
 }
 
 impl FakeWorld {
-    /// A worktree that an older version has made for the project. Returns its folder, threads belong to it by
-    /// that.
-    pub(crate) fn add_worktree_of_project(
+    /// Returns the folder of the worktree, threads belong to it by that.
+    pub(crate) fn add_worktree_of_world(
         &self,
-        project: &ProjectId,
+        main: &str,
         branch: &str,
         missing: bool,
     ) -> String {
-        let main = self.data().project(project).map(|it| it.main.clone());
-        let main =
-            main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
-        let worktree = self.put_worktree(&main, Some(project), branch, missing);
+        let worktree = self.put_worktree(Path::new(main), branch, missing);
         worktree.cwd.display().to_string()
     }
 
     pub(crate) fn put_worktree(
         &self,
         main: &Path,
-        project: Option<&ProjectId>,
         branch: &str,
         missing: bool,
     ) -> Worktree {
         let cwd = format!("{}{FOLDER}{branch}", main.display());
         let worktree = Worktree {
             id: WorktreeId::new(&cwd),
-            project: project.cloned(),
             name: branch.to_string(),
             branch: branch.to_string(),
             cwd: cwd.into(),
@@ -106,7 +99,7 @@ impl Store for FakeWorld {
                 )));
             }
         }
-        Ok(self.put_worktree(&new.main, None, branch, false))
+        Ok(self.put_worktree(&new.main, branch, false))
     }
 
     fn main_of(&self, folder: &Path) -> Result<Option<PathBuf>, Error> {
@@ -165,12 +158,6 @@ impl Store for FakeWorld {
         let mut data = self.answer();
         let removed = known(&data, id)?.clone();
         data.worktrees.retain(|it| it.id != *id);
-        // Without the link the threads would fall to the workspace when the folder is gone.
-        for (_, thread) in &mut data.threads {
-            if thread.cwd == removed.cwd {
-                thread.project.clone_from(&removed.project);
-            }
-        }
         for (workspace, _) in &mut data.workspaces {
             workspace.missing |= workspace.cwd == removed.cwd;
         }

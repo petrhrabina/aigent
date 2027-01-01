@@ -18,7 +18,6 @@ use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use loadable::{Listing, Loadable};
-use project::ProjectId;
 use transcript::{FileEdit, Item, ItemContent, ItemId};
 use workspace::{Workspace, WorkspaceId};
 
@@ -45,7 +44,6 @@ fn thread(profile: &str, name: &str) -> Thread {
         profile: ProfileId::new(profile),
         title: name.to_string(),
         cwd: "/app".into(),
-        project: None,
         status: ThreadStatus::Idle,
         created: SystemTime::UNIX_EPOCH,
         modified: SystemTime::UNIX_EPOCH,
@@ -143,10 +141,6 @@ impl Conversations for Talks {
     }
 
     fn put_away(&self, _: &ThreadId, _: bool) -> Result<(), Error> {
-        unreachable!("{HERE}")
-    }
-
-    fn move_to(&self, _: &ThreadId, _: Option<&ProjectId>) -> Result<(), Error> {
         unreachable!("{HERE}")
     }
 

@@ -46,7 +46,6 @@ use gpui_kit::{
 };
 use lsp_view::ProblemsView;
 use overview::Overview;
-use project_view::ProjectView;
 use settings_view::SettingsView;
 use sidebar::SidebarPanel;
 use terminal_view::TerminalPanels;
@@ -122,7 +121,6 @@ pub struct Workbench {
     focus: FocusHandle,
     sidebar: Entity<SidebarPanel>,
     overview: Entity<Overview>,
-    project: Entity<ProjectView>,
     page: open_page::OpenPage,
     thread: Entity<ThreadView>,
     workflow: Entity<WorkflowView>,
@@ -225,11 +223,22 @@ impl Workbench {
             }
         })
         .detach();
+        // A dialog gives the focus back to where it was, which can be out of sight by then: a worktree that it
+        // has made is open in place of it.
+        cx.on_focus_lost(window, |_, window, cx| {
+            // Who has closed something of its own, such as the field of a rename, takes the focus by itself.
+            cx.defer_in(window, |this, window, cx| {
+                let focused = window.focused(cx);
+                if !focused.is_some_and(|it| it.is_rendered(window)) {
+                    this.focus.focus(window, cx);
+                }
+            });
+        })
+        .detach();
         let mut this = Self {
             focus,
             sidebar,
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
-            project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
             page: open_page::OpenPage::default(),
             thread: cx.new(|cx| ThreadView::new(state.clone(), window, cx)),
             workflow: cx.new(|cx| WorkflowView::new(state.clone(), cx)),
@@ -521,7 +530,7 @@ impl Workbench {
         let root = self.on::<NewProject>(
             root,
             |this, window, cx| {
-                project_view::new_project(this.state.clone(), window, cx);
+                sidebar::new_project(this.state.clone(), window, cx);
             },
             cx,
         );

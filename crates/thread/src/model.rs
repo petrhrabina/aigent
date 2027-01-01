@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use project::ProjectId;
 use transcript::Item;
 use workspace::{Workspace, WorkspaceId};
-use worktree::{Worktree, WorktreeId};
 
 use crate::{Chat, Error};
 
@@ -41,8 +39,6 @@ pub struct Thread {
     pub title: String,
     /// The folder the thread runs in.
     pub cwd: PathBuf,
-    /// The link the application keeps, for threads of a project outside of its worktrees.
-    pub project: Option<ProjectId>,
     /// What its Claude does.
     pub status: ThreadStatus,
     /// When it was made. The tabs are in this order, the last message does not change it.
@@ -94,29 +90,6 @@ pub struct ThreadDetail {
     pub draft: String,
 }
 
-/// Where a thread is shown, always in exactly one place.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Place {
-    /// Belongs to no project.
-    Workspace,
-    /// Belongs to a project, but runs outside of its worktrees.
-    Project(ProjectId),
-    /// The worktree need not belong to a project.
-    Worktree(Option<ProjectId>, WorktreeId),
-}
-
-impl Place {
-    /// That of the thread, by whichever way.
-    #[must_use]
-    pub fn project(&self) -> Option<&ProjectId> {
-        match self {
-            Self::Workspace => None,
-            Self::Project(project) => Some(project),
-            Self::Worktree(project, _) => project.as_ref(),
-        }
-    }
-}
-
 /// A title from the user without the spaces around it.
 ///
 /// # Errors
@@ -154,19 +127,6 @@ pub fn home<'a>(
     closest(cwd, worktrees, |it| &it.cwd).map_or(owner, |it| &it.id)
 }
 
-/// `cwd` decides. The link to a project is used only when the folder belongs to no worktree.
-#[must_use]
-pub fn place(thread: &Thread, worktrees: &[Worktree]) -> Place {
-    let worktree = closest(&thread.cwd, worktrees, |it| &it.cwd);
-    match (worktree, &thread.project) {
-        (Some(worktree), _) => {
-            Place::Worktree(worktree.project.clone(), worktree.id.clone())
-        }
-        (None, Some(project)) => Place::Project(project.clone()),
-        (None, None) => Place::Workspace,
-    }
-}
-
 /// The most serious of what the threads want the user to know. Those that are put away want nothing.
 pub fn attention<'a>(
     threads: impl IntoIterator<Item = &'a Thread>,
@@ -185,68 +145,6 @@ pub fn attention<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn folder_decides_and_the_link_is_only_a_fallback() {
-        let project = ProjectId::new("invoices");
-        let worktree = Worktree {
-            id: WorktreeId::new("invoices-1"),
-            project: Some(project.clone()),
-            name: "invoices-1".into(),
-            branch: "invoices".into(),
-            cwd: "/shop-invoices".into(),
-            missing: false,
-            locked: None,
-        };
-        let thread = |cwd: &str, project: Option<&str>| Thread {
-            id: ThreadId::new("1"),
-            profile: ProfileId::new("main"),
-            title: "Thread".into(),
-            cwd: cwd.into(),
-            project: project.map(ProjectId::new),
-            status: ThreadStatus::Idle,
-            created: SystemTime::UNIX_EPOCH,
-            modified: SystemTime::UNIX_EPOCH,
-            archived: false,
-            unread: false,
-        };
-        let worktrees = [worktree.clone()];
-        let in_worktree =
-            Place::Worktree(Some(project.clone()), worktree.id.clone());
-
-        assert_eq!(place(&thread("/shop", None), &worktrees), Place::Workspace);
-        assert_eq!(
-            place(&thread("/shop", Some("invoices")), &worktrees),
-            Place::Project(project)
-        );
-        assert_eq!(
-            place(&thread("/shop-invoices", None), &worktrees),
-            in_worktree
-        );
-        // A thread in the worktree of another project belongs where it runs.
-        assert_eq!(
-            place(&thread("/shop-invoices", Some("other")), &worktrees),
-            in_worktree
-        );
-        // One that is in no project does not get the project of its thread.
-        let loose = [Worktree {
-            project: None,
-            ..worktree.clone()
-        }];
-        let in_loose = place(&thread("/shop-invoices", Some("other")), &loose);
-        assert_eq!(in_loose.project(), None);
-        assert_eq!(in_loose, Place::Worktree(None, worktree.id));
-
-        // A folder inside of a worktree belongs to it, one with a similar name does not.
-        assert_eq!(
-            place(&thread("/shop-invoices/src", None), &worktrees),
-            in_worktree
-        );
-        assert_eq!(
-            place(&thread("/shop-invoices-2", None), &worktrees),
-            Place::Workspace
-        );
-    }
 
     #[test]
     fn a_thread_is_in_the_open_worktree_of_its_folder_and_else_at_the_repository() {
@@ -290,7 +188,6 @@ mod tests {
                 profile: ProfileId::new("main"),
                 title: "Thread".into(),
                 cwd: "/shop".into(),
-                project: None,
                 status: *status,
                 created: SystemTime::UNIX_EPOCH,
                 modified: SystemTime::UNIX_EPOCH,

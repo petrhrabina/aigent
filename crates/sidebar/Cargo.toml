@@ -22,7 +22,6 @@ loadable      = { workspace = true }
 lsp_view      = { workspace = true }
 page          = { workspace = true }
 project       = { workspace = true }
-project_view  = { workspace = true }
 search        = { workspace = true }
 search_view   = { workspace = true }
 thiserror     = { workspace = true }

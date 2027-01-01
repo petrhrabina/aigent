@@ -42,7 +42,8 @@ use state::change;
 
 pub use editor::WorkflowEditor;
 pub use start::open_start;
-pub use status::{run_icon, run_status};
+pub use status::run_icon;
+use status::run_status;
 
 pub struct WorkflowView {
     state: Entity<WindowState>,

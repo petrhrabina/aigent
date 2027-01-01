@@ -1,12 +1,12 @@
 //! Threads. One is a conversation with Claude Code in some folder, and has its id. Claude Code keeps what
-//! was said, its name and its archive, the application keeps what it does not know: the project, whether
-//! the user has seen it, the message that is being written and those that wait.
+//! was said, its name and its archive, the application keeps what it does not know: whether the user has
+//! seen it, the message that is being written and those that wait.
 //!
 //! [`Threads`] has the threads of the workspaces, one of which is in sight, and the conversation that is
 //! open. What those of a workspace want the user to know says [`attention`]. It asks
 //! [`Conversations`], which are [`LocalConversations`] over the Claude Code of the person: the list and the
-//! stored conversations are read from its files, and an open thread has a session of its own. [`place`]
-//! says where a thread belongs.
+//! stored conversations are read from its files, and an open thread has a session of its own. [`home`]
+//! says in the tab of which workspace a thread is.
 //!
 //! What was said, a name of a thread and what Claude asks are private, so they are in no log.
 
@@ -32,7 +32,6 @@ use std::path::Path;
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
 use loadable::Listing;
-use project::ProjectId;
 use transcript::FileEdit;
 use workspace::WorkspaceId;
 
@@ -44,8 +43,8 @@ pub use claude::ClaudeSettings;
 pub use error::Error;
 pub use local::{LocalConversations, Setup};
 pub use model::{
-    Attention, Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, attention, checked_title, closest, home, place,
+    Attention, Profile, ProfileId, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    attention, checked_title, closest, home,
 };
 pub use presets::{choices_of, mode_of, selected_preset};
 pub use queue::{
@@ -137,17 +136,6 @@ pub trait Conversations: Send + Sync {
     ///
     /// [`Error::Working`] while Claude works in it, [`Error::Unknown`] when there is no such thread.
     fn put_away(&self, thread: &ThreadId, is_archived: bool) -> Result<(), Error>;
-
-    /// Puts the thread in a project, `None` takes it out of its own.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Elsewhere`] when they are in two workspaces, and when one of them does not exist.
-    fn move_to(
-        &self,
-        thread: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error>;
 
     /// Says which thread is in sight, `None` is none. That one is read, and its Claude keeps running; the
     /// Claude of another thread that does nothing is closed after a while. It does not wait, so it is called
