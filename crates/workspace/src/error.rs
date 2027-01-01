@@ -33,14 +33,6 @@ pub enum Error {
     /// It is in the list.
     #[error("The folder {} is a workspace already", .0.display())]
     Known(PathBuf),
-    /// The list is shorter.
-    #[error("The workspace cannot be at the index {to}, there are {count}")]
-    Outside {
-        /// Where it was to be.
-        to: usize,
-        /// The length of the list.
-        count: usize,
-    },
     /// The list cannot be read or written.
     #[error(transparent)]
     Database(#[from] db::Error),

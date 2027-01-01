@@ -1,6 +1,6 @@
 //! The list that the window shows, and what the user does with it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use diagnostics::{Call, note};
@@ -9,17 +9,18 @@ use futures::channel::oneshot;
 use gpui_kit::{AppContext, Context, EventEmitter, Task};
 use loadable::Loadable;
 
-use crate::{Error, Store, Workspace, WorkspaceId};
+use crate::{Error, Store, Workspace, WorkspaceId, shifted};
 
 /// What the list says. That it is another one is a `notify` too.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// The list was read again.
     Listed,
-    /// The user has added this one.
+    /// The user has added this one, or has opened a worktree that was there already.
     Added(Workspace),
-    /// This one is no longer in the list. Its folder stays on the disk as it is.
-    Removed(Workspace),
+    /// The first one is no longer in the list, nor the others, which are its worktrees. Their folders stay on
+    /// the disk as they are.
+    Removed(Vec<Workspace>),
     /// Something was not done.
     Failed {
         /// What, in words for the user.
@@ -68,16 +69,10 @@ impl Workspaces {
         &self.list
     }
 
-    /// Where it would be after a move by one place, up or down. `None` at the end of the list.
+    /// Whether it can move by one place, up or down.
     #[must_use]
-    pub fn neighbour(&self, id: &WorkspaceId, is_up: bool) -> Option<usize> {
-        let list = self.list.items();
-        let index = list.iter().position(|it| it.id == *id)?;
-        if is_up {
-            index.checked_sub(1)
-        } else {
-            Some(index + 1).filter(|next| *next < list.len())
-        }
+    pub fn can_shift(&self, id: &WorkspaceId, is_up: bool) -> bool {
+        shifted(self.list.items(), id, is_up).is_some()
     }
 
     // Reading
@@ -116,16 +111,57 @@ impl Workspaces {
         cx.notify();
     }
 
+    /// Looks whether their folders are on the disk.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        self.read(cx);
+    }
+
     // Changes, each of which the store tells of, so the list is read again
 
-    /// Adds the folder.
-    pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    /// Adds the folder. `main` is that of the repository it is a worktree of.
+    pub fn add(
+        &mut self,
+        folder: PathBuf,
+        main: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         note("add workspace", folder.display());
         self.change(
             "The workspace was not added",
             "add_workspace",
-            folder.display().to_string(),
-            move |store| store.add(&folder).map(Event::Added).map(Some),
+            format!("{}, main {main:?}", folder.display()),
+            move |store| {
+                let added = add(store, &folder, main.as_deref())?;
+                Ok(Some(Event::Added(added)))
+            },
+            cx,
+        )
+        .detach();
+    }
+
+    /// Adds a worktree of the repository over `main`, or finds the one that is there. So two clicks open it
+    /// once.
+    pub fn open_worktree(
+        &mut self,
+        folder: PathBuf,
+        main: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        note("open worktree", folder.display());
+        self.change(
+            "The worktree was not opened",
+            "open_worktree",
+            format!("{}, main {}", folder.display(), main.display()),
+            move |store| match add(store, &folder, Some(&main)) {
+                Err(Error::Known(cwd)) => {
+                    let mut all = store.list()?.into_iter();
+                    let known = all.find(|it| it.cwd == cwd);
+                    // Another window could have removed it just now.
+                    let known = known.ok_or(Error::Missing(cwd))?;
+                    Ok(Some(Event::Added(known)))
+                }
+                added => Ok(Some(Event::Added(added?))),
+            },
             cx,
         )
         .detach();
@@ -148,7 +184,7 @@ impl Workspaces {
         )
     }
 
-    /// Takes it out of the list. The user has agreed to what is lost with it.
+    /// Takes it out of the list with its worktrees. The user has agreed to what is lost with them.
     pub fn remove(&mut self, id: WorkspaceId, cx: &mut Context<Self>) {
         self.change(
             "The workspace was not removed",
@@ -160,17 +196,15 @@ impl Workspaces {
         .detach();
     }
 
-    /// Moves it by one place, up or down. At the end of the list it stays.
+    /// Moves it by one place, up or down, see [`shifted`].
     pub fn shift(&mut self, id: WorkspaceId, is_up: bool, cx: &mut Context<Self>) {
-        note("move workspace", format!("{id}, up: {is_up}"));
-        let Some(to) = self.neighbour(&id, is_up) else {
-            return;
-        };
+        let params = format!("{id}, up: {is_up}");
+        note("move workspace", &params);
         self.change(
             "The workspace was not moved",
             "move_workspace",
-            format!("{id} to {to}"),
-            move |store| store.move_to(&id, to).map(|()| None),
+            params,
+            move |store| store.shift(&id, is_up).map(|()| None),
             cx,
         )
         .detach();
@@ -216,5 +250,16 @@ impl Workspaces {
             // The window is gone, so nobody is told.
             receiver.await.unwrap_or(Ok(()))
         })
+    }
+}
+
+fn add(
+    store: &dyn Store,
+    folder: &Path,
+    main: Option<&Path>,
+) -> Result<Workspace, Error> {
+    match main {
+        Some(main) => store.add_worktree(folder, main),
+        None => store.add(folder),
     }
 }

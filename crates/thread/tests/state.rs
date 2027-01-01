@@ -21,7 +21,6 @@ use loadable::{Listing, Loadable};
 use project::ProjectId;
 use transcript::{FileEdit, Item, ItemContent, ItemId};
 use workspace::{Workspace, WorkspaceId};
-use worktree::WorktreeId;
 
 /// Two accounts with two threads in each, whose Claude does not run. What the tests here do not ask about
 /// it does not know.
@@ -139,16 +138,6 @@ impl Conversations for Talks {
         unreachable!("{HERE}")
     }
 
-    fn of_worktree(
-        &self,
-        _: &WorkspaceId,
-        _: &WorktreeId,
-        _: &ProfileId,
-        _: Option<&Preset>,
-    ) -> Result<Thread, Error> {
-        unreachable!("{HERE}")
-    }
-
     fn retitle(&self, _: &ThreadId, _: &str) -> Result<(), Error> {
         unreachable!("{HERE}")
     }
@@ -213,7 +202,7 @@ impl Conversations for Talks {
 fn shown(cx: &mut TestAppContext) -> (Arc<Talks>, Entity<Threads>) {
     let talks = Arc::new(Talks::default());
     let threads = cx.new(|cx| Threads::new(talks.clone(), cx));
-    threads.update(cx, |it, cx| it.show(Some(WorkspaceId::new("app")), cx));
+    threads.update(cx, |it, cx| it.show(Some(workspace("app")), cx));
     cx.run_until_parked();
     (talks, threads)
 }
@@ -319,6 +308,8 @@ fn workspace(name: &str) -> Workspace {
         name: name.to_string(),
         label: name.to_string(),
         cwd: format!("/{name}").into(),
+        main: format!("/{name}").into(),
+        repository: None,
         missing: false,
     }
 }
@@ -412,7 +403,7 @@ fn a_workspace_that_is_known_is_shown_at_once(cx: &mut TestAppContext) {
         let mut events = cx.events(&threads);
         *talks.status.lock().unwrap() = Some(ThreadStatus::Failed);
         threads.update(cx, |it, cx| {
-            it.show(Some(WorkspaceId::new(name)), cx);
+            it.show(Some(workspace(name)), cx);
             assert_eq!(it.list().ready().map(Vec::len), Some(2));
         });
         // It is read again all the same, and who waits for the list hears of it.
@@ -431,7 +422,7 @@ fn the_open_conversation_is_here_at_once_after_a_return(cx: &mut TestAppContext)
     let (_, threads) = shown(cx);
     know(&threads, &["shop"], cx);
     let go_to = |name: &str, cx: &mut TestAppContext| {
-        let workspace = Some(WorkspaceId::new(name));
+        let workspace = Some(workspace(name));
         threads.update(cx, |it, cx| it.show(workspace, cx));
         in_sight(&threads, cx)
     };

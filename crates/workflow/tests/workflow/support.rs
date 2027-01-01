@@ -102,10 +102,6 @@ impl World {
         fs::write(path, template).unwrap();
     }
 
-    pub fn projects(&self) -> project::LocalStore {
-        project::LocalStore::new(self.database.clone())
-    }
-
     pub fn project(&self) -> ProjectId {
         self.owner.project.clone().unwrap()
     }
@@ -118,7 +114,6 @@ impl World {
             records: self.records(),
             worktrees: worktree::LocalStore::new(
                 self.database.clone(),
-                self.projects(),
                 workspace::LocalStore::new(self.database.clone()),
                 Watches::new().unwrap(),
                 environment,

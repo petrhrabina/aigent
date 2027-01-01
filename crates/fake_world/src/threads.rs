@@ -12,11 +12,9 @@ use project::ProjectId;
 use thread::{
     ChatOption, Conversations, Decision, Error, News, Preset, Profile, ProfileId,
     SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title,
-    main_thread,
 };
 use transcript::{FileEdit, Item};
 use workspace::{Workspace, WorkspaceId};
-use worktree::WorktreeId;
 
 use crate::chat::{Chat, Clock};
 use crate::{Data, FakeWorld, documents, world};
@@ -112,18 +110,6 @@ impl Data {
         let mut workspaces = self.workspaces.iter().map(|(it, _)| it);
         let found = workspaces.find(|it| it.id == *id);
         found.ok_or_else(|| workspace::Error::Unknown(id.clone()).into())
-    }
-
-    /// By the folder, as it need not be in a project.
-    fn workspace_of_worktree(&self, id: &WorktreeId) -> Result<WorkspaceId, Error> {
-        let mut worktrees = self.worktrees.iter();
-        let cwd = &worktrees
-            .find(|it| it.id == *id)
-            .ok_or_else(|| worktree::Error::Unknown(id.clone()))?
-            .cwd;
-        let mut workspaces = self.workspaces.iter().map(|(it, _)| it);
-        let of = workspaces.find(|it| cwd.starts_with(&it.cwd));
-        Ok(of.ok_or(Error::NoWorktreeFolder)?.id.clone())
     }
 
     fn thread_mut(
@@ -257,7 +243,7 @@ impl Conversations for FakeWorld {
         profile: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error> {
         let (mut data, _) = self.threads_now();
-        data.known_workspace(workspace)?;
+        let workspace = &data.known_workspace(workspace)?.owner().clone();
         if let Some(left) = data.failing_threads.get_mut(workspace)
             && *left > 0
         {
@@ -317,34 +303,9 @@ impl Conversations for FakeWorld {
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let mut data = self.answer();
-        let cwd = data.known_workspace(workspace)?.cwd.clone();
-        Ok(data.new_thread(workspace, profile, &cwd, preset))
-    }
-
-    fn of_worktree(
-        &self,
-        _: &WorkspaceId,
-        id: &WorktreeId,
-        profile: &ProfileId,
-        preset: Option<&Preset>,
-    ) -> Result<Thread, Error> {
-        let (mut data, _) = self.threads_now();
-        let worktree = data
-            .worktrees
-            .iter()
-            .find(|worktree| worktree.id == *id)
-            .cloned()
-            .ok_or_else(|| worktree::Error::Unknown(id.clone()))?;
-        let threads = data.threads.iter().map(|(_, thread)| thread);
-        let of_profile = threads.filter(|thread| thread.profile == *profile);
-        if let Some(thread) = main_thread(&worktree, of_profile) {
-            return Ok(thread.clone());
-        }
-        if worktree.missing {
-            return Err(Error::NoWorktreeFolder);
-        }
-        let workspace = data.workspace_of_worktree(id)?;
-        Ok(data.new_thread(&workspace, profile, &worktree.cwd, preset))
+        let workspace = data.known_workspace(workspace)?.clone();
+        let owner = workspace.owner();
+        Ok(data.new_thread(owner, profile, &workspace.cwd, preset))
     }
 
     fn retitle(&self, id: &ThreadId, title: &str) -> Result<(), Error> {

@@ -62,6 +62,7 @@ use workbench::actions::{
 };
 use workflow::WorkflowId;
 use workspace::Workspace;
+use worktree::Worktree;
 
 struct Test<B = FakeWorld> {
     capture: Capture,
@@ -435,6 +436,28 @@ impl<B> Test<B> {
         format!("workspace-tab-{}", workspace.id).into()
     }
 
+    /// The menu of the tab of the workspace with this name.
+    fn open_tab_menu(&self, name: &str, cx: &mut TestAppContext) {
+        let tab = self.workspace_tab(name, cx);
+        cx.update_window(self.window, |_, window, cx| window.right_click(tab, cx))
+            .unwrap();
+        self.draw(cx);
+    }
+
+    /// Clicks on an item in the menu of the plus behind the workspaces.
+    fn add_from_menu(&self, label: &str, cx: &mut TestAppContext) {
+        self.click("add-workspace", cx);
+        self.click_label(label, cx);
+    }
+
+    /// Opens a worktree of the repository in sight from that menu.
+    fn open_first_worktree(&self, cx: &mut TestAppContext) -> Worktree {
+        let worktree =
+            self.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+        self.add_from_menu(&worktree.name, cx);
+        worktree
+    }
+
     fn shown_workspace(&self, cx: &TestAppContext) -> String {
         self.read(cx, |state| state.workspace.clone().unwrap().name)
     }
@@ -494,7 +517,7 @@ fn talk<R>(
 #[gpui_kit::test]
 fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
     let test = open("ui-pages", 0, cx);
-    for index in 0..5 {
+    for index in 0..6 {
         test.act(cx, |state, cx| {
             let workspace = state.workspaces(cx).items()[index].clone();
             state.select_workspace(workspace, cx);
@@ -706,9 +729,8 @@ fn the_keys_hold_after_the_panel_with_the_focus_is_closed(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
     let test = open("ui-permission", 0, cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].id.clone());
-    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    let acp = test.thread("crate acp", cx);
+    test.act(cx, |state, cx| state.open_thread(acp, cx));
     let chat = |cx: &TestAppContext| {
         test.read_with(cx, |state, cx| {
             state.conversation(cx).unwrap().chat.clone().unwrap()
@@ -869,7 +891,12 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
     assert_eq!(test.count("thread-panel", cx), 0);
 
     // Only a thread that does not work and asks nothing can be archived from its tab.
+    assert_eq!(test.count(tab_id("thread-tab", &waiting), cx), 1);
     assert_eq!(test.count(tab_id("archive-tab", &waiting), cx), 0);
+    // It is in the tab of its worktree, which the click has opened.
+    assert_eq!(test.shown_workspace(cx), "remove-acp");
+    test.click(test.workspace_tab("aigent", cx), cx);
+    assert_eq!(test.count(tab_id("thread-tab", &waiting), cx), 0);
     assert_eq!(test.count(tab_id("archive-tab", &working), cx), 0);
     test.click(tab_id("archive-tab", &mdx), cx);
     assert!(test.read_with(cx, |state, cx| {
@@ -909,9 +936,9 @@ fn the_open_tab_stays_whole_when_its_row_changes(cx: &mut TestAppContext) {
     let test = open("ui-thread-strip-changes", 0, cx);
     test.resize(1440., 900., cx);
     let oldest = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
-    let working = test.thread("Mermaid", cx);
-    test.act(cx, |state, cx| state.open_thread(working.clone(), cx));
-    assert!(test.is_tab_whole(&working, cx), "the branch pushed it out");
+    let last = test.thread("Obnovení", cx);
+    test.act(cx, |state, cx| state.open_thread(last.clone(), cx));
+    assert!(test.is_tab_whole(&last, cx), "the branch pushed it out");
 
     test.click("new-thread", cx);
     let new = test.read(cx, |state| state.shown_thread().cloned());
@@ -1057,7 +1084,6 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     assert_eq!(test.count_label("task build", cx), 1);
 
     // `#` searches for a text and opens the file on the line of the match.
-    test.act(cx, |state, cx| state.select_root(None, cx));
     test.run(OpenPalette, cx);
     test.write("#ThemeSelection", cx);
     test.wait_for_search(cx);
@@ -1297,44 +1323,53 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
         let names = test.workspaces(cx).into_iter().map(|it| it.name);
         names.collect::<Vec<_>>().join(" ")
     };
-    let open_menu = |name: &str, cx: &mut TestAppContext| {
-        let tab = test.workspace_tab(name, cx);
-        cx.update_window(test.window, |_, window, cx| window.right_click(tab, cx))
-            .unwrap();
-        test.draw(cx);
-    };
     let choose = |name: &str, label: &str, cx: &mut TestAppContext| {
-        open_menu(name, cx);
+        test.open_tab_menu(name, cx);
         test.click_label(label, cx);
     };
-    test.click("add-workspace", cx);
+    test.add_from_menu("Open folder…", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
     test.draw(cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui shop");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork gpui chat-scroll shop"
+    );
     // The new one is selected and is the last, so it cannot go to the right.
     assert_eq!(test.shown_workspace(cx), "shop");
-    open_menu("shop", cx);
+    test.open_tab_menu("shop", cx);
     assert_eq!(test.count_label("Move right", cx), 0);
     test.press("escape", cx);
     choose("shop", "Move left", cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork shop gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork shop gpui chat-scroll"
+    );
     // The menu is of its own tab, also when another one is selected, and does not select it.
     test.click(test.workspace_tab("gpui", cx), cx);
-    open_menu("aigent", cx);
+    test.open_tab_menu("aigent", cx);
     assert_eq!(test.count_label("Move left", cx), 0);
     test.press("escape", cx);
     choose("shop", "Rename…", cx);
     test.press("cmd-a", cx);
     test.write("Shop", cx);
     test.click("submit-form", cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork Shop gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork Shop gpui chat-scroll"
+    );
     choose("zed-fork", "Move right", cx);
-    assert_eq!(names(cx), "aigent builders phpilot Shop zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot Shop zed-fork gpui chat-scroll"
+    );
     choose("zed-fork", "Move left", cx);
     choose("Shop", "Remove from the list", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
     test.click(test.workspace_tab("aigent", cx), cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork gpui chat-scroll"
+    );
 
     let run = |command: &str, cx: &mut TestAppContext| {
         test.run(OpenCommands, cx);
@@ -1342,7 +1377,10 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
         test.press("enter", cx);
     };
     run("move workspace right", cx);
-    assert_eq!(names(cx), "builders aigent phpilot zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "builders aigent phpilot zed-fork gpui chat-scroll"
+    );
     run("move workspace left", cx);
     run("add workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
@@ -1351,7 +1389,7 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
     test.press("cmd-a", cx);
     test.write("Shop", cx);
     test.press("enter", cx);
-    assert!(names(cx).ends_with("gpui Shop"));
+    assert!(names(cx).ends_with("gpui chat-scroll Shop"));
     run("go to workspace", cx);
     test.write("builders", cx);
     test.press("enter", cx);
@@ -1363,7 +1401,7 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
     run("remove workspace", cx);
     assert!(names(cx).contains("builders"));
     test.click("end-threads", cx);
-    assert_eq!(names(cx), "aigent phpilot zed-fork gpui Shop");
+    assert_eq!(names(cx), "aigent phpilot zed-fork gpui chat-scroll Shop");
     test.capture.expect_errors(&[]);
 }
 
@@ -1423,14 +1461,21 @@ fn a_tab_of_a_workspace_says_what_its_threads_want(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn keys_go_around_the_workspaces_and_the_threads(cx: &mut TestAppContext) {
-    let test = open("ui-steps", 4, cx);
+    let test = open("ui-steps", 5, cx);
     test.press("cmd-alt-right", cx);
     assert_eq!(test.shown_workspace(cx), "aigent");
+    test.press("cmd-alt-left", cx);
+    assert_eq!(test.shown_workspace(cx), "chat-scroll");
     test.press("cmd-alt-left", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
     test.press("cmd-alt-left", cx);
     assert_eq!(test.shown_workspace(cx), "zed-fork");
 
+    // That of a worktree would open its tab.
+    let inside = test.thread("commit messages", cx);
+    test.click(tab_id("archive-tab", &inside), cx);
+    test.click("new-thread", cx);
+    test.click("close-thread-panel", cx);
     let tabs = test.read_with(cx, |state, cx| {
         let tabs = state.thread_tabs(cx).into_iter();
         tabs.map(|it| it.id.clone()).collect::<Vec<_>>()
@@ -1456,6 +1501,7 @@ fn keys_go_around_the_workspaces_and_the_threads(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Some(1));
     test.press("cmd-alt-right", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
+    stop_threads(&test.world);
     test.expect_rest(cx);
 
     // With a single one there is nowhere to go.

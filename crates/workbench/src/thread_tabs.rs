@@ -1,20 +1,19 @@
-//! The row over the center and the panel of a thread: the folder that is worked over and the tabs of the
+//! The row over the center and the panel of a thread: the branch of its folder and the tabs of the
 //! threads of the workspace.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Sizable,
+    ActiveTheme, Icon, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Rems, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    div, rems,
+    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Rems,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
+    rems,
 };
 use loadable::Loadable;
 use thread::{Thread, ThreadStatus, attention};
@@ -42,10 +41,10 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let data = self.state.read(cx);
-        let has_root = data.workspace.is_some() && data.offers_changes();
+        let has_branch = data.workspace.is_some() && data.offers_changes();
         let has_threads = data.offers_threads();
         let theme = cx.theme();
-        (has_root || has_threads).then(|| {
+        (has_branch || has_threads).then(|| {
             h_flex()
                 .id("thread-row")
                 .test_support()
@@ -55,11 +54,7 @@ impl Workbench {
                 .bg(theme.tab_bar)
                 .border_b_1()
                 .border_color(theme.border)
-                .when(has_root, |this| {
-                    this.child(
-                        div().px_1().flex_shrink_0().child(root(&self.state, cx)),
-                    )
-                })
+                .when(has_branch, |this| this.child(branch(data, cx)))
                 .when(has_threads, |this| this.child(self.thread_tabs(cx)))
         })
     }
@@ -130,6 +125,7 @@ fn thread_tab(
     let look = Look {
         id: format!("thread-tab-{}", thread.id).into(),
         name: title.clone(),
+        icon: None,
         trouble: None,
         attention: attention([thread]),
         is_selected: is_shown,
@@ -177,50 +173,25 @@ fn thread_tab(
         })
 }
 
-/// The branch of the folder the tools work over. The menu switches to another worktree, without
-/// worktrees there is nothing to choose.
-fn root(state: &Entity<WindowState>, cx: &App) -> impl IntoElement + use<> {
-    let data = state.read(cx);
+/// The branch of the folder that is worked in. Another one is in a workspace of its own.
+fn branch(data: &WindowState, cx: &App) -> impl IntoElement + use<> {
     let git = data.git_status(cx);
     let branch = git.map_or("…", git::Status::branch_name).to_string();
-    let selected = data.root.clone();
-    let worktrees: Vec<_> = data
-        .worktrees(cx)
-        .items()
-        .iter()
-        .filter(|it| !it.missing)
-        .map(|it| (it.id.clone(), it.name.clone()))
-        .collect();
-    let entity = state.clone();
-
-    Button::new("root")
-        .ghost()
-        .xsmall()
-        .icon(IconName::GitBranch)
-        .label(branch)
+    let branch = SharedString::from(branch);
+    let tip = branch.clone();
+    h_flex()
+        .id("branch")
+        .test_support()
+        .flex_shrink_0()
         // A long branch leaves place for the tabs.
         .max_w(WIDTH)
-        .tooltip("Folder of the explorer, search, changes and terminals")
-        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-            let main = entity.clone();
-            let menu = menu.scrollable(true).item(
-                PopupMenuItem::new("Main folder")
-                    .checked(selected.is_none())
-                    .on_click(move |_, _, cx| {
-                        main.update(cx, |state, cx| state.select_root(None, cx));
-                    }),
-            );
-            worktrees.iter().fold(menu, |menu, (id, name)| {
-                let (state, clicked) = (entity.clone(), id.clone());
-                menu.item(
-                    PopupMenuItem::new(name.clone())
-                        .checked(selected.as_ref() == Some(id))
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| {
-                                state.select_root(Some(clicked.clone()), cx);
-                            });
-                        }),
-                )
-            })
+        .gap_1()
+        .px_2()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(IconName::GitBranch).xsmall().flex_shrink_0())
+        .child(div().min_w_0().truncate().child(branch))
+        .tooltip(move |window, cx| {
+            Tooltip::new(format!("The branch {tip}")).build(window, cx)
         })
 }

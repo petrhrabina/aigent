@@ -90,7 +90,7 @@ pub(super) fn commit_changes(cwd: &Path) {
 }
 
 /// The window over the folders, which are added as workspaces first.
-fn open_real(
+pub(super) fn open_real(
     name: &str,
     folders: &[&Path],
     cx: &mut TestAppContext,
@@ -771,6 +771,7 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
         commands,
         [
             "New Project",
+            "New Worktree",
             "Show Overview",
             "Show Explorer",
             "Search in Files",
@@ -782,14 +783,15 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
             "Rename Workspace",
             "Remove Workspace from the List",
             "Go to File",
-            "Show Palette Modes",
         ]
     );
+    // The list shows only so many, the last one is below them.
+    assert_eq!(test.commands("palette modes", cx), ["Show Palette Modes"]);
 
     assert_eq!(test.count_label("Explorer", cx), 1);
     assert_eq!(test.count_label("Changes", cx), 1);
     for shown in [
-        "root",
+        "branch",
         "problems",
         "browse-files",
         "add-workspace",
@@ -859,7 +861,7 @@ fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppConte
     assert_eq!(test.count_label("app, its folder is missing", cx), 1);
     // Nothing works over a folder that is not there, so nothing asks for it either.
     assert_eq!(test.count_label("Explorer", cx), 0);
-    for hidden in ["root", "thread-row", "browse-files"] {
+    for hidden in ["branch", "thread-row", "browse-files"] {
         assert_eq!(test.count(hidden, cx), 0, "{hidden}");
     }
     test.click("retry-folder", cx);

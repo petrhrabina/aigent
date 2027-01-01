@@ -29,6 +29,8 @@ const ROUNDING: Pixels = px(0.1);
 pub(crate) struct Look {
     pub(crate) id: SharedString,
     pub(crate) name: SharedString,
+    /// What kind of thing it is, when that is not seen from its row.
+    pub(crate) icon: Option<IconName>,
     /// What is wrong with it, for a screen reader. The others see a muted name with a warning.
     pub(crate) trouble: Option<&'static str>,
     pub(crate) attention: Option<Attention>,
@@ -41,6 +43,7 @@ pub(crate) fn state_tab(look: Look, cx: &App) -> Tab {
     let Look {
         id,
         name,
+        icon,
         trouble,
         attention,
         is_selected,
@@ -99,6 +102,7 @@ pub(crate) fn state_tab(look: Look, cx: &App) -> Tab {
             let spinner = div().id(spinner).test_support().flex_shrink_0();
             this.child(spinner.child(Spinner::new().xsmall()))
         })
+        .children(icon.map(|it| Icon::new(it).xsmall().flex_shrink_0()))
         .child(div().min_w_0().truncate().child(name))
         .children(line)
 }

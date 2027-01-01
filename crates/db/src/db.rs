@@ -315,6 +315,128 @@ mod tests {
         assert_eq!(read(&path, "SELECT count(*) FROM note, tag"), 1);
     }
 
+    /// What a query returns as JSON, a row in each.
+    fn rows(path: &Path, sql: &str) -> Vec<String> {
+        let connection = Connection::open(path).unwrap();
+        let mut query = connection.prepare(sql).unwrap();
+        let rows = query.query_map([], |row| row.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    /// The last version whose workspaces did not know of a repository.
+    const BEFORE_MAIN: usize = 7;
+
+    const OLD: &str = r#"
+        INSERT INTO workspace (id, name, cwd, position) VALUES
+            ('a', 'App', '/app', 0), ('b', 'Bare', '/bare', 1), ('w', 'Own', '/app-w', 2);
+        INSERT INTO ui_state VALUES ('layout', '{"workspace":"a"}');
+        INSERT INTO project (id, cwd, name) VALUES ('p', '/app', 'P'), ('q', '/gone', 'Q');
+        INSERT INTO worktree VALUES ('/app/x', '/app', 'p'), ('/app/y', '/app', NULL);
+        INSERT INTO thread_meta (conversation, workspace, cwd, project, placed, draft) VALUES
+            ('1', 'a', '/app/x', 'p', 1, 'text'), ('2', 'a', '/app', NULL, 1, ''),
+            ('3', NULL, '/gone', NULL, 0, 'waits'), ('4', 'w', '/app-w', NULL, 0, 'own');
+        INSERT INTO record (kind, workspace, cwd, project, key, data, time) VALUES
+            ('price', 'a', NULL, 'p', 'k', '{}', 1), ('price', 'w', NULL, NULL, 'k', '{}', 2),
+            ('price', NULL, '/gone', NULL, 'k', '{}', 3);
+        INSERT INTO workflow VALUES
+            ('f', 'a', NULL, 'p', 'F', '{}'), ('g', NULL, '/gone', NULL, 'G', '{}');
+        INSERT INTO run
+            (id, workflow, workspace, cwd, project, worktree, name, definition, state, started)
+            VALUES ('r', 'f', 'a', NULL, 'p', '/app/x', 'F', '{}', 'done', 1),
+                ('s', 'g', NULL, '/gone', 'q', NULL, 'G', '{}', 'done', 2);
+        INSERT INTO run_step (run, position, step, state) VALUES ('r', 0, 'one', 'done');
+    "#;
+
+    /// A database of the version before the main folder of a workspace was known, moved on.
+    fn moved_on(path: &Path) -> Vec<(String, Vec<String>)> {
+        drop(Database::open_with(path, &STEPS[..BEFORE_MAIN]).unwrap());
+        Connection::open(path).unwrap().execute_batch(OLD).unwrap();
+        let known = [
+            "json_array(id, name, cwd, position) FROM workspace",
+            "json_array(key, value) FROM ui_state",
+            "json_array(id, cwd, name) FROM project",
+            "json_array(cwd, main, project) FROM worktree",
+            "json_array(conversation, workspace, cwd, project, placed, draft) FROM thread_meta",
+            "json_array(kind, workspace, cwd, project, key, data, time) FROM record",
+            "json_array(id, workspace, cwd, project, name, definition) FROM workflow",
+            "json_array(id, workflow, workspace, cwd, project, worktree, name, state) FROM run",
+            "json_array(run, position, step, state) FROM run_step",
+            "json_array(id, name, cwd, position) FROM workspaces",
+            "json_array(id, workspace, project, cwd, unread) FROM threads",
+            "json_array(id, workspace, name) FROM projects",
+            "json_array(id, workflow, workspace, project, name, state) FROM runs",
+        ]
+        .map(|it| format!("SELECT {it} ORDER BY 1"));
+        let all = known.map(|sql| {
+            let rows = rows(path, &sql);
+            assert!(!rows.is_empty(), "{sql}");
+            (sql, rows)
+        });
+        drop(Database::open(path).unwrap());
+        all.to_vec()
+    }
+
+    #[test]
+    fn workspaces_get_their_main_folder_and_nothing_is_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("aigent.db");
+        for (sql, before) in moved_on(&path) {
+            assert_eq!(rows(&path, &sql), before, "{sql}");
+        }
+        assert_eq!(
+            read(&path, "SELECT count(*) FROM workspace WHERE main = cwd"),
+            3
+        );
+    }
+
+    #[test]
+    fn what_is_of_a_repository_is_never_of_its_worktree() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("aigent.db");
+        moved_on(&path);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .unwrap();
+        let run = |sql: &str| connection.execute_batch(sql);
+        let add = "INSERT INTO workspace (id, name, cwd, main, position) VALUES";
+        run(&format!("{add} ('x', 'X', '/app/x', '/app', 3)")).unwrap();
+        for refused in [
+            "INSERT INTO record (kind, workspace, data, time) VALUES ('price', 'x', '{}', 1)",
+            "INSERT INTO workflow VALUES ('h', 'x', NULL, NULL, 'H', '{}')",
+            "INSERT INTO run (id, workflow, workspace, project, name, definition, state, started)
+             VALUES ('t', 'f', 'x', 'p', 'F', '{}', 'done', 1)",
+        ] {
+            let error = run(refused).unwrap_err().to_string();
+            assert!(error.contains("not of its worktree"), "{error}");
+        }
+        // For a template nothing has changed.
+        let seen =
+            "SELECT json_array(id, position) FROM workspaces ORDER BY position";
+        let seen = || rows(&path, seen);
+        assert_eq!(seen(), [r#"["a",0]"#, r#"["b",1]"#, r#"["w",2]"#]);
+
+        // A workspace by itself goes, and its folder comes back as a worktree: what it had waits on.
+        run("DELETE FROM workspace WHERE id = 'w'").unwrap();
+        run(&format!("{add} ('v', 'V', '/app-w', '/app', 2)")).unwrap();
+        let owner = "SELECT json_array(workspace, cwd) FROM record WHERE time = 2";
+        assert_eq!(rows(&path, owner), [r#"[null,"/app-w"]"#]);
+
+        // The repository goes with its worktrees, and has all again when it comes back.
+        run("DELETE FROM workspace WHERE id = 'a'").unwrap();
+        assert_eq!(seen(), [r#"["b",0]"#]);
+        assert_eq!(read(&path, "SELECT count(*) FROM workspace"), 1);
+        run(&format!("{add} ('n', 'N', '/app', NULL, 1)")).unwrap();
+        for table in ["record", "workflow", "run"] {
+            let sql = format!("SELECT count(*) FROM {table} WHERE workspace = 'n'");
+            assert_eq!(read(&path, &sql), 1, "{table}");
+        }
+        assert_eq!(
+            read(&path, "SELECT count(*) FROM projects WHERE workspace = 'n'"),
+            1
+        );
+    }
+
     #[test]
     fn a_failed_step_leaves_the_state_before_it() {
         let folder = tempfile::tempdir().unwrap();

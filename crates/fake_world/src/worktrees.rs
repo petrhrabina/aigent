@@ -14,53 +14,51 @@ fn known<'a>(data: &'a Data, id: &WorktreeId) -> Result<&'a Worktree, Error> {
     found.ok_or_else(|| Error::Unknown(id.clone()))
 }
 
-fn main_of(data: &Data, project: &ProjectId) -> Result<PathBuf, Error> {
-    let found = data.projects.iter().find(|it| it.id == *project);
-    let found = found.ok_or_else(|| project::Error::Unknown(project.clone()))?;
-    Ok(found.main.clone())
-}
+/// Where the worktrees are in the main folder.
+const FOLDER: &str = "/.claude/worktrees/";
 
 fn refused(reason: impl Into<String>) -> Error {
     git::Error::refused(reason).into()
 }
 
 impl FakeWorld {
-    /// Returns the folder of a worktree, threads belong to it by that.
-    pub(crate) fn add_worktree_of_world(
+    /// A worktree that an older version has made for the project. Returns its folder, threads belong to it by
+    /// that.
+    pub(crate) fn add_worktree_of_project(
         &self,
         project: &ProjectId,
         branch: &str,
         missing: bool,
     ) -> String {
-        let mut data = self.data();
-        let main = data
-            .project(project)
-            .map(|project| project.main.display().to_string());
+        let main = self.data().project(project).map(|it| it.main.clone());
         let main =
             main.unwrap_or_else(|error| panic!("the worktree {branch}: {error}"));
-        let cwd = format!("{main}/.claude/worktrees/{branch}");
-        data.branches
-            .insert(PathBuf::from(&cwd), branch.to_string());
-        let id = WorktreeId::new(data.new_id("worktree"));
-        data.worktrees.push(Worktree {
-            id,
-            project: Some(project.clone()),
-            name: branch.to_string(),
-            branch: branch.to_string(),
-            cwd: cwd.clone().into(),
-            missing,
-            locked: None,
-        });
-        cwd
+        let worktree = self.put_worktree(&main, Some(project), branch, missing);
+        worktree.cwd.display().to_string()
     }
 
-    /// As one that was made in a terminal: nobody has put it in a project.
-    pub(crate) fn take_from_project(&self, cwd: &str) {
-        for worktree in &mut self.data().worktrees {
-            if worktree.cwd == Path::new(cwd) {
-                worktree.project = None;
-            }
-        }
+    pub(crate) fn put_worktree(
+        &self,
+        main: &Path,
+        project: Option<&ProjectId>,
+        branch: &str,
+        missing: bool,
+    ) -> Worktree {
+        let cwd = format!("{}{FOLDER}{branch}", main.display());
+        let worktree = Worktree {
+            id: WorktreeId::new(&cwd),
+            project: project.cloned(),
+            name: branch.to_string(),
+            branch: branch.to_string(),
+            cwd: cwd.into(),
+            missing,
+            locked: None,
+        };
+        let mut data = self.data();
+        data.branches
+            .insert(worktree.cwd.clone(), branch.to_string());
+        data.worktrees.push(worktree.clone());
+        worktree
     }
 
     /// Locks the worktree over the folder, as Claude Code does while its agent works there.
@@ -102,40 +100,22 @@ impl Store for FakeWorld {
         }
         {
             let data = self.answer();
-            main_of(&data, &new.project)?;
             if data.worktrees.iter().any(|other| other.branch == branch) {
                 return Err(refused(format!(
                     "The branch {branch} already has a worktree"
                 )));
             }
         }
-        let cwd = self.add_worktree_of_world(&new.project, branch, false);
-        let data = self.data();
-        let made = data.worktrees.iter().find(|it| it.cwd == Path::new(&cwd));
-        made.cloned()
-            .ok_or_else(|| Error::Unknown(WorktreeId::new(cwd)))
+        Ok(self.put_worktree(&new.main, None, branch, false))
     }
 
-    fn assign(
-        &self,
-        main: &Path,
-        id: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let mut data = self.answer();
-        known(&data, id)?;
-        if let Some(project) = project
-            && main_of(&data, project)? != main
-        {
-            return Err(Error::Elsewhere);
-        }
-        for worktree in &mut data.worktrees {
-            if worktree.id == *id {
-                worktree.project = project.cloned();
-            }
-        }
-        self.worktrees_changed.send(&main.to_path_buf());
-        Ok(())
+    fn main_of(&self, folder: &Path) -> Result<Option<PathBuf>, Error> {
+        let data = self.answer();
+        let mut worktrees = data.worktrees.iter();
+        let is_there = worktrees.any(|it| it.cwd == folder && !it.missing);
+        let folder = folder.to_string_lossy();
+        let main = folder.split_once(FOLDER).filter(|_| is_there);
+        Ok(main.map(|(main, _)| main.into()))
     }
 
     fn loss(&self, _: &Path, id: &WorktreeId) -> Result<Loss, Error> {
@@ -190,6 +170,9 @@ impl Store for FakeWorld {
             if thread.cwd == removed.cwd {
                 thread.project.clone_from(&removed.project);
             }
+        }
+        for (workspace, _) in &mut data.workspaces {
+            workspace.missing |= workspace.cwd == removed.cwd;
         }
         // As the watch of the repository does.
         self.worktrees_changed.send(&main.to_path_buf());

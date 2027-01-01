@@ -112,24 +112,15 @@ fn a_new_thread_has_the_default_preset_of_now(cx: &mut TestAppContext) {
     test.write("/clear", cx);
     test.press("enter", cx);
     assert_eq!(options(cx), planned);
-    // And so does a worktree without one.
-    let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
+    // And so does the first one in a worktree.
     test.act(cx, |state, cx| {
-        let new = worktree::New {
-            project,
-            branch: "second-try".into(),
-            from: None,
-            folder: None,
-        };
-        state.add_worktree(new, cx).detach();
+        state
+            .add_worktree("second-try".into(), None, None, cx)
+            .detach();
     });
-    let worktree = test.read_with(cx, |state, cx| {
-        let mut all = state.worktrees(cx).items().iter();
-        all.find(|it| it.name == "second-try").unwrap().id.clone()
-    });
-    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    test.click("new-thread", cx);
     assert_eq!(options(cx), planned);
+    test.click(test.workspace_tab("aigent", cx), cx);
     test.act(cx, |state, cx| state.open_thread(older, cx));
     assert_eq!(options(cx), before);
 

@@ -16,7 +16,6 @@ path = "src/overview.rs"
 gpui-kit = { workspace = true }
 
 loadable      = { workspace = true }
-project_view  = { workspace = true }
 thread_view   = { workspace = true }
 ui            = { workspace = true }
 window        = { workspace = true }

@@ -560,20 +560,32 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     test.go_to_file("a.md", "a.md", cx);
     test.write("main ", cx);
 
-    test.press("cmd-shift-n", cx);
-    test.write("Prices", cx);
-    test.click("submit-form", cx);
-    test.click("add-worktree", cx);
+    // The branch of the folder says that it is a repository, and then the menu offers worktrees.
+    test.until("the repository", cx, |it, cx| {
+        it.look(cx, WindowState::offers_worktrees)
+    });
+    test.add_from_menu("New worktree…", cx);
     test.write("prices", cx);
     test.click("submit-form", cx);
-    test.until("the worktree", cx, |it, cx| {
-        it.look(cx, |state, cx| state.worktrees(cx).items().len() == 1)
-    });
+    let is_in = |name: &str, cx: &mut TestAppContext| {
+        test.until(name, cx, |it, cx| {
+            it.read(cx, |state| {
+                state.workspace.as_ref().is_some_and(|it| it.name == name)
+            })
+        });
+    };
+    is_in("prices", cx);
     let worktree = test.only_worktree(cx);
-    test.click(super::projects::id("worktree", &worktree.id), cx);
-    test.until("the thread", cx, |it, cx| {
-        it.look(cx, |state, cx| state.conversation(cx).is_some())
-    });
+    assert_eq!(worktree.cwd, cwd.join(".claude/worktrees/prices"));
+    // Claude and the terminal are in its folder.
+    test.press("cmd-n", cx);
+    test.send("echo hello", cx);
+    test.until_said("hello", cx);
+    assert_eq!(test.detail(cx).thread.cwd, worktree.cwd);
+    test.press("ctrl-shift-`", cx);
+    test.until_on_screen("ready>", cx);
+    test.type_line("basename $PWD", cx);
+    test.until_on_screen("\nprices", cx);
 
     // The same path in the worktree is another file, with a tab of its own.
     test.go_to_file("a.md", "a.md", cx);
@@ -589,17 +601,19 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     test.until("the change", cx, |it, cx| it.has("a.md", cx));
     test.commit("In the worktree", cx);
 
-    // The worktree goes with its tab, what is not saved in the main folder stays.
-    test.press("cmd-shift-p", cx);
-    test.press("cmd-a", cx);
-    test.choose(":Prices", "Prices", cx);
-    test.click(super::projects::id("remove", &worktree.id), cx);
+    // The worktree goes with its tab, and what is not saved in the main folder stays.
+    test.open_tab_menu("prices", cx);
+    test.click_label("Delete worktree…", cx);
     test.until("the question", cx, |it, cx| it.question(cx).is_some());
     test.click("remove-worktree", cx);
+    is_in("shop", cx);
     test.until("the end of the worktree", cx, |it, cx| {
         it.look(cx, |state, cx| state.worktrees(cx).items().is_empty())
     });
     assert!(!worktree.cwd.exists());
+    assert_eq!(test.workspaces(cx).len(), 1);
+    // Its thread is at the repository.
+    test.thread("echo hello", cx);
     assert_eq!(test.tabs(cx), ["a.md, not saved"]);
     test.click_center_tab(1, cx);
     assert_eq!(test.text(cx), "main price of all\n");
@@ -615,7 +629,7 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     });
     test.expect_rest(cx);
     let committed = "Committed: The staged changes are in a new commit.";
-    let removed = "The worktree was removed: Its threads stay.";
+    let removed = "The worktree was deleted: Its threads stay.";
     assert_eq!(test.take_told(), [committed, removed]);
     test.capture.expect_errors(&[]);
 }

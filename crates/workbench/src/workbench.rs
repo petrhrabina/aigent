@@ -61,17 +61,17 @@ use workspace::WorkspaceId;
 
 use actions::{
     AddWorkspace, CloseTab, GoBack, GoForward, MoveWorkspaceDown, MoveWorkspaceUp,
-    NewProject, NewThread, NextThread, NextWorkspace, OpenCommands, OpenHelp,
-    OpenPalette, OpenPlaces, OpenTasks, OpenThemes, OpenThreads, PreviousThread,
-    PreviousWorkspace, RemoveWorkspace, RenameWorkspace, RestartServers, Save,
-    SaveAll, ShowChanges, ShowExplorer, ShowOverview, ShowPages, ShowProblems,
-    ShowSearch, ShowWorkflows, ToggleBottom, ToggleFormatOnSave, ToggleSidebar,
-    ToggleThreadPanel, is_offered,
+    NewProject, NewThread, NewWorktree, NextThread, NextWorkspace, OpenCommands,
+    OpenHelp, OpenPalette, OpenPlaces, OpenTasks, OpenThemes, OpenThreads,
+    PreviousThread, PreviousWorkspace, RemoveWorkspace, RenameWorkspace,
+    RestartServers, Save, SaveAll, ShowChanges, ShowExplorer, ShowOverview,
+    ShowPages, ShowProblems, ShowSearch, ShowWorkflows, ToggleBottom,
+    ToggleFormatOnSave, ToggleSidebar, ToggleThreadPanel, is_offered,
 };
 use editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 use palette::{Mode, Palette};
 use state_tab::Strip;
-use workspace_tabs::rename_workspace;
+use workspace_tabs::{new_worktree, rename_workspace};
 
 pub use setup::{command_keys, set_version};
 pub use title_bar::window_options;
@@ -523,6 +523,11 @@ impl Workbench {
             |this, window, cx| {
                 project_view::new_project(this.state.clone(), window, cx);
             },
+            cx,
+        );
+        let root = self.on::<NewWorktree>(
+            root,
+            |this, window, cx| new_worktree(this.state.clone(), window, cx),
             cx,
         );
         let root = self.on::<RenameWorkspace>(

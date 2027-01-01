@@ -1,4 +1,4 @@
-//! The first page of a workspace: the worktrees in no project and the last activity, of what is offered.
+//! The first page of a workspace: its folder and the last activity, of what is offered.
 //! Without a workspace it leads to the first one.
 
 use std::cmp::Reverse;
@@ -21,7 +21,6 @@ use gpui_kit::{
     Render, StatefulInteractiveElement, Styled, Window, assets, div,
 };
 use loadable::Loadable;
-use project_view::worktree_row;
 use ui::{ago, failed, loading, message, section};
 use window::{Panel, WindowState};
 use workflow_view::run_icon;
@@ -275,7 +274,6 @@ impl Render for Overview {
         };
         let has_activity = state.offers_threads() || state.offers_workflows();
         let has_only_files = state.offers_documents() && !has_activity;
-        let loose = state.loose_worktrees(cx);
         page.child(
             v_flex()
                 .w_full()
@@ -290,13 +288,6 @@ impl Render for Overview {
                         state.update(cx, WindowState::retry_projects);
                     })
                 }))
-                .when(!loose.is_empty(), |this| {
-                    let rows = loose
-                        .into_iter()
-                        .map(|it| worktree_row(it, &self.state, cx));
-                    let rows = v_flex().gap_1().children(rows);
-                    this.child(section("Worktrees without a project", div(), rows))
-                })
                 .when(has_activity, |this| {
                     this.child(section("Recent activity", div(), self.activity(cx)))
                 })

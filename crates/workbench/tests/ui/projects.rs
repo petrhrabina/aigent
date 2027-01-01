@@ -4,21 +4,16 @@
 use std::path::Path;
 
 use diagnostics::capture_all_threads;
-use gpui_kit::SharedString;
 use window::LocalParts;
 use window::Question;
-use workbench::actions::NewProject;
+use workbench::actions::{NewProject, NewWorktree};
 use workspace::Store as _;
-use worktree::{Worktree, WorktreeId};
+use worktree::Worktree;
 
 use super::claude::World;
-use super::real::{commit_all, open_again, open_store};
+use super::real::{Disk, commit_all, open_again, open_real, open_store};
 use super::terminals::{shell, wait_for_text};
 use super::*;
-
-pub(super) fn id(prefix: &str, worktree: &WorktreeId) -> SharedString {
-    SharedString::from(format!("{prefix}-{worktree}"))
-}
 
 impl<B> Test<B> {
     pub(super) fn question(&self, cx: &TestAppContext) -> Option<Question> {
@@ -61,7 +56,7 @@ fn has_file(folder: &Path, name: &str) -> bool {
     clippy::too_many_lines,
     reason = "it is one story from its start to its end"
 )]
-async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
+async fn a_worktree_is_a_workspace_from_its_start_to_its_end(
     cx: &mut TestAppContext,
 ) {
     without_settings();
@@ -85,17 +80,23 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     // What the world does not have is not on the page.
     assert_eq!(test.count("run-workflow", cx), 0);
     assert_eq!(test.count("retry-context", cx), 0);
-    test.click("add-worktree", cx);
+    test.wait_until(cx, WindowState::offers_worktrees).await;
+    test.run(NewWorktree, cx);
     test.write("invoices", cx);
     test.click("submit-form", cx);
     assert_eq!(test.count("submit-form", cx), 0, "it was sent");
     let worktree = test.only_worktree(cx);
+    test.wait_for_workspaces(cx, &["app", "invoices"]).await;
     assert_eq!(worktree.cwd, world.cwd.join(".claude/worktrees/invoices"));
-    assert_eq!(worktree.project.as_ref(), Some(&project));
+    assert_eq!(test.shown_workspace(cx), "invoices");
+    // The projects are those of the repository.
+    test.read_with(cx, |state, cx| {
+        assert!(state.find_project(&project, cx).is_some());
+    });
 
     // Claude and all the tools go to the folder of the worktree.
     fs::write(worktree.cwd.join("only-here.txt"), "").unwrap();
-    test.click(id("worktree", &worktree.id), cx);
+    test.click("new-thread", cx);
     test.ask("echo hi", cx).await;
     assert_eq!(test.answers(cx), ["hi"]);
     let thread = test.detail(cx).thread;
@@ -135,18 +136,19 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
 
     let test = open_again(capture, parts(), cx);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.root.as_ref(), Some(&worktree.id));
+        assert_eq!(state.cwd().as_ref(), Some(&worktree.cwd));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread.id));
-        let shown = state.find_thread(&thread.id, cx).unwrap();
-        assert_eq!(state.project_of(shown, cx).unwrap().id, project);
+        assert!(state.find_thread(&thread.id, cx).is_some());
     });
     assert_eq!(test.terminals(cx).len(), 1);
     wait_for_text(&test, "ready>", cx).await;
 
     // The question names what would be lost, and without an answer nothing is.
-    test.act(cx, |state, cx| state.open_project(project.clone(), cx));
-    let remove = id("remove", &worktree.id);
-    test.click(remove.clone(), cx);
+    let delete = |cx: &mut TestAppContext| {
+        test.open_tab_menu("invoices", cx);
+        test.click_label("Delete worktree…", cx);
+    };
+    delete(cx);
     let (_, loss) = test.question(cx).unwrap().worktree.unwrap();
     assert_eq!(loss.files[0].path, "only-here.txt");
     assert_eq!(loss.branch.as_deref(), Some("invoices"));
@@ -155,13 +157,13 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     assert_eq!(test.only_worktree(cx), worktree);
     assert_eq!(test.terminals(cx).len(), 1);
 
-    test.click(remove, cx);
+    delete(cx);
     test.click("remove-worktree", cx);
     test.wait_until(cx, |state, cx| {
-        state.worktrees(cx).items().is_empty()
-            && !state.is_removed(&worktree.id, cx)
-            // They are read again once the worktree is gone.
-            && !state.other_threads_of(&project, cx).is_empty()
+        state.workspaces(cx).items().len() == 1
+            && state.worktrees(cx).items().is_empty()
+            // They are divided again once the worktree is gone.
+            && !state.all_threads(cx).is_empty()
     })
     .await;
     assert!(!worktree.cwd.exists());
@@ -169,14 +171,62 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     assert!(has_file(&trash, "only-here.txt"));
     assert_eq!(test.terminals(cx).len(), 0);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.root, None);
-        let threads = state.other_threads_of(&project, cx);
+        assert_eq!(state.cwd().as_ref(), Some(&world.cwd));
+        let threads = state.all_threads(cx);
         assert_eq!(threads.len(), 1);
-        assert_eq!(
-            (&threads[0].0.id, &threads[0].1),
-            (&thread.id, &Place::Project(project.clone()))
-        );
+        assert_eq!(threads[0].id, thread.id);
     });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_folder_that_is_a_worktree_is_opened_with_its_repository(
+    cx: &mut TestAppContext,
+) {
+    without_settings();
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["a.txt"]).canonicalize().unwrap();
+    commit_all(&cwd);
+    let repository = git2::Repository::open(&cwd).unwrap();
+    // Not in the usual place, so only git can know.
+    let beside = cwd.with_file_name("beside");
+    repository.worktree("beside", &beside, None).unwrap();
+    let test = open_real("real-worktree-folder", &[], cx);
+    let open = |folder: &Path, cx: &mut TestAppContext| {
+        test.run(AddWorkspace, cx);
+        cx.simulate_path_prompt_response(|_| Some(vec![folder.to_path_buf()]));
+    };
+    open(&beside, cx);
+    test.wait_for_workspaces(cx, &["app", "beside"]).await;
+    let all = test.workspaces(cx);
+    assert_eq!((&all[0].cwd, all[0].is_worktree()), (&cwd, false));
+    assert_eq!((&all[1].main, all[1].owner()), (&cwd, &all[0].id));
+    test.wait_for(cx, |_, state| {
+        state.workspace.as_ref().is_some_and(|it| it.cwd == beside)
+    })
+    .await;
+    // It is deleted in a terminal: it says so as any workspace does, and can be taken out.
+    test.click(test.workspace_tab("app", cx), cx);
+    fs::remove_dir_all(&beside).unwrap();
+    let worktree = repository.find_worktree("beside").unwrap();
+    worktree.prune(None).unwrap();
+    test.wait_until(cx, |state, cx| state.workspaces(cx).items()[1].missing)
+        .await;
+    test.click(test.workspace_tab("beside", cx), cx);
+    assert_eq!(test.count("retry-folder", cx), 1);
+    test.open_tab_menu("beside", cx);
+    assert_eq!(test.count_label("Delete worktree…", cx), 0);
+    test.click_label("Remove from the list", cx);
+    test.wait_for_workspaces(cx, &["app"]).await;
+    assert_eq!(test.shown_workspace(cx), "app");
+
+    // A folder without git has no worktrees.
+    let plain = disk.folder("plain", &["a.txt"]);
+    open(&plain, cx);
+    test.wait_for_workspaces(cx, &["app", "plain"]).await;
+    test.click("add-workspace", cx);
+    assert_eq!(test.count_label("Open folder…", cx), 1);
+    assert_eq!(test.count_label("New worktree…", cx), 0);
     test.capture.expect_errors(&[]);
 }
 
@@ -185,13 +235,12 @@ fn the_question_before_a_worktree_goes_says_what_goes_with_it(
     cx: &mut TestAppContext,
 ) {
     let test = open("ui-remove-worktree", 0, cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    let project = worktree.project.clone().unwrap();
-    test.act(cx, |state, cx| state.open_project(project, cx));
-    test.click(id("remove", &worktree.id), cx);
-    // The click has not opened the worktree.
-    assert!(!test.read(cx, |state| state.is_thread_open));
+    let worktree = test.open_first_worktree(cx);
+    let delete = |cx: &mut TestAppContext| {
+        test.open_tab_menu(&worktree.name, cx);
+        test.click_label("Delete worktree…", cx);
+    };
+    delete(cx);
     let question = test.question(cx).unwrap();
     assert_eq!(question.threads.len(), 1, "Claude waits for the user there");
     for button in [
@@ -204,41 +253,45 @@ fn the_question_before_a_worktree_goes_says_what_goes_with_it(
     assert_eq!(test.count("save-files", cx), 0, "there would be nowhere to");
     test.press("escape", cx);
     assert_eq!(test.question(cx), None);
-    test.click(id("remove", &worktree.id), cx);
+    delete(cx);
     test.click("remove-worktree-and-branch", cx);
     test.read_with(cx, |state, cx| {
         assert!(state.find_worktree(&worktree.id, cx).is_none());
     });
+    assert_eq!(test.shown_workspace(cx), "aigent");
+    // That of a repository has nothing to delete.
+    test.open_tab_menu("aigent", cx);
+    assert_eq!(test.count_label("Delete worktree…", cx), 0);
     test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]
-fn a_worktree_in_no_project_is_on_the_overview_until_it_is_moved(
-    cx: &mut TestAppContext,
-) {
-    let test = open("ui-loose-worktree", 4, cx);
-    let (worktree, project) = test.read_with(cx, |state, cx| {
-        let project = state.projects(cx).items()[0].id.clone();
-        (state.loose_worktrees(cx)[0].clone(), project)
-    });
-    assert_eq!(test.count(id("worktree", &worktree.id), cx), 1);
-    assert_eq!(test.count(id("move", &worktree.id), cx), 1);
-    test.click(id("worktree", &worktree.id), cx);
-    test.read(cx, |state| {
-        assert_eq!(state.root.as_ref(), Some(&worktree.id));
-        assert!(state.is_thread_open);
-    });
-    assert_eq!(test.count("thread-project", cx), 0);
+fn the_plus_offers_the_worktrees_that_are_not_open(cx: &mut TestAppContext) {
+    let test = open("ui-plus", 0, cx);
+    let offered = |name: &str, cx: &mut TestAppContext| {
+        test.click("add-workspace", cx);
+        let count = test.count_label(name, cx);
+        test.press("escape", cx);
+        count
+    };
+    assert_eq!(offered("remove-acp", cx), 1);
+    // One without its folder has nothing to open.
+    assert_eq!(offered("mermaid-first-try", cx), 0);
+    let worktree = test.open_first_worktree(cx);
+    assert_eq!(worktree.name, "remove-acp");
+    assert_eq!(test.shown_workspace(cx), "remove-acp");
+    // Its tab has the only thing with this name.
+    assert_eq!(offered("remove-acp", cx), 1);
+    assert_eq!(offered("mermaid-chat", cx), 1);
 
-    test.act(cx, |state, cx| {
-        let project = Some(project.clone());
-        state.assign_worktree(worktree.id.clone(), project, cx);
+    // The pages are of the repository.
+    test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
+    assert_eq!(test.count_label("Crates", cx), 1);
+    test.click_label("Crates", cx);
+    test.read_with(cx, |state, cx| {
+        assert!(state.page(cx).unwrap().ready().is_some());
     });
-    assert_eq!(test.count(id("worktree", &worktree.id), cx), 0);
-    // Its thread has gone with it.
-    assert_eq!(test.count("thread-project", cx), 1);
-    test.act(cx, |state, cx| state.open_project(project, cx));
-    assert_eq!(test.count(id("worktree", &worktree.id), cx), 1);
+    stop_threads(&test.world);
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

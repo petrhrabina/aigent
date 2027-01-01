@@ -172,6 +172,8 @@ pub struct WindowState {
     preferences: Entity<Preferences>,
     /// The folders that were told of last.
     told_folders: Vec<PathBuf>,
+    /// The folder of the worktree that is being opened, and the thread that the user wants to see there.
+    opening: Option<(PathBuf, Option<ThreadId>)>,
 }
 
 impl EventEmitter<Notice> for WindowState {}
@@ -254,11 +256,8 @@ impl WindowState {
             cx.new(|cx| Documents::new(it, servers, cx))
         });
         Self::join(documents.as_ref(), Self::follow_documents, cx);
-        let symbols = cx.new(|_| Symbols::default());
-        cx.observe(&symbols, |this, _, cx| this.changed(cx))
-            .detach();
-        let places = cx.new(|_| Places::default());
-        cx.observe(&places, |this, _, cx| this.changed(cx)).detach();
+        let symbols = Self::redrawn_by::<Symbols>(cx);
+        let places = Self::redrawn_by::<Places>(cx);
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -292,6 +291,7 @@ impl WindowState {
             saving_layout: None,
             preferences,
             told_folders: Vec::new(),
+            opening: None,
         };
         state.use_autosave(cx);
         state.use_preset(cx);
@@ -299,6 +299,13 @@ impl WindowState {
             state.data.is_bottom_open = false;
         }
         state
+    }
+
+    /// Makes a part that only draws the window anew when it changes.
+    fn redrawn_by<T: Default + 'static>(cx: &mut Context<Self>) -> Entity<T> {
+        let part = cx.new(|_| T::default());
+        cx.observe(&part, |this, _, cx| this.changed(cx)).detach();
+        part
     }
 
     /// Hears of a part, when the window has it.

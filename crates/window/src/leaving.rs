@@ -6,12 +6,12 @@ use document::DocumentState;
 use futures::future::join_all;
 use gpui_kit::{App, Context, Task};
 use thread::Thread;
-use workspace::WorkspaceId;
-use worktree::Loss;
-use worktree::Worktree;
+use workspace::{Workspace, WorkspaceId};
+use worktree::{Loss, Worktree, WorktreeId};
 
 use crate::data::{
-    Answer, Desk, EditorTab, Leaving, Question, RemovedWorktree, TabKind, TabOf,
+    Agreed, Answer, Desk, EditorTab, Leaving, Question, RemovedWorktree, TabKind,
+    TabOf,
 };
 use crate::{WindowState, update};
 
@@ -142,30 +142,30 @@ impl WindowState {
         if let Leaving::RemovedWorktree(removed) = &leaving
             && removed.agreed.is_none()
         {
-            return self.look_at_worktree(removed.worktree.clone(), cx);
+            return self.look_at_worktree(removed.workspace.clone(), cx);
         }
         self.ask_or_go(leaving, None, cx);
     }
 
     /// Asks git what would be lost with the worktree, and then the user.
-    fn look_at_worktree(&mut self, worktree: Worktree, cx: &mut Context<Self>) {
-        let id = worktree.id.clone();
-        let looking = self.worktrees.update(cx, |it, cx| it.loss(id, cx));
+    fn look_at_worktree(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        let id = WorktreeId::new(workspace.cwd.to_string_lossy());
+        let main = workspace.main.clone();
+        let looking = self.worktrees.update(cx, |it, cx| it.loss(main, id, cx));
         self.leaving = Some(cx.spawn(async move |this, cx| {
             let loss = looking.await;
             update(&this, cx, |this, cx| {
                 this.leaving = None;
                 match loss {
                     Ok(loss) => {
-                        let leaving = Leaving::RemovedWorktree(RemovedWorktree {
-                            worktree: worktree.clone(),
-                            agreed: None,
-                        });
-                        this.ask_or_go(leaving, Some((worktree, loss)), cx);
+                        let agreed = None;
+                        let removed = RemovedWorktree { workspace, agreed };
+                        let leaving = Leaving::RemovedWorktree(removed.into());
+                        this.ask_or_go(leaving, Some(loss), cx);
                     }
                     Err(error) => {
                         this.forget_given_up();
-                        let title = "The worktree cannot be removed";
+                        let title = "The worktree cannot be deleted";
                         this.report(title, &error, cx);
                     }
                 }
@@ -249,10 +249,13 @@ impl WindowState {
                     && self.runs_ended_by(&leaving, cx).is_empty();
                 if is_same
                     && let Leaving::RemovedWorktree(removed) = &mut leaving
-                    && let Some((_, loss)) = worktree
+                    && let Some((worktree, loss)) = worktree
                 {
-                    let with_branch = answer == Answer::DiscardWithBranch;
-                    removed.agreed = Some((loss, with_branch));
+                    removed.agreed = Some(Agreed {
+                        worktree,
+                        loss,
+                        with_branch: answer == Answer::DiscardWithBranch,
+                    });
                 }
                 if is_same {
                     self.go(leaving, cx);
@@ -294,12 +297,13 @@ impl WindowState {
             Leaving::Tab(closed) => {
                 desk.is_of(&closed.workspace) && *tab == closed.tab
             }
-            Leaving::RemovedWorkspace(id) => desk.is_of(id),
-            // The main folder can have a file of it open too, as its folder is mostly inside. A workflow is
-            // in no folder.
+            Leaving::RemovedWorkspace(id) => desk.goes_with(id),
+            // Another workspace can have a file of it open too, as its folder is mostly inside of the main
+            // one. A workflow is in no folder.
             Leaving::RemovedWorktree(it) => {
-                !matches!(tab.kind, TabKind::Workflow(_))
-                    && tab.cwd.join(&tab.path).starts_with(&it.worktree.cwd)
+                desk.is_of(&it.workspace.id)
+                    || !matches!(tab.kind, TabKind::Workflow(_))
+                        && tab.cwd.join(&tab.path).starts_with(&it.workspace.cwd)
             }
             Leaving::Window => true,
             Leaving::Terminal(_) => false,
@@ -357,10 +361,11 @@ impl WindowState {
     fn ended_by(&self, leaving: &Leaving, cx: &App) -> Vec<Thread> {
         let mut threads = match leaving {
             Leaving::Window => self.busy_threads(None, cx),
+            // None are with a worktree, where Claude goes on.
             Leaving::RemovedWorkspace(id) => self.busy_threads(Some(id), cx),
             Leaving::RemovedWorktree(it) => {
                 let mut threads = self.busy_threads(None, cx);
-                threads.retain(|thread| thread.cwd.starts_with(&it.worktree.cwd));
+                threads.retain(|thread| thread.cwd.starts_with(&it.workspace.cwd));
                 threads
             }
             Leaving::Tab(_) | Leaving::Terminal(_) => Vec::new(),
@@ -464,7 +469,7 @@ impl WindowState {
                 for tab in self.closed_by(&leaving) {
                     self.remove_tab(&tab, cx);
                 }
-                self.delete_worktree(removed, cx);
+                self.remove_worktree(*removed, cx);
             }
         }
     }

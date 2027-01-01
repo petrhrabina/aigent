@@ -112,9 +112,10 @@ impl FakeWorld {
     }
 }
 
+/// Only a repository has workflows, never its worktree.
 fn index_of(data: &Data, id: &WorkspaceId) -> Result<usize, Error> {
     let mut workspaces = data.workspaces.iter();
-    let index = workspaces.position(|(workspace, _)| workspace.id == *id);
+    let index = workspaces.position(|(it, _)| it.id == *id && !it.is_worktree());
     index.ok_or_else(|| Error::NoWorkspace(id.clone()))
 }
 
@@ -161,9 +162,6 @@ fn check_place(data: &Data, new: &NewRun) -> Result<(), Error> {
     let worktree = worktrees
         .find(|it| it.id == *id)
         .ok_or_else(|| worktree::Error::Unknown(id.clone()))?;
-    if worktree.project.as_ref() != Some(&new.project) {
-        return Err(Error::WorktreeOfAnother);
-    }
     if worktree.missing {
         return Err(Error::NoFolder(worktree.cwd.clone()));
     }

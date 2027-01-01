@@ -51,7 +51,9 @@ use transcript::Item;
 use window::LocalParts;
 use window::{Layout, Panel, Parts, WindowState};
 use workbench::Workbench;
-use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
+use workbench::actions::{
+    NewWorktree, OpenCommands, OpenPalette, OpenThemes, OpenThreads,
+};
 use workflow::{Engine as _, WorkflowId};
 
 type Prepare = fn(&mut WindowState, &mut Context<WindowState>);
@@ -62,12 +64,16 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
     ("project", 0, |state, cx| open_project(state, 1, cx)),
-    // One that Claude has made and nobody has put in a project.
-    ("overview-worktrees", 4, |_, _| {}),
-    ("worktree-question", 0, |state, cx| {
-        open_project(state, 0, cx);
-        let worktree = state.worktrees(cx).items()[0].id.clone();
-        state.remove_worktree(&worktree, cx);
+    // With a thread of its own.
+    ("worktree", 5, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    // `main` opens these two.
+    ("worktree-menu", 0, |_, _| {}),
+    ("worktree-form", 4, |_, _| {}),
+    ("worktree-question", 5, |state, cx| {
+        let workspace = state.workspace.as_ref().map(|it| it.id.clone());
+        state.delete_worktree(&workspace.expect("the worktree is open"), cx);
     }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
     ("project-pages", 1, |state, cx| {
@@ -1098,6 +1104,7 @@ fn palette_of(name: &str) -> Option<Box<dyn Action>> {
         "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
         "palette-threads" => Some(Box::new(OpenThreads)),
         "palette-themes" => Some(Box::new(OpenThemes)),
+        "worktree-form" => Some(Box::new(NewWorktree)),
         _ => None,
     }
 }
@@ -1313,6 +1320,13 @@ fn main() {
                 window.input("And add a header", cx);
                 window.draw(cx).clear(cx);
                 window.click("ways-to-send", cx);
+            })
+            .expect("the window is still open");
+        }
+        if name == "worktree-menu" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.click("add-workspace", cx);
             })
             .expect("the window is still open");
         }

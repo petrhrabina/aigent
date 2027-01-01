@@ -530,7 +530,7 @@ fn a_workspace_that_comes_back_has_its_drafts() {
     let pid = world.claude.starts()[0];
 
     let removed = test.home.workspaces.remove(&test.workspace).unwrap();
-    test.home.talks.forget(&removed.id);
+    test.home.talks.forget(&removed[0].id);
     wait_for_end(pid);
     assert_eq!(test.home.talks.busy(), []);
     let error = test.home.talks.read(&newer).unwrap_err();

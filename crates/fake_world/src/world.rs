@@ -84,6 +84,8 @@ fn workspace(
         name: name.to_string(),
         label: format!("~/code/{path}"),
         cwd: cwd.clone().into(),
+        main: cwd.clone().into(),
+        repository: None,
         missing: false,
     };
     world.set_files(&workspace.cwd, files);
@@ -246,9 +248,9 @@ fn aigent(world: &FakeWorld) {
     );
     world.archive_project_of_world(&macos);
 
-    let acp_cwd = world.add_worktree_of_world(&acp, "remove-acp", false);
-    let mermaid_cwd = world.add_worktree_of_world(&mermaid, "mermaid-chat", false);
-    world.add_worktree_of_world(&mermaid, "mermaid-first-try", true);
+    let acp_cwd = world.add_worktree_of_project(&acp, "remove-acp", false);
+    let mermaid_cwd = world.add_worktree_of_project(&mermaid, "mermaid-chat", false);
+    world.add_worktree_of_project(&mermaid, "mermaid-first-try", true);
 
     let main = main.as_str();
     aigent_threads(world, &aigent, &rewrite, [main, &acp_cwd, &mermaid_cwd]);
@@ -405,8 +407,9 @@ fn builders(world: &FakeWorld) {
     let now = BUILDERS.known(page);
     let committed = before(now, &[edit]);
     world.add_change(Path::new(&main), page, Some(committed), Some(now));
-    let raycast = world.add_worktree_of_world(&interface, "less-raycast", false);
-    let mintlify = world.add_worktree_of_world(&interface, "remove-mintlify", false);
+    let raycast = world.add_worktree_of_project(&interface, "less-raycast", false);
+    let mintlify =
+        world.add_worktree_of_project(&interface, "remove-mintlify", false);
     let main = main.as_str();
     for (cwd, link, title, status, age) in [
         (
@@ -497,7 +500,7 @@ fn zed_fork(world: &FakeWorld) {
             "A conversation is easy to read while it runs.",
         )],
     );
-    let cwd = world.add_worktree_of_world(&panel, "commit-messages", false);
+    let cwd = world.add_worktree_of_project(&panel, "commit-messages", false);
     for (cwd, title, age) in [
         (&cwd, "Generování commit messages přes Haiku", 7 * HOUR),
         (&main, "Merge the upstream", 31 * HOUR),
@@ -512,7 +515,7 @@ fn gpui(world: &FakeWorld) {
     let pages = real_pages(&GPUI, &[("About the PoC", "CLAUDE.md")]);
     let (gpui, main) =
         workspace(world, ("ade/gpui", "main"), &["context"], &GPUI, pages);
-    let window = project(
+    project(
         world,
         &gpui,
         "Window of Aigent",
@@ -522,11 +525,21 @@ fn gpui(world: &FakeWorld) {
     let (title, status) = ("Seznámení s projektem", ThreadStatus::Idle);
     world.add_thread(&gpui, "main", &main, None, title, status, HOUR, false);
 
-    // Made by Claude, nobody has put it in the project.
-    let cwd = world.add_worktree_of_world(&window, "chat-scroll", false);
-    world.take_from_project(&cwd);
+    // Made by Claude, and the user has it open.
+    let worktree = world.put_worktree(Path::new(&main), None, "chat-scroll", false);
     let title = "Scrolling of a long conversation";
+    let cwd = worktree.cwd.to_string_lossy();
     world.add_thread(&gpui, "main", &cwd, None, title, status, 2 * HOUR, false);
+    let open = Workspace {
+        id: WorkspaceId::new("chat-scroll"),
+        name: worktree.name,
+        label: "~/code/ade/gpui/.claude/worktrees/chat-scroll".to_string(),
+        cwd: worktree.cwd,
+        main: main.into(),
+        repository: Some(gpui),
+        missing: false,
+    };
+    world.add_workspace_of_world(open, &[]);
 }
 
 fn project(

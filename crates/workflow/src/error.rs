@@ -43,9 +43,6 @@ pub enum Error {
     /// The project is not of the workspace of the workflow.
     #[error("The project belongs to another workspace")]
     OfAnotherWorkspace,
-    /// The worktree is not a place of the project.
-    #[error("The worktree belongs to another project")]
-    WorktreeOfAnother,
     /// The project was put away.
     #[error("The project is archived")]
     Archived,

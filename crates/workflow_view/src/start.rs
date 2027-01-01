@@ -109,10 +109,8 @@ fn target(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let data = state.read(cx);
-    let project = data.run_project.as_ref();
     let worktree = data.run_worktree.as_ref();
-    let worktrees = project.into_iter().flat_map(|it| data.worktrees_of(it, cx));
-    let worktrees = worktrees.filter(|it| !it.missing);
+    let worktrees = data.worktrees(cx).items().iter().filter(|it| !it.missing);
     let worktrees = worktrees.map(|it| (Some(it.id.clone()), it.name.clone()));
     let worktrees: Vec<_> = [(None, "Main folder".to_string())]
         .into_iter()

@@ -11,7 +11,7 @@ use workflow::{
     BusyRun, Draft, Error, Event, NewRun, Run, RunId, State, Workflow, WorkflowId,
     Workflows,
 };
-use workspace::WorkspaceId;
+use workspace::{Workspace, WorkspaceId};
 use worktree::WorktreeId;
 
 use crate::data::{Desk, EditorTab, Leaving, TabKind, View};
@@ -76,7 +76,7 @@ impl WindowState {
 
     /// The window shows another workspace, with the run that was open there.
     pub(crate) fn show_workflows(&self, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let workspace = self.data.workspace.as_ref().map(|it| it.owner().clone());
         let run = self.data.run.clone();
         if let Some(workflows) = &self.workflows {
             workflows.update(cx, |it, cx| {
@@ -234,7 +234,7 @@ impl WindowState {
         self.set_view(View::Workflow(workflow));
         self.set_run(self.last_run(cx), cx);
         if self.data.run_worktree.is_none() {
-            self.data.run_worktree = self.default_worktree(cx);
+            self.data.run_worktree = self.default_worktree();
         }
     }
 
@@ -250,10 +250,11 @@ impl WindowState {
         run.map(|run| run.id.clone())
     }
 
-    fn default_worktree(&self, cx: &App) -> Option<WorktreeId> {
-        let worktrees = self.worktrees_of(self.data.run_project.as_ref()?, cx);
-        let worktree = worktrees.into_iter().find(|it| !it.missing);
-        worktree.map(|it| it.id.clone())
+    /// The folder of the tab that the run starts from.
+    fn default_worktree(&self) -> Option<WorktreeId> {
+        let workspace = self.data.workspace.as_ref();
+        let worktree = workspace.filter(|it| it.is_worktree() && !it.missing)?;
+        Some(WorktreeId::new(worktree.cwd.to_string_lossy()))
     }
 
     /// Says over which project the next run works.
@@ -264,12 +265,12 @@ impl WindowState {
     ) {
         self.note("select project of the run", &project);
         self.data.run_project = Some(project);
-        self.data.run_worktree = self.default_worktree(cx);
+        self.data.run_worktree = self.default_worktree();
         self.set_run(self.last_run(cx), cx);
         self.changed(cx);
     }
 
-    /// `None` is the main folder of the workspace.
+    /// `None` is the main folder of the repository.
     pub fn select_run_worktree(
         &mut self,
         worktree: Option<WorktreeId>,
@@ -346,7 +347,7 @@ impl WindowState {
         run: &Run,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.data.workspace.as_ref().map(|it| &it.id);
+        let shown = self.data.workspace.as_ref().map(Workspace::owner);
         let open = self.read_workflows(cx).and_then(Workflows::open_id);
         let is_in_sight = shown == Some(workspace)
             && self.data.view == View::Workflow(run.workflow.id.clone())
@@ -388,6 +389,7 @@ impl WindowState {
             }
         };
         if let Leaving::RemovedWorkspace(id) = leaving {
+            // All are of repositories, so those in a worktree go on when only its tab goes.
             runs.retain(|it| it.workspace == *id);
         }
         runs.retain(|it| !self.given_up_runs.contains(&it.run));
@@ -438,7 +440,7 @@ impl WindowState {
         else {
             return;
         };
-        let id = workspace.id.clone();
+        let id = workspace.owner().clone();
         let number = workflows.update(cx, |it, cx| begin(it, id, cx));
         let tab = EditorTab {
             cwd: workspace.cwd.clone(),

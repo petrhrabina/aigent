@@ -62,9 +62,6 @@ pub enum Error {
     /// Claude needs its folder.
     #[error("The folder {} is not on the disk, Claude has nowhere to work", .0.display())]
     NoFolder(PathBuf),
-    /// There is no thread of the worktree and none can be made.
-    #[error("The folder of the worktree is missing and it has no thread")]
-    NoWorktreeFolder,
     /// A thread is made in the workspace in sight.
     #[error("Choose a workspace and a profile first")]
     NothingSelected,

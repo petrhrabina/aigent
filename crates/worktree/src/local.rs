@@ -12,7 +12,7 @@ use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
 use project::ProjectId;
-use workspace::Store as _;
+use workspace::{Store as _, Workspace};
 
 use crate::repository::{self, Found, Head};
 use crate::watch::Watch;
@@ -37,7 +37,6 @@ pub trait Tenant: Send + Sync {
 #[derive(Clone)]
 pub struct LocalStore {
     database: Database,
-    projects: project::LocalStore,
     workspaces: workspace::LocalStore,
     environment: Environment,
     watch: Arc<Watch>,
@@ -51,7 +50,6 @@ impl LocalStore {
     #[must_use]
     pub fn new(
         database: Database,
-        projects: project::LocalStore,
         workspaces: workspace::LocalStore,
         watches: Watches,
         environment: Environment,
@@ -60,7 +58,6 @@ impl LocalStore {
         let watch = Arc::new(Watch::new(watches, changed.clone()));
         Self {
             database,
-            projects,
             workspaces,
             environment,
             watch,
@@ -141,7 +138,12 @@ impl LocalStore {
 
     fn loss_of(&self, main: &Path, cwd: &Path) -> Result<Loss, Error> {
         let mut workspaces = self.workspaces.list()?.into_iter();
-        if let Some(inner) = workspaces.find(|it| it.cwd.starts_with(cwd)) {
+        let is_inner = |it: &Workspace| {
+            // Its own tab goes with it.
+            let is_own = it.is_worktree() && it.cwd == cwd;
+            it.cwd.starts_with(cwd) && !is_own
+        };
+        if let Some(inner) = workspaces.find(is_inner) {
             return Err(Error::Workspace(inner.name));
         }
         Ok(loss(repository::loss(main, cwd)?))
@@ -181,24 +183,25 @@ impl Store for LocalStore {
         if branch.is_empty() {
             return Err(Error::NoName);
         }
-        let main = self.projects.find(&new.project)?.main;
-        let path = place_for(&main, new, branch)?;
+        let main = &new.main;
+        let path = place_for(main, new, branch)?;
 
         if new.folder.is_none() {
             // Else each file of it would be a new one of the main folder.
-            repository::ignore(&main, &main.join(PLACE))?;
+            repository::ignore(main, &main.join(PLACE))?;
         }
         // Before git makes it: the watch of the repository shows it while the hooks still run.
-        let known = self.folders(&main)?.into_iter();
+        let known = self.folders(main)?.into_iter();
         let before = known.into_iter().find(|it| it.cwd == path);
         self.set(Folder {
             cwd: path.clone(),
             main: main.clone(),
-            project: Some(new.project.clone()),
+            // One that was here before has left its project to its threads.
+            project: before.as_ref().and_then(|it| it.project.clone()),
         })?;
         let from = new.from.as_deref().map(str::trim);
         let made = repository::add(
-            &main,
+            main,
             repository::New {
                 branch,
                 from: from.filter(|from| !from.is_empty()),
@@ -214,28 +217,11 @@ impl Store for LocalStore {
             return Err(error.into());
         }
         // A hook can remove worktrees too.
-        self.find(&main, &id_of(&path))
+        self.find(main, &id_of(&path))
     }
 
-    fn assign(
-        &self,
-        main: &Path,
-        id: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let worktree = self.find(main, id)?;
-        if let Some(project) = project
-            && self.projects.find(project)?.main != main
-        {
-            return Err(Error::Elsewhere);
-        }
-        self.set(Folder {
-            cwd: worktree.cwd,
-            main: main.to_path_buf(),
-            project: project.cloned(),
-        })?;
-        self.changed.send(&main.to_path_buf());
-        Ok(())
+    fn main_of(&self, folder: &Path) -> Result<Option<PathBuf>, Error> {
+        Ok(repository::main_of(folder)?)
     }
 
     fn loss(&self, main: &Path, id: &WorktreeId) -> Result<Loss, Error> {

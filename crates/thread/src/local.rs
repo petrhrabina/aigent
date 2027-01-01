@@ -12,14 +12,13 @@ use futures::future::join_all;
 use git::Patch;
 use loadable::Listing;
 use page::LocalPages;
-use parking_lot::Mutex;
 use process::Environment;
 use project::ProjectId;
 use serde_json::json;
 use transcript::FileEdit;
 use uuid::Uuid;
 use workspace::WorkspaceId;
-use worktree::{WorktreeId, repository};
+use worktree::repository;
 
 use crate::choices::sdk_mode;
 use crate::claude::within;
@@ -32,7 +31,7 @@ use crate::talk::{NEW_THREAD, Talk};
 use crate::{
     ChatOption, ChatOptions, ClaudeSettings, Conversations, Decision, Error, News,
     Preset, Profile, ProfileId, SendMode, Thread, ThreadDetail, ThreadId,
-    begins_anew, checked_title, main_thread,
+    begins_anew, checked_title,
 };
 
 /// How long Claude may take to stop. Then it is closed, a stop has to work always.
@@ -60,8 +59,6 @@ pub struct LocalConversations {
     shared: Arc<Shared>,
     workspaces: workspace::LocalStore,
     projects: project::LocalStore,
-    /// Held while the main thread of a worktree is looked for and made.
-    making: Mutex<()>,
 }
 
 impl LocalConversations {
@@ -79,7 +76,6 @@ impl LocalConversations {
             shared: Shared::start(setup)?,
             workspaces,
             projects,
-            making: Mutex::default(),
         })
     }
 
@@ -94,7 +90,7 @@ impl LocalConversations {
         }
     }
 
-    /// The threads of the workspace over the folder `cwd`, also those of the other worktrees of its
+    /// The threads of the repository over the main folder `cwd`, also those of the other worktrees of its
     /// repository, and of those that are gone, the last used first.
     fn list(
         &self,
@@ -128,7 +124,7 @@ impl LocalConversations {
         let metas = self.shared.table.metas()?;
         self.shared
             .take_over(workspace, cwd, &stored, metas, &known);
-        self.shared.keep_folders(workspace, cwd, &known);
+        self.shared.keep_folders(workspace, cwd, &known, &now);
         let talks = self.shared.talks_of(workspace);
         let mut threads: Vec<_> = talks
             .iter()
@@ -277,8 +273,8 @@ impl Conversations for LocalConversations {
         workspace: &WorkspaceId,
         _: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error> {
-        let cwd = self.workspaces.find(workspace)?.cwd;
-        Ok(self.list(workspace, &cwd)?.into())
+        let of = self.workspaces.find(workspace)?;
+        Ok(self.list(of.owner(), &of.main)?.into())
     }
 
     fn add(
@@ -287,29 +283,8 @@ impl Conversations for LocalConversations {
         _: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
-        let cwd = self.workspaces.find(workspace)?.cwd;
-        self.make(workspace, &cwd, preset)
-    }
-
-    fn of_worktree(
-        &self,
-        workspace: &WorkspaceId,
-        id: &WorktreeId,
-        _: &ProfileId,
-        preset: Option<&Preset>,
-    ) -> Result<Thread, Error> {
-        let row = self.workspaces.find(workspace)?;
-        let worktree = self.shared.worktrees.find(&row.cwd, id)?;
-        // Two clicks are to make one thread.
-        let _one = self.making.lock();
-        let known = self.list(&row.id, &row.cwd)?;
-        if let Some(thread) = main_thread(&worktree, &known) {
-            return Ok(thread.clone());
-        }
-        if worktree.missing {
-            return Err(Error::NoWorktreeFolder);
-        }
-        self.make(&row.id, &worktree.cwd, preset)
+        let of = self.workspaces.find(workspace)?;
+        self.make(of.owner(), &of.cwd, preset)
     }
 
     fn patch(

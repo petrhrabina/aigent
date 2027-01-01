@@ -19,7 +19,7 @@ use loadable::Loadable;
 use std::collections::HashMap;
 
 use gpui_kit::component::{
-    Icon, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, TextareaState},
@@ -349,15 +349,6 @@ impl ThreadView {
         else {
             return Empty.into_any_element();
         };
-        if let Some(worktree) = state.worktree_of(&thread.id, cx) {
-            // The main thread belongs to its worktree as long as that exists.
-            return h_flex()
-                .gap_1()
-                .child(Icon::new(assets::IconName::GitBranch).small())
-                .child(message(worktree.branch.clone(), cx))
-                .into_any_element();
-        }
-
         let place = place(thread, state.worktrees(cx).items());
         let current = place.project().cloned();
         let targets: Vec<_> = std::iter::once((None, "No project".to_string()))

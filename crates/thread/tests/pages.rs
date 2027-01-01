@@ -11,11 +11,11 @@ mod home;
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use worktree::{New, Store as _, Worktree};
+use worktree::{New, Store as _};
 
 use ::thread::{
     ClaudeSettings, Conversations as _, ProfileId, SendMode, ThreadId, ThreadStatus,
@@ -169,14 +169,32 @@ impl Test {
         self.home.projects.add(&main, name, "").unwrap().id
     }
 
-    fn worktree(&self, project: ProjectId) -> Worktree {
+    /// A worktree that is open as a workspace, in the project by an older version.
+    fn open_worktree(&self, project: &ProjectId) -> WorkspaceId {
+        let main = self.home.workspaces.find(&self.workspace).unwrap().cwd;
         let new = New {
-            project,
+            main: main.clone(),
             branch: "cakes".into(),
             from: None,
             folder: None,
         };
-        self.home.worktrees.add(&new).unwrap()
+        let cwd = self.home.worktrees.add(&new).unwrap().cwd;
+        self.put_in(&cwd, Some(project));
+        let open = self.home.workspaces.add_worktree(&cwd, &main);
+        open.unwrap().id
+    }
+
+    fn put_in(&self, worktree: &Path, project: Option<&ProjectId>) {
+        let row = (
+            worktree.to_string_lossy().into_owned(),
+            project.map(ToString::to_string),
+        );
+        let sql = "UPDATE worktree SET project = ?2 WHERE cwd = ?1";
+        let database = &self.home.database;
+        let changed = database
+            .write(move |it| Ok::<_, db::Error>(it.execute(sql, row)?))
+            .unwrap();
+        assert_eq!(changed, 1);
     }
 
     /// Asks again only after it was said that the list is another.
@@ -312,18 +330,14 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     assert!(page.contains("Cake") && !page.contains("Apple"), "{page}");
 
     // In a worktree the project is that of the worktree.
-    let worktree = test.worktree(project).id;
-    let inner = test
-        .home
-        .talks
-        .of_worktree(&test.workspace, &worktree, &profile, None)
-        .unwrap();
+    let worktree = test.open_worktree(&project);
+    let inner = test.home.talks.add(&worktree, &profile, None).unwrap();
     test.home.talks.watch(Some(&inner.id));
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(list.contains("# Project Shop"), "{list}");
-    let main = test.home.workspaces.find(&test.workspace).unwrap().cwd;
-    let worktrees = &test.home.worktrees;
-    worktrees.assign(&main, &worktree, None).unwrap();
+    test.put_in(&inner.cwd, None);
     let list = test.ask(&inner.id, "tool list_pages {}");
     assert!(!list.contains("Project"), "{list}");
+    // The pages are those of the repository.
+    assert!(list.contains("prices.mdx"), "{list}");
 }

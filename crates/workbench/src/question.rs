@@ -1,5 +1,5 @@
 //! The question before files with unsaved texts are closed, threads where Claude works, programs in
-//! terminals and runs of workflows end, or a worktree is removed. A dialog of the kit and not of the system, which would hold the whole window up and no
+//! terminals and runs of workflows end, or a worktree is deleted. A dialog of the kit and not of the system, which would hold the whole window up and no
 //! test could click in it.
 
 use gpui_kit::component::{
@@ -77,15 +77,15 @@ fn open(
             (Some(has_branch), _) => {
                 let remove = button(
                     "remove-worktree",
-                    "Remove",
-                    "Remove the worktree with its folder",
+                    "Delete",
+                    "Delete the worktree with its folder",
                     Answer::Discard,
                 );
                 let with_branch = has_branch.then(|| {
                     button(
                         "remove-worktree-and-branch",
-                        "Remove with Branch",
-                        "Remove the worktree and delete its branch too",
+                        "Delete with Branch",
+                        "Delete the worktree and its branch too",
                         Answer::DiscardWithBranch,
                     )
                 });
@@ -133,7 +133,7 @@ fn open(
 
 fn title(question: &Question) -> String {
     if let Some((worktree, _)) = &question.worktree {
-        return format!("Remove the worktree {}?", worktree.name);
+        return format!("Delete the worktree {}?", worktree.name);
     }
     match question.files.as_slice() {
         [] => stopped(question),

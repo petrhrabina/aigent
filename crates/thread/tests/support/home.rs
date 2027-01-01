@@ -41,7 +41,6 @@ impl Home {
         let projects = project::LocalStore::new(database.clone());
         let worktrees = worktree::LocalStore::new(
             database.clone(),
-            projects.clone(),
             workspaces.clone(),
             Watches::new().unwrap(),
             environment.clone(),

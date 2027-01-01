@@ -173,6 +173,53 @@ pub(crate) const STEPS: &[&str] = &["
         UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
         UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
     END;
+", "
+    -- The main folder of the repository, which is a workspace too. It is `cwd` itself but in a worktree. Who
+    -- does not say it adds a main folder. A worktree goes out of the list with its repository.
+    ALTER TABLE workspace ADD COLUMN main TEXT REFERENCES workspace (cwd) ON DELETE CASCADE;
+    UPDATE workspace SET main = cwd;
+    CREATE TRIGGER workspace_main AFTER INSERT ON workspace WHEN NEW.main IS NULL BEGIN
+        UPDATE workspace SET main = NEW.cwd WHERE id = NEW.id;
+    END;
+
+    -- Pages, records, workflows and runs are of the repository. What waits for a worktree, from when its folder
+    -- was a workspace by itself, waits on.
+    DROP TRIGGER workspace_comes;
+    CREATE TRIGGER workspace_comes AFTER INSERT ON workspace
+        WHEN coalesce(NEW.main, NEW.cwd) = NEW.cwd
+    BEGIN
+        UPDATE record   SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+    END;
+    CREATE TRIGGER record_of_worktree BEFORE INSERT ON record
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a record is of the repository and not of its worktree');
+    END;
+    CREATE TRIGGER workflow_of_worktree BEFORE INSERT ON workflow
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a workflow is of the repository and not of its worktree');
+    END;
+    CREATE TRIGGER run_of_worktree BEFORE INSERT ON run
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a run is of the repository and not of its worktree');
+    END;
+
+    -- For a template a workspace is still a repository, and the position is still without gaps.
+    DROP VIEW workspaces;
+    CREATE VIEW workspaces (id, name, cwd, position) AS
+        SELECT id, name, cwd,
+            (SELECT count(*) FROM workspace AS other
+             WHERE other.main = other.cwd AND other.position < workspace.position)
+        FROM workspace WHERE main = cwd;
+    DROP VIEW projects;
+    CREATE VIEW projects (id, workspace, name, description, archived) AS
+        SELECT project.id, workspace.id, project.name, project.description, project.archived
+        FROM project JOIN workspace ON workspace.cwd = project.cwd
+        WHERE workspace.main = workspace.cwd;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

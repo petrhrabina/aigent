@@ -105,7 +105,6 @@ impl LocalParts {
             .expect("the system lets the files of a folder be watched");
         let worktrees = worktree::LocalStore::new(
             database.clone(),
-            projects.clone(),
             workspaces.clone(),
             watches.clone(),
             environment.clone(),

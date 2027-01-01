@@ -156,11 +156,35 @@ impl Test {
         self.parts.projects().add(&self.main, name, "").unwrap().id
     }
 
+    /// An older version has put the worktree in the project.
+    fn put_in(&self, worktree: &Worktree, project: &ProjectId) {
+        // What the thread of it says is read with the list.
+        self.threads();
+        let path = paths::Directory::database_path().unwrap();
+        let row = [worktree.cwd.to_str().unwrap(), project.as_str()];
+        let row = row.map(str::to_string);
+        let sql = "UPDATE worktree SET project = ?2 WHERE cwd = ?1";
+        let database = Database::open(&path).unwrap();
+        let changed = database
+            .write(move |it| Ok::<_, db::Error>(it.execute(sql, row)?))
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    /// Makes a worktree and opens it.
+    fn open_worktree(&self, branch: &str) -> (Workspace, Worktree) {
+        let worktree = add(self.parts.worktrees(), &self.main, branch).unwrap();
+        let workspaces = self.parts.workspaces();
+        let open = workspaces.add_worktree(&worktree.cwd, &self.main);
+        (open.unwrap(), worktree)
+    }
+
     fn world(&self) -> project_rules::World<'_> {
         project_rules::World {
             talks: self.talks(),
             projects: self.parts.projects(),
             worktrees: self.parts.worktrees(),
+            workspaces: self.parts.workspaces(),
             workspace: &self.workspace,
         }
     }
@@ -200,10 +224,10 @@ fn projects_are_named_described_and_archived() {
 }
 
 #[test]
-fn a_worktree_has_one_main_thread_which_survives_it() {
+fn a_worktree_has_threads_of_its_own_which_survive_it() {
     let world = World::new();
     let test = world.open();
-    project_rules::a_worktree_has_one_main_thread_which_survives_it(test.world());
+    project_rules::a_worktree_has_threads_of_its_own_which_survive_it(test.world());
 }
 
 #[test]
@@ -221,8 +245,7 @@ fn a_new_thread_moves_only_inside_its_workspace() {
 fn a_worktree_is_where_the_user_wants_it_and_git_knows_it() {
     let world = World::new();
     let test = world.open();
-    let project = test.project("Invoices");
-    let usual = add(test.parts.worktrees(), &project, "feature/invoices").unwrap();
+    let usual = add(test.parts.worktrees(), &test.main, "feature/invoices").unwrap();
     let place = test.main.join(".claude/worktrees/feature-invoices");
     assert_eq!(usual.cwd, place);
     assert_eq!(usual.name, "feature/invoices");
@@ -233,7 +256,7 @@ fn a_worktree_is_where_the_user_wants_it_and_git_knows_it() {
     assert!(listed.contains(place.to_str().unwrap()), "{listed}");
 
     let new = |branch: &str, folder: &str| New {
-        project: project.clone(),
+        main: test.main.clone(),
         branch: branch.into(),
         from: Some(" main ".into()),
         folder: Some(folder.into()),
@@ -246,8 +269,6 @@ fn a_worktree_is_where_the_user_wants_it_and_git_knows_it() {
     assert!(taken.is_refusal());
     assert!(taken.to_string().contains("already exists"), "{taken}");
     assert_eq!(test.worktrees().len(), 2);
-    let of_project = |it: &Worktree| it.project.as_ref() == Some(&project);
-    assert!(test.worktrees().iter().all(of_project));
 }
 
 #[test]
@@ -271,11 +292,7 @@ fn a_worktree_of_a_terminal_comes_and_goes_by_itself() {
     assert_eq!(test.place(&id), Place::Worktree(None, worktree.id.clone()));
 
     let project = test.project("Invoices");
-    let worktrees = test.parts.worktrees();
-    let assigned = worktrees.assign(&test.main, &worktree.id, Some(&project));
-    assigned.unwrap();
-    // That it is in another project is a change too.
-    wait();
+    test.put_in(&worktree, &project);
     let inside = Place::Worktree(Some(project.clone()), worktree.id);
     assert_eq!(test.place(&id), inside);
 
@@ -317,8 +334,7 @@ fn the_threads_of_a_worktree_in_no_project_stay_in_the_workspace() {
 fn work_in_a_worktree_is_not_removed_without_an_agreement() {
     let world = World::new();
     let test = world.open();
-    let project = test.project("Invoices");
-    let worktree = add(test.parts.worktrees(), &project, "invoices").unwrap();
+    let worktree = add(test.parts.worktrees(), &test.main, "invoices").unwrap();
     let clean = test.loss(&worktree).unwrap();
     let expected = Loss {
         branch: Some("invoices".into()),
@@ -343,11 +359,10 @@ fn work_in_a_worktree_is_not_removed_without_an_agreement() {
 }
 
 #[test]
-fn a_worktree_that_is_a_workspace_too_is_not_removed() {
+fn a_worktree_that_is_a_repository_of_an_older_version_is_not_removed() {
     let world = World::new();
     let test = world.open();
-    let project = test.project("Invoices");
-    let worktree = add(test.parts.worktrees(), &project, "invoices").unwrap();
+    let worktree = add(test.parts.worktrees(), &test.main, "invoices").unwrap();
     test.parts.workspaces().add(&worktree.cwd).unwrap();
     let error = test.loss(&worktree).unwrap_err();
     assert!(error.is_refusal());
@@ -365,13 +380,10 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     let world = World::new();
     let test = world.open();
     let project = test.project("Invoices");
-    let worktree = add(test.parts.worktrees(), &project, "invoices").unwrap();
+    let (open, worktree) = test.open_worktree("invoices");
+    test.put_in(&worktree, &project);
     let main = ProfileId::new("main");
-    let thread = test
-        .talks()
-        .of_worktree(&test.workspace.id, &worktree.id, &main, None)
-        .unwrap()
-        .id;
+    let thread = test.talks().add(&open.id, &main, None).unwrap().id;
     test.talks().watch(Some(&thread));
     test.talks()
         .send(&thread, "write Working", SendMode::AfterTurn)
@@ -417,7 +429,8 @@ fn a_workspace_that_comes_back_has_its_projects() {
     let world = World::new();
     let test = world.open();
     let project = test.project("Invoices");
-    add(test.parts.worktrees(), &project, "invoices").unwrap();
+    let worktree = add(test.parts.worktrees(), &test.main, "invoices").unwrap();
+    test.put_in(&worktree, &project);
     test.parts.workspaces().remove(&test.workspace.id).unwrap();
     let again = test.parts.workspaces().add(&test.main).unwrap();
     let projects = test.parts.projects().list(&again.cwd).unwrap();
@@ -436,9 +449,9 @@ fn a_folder_without_git_has_projects_and_no_worktrees() {
     let plain = world.root.join("plain");
     fs::create_dir(&plain).unwrap();
     test.parts.workspaces().add(&plain).unwrap();
-    let project = test.parts.projects().add(&plain, "Notes", "").unwrap().id;
+    test.parts.projects().add(&plain, "Notes", "").unwrap();
     assert_eq!(test.parts.worktrees().list(&plain).unwrap(), []);
-    let error = add(test.parts.worktrees(), &project, "notes").unwrap_err();
+    let error = add(test.parts.worktrees(), &plain, "notes").unwrap_err();
     assert!(error.is_refusal());
     assert!(
         error.to_string().contains("in no git repository"),
@@ -482,7 +495,7 @@ fn a_folder_that_nobody_needs_is_left_after_a_while() {
 }
 
 #[test]
-fn a_run_works_in_the_worktree_of_its_project() {
+fn a_run_works_in_a_worktree_of_its_repository() {
     let world = World::new();
     let test = world.open();
     let parts = test.parts.with_workflows().unwrap();
@@ -503,8 +516,7 @@ fn a_run_works_in_the_worktree_of_its_project() {
     let create =
         |main: &Path, name: &str| parts.projects().add(main, name, "").unwrap().id;
     let own = create(&test.main, "Returns");
-    let other = create(&test.main, "Prices");
-    let worktree = add(parts.worktrees(), &own, "returns").unwrap();
+    let worktree = add(parts.worktrees(), &test.main, "returns").unwrap();
     let start = |project: &ProjectId, worktree: Option<&Worktree>| {
         engine.start(&NewRun {
             workflow: workflow.clone(),
@@ -517,13 +529,14 @@ fn a_run_works_in_the_worktree_of_its_project() {
     let refused =
         |result: Result<RunId, workflow::Error>| result.unwrap_err().to_string();
 
-    let told = refused(start(&other, Some(&worktree)));
-    assert_eq!(told, "The worktree belongs to another project");
     let elsewhere = world.root.join("other");
     parts.workspaces().add(&elsewhere).unwrap();
     let foreign = create(&elsewhere, "Elsewhere");
+    let theirs = add(parts.worktrees(), &elsewhere, "theirs").unwrap();
     let told = refused(start(&foreign, None));
     assert_eq!(told, "The project belongs to another workspace");
+    let told = refused(start(&own, Some(&theirs)));
+    assert!(told.contains("does not exist"), "{told}");
     let run = start(&own, Some(&worktree)).unwrap();
     assert_eq!(
         engine.run(&run).unwrap().worktree,

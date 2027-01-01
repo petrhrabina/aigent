@@ -38,7 +38,7 @@ impl Tenant for LocalEngine {
 }
 
 impl LocalEngine {
-    /// The folder for a run in the project: its worktree, or the main one of the workspace.
+    /// The folder for a run in the project: the worktree, or the main one of the workspace.
     fn folder_of(
         &self,
         workspace: &WorkspaceId,
@@ -55,11 +55,7 @@ impl LocalEngine {
         let Some(id) = &new.worktree else {
             return Ok(main);
         };
-        let found = self.worktrees.find(&main, id)?;
-        if found.project != Some(project.id) {
-            return Err(Error::WorktreeOfAnother);
-        }
-        Ok(found.cwd)
+        Ok(self.worktrees.find(&main, id)?.cwd)
     }
 }
 

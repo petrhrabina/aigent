@@ -5,7 +5,7 @@
 
 use db::Database;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,13 +20,14 @@ use project::ProjectId;
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
 use thread::{Attention, Conversations, SendMode, ThreadId, ThreadStatus, Threads};
+use transcript::FileEdit;
 use window::{
     Answer, CloseWindow, Layout, LocalStore, Notice, NoticeLevel, Panel, PanelSizes,
     Store, TabKind, View, WindowPlace, WindowState,
 };
 use workflow::{State, WorkflowId};
 use workspace::Workspace;
-use worktree::{New, Store as _};
+use worktree::{Store as _, Worktree};
 
 struct Test {
     capture: Capture,
@@ -151,6 +152,28 @@ impl Test {
         cx.run_until_parked();
     }
 
+    /// The first one of the repository in sight.
+    fn worktree(&self, cx: &TestAppContext) -> Worktree {
+        self.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone())
+    }
+
+    /// Opens the first worktree of the repository in sight. Its tab is then the next one.
+    fn open_worktree(&self, cx: &mut TestAppContext) -> Worktree {
+        let worktree = self.worktree(cx);
+        let (cwd, main) = (worktree.cwd.clone(), self.cwd(cx));
+        self.act(cx, |state, cx| state.open_worktree(cwd, main, None, cx));
+        assert_eq!(self.cwd(cx), worktree.cwd);
+        worktree
+    }
+
+    /// The thread that runs in the folder.
+    fn thread_in(&self, cwd: &Path, cx: &TestAppContext) -> ThreadId {
+        self.read_with(cx, |state, cx| {
+            let mut threads = state.all_threads(cx).iter();
+            threads.find(|it| it.cwd == cwd).unwrap().id.clone()
+        })
+    }
+
     fn project(&self, name: &str, cx: &TestAppContext) -> ProjectId {
         self.read_with(cx, |state, cx| {
             let project =
@@ -235,7 +258,7 @@ fn what_the_threads_of_all_workspaces_want_is_known_after_a_start(
     // One that is added later is known too.
     test.act(cx, |state, cx| state.add_workspace("/code/shop".into(), cx));
     test.select_workspace(0, cx);
-    let shop = test.workspaces(cx)[5].id.clone();
+    let shop = test.workspaces(cx)[6].id.clone();
     test.read_with(cx, |state, cx| {
         let threads = state.threads().unwrap().read(cx);
         assert!(threads.elsewhere().iter().any(|(it, _)| it.id == shop));
@@ -421,41 +444,98 @@ fn a_run_out_of_sight_is_told_of_once_and_one_in_sight_is_not(
 }
 
 #[gpui_kit::test]
-fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
+fn a_new_worktree_is_a_workspace_with_threads_of_its_own(cx: &mut TestAppContext) {
     let test = start("state-worktree", cx);
-    let mermaid = test.project("Mermaid diagrams in the chat", cx);
-    test.act(cx, |state, cx| {
-        let new = New {
-            project: mermaid,
-            branch: "second-try".into(),
-            from: None,
-            folder: None,
-        };
-        state.add_worktree(new, cx).detach();
-    });
-    let worktree = test.read_with(cx, |state, cx| {
-        let worktree = state
-            .worktrees(cx)
-            .items()
-            .iter()
-            .find(|it| it.name == "second-try");
-        worktree.unwrap().clone()
-    });
-    let count = |cx: &TestAppContext| {
-        test.read_with(cx, |state, cx| state.all_threads(cx).len())
+    let threads = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| state.all_threads(cx).to_vec())
     };
-    let before = count(cx);
-    for _ in 0..2 {
-        test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-        test.act(cx, window::WindowState::go_home);
-    }
-    assert_eq!(count(cx), before + 1);
-    test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-    test.read_with(cx, |state, cx| {
-        let main = state.main_thread_of(&worktree, cx).unwrap();
-        assert_eq!(state.shown_thread(), Some(&main.id));
-        assert_eq!(state.worktree_of(&main.id, cx), Some(&worktree));
+    let before = threads(cx);
+    test.act(cx, |state, cx| {
+        state
+            .add_worktree("second-try".into(), None, None, cx)
+            .detach();
     });
+    // It stands right after its repository, and another click does not open it again.
+    let after = "aigent second-try* builders phpilot zed-fork gpui chat-scroll";
+    assert_eq!(workspaces(&test, cx), after);
+    let (main, open) = (
+        test.workspaces(cx)[0].clone(),
+        test.workspaces(cx)[1].clone(),
+    );
+    assert_eq!((&open.main, open.owner()), (&main.cwd, &main.id));
+    for _ in 0..2 {
+        test.state.update(cx, |state, cx| {
+            state.open_worktree(open.cwd.clone(), main.cwd.clone(), None, cx);
+        });
+    }
+    cx.run_until_parked();
+    assert_eq!(workspaces(&test, cx), after);
+
+    // What is of the repository is the same here.
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.projects(cx).items().len(), 4);
+        assert_eq!(state.workflows().unwrap().read(cx).list().items().len(), 3);
+    });
+    assert_eq!(threads(cx), []);
+    test.act(cx, WindowState::create_thread);
+    let new = threads(cx).remove(0);
+    assert_eq!(new.cwd, open.cwd);
+    assert_eq!(
+        test.read(cx, |it| it.shown_thread().cloned()),
+        Some(new.id.clone())
+    );
+    test.select_workspace(0, cx);
+    assert_eq!(threads(cx), before);
+
+    // Out of the list its thread is at the repository.
+    test.act(cx, |state, cx| state.remove_workspace(open.id.clone(), cx));
+    assert!(threads(cx).iter().any(|it| it.id == new.id));
+    assert!(test.read_with(cx, |state, cx| {
+        state
+            .closed_worktrees(cx)
+            .iter()
+            .any(|it| it.cwd == open.cwd)
+    }));
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_thread_is_in_the_tab_of_its_folder_and_never_in_two(cx: &mut TestAppContext) {
+    let test = start("state-threads-divided", cx);
+    let all = test.read_with(cx, |state, cx| state.all_threads(cx).to_vec());
+    let worktree = test.worktree(cx);
+    let inside = test.thread_in(&worktree.cwd, cx);
+    let attention = |index: usize, cx: &TestAppContext| {
+        let id = test.workspaces(cx)[index].id.clone();
+        test.read_with(cx, |state, cx| state.attention_of(&id, cx))
+    };
+    // The tab is not there, so a click on the thread opens it.
+    test.act(cx, |state, cx| state.open_thread(inside.clone(), cx));
+    assert_eq!(test.cwd(cx), worktree.cwd);
+    assert_eq!(test.workspaces(cx).len(), 7);
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.shown_thread(), Some(&inside));
+        assert_eq!(state.conversation(cx).unwrap().thread.id, inside);
+    });
+    let ids = |index: usize, cx: &mut TestAppContext| {
+        test.select_workspace(index, cx);
+        test.read_with(cx, |state, cx| {
+            let threads = state.all_threads(cx).iter();
+            threads.map(|it| it.id.clone()).collect::<Vec<_>>()
+        })
+    };
+    let [main, own] = [0, 1].map(|index| ids(index, cx));
+    assert_eq!(own, std::slice::from_ref(&inside));
+    assert_eq!(main.len() + own.len(), all.len());
+    assert!(!main.contains(&inside));
+    // Each tab says only what its own threads want.
+    assert_eq!(attention(1, cx), Some(Attention::Waiting));
+    test.world
+        .give_items(&inside, long_conversation(3), ThreadStatus::Idle)
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(attention(1, cx), None);
+    assert_eq!(attention(0, cx), Some(Attention::Failed));
     test.capture.expect_errors(&[]);
 }
 
@@ -522,41 +602,32 @@ fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn tools_follow_the_opened_thread_and_tabs_keep_their_folder(
-    cx: &mut TestAppContext,
-) {
-    let test = start("state-root", cx);
+fn the_tools_of_a_worktree_work_in_its_folder(cx: &mut TestAppContext) {
+    let test = start("state-tools-worktree", cx);
     let branch = |cx: &TestAppContext| {
         test.look(cx, |state, cx| state.git_status(cx).unwrap().branch.clone())
     };
     assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
 
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
+    let worktree = test.open_worktree(cx);
     test.look(cx, |state, cx| {
-        assert_eq!(state.root, Some(worktree.id.clone()));
-        assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
         assert_eq!(state.git_status(cx).unwrap().changes.len(), 4);
+        assert!(state.tabs.is_empty(), "the file is of the repository");
     });
     assert_eq!(branch(cx).as_deref(), Some("remove-acp"));
     test.act(cx, |state, cx| {
         state.open_diff("docs/agent-panel.md".into(), cx);
     });
     test.look(cx, |state, cx| {
-        // The file from the main folder stayed open next to the diff from the worktree.
         let tabs: Vec<_> = state.tabs.iter().map(|it| (it.kind, &it.cwd)).collect();
-        let main = &state.workspace.as_ref().unwrap().cwd;
-        assert_eq!(
-            tabs,
-            [(TabKind::File, main), (TabKind::Diff, &worktree.cwd)]
-        );
+        assert_eq!(tabs, [(TabKind::Diff, &worktree.cwd)]);
         let patch = state.active_diff(cx).unwrap().ready().unwrap();
         assert!(patch.text.contains("+++ b/docs/agent-panel.md"));
     });
 
-    test.act(cx, |state, cx| state.select_root(None, cx));
+    test.select_workspace(0, cx);
+    assert_eq!(test.tabs(cx), ["README.md"]);
     assert_eq!(branch(cx).as_deref(), Some("macos-only"));
     test.capture.expect_errors(&[]);
 }
@@ -789,6 +860,30 @@ impl Test {
         self.world.file_on_disk(&self.cwd(cx), path).unwrap()
     }
 
+    /// Opens a file that Claude has edited, from the diff of its edit.
+    fn open_edited(&self, path: &Path, cx: &mut TestAppContext) {
+        let edit = FileEdit {
+            path: path.to_path_buf(),
+            is_new: false,
+            lines: None,
+            texts: None,
+        };
+        self.act(cx, |state, cx| {
+            let main = state.workspace.clone().unwrap().main;
+            state.open_edit(&main, &edit, cx);
+            let index = state.tab.unwrap();
+            let tab = state.active_tab().unwrap().path.clone();
+            state.open_file_of_diff(tab, None, cx);
+            state.close_tab(index, cx);
+        });
+    }
+
+    /// Asks to delete the worktree in sight.
+    fn delete_worktree(&self, cx: &mut TestAppContext) {
+        let id = self.read(cx, |state| state.workspace.clone().unwrap().id);
+        self.act(cx, |state, cx| state.delete_worktree(&id, cx));
+    }
+
     /// The paths of the tabs, those with something unsaved have a star.
     fn tabs(&self, cx: &TestAppContext) -> Vec<String> {
         self.read_with(cx, |state, cx| {
@@ -1001,8 +1096,8 @@ fn a_switch_asks_nothing_and_what_is_lost_is_asked_about_later(
         let id = test.workspaces(cx)[index].id.clone();
         test.act(cx, |state, cx| state.remove_workspace(id, cx));
     };
-    remove(5, cx);
-    assert_eq!((test.asked(cx), test.workspaces(cx).len()), (None, 5));
+    remove(6, cx);
+    assert_eq!((test.asked(cx), test.workspaces(cx).len()), (None, 6));
     test.select_workspace(1, cx);
     test.open_unsaved(TASKS, cx);
     remove(0, cx);
@@ -1012,10 +1107,10 @@ fn a_switch_asks_nothing_and_what_is_lost_is_asked_about_later(
     test.select_workspace(4, cx);
     assert_eq!((test.asked(cx), shown(cx).as_str()), (of_other, "builders"));
     test.answer(Answer::Cancel, cx);
-    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (5, 2));
+    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (6, 2));
     remove(0, cx);
     test.answer(Answer::Discard, cx);
-    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (4, 1));
+    assert_eq!((test.workspaces(cx).len(), test.open_files(cx)), (5, 1));
     assert_eq!(shown(cx), "builders");
     assert_eq!(test.tabs(cx), ["Taskfile.yml*"]);
     let on_disk = test.world.file_on_disk(&of_aigent, README).unwrap();
@@ -1057,11 +1152,8 @@ fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
     let test = start("state-there-and-back", cx);
     let calls = |operation: &str| test.calls(operation);
     let project = test.project("Remove ACP", cx);
-    let (worktree, thread) = test.read_with(cx, |state, cx| {
-        let worktree = state.worktrees(cx).items()[0].clone();
-        let main = state.main_thread_of(&worktree, cx).unwrap().id.clone();
-        (worktree, main)
-    });
+    let worktree = test.open_worktree(cx);
+    let thread = test.thread_in(&worktree.cwd, cx);
     test.open_unsaved(README, cx);
     test.act(cx, |state, cx| state.open_project(project, cx));
     test.act(cx, WindowState::open_problems);
@@ -1074,15 +1166,15 @@ fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.select_tab(1, cx));
     test.act(cx, |state, cx| state.open_panel(Panel::Changes, cx));
     let before = desk(&test, cx);
-    assert_eq!(before["root"], worktree.id.as_str());
+    assert_eq!(before["main"], test.workspaces(cx)[0].cwd.to_str().unwrap());
     assert_eq!(before["history"], json!([1, 1]));
     assert_eq!(before["thread"], thread.as_str());
     assert_eq!(before["tab"], 1);
 
-    test.select_workspace(4, cx);
+    test.select_workspace(5, cx);
     test.read_with(cx, |state, cx| {
         assert!(state.tabs.is_empty() && state.back.is_empty());
-        assert_eq!((state.root.clone(), state.shown_thread()), (None, None));
+        assert_eq!(state.shown_thread(), None);
         assert!(state.conversation(cx).is_none());
     });
     test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
@@ -1094,10 +1186,10 @@ fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
         .give_items(&thread, long_conversation(3), ThreadStatus::Idle)
         .unwrap();
     cx.run_until_parked();
-    let workspace = test.workspaces(cx)[0].clone();
+    let workspace = test.workspaces(cx)[1].clone();
     test.state.update(cx, |state, cx| {
         state.select_workspace(workspace, cx);
-        // The thread is there at once, and nothing waits for the worktrees.
+        // The thread is there at once.
         let detail = state.conversation(cx).expect("the panel does not blink");
         assert_eq!(detail.thread.id, thread);
         assert_eq!(state.cwd(), Some(worktree.cwd.clone()));
@@ -1122,9 +1214,9 @@ fn a_workspace_is_as_it_was_left(cx: &mut TestAppContext) {
 
     // A closed panel stays closed, with the thread selected.
     test.act(cx, WindowState::close_thread_panel);
-    test.select_workspace(4, cx);
+    test.select_workspace(5, cx);
     assert_eq!(desk(&test, cx), of_other);
-    test.select_workspace(0, cx);
+    test.select_workspace(1, cx);
     test.read(cx, |state| {
         assert_eq!((state.is_thread_open, state.shown_thread()), (false, None));
         assert_eq!(state.selected_thread.as_ref(), Some(&thread));
@@ -1217,20 +1309,16 @@ fn files_out_of_sight_are_saved_and_follow_the_disk(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
-/// A worktree can be a workspace of its own too.
+/// What Claude has edited in a worktree can be opened in its repository too.
 #[gpui_kit::test]
 fn one_folder_can_be_in_two_workspaces(cx: &mut TestAppContext) {
     let test = start("state-one-folder", cx);
     test.stop_threads(cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    let root = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_root(root, cx));
+    let worktree = test.open_worktree(cx);
     test.world.write_file(&worktree.cwd, README, Some("one"));
-    test.act(cx, |state, cx| state.open_file(README.into(), cx));
-    test.act(cx, |state, cx| {
-        state.add_workspace(worktree.cwd.clone(), cx);
-    });
+    test.select_workspace(0, cx);
+    test.open_edited(&worktree.cwd.join(README), cx);
+    test.select_workspace(1, cx);
     test.open_unsaved(README, cx);
     assert_eq!((test.tabs(cx).len(), test.open_files(cx)), (1, 1));
 
@@ -1248,7 +1336,7 @@ fn one_folder_can_be_in_two_workspaces(cx: &mut TestAppContext) {
     let id = test.read(cx, |state| state.workspace.clone().unwrap().id);
     test.act(cx, |state, cx| state.remove_workspace(id, cx));
     assert_eq!((test.asked(cx), test.open_files(cx)), (None, 1));
-    test.select_workspace(0, cx);
+    // From a worktree the window goes to its repository.
     assert_eq!(test.tabs(cx), ["README.md*"]);
     test.act(cx, |state, cx| state.close_tab(0, cx));
     assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
@@ -1258,34 +1346,79 @@ fn one_folder_can_be_in_two_workspaces(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_removed_worktree_leaves_the_workspaces_out_of_sight_too(
+fn a_deleted_worktree_leaves_the_workspaces_out_of_sight_too(
     cx: &mut TestAppContext,
 ) {
     let test = start("state-worktree-elsewhere", cx);
     test.stop_threads(cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    let worktree = test.worktree(cx);
     test.world.write_file(&worktree.cwd, README, Some("one"));
-    test.act(cx, |state, cx| {
-        state.add_workspace(worktree.cwd.clone(), cx);
-    });
-    test.open_unsaved(README, cx);
+    test.open_edited(&worktree.cwd.join(README), cx);
+    test.write(README, "x", cx);
     test.act(cx, WindowState::new_workflow);
-    test.select_workspace(0, cx);
-    let id = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_run_worktree(id, cx));
-    test.act(cx, |state, cx| state.remove_worktree(&worktree.id, cx));
-    let name = test.workspaces(cx)[5].name.clone();
+    test.open_worktree(cx);
+    test.act(cx, |state, cx| {
+        state.select_run_worktree(Some(worktree.id.clone()), cx);
+    });
+    test.delete_worktree(cx);
+    let name = test.workspaces(cx)[0].name.clone();
     assert_eq!(test.asked(cx), Some(vec![format!("{README} in {name}")]));
     test.answer(Answer::Discard, cx);
     assert_eq!(test.open_files(cx), 0);
     assert_eq!(test.read(cx, |state| state.run_worktree.clone()), None);
-    test.select_workspace(5, cx);
-    // A workflow is in no folder.
+    // The repository is in sight now. A workflow is in no folder.
     test.read(cx, |state| {
         let kinds: Vec<_> = state.tabs.iter().map(|it| it.kind).collect();
         assert!(matches!(kinds[..], [TabKind::Workflow(_)]), "{kinds:?}");
         assert_eq!(state.tab, Some(0));
+    });
+}
+
+#[gpui_kit::test]
+fn a_removed_repository_asks_about_its_worktrees_and_takes_them(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-remove-repository", cx);
+    let worktree = test.open_worktree(cx);
+    let waiting = test.thread_in(&worktree.cwd, cx);
+    test.open_unsaved(README, cx);
+    test.select_workspace(2, cx);
+    let id = test.workspaces(cx)[0].id.clone();
+    let remove = |cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| state.remove_workspace(id.clone(), cx));
+    };
+    remove(cx);
+    let asked = test.read(cx, |state| state.question.clone()).unwrap();
+    assert_eq!(asked.files, ["README.md in remove-acp"]);
+    assert!(asked.threads.iter().any(|it| it.id == waiting));
+    test.answer(Answer::Cancel, cx);
+    let all = "aigent remove-acp builders* phpilot zed-fork gpui chat-scroll";
+    assert_eq!(workspaces(&test, cx), all);
+    remove(cx);
+    test.answer(Answer::Discard, cx);
+    let left = "builders* phpilot zed-fork gpui chat-scroll";
+    assert_eq!(workspaces(&test, cx), left);
+    assert_eq!((test.open_files(cx), parked(&test, cx)), (0, 0));
+
+    // A worktree alone asks for nothing about its Claude, which goes on at the repository.
+    test.stop_threads(cx);
+    let worktree = test.workspaces(cx)[4].clone();
+    let inside = test.look(cx, |state, cx| {
+        let elsewhere = state.threads().unwrap().read(cx).elsewhere();
+        let own = elsewhere.iter().find(|(it, _)| it.id == worktree.id);
+        own.unwrap().1[0].id.clone()
+    });
+    let working = ThreadStatus::Working;
+    test.world
+        .give_items(&inside, long_conversation(3), working)
+        .unwrap();
+    cx.run_until_parked();
+    test.act(cx, |state, cx| state.remove_workspace(worktree.id, cx));
+    assert_eq!(test.asked(cx), None);
+    assert_eq!(workspaces(&test, cx), "builders* phpilot zed-fork gpui");
+    test.select_workspace(3, cx);
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.find_thread(&inside, cx).unwrap().status, working);
     });
 }
 
@@ -1347,26 +1480,48 @@ fn what_comes_late_finds_its_workspace(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_worktree_and_a_thread_that_are_gone_are_left_after_a_return(
+fn a_worktree_deleted_elsewhere_has_a_missing_folder_and_its_threads_stay(
     cx: &mut TestAppContext,
 ) {
-    let test = start("state-gone-root", cx);
+    let test = start("state-gone-worktree", cx);
     test.stop_threads(cx);
     let main = test.cwd(cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    let root = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_root(root, cx));
-    let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    let worktree = test.open_worktree(cx);
+    let thread = test.thread_in(&worktree.cwd, cx);
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
-    let root = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_root(root, cx));
-    test.select_workspace(4, cx);
-    // Another program removes the worktree, and the user looks at another account.
+    test.select_workspace(0, cx);
     let loss = test.world.loss(&main, &worktree.id).unwrap();
     test.world
         .remove(&main, &worktree.id, &loss, false)
         .unwrap();
+    cx.run_until_parked();
+    test.select_workspace(1, cx);
+    test.read_with(cx, |state, cx| {
+        assert!(state.workspace.as_ref().unwrap().missing);
+        assert!(!state.offers_documents());
+        assert!(!state.offers_worktrees(cx));
+    });
+    test.act(cx, |state, cx| {
+        let id = state.workspace.clone().unwrap().id;
+        state.remove_workspace(id, cx);
+    });
+    // The window is at the repository, and the thread can be read there.
+    assert_eq!(test.cwd(cx), main);
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    test.read_with(cx, |state, cx| {
+        assert_eq!(state.workspace.as_ref().unwrap().cwd, main);
+        assert_eq!(state.conversation(cx).unwrap().thread.id, thread);
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_thread_that_is_gone_is_left_after_a_return(cx: &mut TestAppContext) {
+    let test = start("state-gone-thread", cx);
+    let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
+    test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
+    test.select_workspace(4, cx);
+    // The user looks at another account.
     for index in [1, 0] {
         test.act(cx, |state, cx| {
             let threads = state.threads().unwrap().read(cx);
@@ -1376,7 +1531,6 @@ fn a_worktree_and_a_thread_that_are_gone_are_left_after_a_return(
     }
     test.select_workspace(0, cx);
     test.read(cx, |state| {
-        assert_eq!((state.root.clone(), state.cwd()), (None, Some(main)));
         assert_eq!(state.selected_thread, None);
         assert!(!state.is_thread_open);
     });
@@ -1428,13 +1582,9 @@ fn what_is_gone_meanwhile_is_not_looked_for(cx: &mut TestAppContext) {
 fn only_the_folders_in_sight_are_served(cx: &mut TestAppContext) {
     let test = start("state-served", cx);
     let main = test.cwd(cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+    let worktree = test.worktree(cx);
     test.open_unsaved("crates/mermaid/src/theme.rs", cx);
-    let root = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_root(root, cx));
-    test.act(cx, |state, cx| state.open_file(README.into(), cx));
-    test.act(cx, |state, cx| state.select_root(None, cx));
+    test.open_edited(&worktree.cwd.join(README), cx);
     test.act(cx, WindowState::select_page_tab);
     let of_aigent = [main, worktree.cwd];
     assert_eq!(test.world.watched_folders(), of_aigent);
@@ -1534,24 +1684,17 @@ fn a_thread_of_another_workspace_opens_in_place_of_the_last_one(
 }
 
 #[gpui_kit::test]
-fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
+fn the_files_of_a_deleted_worktree_are_asked_about(cx: &mut TestAppContext) {
     let test = start("state-close-worktree", cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    test.open_unsaved(README, cx);
-    let root = Some(worktree.id.clone());
-    test.act(cx, |state, cx| state.select_root(root, cx));
     // The same path in another folder is another file.
-    test.act(cx, |state, cx| state.open_file(README.into(), cx));
-    assert_eq!(test.tabs(cx), ["README.md*", "README.md"]);
-    let remove = |cx: &mut TestAppContext| {
-        let id = worktree.id.clone();
-        test.act(cx, |state, cx| state.remove_worktree(&id, cx));
-    };
-    test.world.write_file(&worktree.cwd, README, None);
+    test.open_unsaved(README, cx);
+    let worktree = test.open_worktree(cx);
+    test.open_unsaved(README, cx);
+    test.world.write_file(&worktree.cwd, "a.txt", Some("new"));
     cx.run_until_parked();
-    remove(cx);
-    // Claude waits there for the user, and the files are changed.
+    let inside = test.thread_in(&worktree.cwd, cx);
+    test.delete_worktree(cx);
+    // Claude waits there for the user, and files are changed.
     assert_eq!(test.asked(cx), Some(vec![README.to_string()]));
     test.read(cx, |state| {
         let question = state.question.as_ref().unwrap();
@@ -1560,25 +1703,19 @@ fn the_files_of_a_removed_worktree_are_asked_about(cx: &mut TestAppContext) {
         assert_eq!(question.threads.len(), 1);
     });
     test.answer(Answer::Cancel, cx);
-    assert_eq!(test.tabs(cx).len(), 2);
-    assert_eq!(
-        test.read(cx, |state| state.root.clone()),
-        Some(worktree.id.clone())
-    );
+    assert_eq!(test.tabs(cx), ["README.md*"]);
+    assert_eq!(test.cwd(cx), worktree.cwd);
 
-    remove(cx);
+    test.delete_worktree(cx);
     test.answer(Answer::Discard, cx);
+    // Its tab is gone and the repository is in sight, with its own file.
+    let all = "aigent* builders phpilot zed-fork gpui chat-scroll";
+    assert_eq!(workspaces(&test, cx), all);
     assert_eq!(test.tabs(cx), ["README.md*"]);
     test.read_with(cx, |state, cx| {
         assert!(state.find_worktree(&worktree.id, cx).is_none());
-        assert!(!state.is_removed(&worktree.id, cx));
-        // The tools have nothing to work over there, and the threads stay with the project.
-        assert_eq!(state.root, None);
-        let project = worktree.project.as_ref().unwrap();
-        assert_ne!(
-            state.other_threads_of(project, cx),
-            [] as [(&thread::Thread, thread::Place); 0]
-        );
+        // Its thread is here to be read.
+        assert!(state.find_thread(&inside, cx).is_some());
     });
     test.capture.expect_errors(&[]);
 }
@@ -1588,43 +1725,45 @@ fn a_clean_worktree_is_asked_about_too_and_a_locked_one_stays(
     cx: &mut TestAppContext,
 ) {
     let test = start("state-remove-worktree", cx);
-    let project = test.project("Remove ACP", cx);
-    let new = New {
-        project,
-        branch: "clean".into(),
-        from: None,
-        folder: None,
-    };
-    test.act(cx, |state, cx| state.add_worktree(new, cx).detach());
-    let find = |cx: &TestAppContext| {
-        test.read_with(cx, |state, cx| {
-            let mut worktrees = state.worktrees(cx).items().iter();
-            worktrees.find(|it| it.name == "clean").cloned()
-        })
-    };
-    let clean = find(cx).unwrap();
-    let remove = |cx: &mut TestAppContext| {
-        let id = clean.id.clone();
-        test.act(cx, |state, cx| state.remove_worktree(&id, cx));
-    };
-    test.world.lock_worktree(&clean.cwd, "an agent works there");
-    cx.run_until_parked();
-    remove(cx);
-    assert_eq!(test.asked(cx), None);
-    assert!(find(cx).unwrap().locked.is_some());
-
-    // One that is gone meanwhile is left by the tools.
-    let other =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
     test.act(cx, |state, cx| {
-        state.select_root(Some(other.id.clone()), cx);
+        state.add_worktree("clean".into(), None, None, cx).detach();
     });
-    let main = test.read(cx, |state| state.workspace.clone().unwrap().cwd);
-    let loss = test.world.loss(&main, &other.id).unwrap();
-    test.world.remove(&main, &other.id, &loss, false).unwrap();
+    test.delete_worktree(cx);
+    assert!(test.read(cx, |state| state.question.is_some()));
+    test.answer(Answer::Cancel, cx);
+
+    let cwd = test.cwd(cx);
+    test.world.lock_worktree(&cwd, "an agent works there");
     cx.run_until_parked();
-    assert_eq!(test.read(cx, |state| state.root.clone()), None);
+    test.delete_worktree(cx);
+    assert!(test.read(cx, |state| state.question.is_none()));
+    assert_eq!(test.cwd(cx), cwd);
+    // A repository is never deleted.
+    test.select_workspace(0, cx);
+    test.delete_worktree(cx);
+    assert!(test.read(cx, |state| state.question.is_none()));
     test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn an_added_folder_that_is_a_worktree_comes_with_its_repository(
+    cx: &mut TestAppContext,
+) {
+    let test = start("state-add-worktree", cx);
+    test.stop_threads(cx);
+    let (main, worktree) = (test.cwd(cx), test.worktree(cx));
+    let id = test.workspaces(cx)[0].id.clone();
+    test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    let left = "builders* phpilot zed-fork gpui chat-scroll";
+    assert_eq!(workspaces(&test, cx), left);
+    test.act(cx, |state, cx| {
+        state.add_workspace(worktree.cwd.clone(), cx);
+    });
+    let all = "builders phpilot zed-fork gpui chat-scroll aigent remove-acp*";
+    assert_eq!(workspaces(&test, cx), all);
+    let repository = test.workspaces(cx)[5].clone();
+    assert_eq!((&repository.cwd, repository.is_worktree()), (&main, false));
+    assert_eq!(test.workspaces(cx)[6].owner(), &repository.id);
 }
 
 #[gpui_kit::test]
@@ -1767,19 +1906,12 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
     );
     assert_eq!(tabs(cx), before);
 
-    // A new thread is made in the main folder even when the tools work over a worktree, and its tab
-    // is the last.
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
-    test.act(cx, |state, cx| {
-        state.select_root(Some(worktree.id.clone()), cx);
-    });
+    // The tab of a new thread is the last.
     test.act(cx, window::WindowState::create_thread);
     test.read_with(cx, |state, cx| {
         let new = *state.thread_tabs(cx).last().unwrap();
         assert_eq!(state.shown_thread(), Some(&new.id));
         assert_eq!(Some(&new.cwd), state.workspace.as_ref().map(|it| &it.cwd));
-        assert_eq!(state.root, None);
         assert_eq!(state.thread_tabs(cx).len(), before.len() + 1);
     });
     assert_eq!(tabs(cx)[..before.len()], before);
@@ -1988,10 +2120,10 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     let test = start("state-workspaces", cx);
     assert_eq!(
         workspaces(&test, cx),
-        "aigent* builders phpilot zed-fork gpui"
+        "aigent* builders phpilot zed-fork gpui chat-scroll"
     );
     // The dialog of the system is closed without a folder, and then with one.
-    for (chosen, count) in [(None, 5), (Some("/code/shop"), 6)] {
+    for (chosen, count) in [(None, 6), (Some("/code/shop"), 7)] {
         test.act(cx, window::WindowState::choose_workspace);
         assert!(cx.did_prompt_for_paths());
         cx.simulate_path_prompt_response(|options| {
@@ -2002,7 +2134,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
         let now = test.workspaces(cx).len();
         assert_eq!(now, count);
     }
-    assert!(workspaces(&test, cx).ends_with("gpui shop*"));
+    assert!(workspaces(&test, cx).ends_with("gpui chat-scroll shop*"));
 
     // What is open stays when the workspace only gets another name or place.
     test.act(cx, window::WindowState::open_problems);
@@ -2013,14 +2145,14 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
             .detach();
     });
     test.act(cx, |state, cx| state.move_workspace(shop.clone(), true, cx));
-    // It is the last but one now, and one step down makes it the last. There it stays.
-    assert!(workspaces(&test, cx).ends_with("zed-fork Shop* gpui"));
+    // It has gone over the repository with its worktree, and one step down makes it the last. There it stays.
+    assert!(workspaces(&test, cx).ends_with("zed-fork Shop* gpui chat-scroll"));
     for _ in 0..2 {
         test.act(cx, |state, cx| {
             state.move_workspace(shop.clone(), false, cx);
         });
     }
-    assert!(workspaces(&test, cx).ends_with("zed-fork gpui Shop*"));
+    assert!(workspaces(&test, cx).ends_with("zed-fork gpui chat-scroll Shop*"));
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
 
     // A folder is a workspace only once, and a name is not empty. Both are only warnings.
@@ -2039,7 +2171,7 @@ fn workspaces_are_added_renamed_moved_and_removed(cx: &mut TestAppContext) {
     test.act(cx, |state, cx| state.remove_workspace(shop, cx));
     assert_eq!(
         workspaces(&test, cx),
-        "aigent* builders phpilot zed-fork gpui"
+        "aigent* builders phpilot zed-fork gpui chat-scroll"
     );
     test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
     test.stop_threads(cx);
@@ -2217,61 +2349,54 @@ fn layout_is_saved_after_a_pause_and_comes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn each_workspace_has_its_thread_and_worktree_after_a_restart(
-    cx: &mut TestAppContext,
-) {
+fn each_workspace_has_its_thread_after_a_restart(cx: &mut TestAppContext) {
     let test = start("state-layout-of-each", cx);
-    let (worktree, thread) = test.read_with(cx, |state, cx| {
-        let worktree = state.worktrees(cx).items()[0].clone();
-        let main = state.main_thread_of(&worktree, cx).unwrap().id.clone();
-        (worktree, main)
-    });
+    let worktree = test.open_worktree(cx);
+    let thread = test.thread_in(&worktree.cwd, cx);
     let of_desk = |test: &Test, cx: &TestAppContext| {
-        test.read(cx, |state| {
-            (state.root.clone(), state.shown_thread().cloned())
-        })
+        test.read(cx, |state| state.shown_thread().cloned())
     };
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
-    test.select_workspace(1, cx);
+    test.select_workspace(2, cx);
     let other = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(other.clone(), cx));
     let of_builders = of_desk(&test, cx);
-    test.select_workspace(4, cx);
+    test.select_workspace(5, cx);
     test.act(cx, |state, cx| state.save_layout(cx).detach());
 
     // It is kept also for one where the user was not in the next run.
     let Test { capture, world, .. } = test;
     let layout = Layout::load(world.as_ref());
     let test = start_with(capture, world, layout, cx);
-    test.select_workspace(3, cx);
+    test.select_workspace(4, cx);
     test.act(cx, |state, cx| state.save_layout(cx).detach());
     let Test { capture, world, .. } = test;
     let layout = Layout::load(world.as_ref());
     let test = start_with(capture, world, layout, cx);
-    assert_eq!(of_desk(&test, cx), (None, None));
-    test.select_workspace(0, cx);
-    assert_eq!(
-        of_desk(&test, cx),
-        (Some(worktree.id), Some(thread.clone()))
-    );
+    assert_eq!(of_desk(&test, cx), None);
     test.select_workspace(1, cx);
+    assert_eq!(of_desk(&test, cx).as_ref(), Some(&thread));
+    assert_eq!(test.cwd(cx), worktree.cwd);
+    test.select_workspace(2, cx);
     assert_eq!(of_desk(&test, cx), of_builders);
-    assert_eq!(of_builders.1, Some(other));
+    assert_eq!(of_builders, Some(other));
     assert_eq!(test.calls("start_thread"), 2, "a restart starts no Claude");
 
+    let id = test.workspaces(cx)[1].id.to_string();
     // One that is removed leaves nothing behind, also when the user was not there in this run.
     let Test { capture, world, .. } = test;
     let layout = Layout::load(world.as_ref());
     let test = start_with(capture, world, layout, cx);
     test.stop_threads(cx);
-    let id = test.workspaces(cx)[0].id.clone();
-    test.act(cx, |state, cx| state.remove_workspace(id, cx));
+    let repository = test.workspaces(cx)[0].id.clone();
+    test.act(cx, |state, cx| state.remove_workspace(repository, cx));
     test.act(cx, |state, cx| state.save_layout(cx).detach());
     let kept = serde_json::to_value(test.world.layout().unwrap()).unwrap();
     let left = &kept["left"];
-    assert!(left["aigent"].is_null() && !left["builders"].is_null());
+    assert!(left[&id].is_null() && !left["builders"].is_null());
 
-    // The version before this has saved only those of the last workspace.
+    // An older version has saved only those of the last workspace, and the worktree that it worked over. The
+    // thread is at the repository until the worktree is opened.
     let folder = tempfile::tempdir().unwrap();
     let database = Database::open(&folder.path().join("test.db")).unwrap();
     let old = json!({
@@ -2282,8 +2407,11 @@ fn each_workspace_has_its_thread_and_worktree_after_a_restart(
     let layout = Layout::load(&LocalStore::new(database));
     let world = Arc::new(FakeWorld::new(Duration::ZERO));
     let test = start_with(test.capture, world, layout, cx);
-    assert_eq!(of_desk(&test, cx).1, Some(thread));
-    assert_eq!(test.read(cx, |state| state.cwd()), Some(worktree.cwd));
+    assert_eq!(of_desk(&test, cx), Some(thread));
+    assert_eq!(
+        test.read(cx, |state| state.workspace.clone().unwrap().id.to_string()),
+        "aigent"
+    );
     assert_eq!(test.read(cx, |state| state.panel), Panel::FileExplorer);
     test.capture.expect_errors(&[]);
 }
@@ -2318,7 +2446,10 @@ fn a_layout_with_a_panel_of_an_older_version_is_read_whole() {
         };
         database.set_state("layout", &saved(old)).unwrap();
         let read = serde_json::to_value(Layout::load(&store)).unwrap();
-        assert_eq!(read, saved(new), "{old}");
+        // The worktree that the tools have worked over is a workspace of its own now.
+        let mut expected = saved(new);
+        expected["left"] = json!({ "aigent": { "thread": "t" } });
+        assert_eq!(read, expected, "{old}");
     }
     capture.expect_errors(&[]);
 }

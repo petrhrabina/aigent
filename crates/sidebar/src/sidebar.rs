@@ -153,9 +153,9 @@ impl SidebarPanel {
     fn update_trees(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let source = pages_of(state, cx);
-        let workspace = state.workspace.as_ref().map(|it| it.id.clone());
+        let workspace = state.workspace.as_ref().map(|it| it.owner().clone());
 
-        // The Explorer follows the selected worktree, not only the workspace.
+        // The Explorer follows its folder, which a worktree has of its own.
         let explorer = state.explorer().map(|it| it.read(cx));
         let cwd = explorer.and_then(|it| it.cwd().map(PathBuf::from));
         let files = explorer.map_or(0, Explorer::version);

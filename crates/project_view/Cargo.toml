@@ -23,7 +23,6 @@ thread_view   = { workspace = true }
 ui            = { workspace = true }
 window        = { workspace = true }
 workflow_view = { workspace = true }
-worktree      = { workspace = true }
 
 [lints]
 workspace = true

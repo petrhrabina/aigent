@@ -350,8 +350,13 @@ impl FakeWorld {
             .iter()
             .filter_map(|id| Simulation::find(id))
             .collect();
-        self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());
-        self.data().workspaces.push((workspace, simulations));
+        // A worktree has the pages of its repository.
+        if !workspace.is_worktree() {
+            self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());
+        }
+        let mut data = self.data();
+        data.workspaces.push((workspace, simulations));
+        data.gather_workspaces();
     }
 
     fn add_profile(&self, profile: Profile) {

@@ -1,14 +1,15 @@
-//! What the window decides about projects and worktrees, and where the threads are among them.
+//! What the window decides about projects and worktrees.
 
 use std::path::{Path, PathBuf};
-use thread::Threads;
+use thread::{ThreadId, Threads};
 
 use gpui_kit::{App, Context, Entity, Task};
 use loadable::Loadable;
 use project::{Project, ProjectId, Projects};
+use workspace::{Workspace, WorkspaceId, Workspaces};
 use worktree::{New, Worktree, WorktreeId, Worktrees};
 
-use crate::data::{Leaving, RemovedWorktree, View};
+use crate::data::{Agreed, Leaving, RemovedWorktree, View};
 use crate::{NoticeLevel, WindowState};
 
 impl WindowState {
@@ -23,7 +24,7 @@ impl WindowState {
             project::Event::Added(project) => {
                 // The user could have switched the workspace meanwhile.
                 let workspace = this.data.workspace.as_ref();
-                if workspace.is_some_and(|it| it.cwd == project.main) {
+                if workspace.is_some_and(|it| it.main == project.main) {
                     this.enter_project(project.id.clone(), cx);
                 }
             }
@@ -40,7 +41,7 @@ impl WindowState {
         cx.observe(worktrees, |this, _, cx| this.changed(cx))
             .detach();
         cx.subscribe(worktrees, |this, _, event, cx| match event {
-            worktree::Event::Listed => this.keep_root(cx),
+            worktree::Event::Listed => this.look_at_worktrees(cx),
             // The threads of one that is gone belong elsewhere now.
             worktree::Event::Changed => {
                 this.forget_given_up();
@@ -48,13 +49,21 @@ impl WindowState {
                     threads.update(cx, Threads::read_list);
                 }
             }
-            worktree::Event::Removed { had_files } => {
+            worktree::Event::Added { main, worktree } => {
+                this.open_worktree(worktree.cwd.clone(), main.clone(), None, cx);
+            }
+            worktree::Event::Removed { cwd, had_files } => {
+                // Its tab goes too. The user has agreed to all that is lost.
+                let open = this.worktree_over(cwd, cx).map(|it| it.id.clone());
+                if let Some(workspace) = open {
+                    this.forget_workspace(workspace, cx);
+                }
                 let message = if *had_files {
                     "What was in its changed files is in the trash."
                 } else {
                     "Its threads stay."
                 };
-                let title = "The worktree was removed";
+                let title = "The worktree was deleted";
                 Self::show(NoticeLevel::Success, title, message.into(), cx);
             }
             worktree::Event::Failed { what, error } => {
@@ -66,7 +75,7 @@ impl WindowState {
 
     /// The window shows another workspace.
     pub(crate) fn show_projects(&mut self, cx: &mut Context<Self>) {
-        let main = self.data.workspace.as_ref().map(|it| it.cwd.clone());
+        let main = self.data.workspace.as_ref().map(|it| it.main.clone());
         self.projects.update(cx, |it, cx| it.show(main.clone(), cx));
         self.worktrees.update(cx, |it, cx| it.show(main, cx));
     }
@@ -82,19 +91,13 @@ impl WindowState {
         self.projects.read(cx).list()
     }
 
-    /// The worktrees of all projects, and those in none.
+    /// The worktrees of the repository, open or not.
     #[must_use]
     pub fn worktrees<'a>(
         &self,
         cx: &'a App,
     ) -> &'a Loadable<Vec<Worktree>, worktree::Error> {
         self.worktrees.read(cx).list()
-    }
-
-    /// Whether the removal of the worktree is under way.
-    #[must_use]
-    pub fn is_removed(&self, worktree: &WorktreeId, cx: &App) -> bool {
-        self.worktrees.read(cx).is_removed(worktree)
     }
 
     /// The title of the open page, it is on its tab.
@@ -133,7 +136,9 @@ impl WindowState {
         let path = cwd.join(path);
         let worktrees = self.worktrees(cx).items().iter();
         let worktrees = worktrees.filter(|it| !it.missing).map(|it| &it.cwd);
-        let folders = worktrees.chain(self.workspace.as_ref().map(|it| &it.cwd));
+        let workspace = self.workspace.as_ref();
+        let own = workspace.into_iter().flat_map(|it| [&it.cwd, &it.main]);
+        let folders = worktrees.chain(own);
         let folders = folders.filter(|it| path.starts_with(it));
         let closest = folders.max_by_key(|it| it.components().count());
         let from = |folder: &Path| path.strip_prefix(folder).ok()?.to_str();
@@ -167,26 +172,6 @@ impl WindowState {
         cx: &'a App,
     ) -> Option<&'a Worktree> {
         self.worktrees(cx).items().iter().find(|it| it.id == *id)
-    }
-
-    /// The worktrees that belong to the project.
-    #[must_use]
-    pub fn worktrees_of<'a>(
-        &self,
-        project: &ProjectId,
-        cx: &'a App,
-    ) -> Vec<&'a Worktree> {
-        let worktrees = self.worktrees(cx).items().iter();
-        worktrees
-            .filter(|it| it.project.as_ref() == Some(project))
-            .collect()
-    }
-
-    /// The worktrees that nobody has put in a project.
-    #[must_use]
-    pub fn loose_worktrees<'a>(&self, cx: &'a App) -> Vec<&'a Worktree> {
-        let worktrees = self.worktrees(cx).items().iter();
-        worktrees.filter(|it| it.project.is_none()).collect()
     }
 
     // Projects
@@ -247,62 +232,147 @@ impl WindowState {
         self.worktrees.update(cx, Worktrees::retry);
     }
 
-    /// It takes as long as the hooks of the repository do, the rest of the window works meanwhile.
+    /// Whether the workspace is in a repository of git, so that it can have worktrees.
+    #[must_use]
+    pub fn offers_worktrees(&self, cx: &App) -> bool {
+        self.offers_changes()
+            && self.git_status(cx).is_some_and(|it| it.branch.is_some())
+    }
+
+    /// Makes a worktree of the repository in sight and opens it as a workspace. It takes as long as the hooks of
+    /// the repository do, the rest of the window works meanwhile.
     pub fn add_worktree(
         &mut self,
-        new: New,
+        branch: String,
+        from: Option<String>,
+        folder: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), worktree::Error>> {
+        let Some(workspace) = &self.data.workspace else {
+            self.nothing_selected(cx);
+            return Task::ready(Ok(()));
+        };
+        let main = workspace.main.clone();
+        let new = New {
+            main,
+            branch,
+            from,
+            folder,
+        };
         self.worktrees.update(cx, |it, cx| it.add(new, cx))
     }
 
-    /// Puts a worktree in a project, `None` takes it out of its own. Its threads go with it.
-    pub fn assign_worktree(
-        &mut self,
-        worktree: WorktreeId,
-        project: Option<ProjectId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.worktrees
-            .update(cx, |it, cx| it.assign(worktree, project, cx));
+    /// The worktrees of the repository that are not open.
+    #[must_use]
+    pub fn closed_worktrees<'a>(&self, cx: &'a App) -> Vec<&'a Worktree> {
+        let open = self.workspaces(cx).items();
+        let worktrees = self.worktrees(cx).items().iter().filter(|worktree| {
+            !worktree.missing && open.iter().all(|it| it.cwd != worktree.cwd)
+        });
+        worktrees.collect()
     }
 
-    /// Asks the user with what would be lost, and then removes it.
-    pub fn remove_worktree(
+    /// The open worktree with this folder.
+    fn worktree_over<'a>(&self, cwd: &Path, cx: &'a App) -> Option<&'a Workspace> {
+        let mut open = self.workspaces(cx).items().iter();
+        open.find(|it| it.is_worktree() && it.cwd == cwd)
+    }
+
+    /// Opens a worktree of the repository over `main` as a workspace, or goes to it. With a thread it shows
+    /// that there.
+    pub fn open_worktree(
         &mut self,
-        worktree: &WorktreeId,
+        cwd: PathBuf,
+        main: PathBuf,
+        thread: Option<ThreadId>,
         cx: &mut Context<Self>,
     ) {
-        self.note("remove worktree", worktree);
-        if self.is_removed(worktree, cx) {
+        self.opening = Some((cwd.clone(), thread));
+        self.workspaces
+            .update(cx, |it, cx| it.open_worktree(cwd, main, cx));
+    }
+
+    /// The worktrees of the repository are known anew. When the folder of an open one has gone or come, its
+    /// workspace has to know.
+    fn look_at_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &self.data.workspace else {
             return;
+        };
+        let Some(worktrees) = self.worktrees(cx).ready() else {
+            return;
+        };
+        let is_there = |cwd: &Path| {
+            let mut worktrees = worktrees.iter();
+            worktrees.any(|it| it.cwd == cwd && !it.missing)
+        };
+        let mut open = self.workspaces(cx).items().iter();
+        let is_old = open.any(|it| {
+            it.is_worktree()
+                && it.main == shown.main
+                && it.missing == is_there(&it.cwd)
+        });
+        if is_old {
+            self.workspaces.update(cx, Workspaces::look);
         }
-        if let Some(worktree) = self.find_worktree(worktree, cx).cloned() {
+    }
+
+    /// Whether the worktree of this workspace is being deleted.
+    #[must_use]
+    pub fn is_deleted(&self, workspace: &Workspace, cx: &App) -> bool {
+        workspace.is_worktree() && {
+            let id = WorktreeId::new(workspace.cwd.to_string_lossy());
+            self.worktrees.read(cx).is_removed(&id)
+        }
+    }
+
+    /// Asks the user with what would be lost, and then deletes the worktree with its folder and closes its
+    /// workspace.
+    pub fn delete_worktree(
+        &mut self,
+        workspace: &WorkspaceId,
+        cx: &mut Context<Self>,
+    ) {
+        self.note("delete worktree", workspace);
+        let mut open = self.workspaces(cx).items().iter();
+        let found = open.find(|it| it.id == *workspace && it.is_worktree());
+        if let Some(workspace) = found.cloned()
+            && !self.is_deleted(&workspace, cx)
+        {
             let agreed = None;
-            let removed = RemovedWorktree { worktree, agreed };
-            self.leave(Leaving::RemovedWorktree(removed), cx);
+            let removed = RemovedWorktree { workspace, agreed };
+            self.leave(Leaving::RemovedWorktree(removed.into()), cx);
         }
     }
 
     /// The user has agreed. The tools leave it first, so that nothing starts there again.
-    pub(crate) fn delete_worktree(
+    pub(crate) fn remove_worktree(
         &mut self,
         removed: RemovedWorktree,
         cx: &mut Context<Self>,
     ) {
-        let Some((loss, with_branch)) = removed.agreed else {
+        let RemovedWorktree { workspace, agreed } = removed;
+        let Some(agreed) = agreed else {
             tracing::error!("a worktree is not removed before the user is asked");
             return;
         };
-        let worktree = removed.worktree;
-        let id = worktree.id.clone();
-        if self.data.root.as_ref() == Some(&id) {
-            self.set_root(None, cx);
-        }
+        let Agreed {
+            worktree,
+            loss,
+            with_branch,
+        } = agreed;
         for desk in self.data.desks_mut() {
             desk.forget_worktree(&worktree);
         }
-        self.worktrees
-            .update(cx, |it, cx| it.remove(&id, loss, with_branch, cx));
+        if self.data.is_of(&workspace.id) {
+            let mut all = self.workspaces(cx).items().iter();
+            let main = all.find(|it| it.id == *workspace.owner()).cloned();
+            if let Some(main) = main {
+                self.show_workspace(main, cx);
+            }
+        }
+        let main = workspace.main;
+        self.worktrees.update(cx, |it, cx| {
+            it.remove(main, &worktree, loss, with_branch, cx);
+        });
     }
 }

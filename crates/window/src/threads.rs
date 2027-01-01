@@ -3,6 +3,8 @@
 //!
 //! The name of a thread is mostly the first message in it, so it is private and in no log.
 
+use std::path::PathBuf;
+
 use diagnostics::SHOWN;
 use futures::future::join_all;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
@@ -11,10 +13,9 @@ use project::{Project, ProjectId};
 use settings::Preferences;
 use thread::{
     Attention, Error, Event, Place, Profile, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Threads, place,
+    ThreadStatus, Threads, closest, place,
 };
 use workspace::{Workspace, WorkspaceId};
-use worktree::{Worktree, WorktreeId};
 
 use crate::workspaces::stepped;
 use crate::{Notice, NoticeLevel, WindowState};
@@ -42,7 +43,6 @@ impl WindowState {
                 }
             }
             Event::Made { thread, .. } => {
-                this.follow(&thread.cwd, cx);
                 this.select_thread(thread.id.clone(), cx);
                 this.start_thread(thread.id.clone(), cx);
                 this.changed(cx);
@@ -58,7 +58,7 @@ impl WindowState {
     /// The window shows another workspace, with the thread that was in the panel there. Its Claude does not
     /// start by that.
     pub(crate) fn show_threads(&mut self, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let workspace = self.data.workspace.clone();
         if let Some(threads) = &self.threads {
             threads.update(cx, |it, cx| it.show(workspace, cx));
         }
@@ -128,6 +128,20 @@ impl WindowState {
         self.read_threads(cx)?.attention_of(workspace)
     }
 
+    /// The folder and the main folder of the worktree that the thread runs in, when that is not open.
+    fn closed_worktree_of(
+        &self,
+        thread: &Thread,
+        cx: &App,
+    ) -> Option<(PathBuf, PathBuf)> {
+        let workspace = self.data.workspace.as_ref()?;
+        let worktrees = self.worktrees(cx).items();
+        let worktree = closest(&thread.cwd, worktrees, |it| &it.cwd)?;
+        let is_open = worktree.cwd == workspace.cwd;
+        (!worktree.missing && !is_open)
+            .then(|| (worktree.cwd.clone(), workspace.main.clone()))
+    }
+
     /// The thread of the workspace with this id.
     #[must_use]
     pub fn find_thread<'a>(&self, id: &ThreadId, cx: &'a App) -> Option<&'a Thread> {
@@ -153,25 +167,15 @@ impl WindowState {
         (thread.status == ThreadStatus::Working).then_some(&thread.id)
     }
 
-    /// The main thread of a worktree under the selected profile.
-    #[must_use]
-    pub fn main_thread_of<'a>(
-        &self,
-        worktree: &Worktree,
-        cx: &'a App,
-    ) -> Option<&'a Thread> {
-        self.read_threads(cx)?.main_of(worktree)
-    }
-
-    /// The threads that lose something when their Claude ends now. `None` asks about all workspaces.
+    /// The threads that lose something when their Claude ends now, see [`Threads::busy`].
     #[must_use]
     pub fn busy_threads(
         &self,
-        workspace: Option<&WorkspaceId>,
+        repository: Option<&WorkspaceId>,
         cx: &App,
     ) -> Vec<Thread> {
         self.read_threads(cx)
-            .map_or_default(|it| it.busy(workspace))
+            .map_or_default(|it| it.busy(repository))
     }
 
     /// The threads and their places. Without the worktrees a place would be wrong, so it waits for both.
@@ -194,7 +198,7 @@ impl WindowState {
         }
     }
 
-    /// The threads of a project that are not archived, those outside of its worktrees too.
+    /// The threads of a project that are in the workspace and not archived.
     #[must_use]
     pub fn threads_of<'a>(
         &self,
@@ -221,32 +225,6 @@ impl WindowState {
     ) -> Option<&'a Project> {
         let place = place(thread, self.worktrees(cx).items());
         self.find_project(place.project()?, cx)
-    }
-
-    /// The worktree whose main thread this is.
-    #[must_use]
-    pub fn worktree_of<'a>(
-        &self,
-        thread: &ThreadId,
-        cx: &'a App,
-    ) -> Option<&'a Worktree> {
-        self.worktrees(cx).items().iter().find(|worktree| {
-            self.main_thread_of(worktree, cx)
-                .is_some_and(|main| main.id == *thread)
-        })
-    }
-
-    /// The threads of a project that are not archived and are the main one of no worktree: moved to the
-    /// project, from removed worktrees, and older ones from the disk.
-    #[must_use]
-    pub fn other_threads_of<'a>(
-        &self,
-        project: &ProjectId,
-        cx: &'a App,
-    ) -> Vec<(&'a Thread, Place)> {
-        let mut threads = self.threads_of(project, cx);
-        threads.retain(|(thread, _)| self.worktree_of(&thread.id, cx).is_none());
-        threads
     }
 
     /// How many threads of a project wait for the user.
@@ -394,13 +372,16 @@ impl WindowState {
         }
     }
 
-    /// Shows a thread in the panel on the right. The page in the center stays as it is.
+    /// Shows a thread in the panel on the right. The page in the center stays as it is. One of a worktree that
+    /// is not open opens that as a workspace.
     pub fn open_thread(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
         self.note("open thread", &thread);
         let listed = self.find_thread(&thread, cx);
         let is_archived = listed.is_some_and(|it| it.archived);
-        if let Some(cwd) = listed.map(|it| it.cwd.clone()) {
-            self.follow(&cwd, cx);
+        if let Some((cwd, main)) =
+            listed.and_then(|it| self.closed_worktree_of(it, cx))
+        {
+            return self.open_worktree(cwd, main, Some(thread), cx);
         }
         self.select_thread(thread.clone(), cx);
         // The first message need not wait then. An archived one is opened to be read.
@@ -453,15 +434,7 @@ impl WindowState {
         }
     }
 
-    /// Opens the main thread of a worktree. Makes it when there is none.
-    pub fn open_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
-        if let Some(threads) = &self.threads {
-            threads.update(cx, |it, cx| it.open_worktree(worktree, cx));
-        }
-    }
-
-    /// Makes a thread in the main folder of the workspace and opens it in the panel. It cannot be made
-    /// elsewhere, even when the tools work over a worktree.
+    /// Makes a thread in the folder of the workspace and opens it in the panel.
     pub fn create_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(threads) = &self.threads {
             threads.update(cx, Threads::add);

@@ -79,7 +79,6 @@ fn engine_over(
         records: Records::new(database.clone()),
         worktrees: worktree::LocalStore::new(
             database.clone(),
-            project::LocalStore::new(database.clone()),
             workspace::LocalStore::new(database.clone()),
             fs::Watches::new().unwrap(),
             environment,

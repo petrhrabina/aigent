@@ -28,7 +28,7 @@ use crate::table::{Meta, Table};
 use crate::talk::{self, NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
 use crate::{
     ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, News, ProfileId,
-    Setup, Thread, ThreadId, ThreadStatus,
+    Setup, Thread, ThreadId, ThreadStatus, closest,
 };
 
 /// How long a list and a stored conversation may take, also a big one on a busy computer.
@@ -337,7 +337,7 @@ impl Shared {
         for talk in self.talks_of(workspace) {
             let mut state = talk.state.lock();
             if !state.is_placed {
-                let of = folders.iter().find(|it| it.cwd == state.thread.cwd);
+                let of = closest(&state.thread.cwd, folders, |it| &it.cwd);
                 state.thread.project = of.and_then(|it| it.project.clone());
             }
         }
@@ -359,11 +359,17 @@ impl Shared {
         workspace: &WorkspaceId,
         main: &Path,
         known: &[Folder],
+        now: &[repository::Found],
     ) {
         let talks = self.talks_of(workspace);
         let mut folders: HashSet<_> = talks
             .iter()
-            .map(|it| it.state.lock().thread.cwd.clone())
+            .map(|it| {
+                let cwd = it.state.lock().thread.cwd.clone();
+                // Claude can have gone to a folder inside of the worktree.
+                let of = closest(&cwd, now, |it| &it.path);
+                of.map_or(cwd, |it| it.path.clone())
+            })
             .collect();
         folders.remove(main);
         for row in known {
@@ -554,15 +560,15 @@ impl Shared {
         };
         let main = LocalStore::new(self.table.0.clone()).find(&workspace)?;
         let folders = self.worktrees.folders(&main.cwd)?;
-        let of_folder = folders.into_iter().find(|row| row.cwd == cwd);
-        let of_folder = of_folder.and_then(|row| row.project);
+        let of_folder = closest(&cwd, &folders, |row| &row.cwd);
+        let of_folder = of_folder.and_then(|row| row.project.clone());
         let project = match placed {
             // Only a worktree that is still there goes before the word of the user.
             Some(placed) => {
                 let now = repository::list(&main.cwd).map_err(|error| {
                     Error::NoWorktrees(Arc::new(io::Error::other(error)))
                 })?;
-                if now.iter().any(|it| it.path == cwd) {
+                if now.iter().any(|it| cwd.starts_with(&it.path)) {
                     of_folder
                 } else {
                     placed

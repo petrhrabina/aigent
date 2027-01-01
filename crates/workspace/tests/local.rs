@@ -61,17 +61,17 @@ fn a_change_is_told_and_is_there_after_the_next_start() {
     });
     assert_eq!(test.names(), ["a", "b", "c"]);
 
-    test.store.move_to(&added[2].id, 0).unwrap();
+    test.store.shift(&added[2].id, true).unwrap();
     assert!(told());
     test.store.rename(&added[0].id, "  Shop ").unwrap();
     assert!(told());
-    assert_eq!(test.store.remove(&added[1].id).unwrap(), added[1]);
+    assert_eq!(test.store.remove(&added[1].id).unwrap(), [added[1].clone()]);
     assert!(told());
     assert!(!told());
 
     let next = open(test.folder.path());
-    assert_eq!(names(&next), ["c", "Shop"]);
-    assert_eq!(next.list().unwrap()[0], added[2]);
+    assert_eq!(names(&next), ["Shop", "c"]);
+    assert_eq!(next.list().unwrap()[1], added[2]);
     assert!(added[1].cwd.join("a.md").is_file(), "the folder stays");
 }
 
@@ -80,23 +80,53 @@ fn they_keep_their_order() {
     let test = Test::new();
     let ids = ["a", "b", "c", "d"].map(|name| test.add(name).id);
 
-    test.store.move_to(&ids[0], 2).unwrap();
-    assert_eq!(test.names(), ["b", "c", "a", "d"]);
-    test.store.move_to(&ids[3], 0).unwrap();
-    assert_eq!(test.names(), ["d", "b", "c", "a"]);
-    test.store.move_to(&ids[1], 1).unwrap();
-    assert_eq!(test.names(), ["d", "b", "c", "a"]);
+    test.store.shift(&ids[0], false).unwrap();
+    assert_eq!(test.names(), ["b", "a", "c", "d"]);
+    test.store.shift(&ids[3], true).unwrap();
+    assert_eq!(test.names(), ["b", "a", "d", "c"]);
+    // At the end it stays.
+    test.store.shift(&ids[1], true).unwrap();
+    test.store.shift(&ids[2], false).unwrap();
+    assert_eq!(test.names(), ["b", "a", "d", "c"]);
 
     test.store.remove(&ids[1]).unwrap();
     test.add("e");
-    assert_eq!(test.names(), ["d", "c", "a", "e"]);
+    assert_eq!(test.names(), ["a", "d", "c", "e"]);
     // A name can be there twice, a folder not.
     test.store.rename(&ids[2], "a").unwrap();
-    assert_eq!(test.names(), ["d", "a", "a", "e"]);
+    assert_eq!(test.names(), ["a", "d", "a", "e"]);
+}
 
-    let error = test.store.move_to(&ids[0], 4).unwrap_err();
-    assert!(matches!(error, Error::Outside { to: 4, count: 4 }));
-    assert_eq!(test.names(), ["d", "a", "a", "e"]);
+#[test]
+fn a_worktree_is_of_its_repository_and_goes_with_it() {
+    let test = Test::new();
+    let [app, other] = ["app", "other"].map(|name| test.add(name));
+    let [first, second, lone] =
+        ["first", "second", "lone"].map(|name| test.folder(name));
+    let first = test.store.add_worktree(&first, &app.cwd).unwrap();
+    let second = test.store.add_worktree(&second, &app.cwd).unwrap();
+    assert_eq!(test.names(), ["app", "first", "second", "other"]);
+    for worktree in [&first, &second] {
+        assert!(worktree.is_worktree());
+        assert_eq!((worktree.owner(), &worktree.main), (&app.id, &app.cwd));
+    }
+    assert_eq!((app.owner(), &app.main), (&app.id, &app.cwd));
+    let twice = test.store.add_worktree(&first.cwd, &app.cwd).unwrap_err();
+    assert!(matches!(twice, Error::Known(_)), "{twice}");
+
+    // The main folder comes along with the first of its worktrees.
+    let main = test.folder("main");
+    let lone = test.store.add_worktree(&lone, &main).unwrap();
+    let all = ["app", "first", "second", "other", "main", "lone"];
+    assert_eq!(test.names(), all);
+    assert_eq!(test.store.find(lone.owner()).unwrap().cwd, main);
+
+    test.store.remove(&first.id).unwrap();
+    assert_eq!(test.names(), ["app", "second", "other", "main", "lone"]);
+    let removed = test.store.remove(&app.id).unwrap();
+    assert_eq!(removed, [app, second]);
+    assert_eq!(test.names(), ["other", "main", "lone"]);
+    assert_eq!(test.store.list().unwrap()[0], other);
 }
 
 #[test]
@@ -155,7 +185,7 @@ fn an_unknown_one_is_told() {
     let nobody = WorkspaceId::new("nobody");
     for error in [
         test.store.rename(&nobody, "b").unwrap_err(),
-        test.store.move_to(&nobody, 0).unwrap_err(),
+        test.store.shift(&nobody, true).unwrap_err(),
         test.store.remove(&nobody).unwrap_err(),
         test.store.find(&nobody).unwrap_err(),
     ] {

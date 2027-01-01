@@ -1,11 +1,11 @@
 //! What holds of projects, worktrees and the threads in them in any world: `fake_world` and the real
 //! one run the same. The workspace has a repository with a commit and no project of the names below.
 
+use std::path::Path;
+
 use project::{Project, ProjectId};
-use thread::{
-    Conversations, Error, Place, ProfileId, Thread, ThreadId, main_thread, place,
-};
-use workspace::Workspace;
+use thread::{Conversations, Place, ProfileId, Thread, ThreadId, home, place};
+use workspace::{Workspace, WorkspaceId};
 use worktree::{New, Worktree};
 
 /// The parts over one world.
@@ -14,6 +14,7 @@ pub struct World<'a> {
     pub talks: &'a dyn Conversations,
     pub projects: &'a dyn project::Store,
     pub worktrees: &'a dyn worktree::Store,
+    pub workspaces: &'a dyn workspace::Store,
     pub workspace: &'a Workspace,
 }
 
@@ -23,11 +24,11 @@ fn main_profile() -> ProfileId {
 
 pub fn add(
     worktrees: &dyn worktree::Store,
-    project: &ProjectId,
+    main: &Path,
     branch: &str,
 ) -> Result<Worktree, worktree::Error> {
     worktrees.add(&New {
-        project: project.clone(),
+        main: main.to_path_buf(),
         branch: branch.to_string(),
         from: None,
         folder: None,
@@ -58,10 +59,10 @@ impl World<'_> {
         place(thread, &self.worktrees())
     }
 
-    fn thread_of(&self, worktree: &Worktree) -> Result<Thread, Error> {
-        let id = &self.workspace.id;
-        self.talks
-            .of_worktree(id, &worktree.id, &main_profile(), None)
+    /// The workspace in whose tab the thread is.
+    fn home_of(&self, thread: &Thread) -> WorkspaceId {
+        let open = self.workspaces.list().unwrap();
+        home(&thread.cwd, &self.workspace.id, &open).clone()
     }
 }
 
@@ -103,42 +104,44 @@ pub fn projects_are_named_described_and_archived(world: World) {
     assert!(matches!(missing, project::Error::Unknown(_)), "{missing}");
 }
 
-pub fn a_worktree_has_one_main_thread_which_survives_it(world: World) {
+pub fn a_worktree_has_threads_of_its_own_which_survive_it(world: World) {
     let (worktrees, main) = (world.worktrees, &world.workspace.cwd);
-    let project = world.create("Returns").unwrap().id;
-    is_refused(add(worktrees, &project, "with space"));
-    is_refused(add(worktrees, &project, " "));
-    let worktree = add(worktrees, &project, "returns").unwrap();
-    assert_eq!(worktree.project.as_ref(), Some(&project));
+    is_refused(add(worktrees, main, "with space"));
+    is_refused(add(worktrees, main, " "));
+    let worktree = add(worktrees, main, "returns").unwrap();
+    assert_eq!(worktree.project, None);
     assert_eq!(worktree.branch, "returns");
     assert!(world.worktrees().contains(&worktree));
-    is_refused(add(worktrees, &project, "returns"));
+    is_refused(add(worktrees, main, "returns"));
+    let main_of = |folder: &Path| worktrees.main_of(folder).unwrap();
+    assert_eq!(main_of(&worktree.cwd).as_ref(), Some(main));
+    assert_eq!(main_of(main), None);
 
-    let thread = world.thread_of(&worktree).unwrap();
-    assert_eq!(thread.cwd, worktree.cwd);
-    // Something is written there, so that it is more than a click.
-    world.talks.keep_draft(&thread.id, "Later").unwrap();
-    assert_eq!(world.thread_of(&worktree).unwrap().id, thread.id);
-    let all = world.threads();
-    let known = main_thread(&worktree, &all).unwrap();
-    assert_eq!(known.id, thread.id);
-    let inside = Place::Worktree(Some(project.clone()), worktree.id.clone());
-    assert_eq!(world.place_of(&thread.id), inside);
+    let open = world.workspaces.add_worktree(&worktree.cwd, main).unwrap();
+    assert_eq!(open.owner(), &world.workspace.id);
+    is_refused(world.workspaces.add_worktree(&worktree.cwd, main));
+    let new = |of: &Workspace| world.talks.add(&of.id, &main_profile(), None);
+    let (inside, outside) = (new(&open).unwrap(), new(world.workspace).unwrap());
+    assert_eq!(inside.cwd, worktree.cwd);
+    assert_eq!(&outside.cwd, main);
+    for thread in [&inside, &outside] {
+        // Something is written there, so that it is more than a click.
+        world.talks.keep_draft(&thread.id, "Later").unwrap();
+        assert!(world.threads().iter().any(|it| it.id == thread.id));
+    }
+    assert_eq!(world.home_of(&inside), open.id);
+    assert_eq!(world.home_of(&outside), world.workspace.id);
+    let place = Place::Worktree(None, worktree.id.clone());
+    assert_eq!(world.place_of(&inside.id), place);
 
-    // The threads follow the worktree.
-    worktrees.assign(main, &worktree.id, None).unwrap();
-    let loose = Place::Worktree(None, worktree.id.clone());
-    assert_eq!(world.place_of(&thread.id), loose);
-    let back = worktrees.assign(main, &worktree.id, Some(&project));
-    back.unwrap();
-
+    // Its own tab does not hold it.
     let loss = worktrees.loss(main, &worktree.id).unwrap();
     worktrees.remove(main, &worktree.id, &loss, true).unwrap();
     assert!(!world.worktrees().contains(&worktree));
-    assert_eq!(world.place_of(&thread.id), Place::Project(project));
-    let gone = world.thread_of(&worktree).unwrap_err();
-    let is_unknown = matches!(gone, Error::Worktree(worktree::Error::Unknown(_)));
-    assert!(is_unknown, "{gone}");
+    let removed = world.workspaces.remove(&open.id).unwrap();
+    assert_eq!(removed.len(), 1, "the repository stays");
+    assert_eq!(world.home_of(&inside), world.workspace.id);
+    assert_eq!(world.place_of(&inside.id), Place::Workspace);
 }
 
 pub fn a_new_thread_moves_only_inside_its_workspace(

@@ -35,7 +35,6 @@ use loadable::Listing;
 use project::ProjectId;
 use transcript::FileEdit;
 use workspace::WorkspaceId;
-use worktree::WorktreeId;
 
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
@@ -46,7 +45,7 @@ pub use error::Error;
 pub use local::{LocalConversations, Setup};
 pub use model::{
     Attention, Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, attention, checked_title, main_thread, place,
+    ThreadStatus, attention, checked_title, closest, home, place,
 };
 pub use presets::{choices_of, mode_of, selected_preset};
 pub use queue::{
@@ -63,7 +62,7 @@ pub enum News {
     Changed(ThreadId),
     /// A thread in the list is another now: it is new, or has another state, name or time.
     Listed {
-        /// That of the thread.
+        /// The repository of the thread, which need not be the workspace where it is shown, see [`home`].
         workspace: WorkspaceId,
         /// As it is now. Reading the whole list for it would be slow.
         thread: Thread,
@@ -92,7 +91,8 @@ pub trait Conversations: Send + Sync {
     /// Fails when they cannot be read.
     fn profiles(&self) -> Result<Vec<Profile>, Error>;
 
-    /// The threads of the workspace, the archived ones too, the last used first.
+    /// The threads of the repository of the workspace, those of all its worktrees and the archived ones too, the
+    /// last used first. Which of them are of which workspace says [`home`].
     ///
     /// # Errors
     ///
@@ -111,7 +111,7 @@ pub trait Conversations: Send + Sync {
     /// [`Error::Unknown`] or [`Error::Gone`] when there is none. Fails when it cannot be read.
     fn read(&self, thread: &ThreadId) -> Result<ThreadDetail, Error>;
 
-    /// A new thread in the main folder of the workspace. It cannot be made directly elsewhere. It starts with
+    /// A new thread in the folder of the workspace. It cannot be made directly elsewhere. It starts with
     /// the preset, without one with the last model and effort and in the mode that asks.
     ///
     /// # Errors
@@ -120,21 +120,6 @@ pub trait Conversations: Send + Sync {
     fn add(
         &self,
         workspace: &WorkspaceId,
-        profile: &ProfileId,
-        preset: Option<&Preset>,
-    ) -> Result<Thread, Error>;
-
-    /// The main thread of a worktree. Makes it when there is none under this profile, and only then it starts
-    /// with the preset.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::NoWorktreeFolder`] when there is no thread and nowhere to make one, and when there is no
-    /// such worktree.
-    fn of_worktree(
-        &self,
-        workspace: &WorkspaceId,
-        worktree: &WorktreeId,
         profile: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error>;
@@ -186,7 +171,7 @@ pub trait Conversations: Send + Sync {
     fn keep_draft(&self, thread: &ThreadId, text: &str) -> Result<(), Error>;
 
     /// The threads that lose something when the application ends now: Claude works in them, waits for the
-    /// user, or has something running in the background. It does not wait.
+    /// user, or has something running in the background. Each is with its repository. It does not wait.
     fn busy(&self) -> Vec<(WorkspaceId, Thread)>;
 
     /// Sends a message, `mode` says when Claude gets it if it works just now. One that cannot leave at once
@@ -286,7 +271,7 @@ pub trait Conversations: Send + Sync {
         edit: &FileEdit,
     ) -> Result<Patch, transcript::Error>;
 
-    /// The workspace was removed, so every Claude in it ends. It can wait for them. The conversations stay on
+    /// The repository was removed with its worktrees, so every Claude in it ends. It can wait for them. The conversations stay on
     /// the disk.
     fn forget(&self, workspace: &WorkspaceId);
 }

@@ -1,11 +1,10 @@
-//! The page of a project: worktrees, threads, runs and what an agent gets.
+//! The page of a project: threads, runs and what an agent gets.
 
-use std::path::PathBuf;
 use thread_view::thread_icon;
 use workflow_view::run_status;
 
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
+    ActiveTheme, Disableable, Icon, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
@@ -16,16 +15,14 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, TestSupportExt, Window, assets, div, px, relative,
+    Styled, TestSupportExt, Window, assets, div, px,
 };
 use loadable::Loadable;
 use page::Scope;
-use project::{Project, ProjectId};
+use project::Project;
 use thread::Place;
 use ui::{Field, ago, confirm, failed, loading, message, open_form, row, section};
 use window::WindowState;
-use worktree::New;
-use worktree::Worktree;
 
 /// How many documents of the workspace are listed, the rest is only counted. Those of the project are all
 /// here, as nothing else leads to them.
@@ -185,50 +182,7 @@ impl ProjectView {
             })
     }
 
-    fn worktrees(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let content = match state.worktrees(cx) {
-            Loadable::Loading => loading(cx),
-            Loadable::Failed(error) => failed(
-                "retry-worktrees",
-                error,
-                self.retry(WindowState::retry_worktrees),
-            ),
-            Loadable::Ready(_) => {
-                let worktrees = state.worktrees_of(&project.id, cx);
-                if worktrees.is_empty() {
-                    message(
-                        "The project works in the main folder of the workspace.",
-                        cx,
-                    )
-                } else {
-                    v_flex()
-                        .gap_1()
-                        .children(
-                            worktrees
-                                .into_iter()
-                                .map(|it| worktree_row(it, &self.state, cx)),
-                        )
-                        .into_any_element()
-                }
-            }
-        };
-
-        let (state, id) = (self.state.clone(), project.id.clone());
-        let add = Button::new("add-worktree")
-            .xsmall()
-            .ghost()
-            .icon(IconName::Plus)
-            .label("Add worktree")
-            .tooltip("Work on the project in a folder and a branch of its own")
-            .on_click(move |_, window, cx| {
-                new_worktree(state.clone(), id.clone(), window, cx);
-            });
-        section("Worktrees", add, content).into_any_element()
-    }
-
-    /// The threads that are the main one of no worktree. Mostly there are none, and the part is not
-    /// shown.
+    /// Without any the part is not shown.
     fn threads(&self, project: &Project, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.state.read(cx);
         if !state.offers_threads() {
@@ -242,7 +196,7 @@ impl ProjectView {
                 self.retry(WindowState::retry_threads),
             ),
             Loadable::Ready(_) => {
-                let threads = state.other_threads_of(&project.id, cx);
+                let threads = state.threads_of(&project.id, cx);
                 if threads.is_empty() {
                     return None;
                 }
@@ -277,7 +231,7 @@ impl ProjectView {
             }
         };
 
-        Some(section("Other threads", div(), content).into_any_element())
+        Some(section("Threads", div(), content).into_any_element())
     }
 
     fn runs(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
@@ -453,50 +407,6 @@ fn edit_project(
     );
 }
 
-/// A branch that exists is checked out, another one is made.
-fn new_worktree(
-    state: Entity<WindowState>,
-    project: ProjectId,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    state.read(cx).note("open form", "new worktree");
-    let field = |label, placeholder| Field {
-        label,
-        placeholder,
-        value: String::new(),
-    };
-    let fields = vec![
-        field("Branch", "invoice-export, a new one or one that exists"),
-        field(
-            "A new branch begins at",
-            "The last commit of the main folder",
-        ),
-        field("Folder", ".claude/worktrees, by the name of the branch"),
-    ];
-    open_form(
-        "New worktree",
-        "Add",
-        fields,
-        move |mut values, cx| {
-            let mut last = || {
-                let value = values.pop().unwrap_or_default();
-                Some(value.trim().to_string()).filter(|it| !it.is_empty())
-            };
-            let (folder, from) = (last(), last());
-            let new = New {
-                project: project.clone(),
-                branch: last().unwrap_or_default(),
-                from,
-                folder: folder.map(PathBuf::from),
-            };
-            state.update(cx, |state, cx| state.add_worktree(new, cx))
-        },
-        window,
-        cx,
-    );
-}
-
 /// A return from the archive takes nothing away, so it asks only before archiving.
 fn archive_project(
     state: Entity<WindowState>,
@@ -525,126 +435,6 @@ fn archive_project(
     );
 }
 
-/// A worktree with its main thread, a click opens that. One in no project offers to be put in one.
-pub fn worktree_row(
-    worktree: &Worktree,
-    state: &Entity<WindowState>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let data = state.read(cx);
-    let thread = data.main_thread_of(worktree, cx);
-    let is_removed = data.is_removed(&worktree.id, cx);
-    let id = |action: &str| SharedString::from(format!("{action}-{}", worktree.id));
-    let tag = |text: &'static str| Tag::warning().outline().small().child(text);
-    let (opening, removing) = (state.clone(), state.clone());
-    let (opened, removed) = (worktree.id.clone(), worktree.id.clone());
-
-    row(id("worktree"), cx)
-        .test_support()
-        .when(worktree.missing || is_removed, |this| this.opacity(0.6))
-        .when(!is_removed, |this| {
-            this.cursor_pointer()
-                .hover(|this| this.bg(cx.theme().muted))
-                .on_click(move |_, _, cx| {
-                    opening.update(cx, |state, cx| {
-                        state.open_worktree(opened.clone(), cx);
-                    });
-                })
-        })
-        .child(Icon::new(assets::IconName::GitBranch).small())
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(worktree.branch.clone()))
-                .child(
-                    div()
-                        .text_xs()
-                        .truncate()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(worktree.cwd.display().to_string()),
-                ),
-        )
-        .children(thread.map(|thread| {
-            h_flex()
-                .max_w(relative(0.5))
-                .min_w_0()
-                .gap_2()
-                .child(thread_icon(thread.status, cx).small())
-                .child(div().min_w_0().truncate().child(thread.title.clone()))
-                .child(message(ago(thread.modified), cx))
-        }))
-        .when(worktree.missing, |this| {
-            this.child(tag("The folder is missing"))
-        })
-        .when(worktree.locked.is_some(), |this| this.child(tag("Locked")))
-        .when(is_removed, |this| this.child(message("Removing…", cx)))
-        .when(worktree.project.is_none() && !is_removed, |this| {
-            this.child(move_to_project(worktree, state, cx))
-        })
-        .when(!is_removed, |this| {
-            this.child(
-                Button::new(id("remove"))
-                    .xsmall()
-                    .ghost()
-                    .icon(assets::IconName::Trash)
-                    .tooltip("Remove the worktree, first it says what would be lost")
-                    .on_click(move |_, _, cx| {
-                        // A click would open the worktree as well.
-                        cx.stop_propagation();
-                        removing.update(cx, |state, cx| {
-                            state.remove_worktree(&removed, cx);
-                        });
-                    }),
-            )
-        })
-}
-
-fn move_to_project(
-    worktree: &Worktree,
-    state: &Entity<WindowState>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let projects = state.read(cx).projects(cx).items().iter();
-    let projects = projects.filter(|it| !it.archived);
-    let projects: Vec<_> = projects
-        .map(|it| (it.id.clone(), it.name.clone()))
-        .collect();
-    let (state, moved) = (state.clone(), worktree.id.clone());
-    let button = SharedString::from(format!("move-{}", worktree.id));
-    // The click that opens the menu must not open the worktree.
-    div()
-        .id(SharedString::from(format!("move-place-{}", worktree.id)))
-        .on_click(|_, _, cx| cx.stop_propagation())
-        .child(
-            Button::new(button)
-                .xsmall()
-                .ghost()
-                .label("Move to project")
-                .tooltip("Put the worktree and its threads in a project")
-                .disabled(projects.is_empty())
-                .dropdown_caret(true)
-                .dropdown_menu(move |menu, _, _| {
-                    projects.iter().fold(menu, |menu, (id, name)| {
-                        let (state, moved) = (state.clone(), moved.clone());
-                        let id = id.clone();
-                        menu.item(PopupMenuItem::new(name.clone()).on_click(
-                            move |_, _, cx| {
-                                state.update(cx, |state, cx| {
-                                    let project = Some(id.clone());
-                                    state.assign_worktree(
-                                        moved.clone(),
-                                        project,
-                                        cx,
-                                    );
-                                });
-                            },
-                        ))
-                    })
-                }),
-        )
-}
-
 impl Render for ProjectView {
     fn render(
         &mut self,
@@ -670,7 +460,6 @@ impl Render for ProjectView {
                 .gap_6()
                 .pb_4()
                 .child(self.header(project, cx))
-                .child(self.worktrees(project, cx))
                 .children(self.threads(project, cx))
                 .when(state.offers_workflows(), |this| {
                     this.child(self.runs(project, cx))

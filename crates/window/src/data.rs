@@ -152,17 +152,27 @@ pub(crate) struct TabOf {
 pub(crate) enum Leaving {
     Tab(TabOf),
     Terminal(terminal::Id),
+    /// With the worktrees of it that are open. The folders stay.
     RemovedWorkspace(WorkspaceId),
-    RemovedWorktree(RemovedWorktree),
+    RemovedWorktree(Box<RemovedWorktree>),
     Window,
 }
 
-/// A worktree that is to go, and what the user has agreed to.
+/// A worktree that is to go from the disk, and what the user has agreed to.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RemovedWorktree {
-    pub worktree: Worktree,
+    /// Its tab.
+    pub workspace: Workspace,
     /// What goes with it, and whether its branch goes too. `None` until the user has answered.
-    pub agreed: Option<(Loss, bool)>,
+    pub agreed: Option<Agreed>,
+}
+
+/// The user knows what is lost with the worktree.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Agreed {
+    pub worktree: Worktree,
+    pub loss: Loss,
+    pub with_branch: bool,
 }
 
 /// Texts, the work of Claude or a program in a terminal would be lost, so the user is asked first.
@@ -276,8 +286,6 @@ pub(crate) struct OpenDiff {
 pub(crate) struct Left {
     /// The id of the thread in the panel, `None` when that was closed.
     pub thread: Option<String>,
-    /// The folder of the worktree that the tools work over, `None` is the main one.
-    pub root: Option<PathBuf>,
 }
 
 /// What is open in one workspace, and where the user is in it. It stays as it is while another workspace is
@@ -305,13 +313,6 @@ pub struct Desk {
     /// The id of the thread that was in the panel last, in the last run too. `None` when it was closed.
     pub(crate) last_thread: Option<String>,
 
-    /// The worktree that the Explorer, search, git, tasks and new terminals work over. `None` is
-    /// the main folder of the workspace.
-    pub root: Option<WorktreeId>,
-    /// Its folder.
-    pub(crate) root_cwd: Option<PathBuf>,
-    /// The folder that is to be the root once the worktrees are known, such as after a start.
-    pub(crate) wanted_root: Option<PathBuf>,
     /// The tabs of files, diffs and workflows.
     pub tabs: Vec<EditorTab>,
     /// The index of the selected one. `None` is the tab of the page.
@@ -329,7 +330,7 @@ pub struct Desk {
 
     /// What the next run of a workflow will work over.
     pub run_project: Option<ProjectId>,
-    /// The worktree of that project, `None` is the main folder.
+    /// The worktree of the repository, `None` is the main folder.
     pub run_worktree: Option<WorktreeId>,
     /// The run that is open on the page of its workflow.
     pub(crate) run: Option<RunId>,
@@ -390,18 +391,22 @@ impl Desk {
             .is_some_and(|it| it.id == *workspace)
     }
 
+    /// Whether it goes away when this workspace is removed from the list: a worktree goes with its repository.
+    pub(crate) fn goes_with(&self, workspace: &WorkspaceId) -> bool {
+        let own = self.workspace.as_ref();
+        own.is_some_and(|it| it.id == *workspace || it.owner() == workspace)
+    }
+
     /// Whether something is open from the folder, or the tools work over it.
     pub(crate) fn is_over(&self, cwd: &Path) -> bool {
         self.workspace.as_ref().is_some_and(|it| it.cwd == cwd)
-            || self.root_cwd.as_deref() == Some(cwd)
             || self.tabs.iter().any(|it| it.cwd == cwd)
     }
 
-    /// The folder the tools work over: the selected worktree, or else the main folder.
+    /// The folder the tools work over.
     #[must_use]
     pub fn cwd(&self) -> Option<PathBuf> {
-        let root = self.root_cwd.as_ref();
-        root.or(self.workspace.as_ref().map(|it| &it.cwd)).cloned()
+        self.workspace.as_ref().map(|it| it.cwd.clone())
     }
 
     /// The selected tab, `None` when it is that of the page.
@@ -415,11 +420,6 @@ impl Desk {
     pub fn active_path(&self) -> Option<PathBuf> {
         let tab = self.active_tab().filter(|it| it.path != EditorTab::ALL)?;
         Some(tab.cwd.join(&tab.path))
-    }
-
-    /// The folder of the worktree that is the root, for the next start.
-    pub(crate) fn root_folder(&self) -> Option<PathBuf> {
-        self.root_cwd.clone().or_else(|| self.wanted_root.clone())
     }
 
     /// The thread that is seen in the panel.
@@ -454,10 +454,6 @@ impl Desk {
     pub(crate) fn forget_worktree(&mut self, worktree: &Worktree) {
         if self.run_worktree.as_ref() == Some(&worktree.id) {
             self.run_worktree = None;
-        }
-        if self.root_cwd.as_ref() == Some(&worktree.cwd) {
-            self.root = None;
-            self.root_cwd = None;
         }
     }
 
@@ -495,7 +491,6 @@ impl Desk {
     fn only_files(self) -> Self {
         Self {
             panel: self.panel.of_new(),
-            wanted_root: self.root_folder(),
             workspace: self.workspace,
             tabs: self.tabs,
             tab: self.tab,
@@ -538,11 +533,10 @@ impl Data {
                 self.parked.remove(known)
             } else {
                 let left = id.and_then(|it| self.left.remove(it.as_str()));
-                let Left { thread, root } = left.unwrap_or_default();
+                let Left { thread } = left.unwrap_or_default();
                 Desk {
                     panel: before.panel.of_new(),
                     last_thread: thread,
-                    wanted_root: root,
                     ..Desk::default()
                 }
             };
@@ -574,7 +568,7 @@ impl Data {
             "bottom_open": self.is_bottom_open,
             "thread": self.selected_thread.as_ref().map(ThreadId::as_str),
             "thread_open": self.is_thread_open,
-            "root": self.root.as_ref().map(WorktreeId::as_str),
+            "main": self.workspace.as_ref().map(|it| it.main.display().to_string()),
             "tabs": self.tabs.iter().map(|it| format!("{:?} {}", it.kind, it.path)).collect::<Vec<_>>(),
             "tab": self.tab,
             "history": [self.back.len(), self.forward.len()],

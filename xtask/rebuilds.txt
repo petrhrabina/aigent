@@ -34,7 +34,7 @@ paths 38 app claude_agent db diagnostics diff_view document document_view explor
 plugin 15 app diff_view document_view fake_world lsp_view overview project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view
 process 28 app claude_agent diff_view document document_view fake_world git git_view grammars lsp lsp_view overview plugin project_view search_view settings_view sidebar taskfile terminal terminal_view thread thread_view transcript window workbench workflow workflow_view worktree
 project 21 app diff_view document_view fake_world lsp_view overview page page_view project_view record search_view settings_view sidebar terminal_view thread thread_view window workbench workflow workflow_view worktree
-project_view 4 app overview sidebar workbench
+project_view 3 app sidebar workbench
 pty 16 app diff_view document_view fake_world lsp_view overview project_view search_view settings_view sidebar terminal terminal_view thread_view window workbench workflow_view
 record 19 app diff_view document_view fake_world lsp_view overview page page_view project_view search_view settings_view sidebar terminal_view thread thread_view window workbench workflow workflow_view
 release_channel 19 app diff_view document document_view fake_world lsp lsp_view meta overview plugin project_view search_view settings_view sidebar terminal_view thread_view window workbench workflow_view

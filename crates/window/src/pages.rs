@@ -110,7 +110,7 @@ impl WindowState {
     /// The pages follow what is in the window.
     pub(crate) fn show_pages(&self, cx: &mut Context<Self>) {
         let Some(pages) = &self.pages else { return };
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let workspace = self.data.workspace.as_ref().map(|it| it.owner().clone());
         let project = self.data.project.clone();
         let open = match &self.data.view {
             View::Page { scope, id, .. } => Some((scope.clone(), id.clone())),
@@ -170,7 +170,8 @@ impl WindowState {
                 let inner = path
                     .strip_prefix(PROJECTS)
                     .and_then(|it| it.strip_prefix('/'));
-                let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+                let workspace =
+                    self.data.workspace.as_ref().map(|it| it.owner().clone());
                 let (scope, id) = match (inner, scope, workspace) {
                     (Some(id), scope @ Scope::Project(_), _) => {
                         (scope, id.to_string())

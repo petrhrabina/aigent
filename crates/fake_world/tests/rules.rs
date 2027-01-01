@@ -41,6 +41,12 @@ fn workspace(id: &str) -> Workspace {
     all.find(|it| it.id.as_str() == id).unwrap()
 }
 
+/// Pages and workflows are theirs, never of a worktree.
+fn repositories(world: &FakeWorld) -> Vec<Workspace> {
+    let all = workspace::Store::list(world).unwrap().into_iter();
+    all.filter(|it| !it.is_worktree()).collect()
+}
+
 fn talks(world: &FakeWorld) -> &dyn Conversations {
     world
 }
@@ -58,6 +64,7 @@ fn rules_of<'a>(world: &'a FakeWorld, workspace: &'a Workspace) -> World<'a> {
         talks: world,
         projects: world,
         worktrees: world,
+        workspaces: world,
         workspace,
     }
 }
@@ -144,10 +151,10 @@ fn projects_are_named_described_and_archived() {
 }
 
 #[test]
-fn a_worktree_has_one_main_thread_which_survives_it() {
+fn a_worktree_has_threads_of_its_own_which_survive_it() {
     let (world, workspace) = (world(), workspace(AIGENT));
     let rules = rules_of(&world, &workspace);
-    project_rules::a_worktree_has_one_main_thread_which_survives_it(rules);
+    project_rules::a_worktree_has_threads_of_its_own_which_survive_it(rules);
 }
 
 #[test]
@@ -176,7 +183,7 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
 }
 
 #[test]
-fn each_worktree_of_the_world_has_one_main_thread() {
+fn each_worktree_of_the_world_has_a_thread() {
     let world = world();
     let main = ProfileId::new("main");
     let worktrees = worktrees_of_aigent(&world);
@@ -185,11 +192,6 @@ fn each_worktree_of_the_world_has_one_main_thread() {
         let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
         assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
     }
-    let missing = worktrees.iter().find(|it| it.missing).unwrap();
-    let error = talks(&world)
-        .of_worktree(&aigent(), &missing.id, &main, None)
-        .unwrap_err();
-    assert!(error.is_refusal(), "{error}");
 }
 
 #[test]
@@ -386,7 +388,7 @@ fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
 fn every_page_can_be_read_but_the_one_that_is_broken() {
     let world = world();
     let mut broken = Vec::new();
-    for workspace in workspace::Store::list(&world).unwrap() {
+    for workspace in repositories(&world) {
         let projects = project::Store::list(&world, &workspace.cwd).unwrap();
         let projects = projects.into_iter().map(|it| Scope::Project(it.id));
         for scope in projects.chain([Scope::Workspace(workspace.id)]) {
@@ -470,7 +472,7 @@ fn what_is_written_down_is_what_runs() {
     let engine: &dyn Engine = &world;
     let research = project(&world, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
-    let workspaces = workspace::Store::list(&world).unwrap();
+    let workspaces = repositories(&world);
     for workspace in &workspaces {
         for workflow in engine.workflows(&workspace.id).unwrap().items {
             let known = engine.definition(&workflow.id).unwrap();
