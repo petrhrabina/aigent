@@ -331,6 +331,18 @@ key     = "cmd-alt-y"
 action  = "thread::DenyRequest"
 context = "ThreadRequest"
 
+# In the message to Claude. Enter sends it after the turn that runs.
+
+[[keys]]
+key     = "cmd-shift-enter"
+action  = "thread::SendNow"
+context = "ThreadMessage"
+
+[[keys]]
+key     = "cmd-alt-enter"
+action  = "thread::SendToQueue"
+context = "ThreadMessage"
+
 # In a terminal.
 
 [[keys]]

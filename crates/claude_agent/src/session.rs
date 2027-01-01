@@ -311,14 +311,16 @@ impl Session {
             .await
     }
 
-    /// Stops what Claude does now. The session goes on.
+    /// Stops what Claude does now. The session goes on. Messages that Claude has not read yet are taken back,
+    /// each of them is told by [`Message::Other`] of the type `command_lifecycle` with the state `cancelled`.
     ///
     /// # Errors
     ///
     /// [`Error::Refused`](crate::Error::Refused) when the session is over.
     /// [`Error::Ended`](crate::Error::Ended) when the program with the SDK has ended.
     pub async fn interrupt(&self) -> Result<()> {
-        self.order("interrupt", json!([])).await
+        self.order("interrupt", json!([{ "cancelQueued": true }]))
+            .await
     }
 
     /// Takes another model, or the default one, for the next answers.

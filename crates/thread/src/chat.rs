@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use git::Patch;
 
-use crate::Error;
+use crate::{Error, Moment, Queue};
 
 /// What Claude knows about the conversation besides its items.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,8 +20,10 @@ pub struct Chat {
     /// What Claude asks about, it does not go on until it gets an answer. The first one is to be answered,
     /// subagents can ask meanwhile, so the others wait for it.
     pub requests: Vec<Request>,
-    /// What waits until it finishes.
+    /// What waits until it can be sent.
     pub queue: Queue,
+    /// By it [`Queue::waits_for`] says what for.
+    pub moment: Moment,
     /// How it is with the Claude itself.
     pub claude: ClaudeState,
     /// What was decided without the user, who should know of it. The next message takes it away.
@@ -254,24 +256,6 @@ pub enum Decision {
     /// The labels of the choices or the words of the user, for each of the questions in their order. An
     /// empty one was left without an answer.
     Answers(Vec<Vec<String>>),
-}
-
-/// The messages written while Claude works, they are sent one by one after its answers.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Queue {
-    /// In the order in which they are sent.
-    pub messages: Vec<Queued>,
-    /// Why they wait for the user instead, such as after an error.
-    pub held: Option<String>,
-}
-
-/// A message that waits.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Queued {
-    /// Stays the same while the others are sent.
-    pub id: u64,
-    /// As it was written.
-    pub text: String,
 }
 
 /// Whether the message is a command of Claude Code that begins another conversation. A thread is one

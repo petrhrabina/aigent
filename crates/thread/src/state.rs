@@ -19,8 +19,8 @@ use worktree::{Worktree, WorktreeId};
 
 use crate::{
     Attention, ChatOption, ClaudeState, Conversations, Decision, Error, News,
-    Profile, Thread, ThreadDetail, ThreadId, ThreadStatus, attention, begins_anew,
-    main_thread,
+    Profile, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, attention,
+    begins_anew, main_thread,
 };
 
 /// The changes of a conversation are gathered for this long, so a streamed answer is drawn 33 times a second
@@ -883,9 +883,11 @@ impl Threads {
         &mut self,
         thread: ThreadId,
         text: String,
+        mode: SendMode,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), Error>> {
-        note("send message", format!("{thread}, {} bytes", text.len()));
+        let size = text.len();
+        note("send message", format!("{thread}, {mode:?}, {size} bytes"));
         if begins_anew(&text) {
             self.keep_draft(thread, String::new(), cx);
             self.add(cx);
@@ -897,7 +899,7 @@ impl Threads {
             "The message was not sent",
             "send_message",
             thread.to_string(),
-            move |it| it.send(&thread, &text),
+            move |it| it.send(&thread, &text, mode),
             cx,
         )
     }
@@ -979,6 +981,19 @@ impl Threads {
         )
     }
 
+    /// Takes all messages out of the queue.
+    pub fn clear_queue(&mut self, thread: ThreadId, cx: &mut Context<Self>) {
+        note("clear queue", &thread);
+        self.change_open(
+            "The messages were not taken back",
+            "clear_queue",
+            thread.to_string(),
+            move |it| it.clear_queue(&thread),
+            cx,
+        )
+        .detach();
+    }
+
     /// Moves a message of the queue before the one that is ahead of it.
     pub fn raise_queued(
         &mut self,
@@ -998,7 +1013,7 @@ impl Threads {
         .detach();
     }
 
-    /// Sends a message of the queue at once. An answer that is being written ends by it.
+    /// Sends a message of the queue now, an answer that is being written takes it in.
     pub fn send_queued(
         &mut self,
         thread: ThreadId,

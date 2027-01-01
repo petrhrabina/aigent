@@ -506,6 +506,49 @@ fn a_message_sent_before_the_end_leaves_the_numbers_where_they_belong() {
 }
 
 #[test]
+fn a_message_read_inside_of_a_turn_does_not_end_it() {
+    let bash = json!({ "command": "ls" });
+    let first = [
+        says(2, "m1", None, &call("t1", "Bash", &bash)),
+        result_of(3, "t1", None, "a.txt", false),
+    ];
+    let last = says(5, "m2", None, &text("Both"));
+    let mut live = Reader::default();
+    live.sent("u1", "First", time(1));
+    read(&mut live, &first);
+    assert_eq!(live.last_answer(), None);
+    assert_eq!(live.taken_in("u2", "And this", time(4)), ids(&["u2"]));
+    assert_eq!(live.taken_in("u2", "And this", time(4)), ids(&[]));
+    read(&mut live, std::slice::from_ref(&last));
+    read(
+        &mut live,
+        &[turn_end(&json!({ "user_message_uuid": "u1" }))],
+    );
+    assert_eq!(live.last_answer(), Some("Both"));
+    let ends = contents(&live);
+    let ends = ends
+        .iter()
+        .filter(|it| matches!(it, ItemContent::TurnEnd(_)));
+    assert_eq!(ends.count(), 1);
+
+    let mut taken = json!({
+        "type": "user", "uuid": "u2", "timestamp": stamp(4), "is_mid_turn": true,
+        "message": { "role": "user", "content": "And this" },
+    });
+    let stored = |taken: &Value| {
+        let [call, result] = first.clone();
+        let asked = told(1, "u1", None, &json!("First"));
+        Reader::stored(&[asked, call, result, message(taken.clone()), last.clone()])
+    };
+    assert_eq!(
+        without_numbers(stored(&taken).items()),
+        without_numbers(live.items())
+    );
+    taken["is_mid_turn"] = json!(false);
+    assert_eq!(stored(&taken).items().len(), live.items().len() + 1);
+}
+
+#[test]
 fn a_command_of_claude_code_is_answered_and_does_not_fail() {
     // `/context`: Claude Code answers by itself, with the same model as when it tells of an error.
     let own = |command: &str| {

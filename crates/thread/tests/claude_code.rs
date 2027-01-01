@@ -19,11 +19,14 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use ::thread::{
-    ChatOption, Decision, Mode, ProfileId, Request, RequestKind, Thread,
-    ThreadDetail, ThreadId, ThreadStatus,
+    Chat, ChatOption, Decision, Hold, Mode, ProfileId, Queued, Request, RequestKind,
+    SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus,
 };
 use ::thread::{ClaudeSettings, Conversations as _};
+use claude_agent::{Event, Message, Options};
 use fake_api::{FakeApi, Reply, text};
+use futures::StreamExt as _;
+use futures::executor::block_on;
 use home::Home;
 use process::Environment;
 use project::Store as _;
@@ -50,9 +53,12 @@ fn program(root: &Path, api: &FakeApi) -> PathBuf {
     fs::create_dir_all(&home).unwrap();
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let mut lines = vec!["#!/bin/bash".to_string()];
-    // Those of this process, the SDK adds others under the same names.
+    // Those of this process, the SDK adds others under the same names. Two of them have the same value
+    // in a session of Claude Code, so they would be lost.
     let own = env::vars().filter(|(name, _)| {
-        name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE")
+        (name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE"))
+            && name != "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
+            && name != "CLAUDE_CODE_SDK_READS_SESSION_STATE"
     });
     lines.extend(own.map(|(name, value)| {
         format!("[ \"${name}\" = {} ] && unset {name}", quote(&value))
@@ -117,11 +123,28 @@ impl Test {
         self.home.talks.read(id).unwrap()
     }
 
+    fn send(&self, id: &ThreadId, text: &str, mode: SendMode) {
+        self.home.talks.send(id, text, mode).unwrap();
+    }
+
+    fn queue(&self, id: &ThreadId) -> Vec<String> {
+        let queue = self.detail(id).chat.unwrap().queue;
+        queue.messages.into_iter().map(|it| it.text).collect()
+    }
+
     fn wait(&self, id: &ThreadId, status: ThreadStatus) -> ThreadDetail {
+        self.wait_for(id, |it| it.thread.status == status)
+    }
+
+    fn wait_for(
+        &self,
+        id: &ThreadId,
+        is_it: impl Fn(&ThreadDetail) -> bool,
+    ) -> ThreadDetail {
         let started = Instant::now();
         loop {
             let detail = self.detail(id);
-            if detail.thread.status == status {
+            if is_it(&detail) {
                 return detail;
             }
             assert!(started.elapsed() < LIMIT, "{detail:?}");
@@ -167,7 +190,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
         .id;
     test.home.talks.watch(Some(&id));
     test.home.talks.start(&id).unwrap();
-    test.home.talks.send(&id, "Write the total").unwrap();
+    test.send(&id, "Write the total", SendMode::AfterTurn);
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
     let RequestKind::Permission(permission) = &request.kind else {
@@ -186,7 +209,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
 
     api.plan(write(&file, "toolu_2"));
     api.plan(text("It is written"));
-    test.home.talks.send(&id, "Do write it").unwrap();
+    test.send(&id, "Do write it", SendMode::AfterTurn);
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
     test.home
@@ -224,7 +247,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     test.home.talks.put_away(&id, true).unwrap();
     assert!(test.threads()[0].archived);
     api.plan(text("You wanted the total"));
-    test.home.talks.send(&id, "What did I want?").unwrap();
+    test.send(&id, "What did I want?", SendMode::AfterTurn);
     let detail = test.wait(&id, ThreadStatus::Idle);
     assert_eq!(answers(&detail).last().unwrap(), "You wanted the total");
     let told = api.requests().last().unwrap()["messages"].to_string();
@@ -232,7 +255,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert!(!test.threads()[0].archived);
 
     // What the API refuses is a failure of the turn, and the thread goes on after it.
-    test.home.talks.send(&id, "And now?").unwrap();
+    test.send(&id, "And now?", SendMode::AfterTurn);
     let detail = test.wait(&id, ThreadStatus::Failed);
     let has_reason = detail.items.iter().any(|item| {
         matches!(&item.content, ItemContent::Error(content) if content.contains("Refused by the test"))
@@ -240,7 +263,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     assert!(has_reason, "{:?}", detail.items);
     // An answer without an end is stopped.
     api.plan(Reply::Endless("Let me think"));
-    test.home.talks.send(&id, "Go on").unwrap();
+    test.send(&id, "Go on", SendMode::AfterTurn);
     let started = Instant::now();
     while answers(&test.detail(&id)).last().unwrap() != "Let me think" {
         assert!(started.elapsed() < LIMIT);
@@ -311,7 +334,7 @@ fn a_plan_is_approved_and_the_choices_hold() {
     choose(ChatOption::Mode(Mode::Plan));
     choose(ChatOption::Model(Some("sonnet".into())));
     choose(ChatOption::Effort(Some("low".into())));
-    test.home.talks.send(&id, "Plan it").unwrap();
+    test.send(&id, "Plan it", SendMode::AfterTurn);
     test.wait(&id, ThreadStatus::Idle);
     let request = api.requests()[0].clone();
     assert!(request["model"].as_str().unwrap().contains("sonnet"));
@@ -327,7 +350,7 @@ fn a_plan_is_approved_and_the_choices_hold() {
     api.plan(call("t1", "Write", &content));
     api.plan(call("t2", "ExitPlanMode", &json!({})));
     api.plan(text("I do it"));
-    test.home.talks.send(&id, "Go on").unwrap();
+    test.send(&id, "Go on", SendMode::AfterTurn);
     let request = asked(test.wait(&id, ThreadStatus::Waiting));
     assert_eq!(request.kind, RequestKind::Plan("1. **Do** it".into()));
     assert_eq!(chat(&test).options.mode, Mode::Plan);
@@ -354,7 +377,7 @@ fn a_plan_is_approved_and_the_choices_hold() {
     assert_eq!(options.model.as_deref(), Some("sonnet"));
     assert_eq!(options.effort.as_deref(), Some("low"));
     api.plan(text("Yes"));
-    test.home.talks.send(&id, "Still?").unwrap();
+    test.send(&id, "Still?", SendMode::AfterTurn);
     test.wait(&id, ThreadStatus::Idle);
     let request = api.requests().last().unwrap().clone();
     assert!(request["model"].as_str().unwrap().contains("sonnet"));
@@ -371,7 +394,7 @@ fn commands_of_claude_code_stay_in_one_thread() {
         if message == "Second" {
             api.plan(text("Two"));
         }
-        test.home.talks.send(&id, message).unwrap();
+        test.send(&id, message, SendMode::AfterTurn);
         test.wait(&id, ThreadStatus::Idle);
     }
     let lines = lines(&test.detail(&id));
@@ -388,46 +411,15 @@ fn commands_of_claude_code_stay_in_one_thread() {
     assert_eq!(lines[6], "user: /context");
     assert!(lines[7].contains("Context Usage"), "{lines:#?}");
     assert_eq!(lines[8..], ["Done", "user: Second", "claude: Two", "Done"]);
-    let refused = test.home.talks.send(&id, "/clear").unwrap_err();
+    let refused = test
+        .home
+        .talks
+        .send(&id, "/clear", SendMode::AfterTurn)
+        .unwrap_err();
     assert!(refused.to_string().contains("new thread"));
     drop(test);
     let threads = open(&root, &api).threads();
     assert_eq!(threads.len(), 1, "{threads:#?}");
-}
-
-#[test]
-fn a_message_at_once_ends_the_answer_and_the_queue_goes_on() {
-    let (_folder, root) = folder();
-    let api =
-        FakeApi::start([Reply::Endless("Let me think"), text("Two"), text("Three")]);
-    let test = open(&root, &api);
-    let id = begin(&test);
-    test.home.talks.send(&id, "First").unwrap();
-    let started = Instant::now();
-    while answers(&test.detail(&id)) != ["Let me think"] {
-        assert!(started.elapsed() < LIMIT);
-        thread::sleep(Duration::from_millis(10));
-    }
-    test.home.talks.send(&id, "Later").unwrap();
-    test.home.talks.send(&id, "Now").unwrap();
-    let queue = test.detail(&id).chat.unwrap().queue.messages;
-    test.home.talks.send_queued(&id, queue[1].id).unwrap();
-    let detail = test.wait(&id, ThreadStatus::Idle);
-    assert_eq!(
-        lines(&detail),
-        [
-            "user: First",
-            "claude: Let me think",
-            "Stopped",
-            "Stopped",
-            "user: Now",
-            "claude: Two",
-            "Done",
-            "user: Later",
-            "claude: Three",
-            "Done"
-        ]
-    );
 }
 
 #[test]
@@ -555,7 +547,7 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
         .unwrap()
         .id;
     test.home.talks.watch(Some(&id));
-    test.home.talks.send(&id, "Write the total").unwrap();
+    test.send(&id, "Write the total", SendMode::AfterTurn);
     // The first question is that before the file, so the page was read without one.
     let asked = test.wait(&id, ThreadStatus::Waiting);
     let request = asked.chat.unwrap().requests.remove(0);
@@ -571,4 +563,206 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
         .unwrap();
     test.wait(&id, ThreadStatus::Idle);
     assert!(!file.exists());
+}
+
+/// Runs until there is the file `go`.
+fn waiting_command(id: &str, is_apart: bool) -> Reply {
+    let command = "while [ ! -f go ]; do sleep 0.05; done";
+    let input = json!({ "command": command, "description": "Wait", "run_in_background": is_apart });
+    call(id, "Bash", &input)
+}
+
+/// Sends the message and lets Claude run its command.
+fn run_command(test: &Test, id: &ThreadId, message: &str) {
+    test.send(id, message, SendMode::AfterTurn);
+    let request = asked(test.wait(id, ThreadStatus::Waiting));
+    let answer = test.home.talks.answer(id, &request.id, &Decision::Allow);
+    answer.unwrap();
+}
+
+/// What was said, without the tools.
+fn talk(detail: &ThreadDetail) -> Vec<String> {
+    let mut lines = lines(detail);
+    lines.retain(|it| !it.starts_with("Tool"));
+    lines
+}
+
+#[test]
+fn a_message_goes_into_the_turn_and_stays_there_after_a_restart() {
+    let (_folder, root) = folder();
+    let api = FakeApi::start([waiting_command("t1", false), text("Both are done")]);
+    let test = open(&root, &api);
+    let id = begin(&test);
+    run_command(&test, &id, "First");
+    test.send(&id, "And this", SendMode::Now);
+    let is_given = |it: &Chat| it.queue.messages.iter().all(Queued::is_given);
+    test.wait_for(&id, |it| is_given(it.chat.as_ref().unwrap()));
+    assert_eq!(talk(&test.detail(&id)), ["user: First"]);
+    assert_eq!(test.queue(&id), ["And this"]);
+
+    fs::write(root.join("app/go"), "").unwrap();
+    let live = test.wait(&id, ThreadStatus::Idle);
+    let expected = [
+        "user: First",
+        "user: And this",
+        "claude: Both are done",
+        "Done",
+    ];
+    assert_eq!(talk(&live), expected);
+    assert_eq!(test.queue(&id), [] as [&str; 0]);
+    let requests = api.requests();
+    assert_eq!(requests.len(), 2, "there is one turn");
+    assert!(requests[1]["messages"].to_string().contains("And this"));
+    drop(test);
+
+    let test = open(&root, &api);
+    test.threads();
+    let ids = |detail: &ThreadDetail| {
+        let items = detail.items.iter();
+        items.map(|it| it.id.clone()).collect::<Vec<_>>()
+    };
+    let stored = test.detail(&id);
+    assert_eq!(talk(&stored), expected);
+    assert_eq!(ids(&stored), ids(&live));
+}
+
+#[test]
+fn a_stop_gives_back_what_claude_has_not_read() {
+    let (_folder, root) = folder();
+    let api = FakeApi::start([waiting_command("t1", false)]);
+    let test = open(&root, &api);
+    let id = begin(&test);
+    run_command(&test, &id, "First");
+    test.send(&id, "And this", SendMode::Now);
+    test.wait_for(&id, |it| {
+        let queue = &it.chat.as_ref().unwrap().queue;
+        queue.messages.iter().all(Queued::is_given)
+    });
+    test.home.talks.stop(&id).unwrap();
+    test.wait(&id, ThreadStatus::Idle);
+    let queue = test.detail(&id).chat.unwrap().queue;
+    assert_eq!(queue.held, Some("Claude was stopped"));
+    assert!(!queue.messages[0].is_given());
+
+    // It goes on after the next one, which is alone.
+    api.plan(text("Two"));
+    api.plan(text("Three"));
+    test.send(&id, "Second", SendMode::AfterTurn);
+    test.wait_for(&id, |it| answers(it).len() == 2);
+    let detail = test.wait(&id, ThreadStatus::Idle);
+    let expected = [
+        "user: Second",
+        "claude: Two",
+        "Done",
+        "user: And this",
+        "claude: Three",
+        "Done",
+    ];
+    let said = talk(&detail);
+    assert_eq!(said[said.len() - 6..], expected);
+    let second = api.requests()[1]["messages"].to_string();
+    assert!(!second.contains("And this"), "{second}");
+}
+
+#[test]
+fn a_message_can_be_taken_back_from_claude_code() {
+    let (_folder, root) = folder();
+    let api = FakeApi::start([waiting_command("t1", false), text("Done")]);
+    let test = open(&root, &api);
+    let id = begin(&test);
+    test.send(&id, "First", SendMode::AfterTurn);
+    let request = asked(test.wait(&id, ThreadStatus::Waiting));
+    test.send(&id, "Not this", SendMode::Now);
+    let message = test.detail(&id).chat.unwrap().queue.messages.remove(0);
+    assert!(!message.is_given(), "it waits for the answer of the user");
+    let talks = &test.home.talks;
+    talks.answer(&id, &request.id, &Decision::Allow).unwrap();
+    // Claude has it from then on, though its command says nothing for long.
+    let message = test.detail(&id).chat.unwrap().queue.messages.remove(0);
+    assert!(message.is_given());
+    let taken = test.home.talks.take_queued(&id, message.id).unwrap();
+    assert_eq!(taken, "Not this");
+    fs::write(root.join("app/go"), "").unwrap();
+    let detail = test.wait(&id, ThreadStatus::Idle);
+    assert_eq!(talk(&detail), ["user: First", "claude: Done", "Done"]);
+    assert!(!json!(api.requests()).to_string().contains("Not this"));
+}
+
+#[test]
+fn the_queue_waits_for_a_command_in_the_background_and_for_what_claude_says_of_it() {
+    let (_folder, root) = folder();
+    let replies = ["It runs", "Sent", "It has ended", "Queued"].map(text);
+    let api =
+        FakeApi::start([waiting_command("t1", true)].into_iter().chain(replies));
+    let test = open(&root, &api);
+    let id = begin(&test);
+    run_command(&test, &id, "First");
+    test.send(&id, "Last", SendMode::WhenDone);
+    test.send(&id, "Second", SendMode::AfterTurn);
+    test.wait_for(&id, |it| answers(it).len() == 2);
+    let chat = test.wait(&id, ThreadStatus::Idle).chat.unwrap();
+    let hold = chat.queue.waits_for(&chat.queue.messages[0], &chat.moment);
+    assert_eq!(hold, Some(Hold::Background(1)));
+
+    fs::write(root.join("app/go"), "").unwrap();
+    test.wait_for(&id, |it| answers(it).len() == 4);
+    let detail = test.wait(&id, ThreadStatus::Idle);
+    let expected = [
+        "user: First",
+        "claude: It runs",
+        "Done",
+        "user: Second",
+        "claude: Sent",
+        "Done",
+        "claude: It has ended",
+        "Done",
+        "user: Last",
+        "claude: Queued",
+        "Done",
+    ];
+    assert_eq!(talk(&detail), expected);
+}
+
+/// The queue would wait for two seconds after each turn without it.
+#[test]
+fn claude_code_says_that_it_has_done_all() {
+    let (_folder, root) = folder();
+    let api = FakeApi::start([text("One"), text("Two")]);
+    let test = open(&root, &api);
+    let claude = (test.home.talks.claude())().unwrap();
+    let states = |variables: serde_json::Value| {
+        let options = Options {
+            cwd: Some(root.join("app")),
+            other: [("env".to_string(), variables)].into_iter().collect(),
+            ..Options::default()
+        };
+        let (session, mut events, _) = block_on(claude.open(options)).unwrap();
+        block_on(session.send("First")).unwrap();
+        let mut states = Vec::new();
+        let mut is_over = false;
+        while !is_over {
+            match block_on(events.next()).unwrap() {
+                Event::Message(Message::System(news))
+                    if news.subtype == "session_state_changed" =>
+                {
+                    states.push(news.other["state"].clone());
+                    is_over = news.other["state"] == "idle";
+                }
+                // Without the states it is the last one.
+                Event::Message(Message::Other(news)) => {
+                    is_over = states.is_empty() && news["state"] == "completed";
+                }
+                Event::Closed(error) => panic!("closed: {error:?}"),
+                _ => {}
+            }
+        }
+        states
+    };
+    let asked = json!({ "CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS": "1" });
+    assert_eq!(states(asked), ["running", "idle"]);
+    assert_eq!(
+        states(json!({})),
+        [] as [&str; 0],
+        "the variable is not needed"
+    );
 }

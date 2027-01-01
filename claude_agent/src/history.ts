@@ -22,6 +22,30 @@ const withChanges = (messages: readonly SessionMessage[], entries: readonly Sess
 };
 
 /**
+ * Says by `is_mid_turn` which messages Claude has read in the middle of a turn. Claude Code keeps them as attachments and the SDK returns them like any other, though the turn goes on over them.
+ */
+const withMidTurn = (messages: readonly SessionMessage[], entries: readonly SessionStoreEntry[]): readonly SessionMessage[] => {
+  const attachmentSchema = z.object({ type: z.literal('queued_command'), source_uuid: z.string() });
+
+  const ids = new Set(
+    entries.flatMap(({ attachment }) => {
+      const { data } = attachmentSchema.safeParse(attachment);
+
+      return data === undefined ? [] : [data.source_uuid];
+    }),
+  );
+
+  // A turn that was stopped before it read the message has left the attachment too.
+  for (const { type, uuid } of entries) {
+    if (type === 'user' && uuid !== undefined) {
+      ids.delete(uuid);
+    }
+  }
+
+  return messages.map((message) => (ids.has(message.uuid) ? { ...message, is_mid_turn: true } : message));
+};
+
+/**
  * Reads what each subagent of a stored conversation said, in the order of `listSubagents`.
  */
 export const readSubagents = async (id: unknown, options: unknown): Promise<unknown> => {
@@ -87,5 +111,7 @@ export const readHistory = async (id: unknown, options: unknown): Promise<unknow
 
   const messages = await getSessionMessages(sessionId, { ...where, sessionStore: store });
 
-  return withChanges(messages.slice(offset, limit === undefined ? undefined : offset + limit), batches.flat());
+  const entries = batches.flat();
+
+  return withChanges(withMidTurn(messages.slice(offset, limit === undefined ? undefined : offset + limit), entries), entries);
 };

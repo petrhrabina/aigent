@@ -11,15 +11,29 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, InteractiveElement, IntoElement,
-    ParentElement, Styled, TestSupportExt, assets, div,
+    Action, Anchor, AnyElement, App, Context, Div, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Styled, TestSupportExt, actions, assets, div,
 };
 use thread::{
-    Chat, ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, ThreadId,
+    Chat, ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, SendMode,
+    ThreadId,
 };
 use ui::{failed, message};
 
 use crate::{ThreadView, context};
+
+/// Where the keys for the message work: in the field that it is written in.
+const CONTEXT: &str = "ThreadMessage";
+
+actions!(
+    thread,
+    [
+        /// Sends the message into the turn that runs, Claude reads it after the next step.
+        SendNow,
+        /// Sends the message when Claude has done all and wants nothing.
+        SendToQueue,
+    ]
+);
 
 /// One item of a menu with the options of Claude.
 struct Choice {
@@ -64,10 +78,17 @@ impl ThreadView {
             .children(self.request.clone())
             .children(
                 (!chat.queue.messages.is_empty())
-                    .then(|| Self::queue(&chat.queue, is_busy, cx)),
+                    .then(|| Self::queue(chat, is_busy, cx)),
             )
             .child(
                 v_flex()
+                    .key_context(CONTEXT)
+                    .on_action(cx.listener(|this, _: &SendNow, window, cx| {
+                        this.send(SendMode::Now, window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SendToQueue, window, cx| {
+                        this.send(SendMode::WhenDone, window, cx);
+                    }))
                     .w_full()
                     .flex_shrink_0()
                     .rounded(cx.theme().radius)
@@ -143,16 +164,69 @@ impl ThreadView {
                                 .when(has_text, ButtonVariants::primary)
                                 .icon(assets::IconName::SendHorizontal)
                                 .tooltip(if is_busy {
-                                    "Send after this answer (Enter)"
+                                    "Send after this turn (Enter)"
                                 } else {
                                     "Send (Enter)"
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.send(window, cx);
+                                    this.send(SendMode::AfterTurn, window, cx);
                                 })),
                         )
+                        .child(self.ways_to_send(cx))
                     }),
             )
+    }
+
+    /// The menu with all the ways to send the message and their keys.
+    fn ways_to_send(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let field = self.input.focus_handle(cx);
+        Button::new("ways-to-send")
+            .small()
+            .ghost()
+            .icon(assets::IconName::ChevronDown)
+            .tooltip("Choose when Claude gets the message")
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let way = |name: &'static str, about: &'static str| {
+                    PopupMenuItem::element(move |_, cx| {
+                        v_flex().py_1().child(name).child(message(about, cx))
+                    })
+                    .accessibility_label(name)
+                };
+                let by_key = |item: PopupMenuItem, action: Box<dyn Action>| {
+                    item.action(action)
+                };
+                let view = view.clone();
+                menu.action_context(field.clone())
+                    .item(
+                        way(
+                            "Send",
+                            "After this turn, in one message with the others (Enter)",
+                        )
+                        .on_click(move |_, window, cx| {
+                            let sent = view.update(cx, |this, cx| {
+                                this.send(SendMode::AfterTurn, window, cx);
+                            });
+                            if let Err(error) = sent {
+                                tracing::warn!(%error, "the panel of the message is gone");
+                            }
+                        }),
+                    )
+                    .item(by_key(
+                        way(
+                            "Send now",
+                            "After the next step of Claude, which goes on with its turn",
+                        ),
+                        Box::new(SendNow),
+                    ))
+                    .item(by_key(
+                        way(
+                            "Send to queue",
+                            "When all is done, also in the background, one after another",
+                        ),
+                        Box::new(SendToQueue),
+                    ))
+            })
     }
 
     fn mode(

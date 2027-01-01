@@ -11,7 +11,9 @@ use gpui_kit::Window;
 use process::Environment;
 use serde_json::json;
 use thread::ClaudeSettings;
-use thread::{Chat, ClaudeState, Decision, Mode, RequestKind, ThreadDetail};
+use thread::{
+    Chat, ClaudeState, Decision, Mode, Queued, RequestKind, SendMode, ThreadDetail,
+};
 use window::LocalParts;
 use window::{Notice, NoticeLevel, TabKind};
 use workspace::Store as _;
@@ -847,7 +849,8 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     test.ask("echo hi", cx).await;
     test.ask_for(json!([bash("one")]), cx).await;
     for text in ["echo one", "echo two", "echo three"] {
-        test.send(text, cx);
+        test.write(text, cx);
+        test.press("cmd-alt-enter", cx);
     }
     test.click(("raise-queued", 2usize), cx);
     assert_eq!(test.queue(cx), ["echo one", "echo three", "echo two"]);
@@ -857,7 +860,7 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     test.click(("edit-queued", 0usize), cx);
     assert_eq!(test.queue(cx), ["echo two"]);
     test.write(" and four", cx);
-    test.press("enter", cx);
+    test.press("cmd-alt-enter", cx);
     assert_eq!(test.queue(cx), ["echo two", "echo three and four"]);
     test.expect_rest(cx);
     // The pause before the draft and the queue are saved.
@@ -878,6 +881,75 @@ async fn the_queue_is_edited_and_waits_after_a_restart(cx: &mut TestAppContext) 
     })
     .await;
     assert_eq!(test.queue(cx), [] as [&str; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+async fn a_message_is_sent_in_three_ways(cx: &mut TestAppContext) {
+    let world = World::new();
+    let test = world.open("claude-ways", cx);
+    test.click("new-thread", cx);
+    // Without a text there is nothing to send by a key.
+    test.press("cmd-shift-enter", cx);
+    test.press("cmd-alt-enter", cx);
+    assert_eq!(test.answers(cx), [] as [&str; 0]);
+    test.write("write one", cx);
+    test.press("cmd-shift-enter", cx);
+    test.wait_until(cx, |state, cx| {
+        let detail = state.conversation(cx);
+        detail.is_some_and(|it| answers(&it.items) == ["one"])
+    })
+    .await;
+    test.draw(cx);
+
+    test.write("echo queue", cx);
+    test.press("cmd-alt-enter", cx);
+    test.write("echo now", cx);
+    test.press("cmd-shift-enter", cx);
+    for (way, text) in [
+        ("Send", "echo sent"),
+        ("Send now", "echo now too"),
+        ("Send to queue", "echo queue too"),
+    ] {
+        test.write(text, cx);
+        test.choose("ways-to-send", way, cx);
+    }
+    let modes = |test: &Test<LocalParts>, cx: &TestAppContext| {
+        let queue = test.chat(cx).queue.messages.into_iter();
+        queue.map(|it| (it.mode, it.text)).collect::<Vec<_>>()
+    };
+    let expected = [
+        (SendMode::Now, "echo now"),
+        (SendMode::Now, "echo now too"),
+        (SendMode::AfterTurn, "echo sent"),
+        (SendMode::WhenDone, "echo queue"),
+        (SendMode::WhenDone, "echo queue too"),
+    ]
+    .map(|(mode, text)| (mode, text.to_string()));
+    assert_eq!(modes(&test, cx), expected);
+    test.wait_until(cx, |state, cx| {
+        let chat = state.conversation(cx).unwrap().chat.as_ref().unwrap();
+        chat.queue.messages[..2].iter().all(Queued::is_given)
+    })
+    .await;
+    test.draw(cx);
+    // The turn goes on, and a row offers only what makes sense for it.
+    assert_eq!(test.answers(cx), ["one"]);
+    for (row, raise, send) in [(0usize, 0, 0), (1, 0, 0), (2, 0, 1), (4, 1, 1)] {
+        assert_eq!(test.count(("queued-way", row), cx), 1);
+        assert_eq!(test.count(("raise-queued", row), cx), raise, "{row}");
+        assert_eq!(test.count(("send-queued", row), cx), send, "{row}");
+    }
+
+    test.press("escape", cx);
+    test.wait_for_status(ThreadStatus::Idle, cx).await;
+    assert_eq!(modes(&test, cx), expected, "a stop holds all");
+    assert!(test.chat(cx).queue.held.is_some());
+    test.click("clear-queue", cx);
+    assert_eq!(test.count("queue", cx), 0);
+    test.ask("echo bye", cx).await;
+    assert_eq!(test.answers(cx).last().unwrap(), "bye");
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
@@ -992,7 +1064,10 @@ async fn an_edit_is_asked_about_and_opened_as_a_diff_which_stays(
     let tell = |text: &str, cx: &mut TestAppContext| {
         test.act(cx, |state, cx| {
             let thread = state.selected_thread.clone().unwrap();
-            talk(state, cx, |it, cx| it.send(thread, text.to_string(), cx)).detach();
+            talk(state, cx, |it, cx| {
+                it.send(thread, text.to_string(), SendMode::AfterTurn, cx)
+            })
+            .detach();
         });
     };
     // What Claude does next and a commit change nothing in it.

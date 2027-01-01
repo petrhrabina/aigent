@@ -19,7 +19,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, TestAppContext};
 use project::ProjectId;
 use search::{Contents, End, FileMatches, Found, Id, Names, Query};
 use serde_json::{Value, json};
-use thread::{Attention, Conversations, ThreadId, ThreadStatus, Threads};
+use thread::{Attention, Conversations, SendMode, ThreadId, ThreadStatus, Threads};
 use window::{
     Answer, CloseWindow, Layout, LocalStore, Notice, NoticeLevel, Panel, PanelSizes,
     Store, TabKind, View, WindowPlace, WindowState,
@@ -499,7 +499,10 @@ fn answer_is_read_until_it_ends_and_a_failure_is_written(cx: &mut TestAppContext
     let send = |text: &'static str, cx: &mut TestAppContext| {
         let thread = thread.clone();
         test.act(cx, move |state, cx| {
-            talk(state, cx, |it, cx| it.send(thread, text.into(), cx)).detach();
+            talk(state, cx, |it, cx| {
+                it.send(thread, text.into(), SendMode::AfterTurn, cx)
+            })
+            .detach();
         });
     };
     send("Fix the total", cx);
@@ -1507,7 +1510,12 @@ fn a_thread_of_another_workspace_opens_in_place_of_the_last_one(
     test.act(cx, |state, cx| state.open_thread(last.clone(), cx));
     test.act(cx, |state, cx| {
         let send = |it: &mut Threads, cx: &mut Context<Threads>| {
-            it.send(last.clone(), "Fix the total".into(), cx)
+            it.send(
+                last.clone(),
+                "Fix the total".into(),
+                SendMode::AfterTurn,
+                cx,
+            )
         };
         talk(state, cx, send).detach();
     });
@@ -1685,7 +1693,7 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     let sent = thread.clone();
     test.act(cx, move |state, cx| {
         talk(state, cx, |it, cx| {
-            it.send(sent, "Fix the total".into(), cx)
+            it.send(sent, "Fix the total".into(), SendMode::AfterTurn, cx)
         })
         .detach();
     });
@@ -1709,7 +1717,7 @@ fn thread_that_finished_unseen_is_marked_until_it_is_opened(
     let sent = thread.clone();
     test.act(cx, move |state, cx| {
         talk(state, cx, |it, cx| {
-            it.send(sent, "And the invoices".into(), cx)
+            it.send(sent, "And the invoices".into(), SendMode::AfterTurn, cx)
         })
         .detach();
     });
@@ -1744,7 +1752,12 @@ fn thread_tabs_keep_the_order_of_creation(cx: &mut TestAppContext) {
     let oldest = before[0].clone();
     test.act(cx, |state, cx| {
         talk(state, cx, |it, cx| {
-            it.send(oldest.clone(), "Fix the total".into(), cx)
+            it.send(
+                oldest.clone(),
+                "Fix the total".into(),
+                SendMode::AfterTurn,
+                cx,
+            )
         })
         .detach();
     });
@@ -2117,7 +2130,10 @@ fn a_command_that_begins_anew_opens_a_new_thread(cx: &mut TestAppContext) {
     let send = |thread: &ThreadId, content: &str, cx: &mut TestAppContext| {
         let (thread, content) = (thread.clone(), content.to_string());
         test.act(cx, |state, cx| {
-            talk(state, cx, |it, cx| it.send(thread, content, cx)).detach();
+            talk(state, cx, |it, cx| {
+                it.send(thread, content, SendMode::AfterTurn, cx)
+            })
+            .detach();
         });
     };
     send(&old, "Fix it", cx);

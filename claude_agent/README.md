@@ -168,7 +168,7 @@ let id = session.send("Najdi chyby").await?;
 session.edit(&id, "Najdi jen bezpečnostní chyby").await?;
 ```
 
-Claude zapomene starou zprávu i všechno po ní a odpoví na novou. `Session` i `events` zůstávají, stejně tak model, režim, nastavení a nástroje. Id starších zpráv dá `Message::uuid()` z `conversations.messages()`.
+Claude zapomene starou zprávu i všechno po ní a odpoví na novou. `Session` i `events` zůstávají, stejně tak model, režim, nastavení a nástroje. Id starších zpráv dá `Message::uuid()` z `conversations.messages()`. Zpráva, kterou si Claude přečetl uprostřed turnu (`Priority::Next`), tam má `is_mid_turn`.
 
 - Co Claude právě dělá, se zastaví, i práce na pozadí. Po chybě je rozhovor takový, jaký byl.
 - Soubory se nemění. Když se mají vrátit také, zavolej předtím `rewind_files(id, false)`. Změny z Bashe nevrátí a ruční úpravy přepíše.

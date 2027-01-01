@@ -234,7 +234,7 @@ describe('control', () => {
   test.each([
     ['get_usage', { rate_limits: { five_hour: { utilization: 12.5 } } }],
     ['get_task_output', { output: 'line' }],
-    ['cancel_async_message', { cancelled: true }],
+    ['cancel_async_message', { cancelled: false }],
     ['get_context_usage', { totalTokens: 50, percentage: 25 }],
     ['mcp_status', { mcpServers: [{ name: 'docs', status: 'failed' }] }],
     ['rewind_files', { canRewind: true, filesChanged: ['a.txt'] }],
@@ -251,6 +251,60 @@ describe('control', () => {
     await claude.say('run ls');
 
     expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([{ type: 'control_response' }, { type: 'control_cancel_request' }, { type: 'result', is_error: true }]);
+  });
+
+  test('a message for the turn goes in after a tool and the end names it', async () => {
+    const claude = createClaude();
+    const [request] = await claude.say('run ls', { uuid: '1' });
+    const { request_id: id } = z.object({ request_id: z.string() }).parse(request);
+
+    expect(await claude.say('echo hi', { priority: 'next', uuid: '2' })).toEqual([]);
+
+    expect(await claude.receive({ type: 'control_response', response: { request_id: id, response: { behavior: 'deny', message: 'no' } } })).toMatchObject([
+      { type: 'command_lifecycle', command_uuid: '2', state: 'started' },
+      { type: 'assistant' },
+      { type: 'result', user_message_uuid: '1', user_message_uuids: ['1', '2'] },
+    ]);
+
+    // Without a tool it has a turn of its own.
+    expect(await claude.say('echo hi', { priority: 'next', uuid: '3' })).toMatchObject([{ command_uuid: '3', state: 'started' }, ...answerOf('hi')]);
+  });
+
+  test('messages that have not begun are taken back, one or all', async () => {
+    const claude = createClaude();
+
+    await claude.say('hold', { uuid: '1' });
+
+    for (const uuid of ['2', '3', '4']) {
+      await claude.say('echo hi', { priority: 'next', uuid });
+    }
+
+    const cancelled = (uuid: string) => ({ type: 'command_lifecycle', command_uuid: uuid, state: 'cancelled' });
+
+    expect(await claude.receive(control({ subtype: 'cancel_async_message', message_uuid: '3' }))).toMatchObject([cancelled('3'), responseOf({ cancelled: true })]);
+    expect(await claude.receive(control({ subtype: 'cancel_async_message', message_uuid: '1' }))).toMatchObject([responseOf({ cancelled: false })]);
+    expect(await claude.receive(control({ subtype: 'interrupt', cancel_queued: true }))).toMatchObject([cancelled('2'), cancelled('4'), responseOf({ still_queued: [], cancelled: ['2', '4'] }), { type: 'result', is_error: true }]);
+  });
+
+  test('an interruption alone leaves the messages that wait', async () => {
+    const claude = createClaude();
+
+    await claude.say('hold', { uuid: '1' });
+    await claude.say('echo hi', { uuid: '2' });
+
+    expect(await claude.receive(control({ subtype: 'interrupt' }))).toMatchObject([responseOf({ still_queued: ['2'] }), { type: 'result', is_error: true }, ...answerOf('hi')]);
+  });
+
+  test('it speaks outside of a turn once a file is there', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'agent-testing-'));
+    const claude = createClaude();
+
+    expect(await claude.say(`when ${folder}/go [{"type":"news"}]`)).toMatchObject(answerOf('waiting'));
+    expect(await claude.receive({ type: 'nothing' })).toEqual([]);
+    await Bun.write(`${folder}/go`, '');
+    await Bun.sleep(50);
+    expect(await claude.receive({ type: 'nothing' })).toMatchObject([{ type: 'news' }]);
+    await rm(folder, { recursive: true });
   });
 
   test('a text comes in pieces until it is interrupted', async () => {

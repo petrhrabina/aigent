@@ -44,7 +44,8 @@ use stand_in::StandIn;
 use terminal::{Program, Programs};
 use terminal_view::{SplitTerminalDown, SplitTerminalRight};
 use thread::{
-    ChatOption, Conversations, Mode, ProfileId, ThreadId, ThreadStatus, Threads,
+    ChatOption, Conversations, Mode, ProfileId, SendMode, ThreadId, ThreadStatus,
+    Threads,
 };
 use transcript::Item;
 use window::LocalParts;
@@ -83,7 +84,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         let thread = open_thread(state, ThreadStatus::Working, cx);
         // Claude is working, so the message stays in the queue.
         talk(state, cx, |it, cx| {
-            it.send(thread, "And add a header".into(), cx)
+            it.send(thread, "And add a header".into(), SendMode::AfterTurn, cx)
         })
         .detach();
     }),
@@ -438,7 +439,12 @@ fn finish_unseen(
                 .clone()
                 .expect("the new thread is open");
             talk(state, cx, |it, cx| {
-                it.send(new, "Write the release notes".into(), cx)
+                it.send(
+                    new,
+                    "Write the release notes".into(),
+                    SendMode::AfterTurn,
+                    cx,
+                )
             })
             .detach();
         });
@@ -681,9 +687,16 @@ const REAL: &[(&str, Folder, Prepare)] = &[
         |state, cx| {
             open_first_thread(state, cx);
             let thread = state.selected_thread.clone().expect("it is open");
-            for text in ["Then write the release notes", "And run all the tests"] {
-                talk(state, cx, |it, cx| it.send(thread.clone(), text.into(), cx))
-                    .detach();
+            for (text, mode) in [
+                ("Keep the names of the files", SendMode::Now),
+                ("Then write the release notes", SendMode::AfterTurn),
+                ("And run all the tests", SendMode::WhenDone),
+                ("And say what has failed", SendMode::WhenDone),
+            ] {
+                talk(state, cx, |it, cx| {
+                    it.send(thread.clone(), text.into(), mode, cx)
+                })
+                .detach();
             }
             // It holds in the picture that Claude changes files without a question.
             let mode = ChatOption::Mode(Mode::AcceptEdits);
@@ -1016,7 +1029,9 @@ fn with_claude(world: LocalParts, folder: &Path, kind: &Folder) -> LocalParts {
         .expect("a thread can be made")
         .id;
     let ask = |text: &str, wanted: ThreadStatus| {
-        talks.send(&thread, text).expect("Claude starts");
+        talks
+            .send(&thread, text, SendMode::AfterTurn)
+            .expect("Claude starts");
         for _ in 0..1000 {
             let detail = talks.read(&thread).expect("it was made");
             if detail.thread.status == wanted {

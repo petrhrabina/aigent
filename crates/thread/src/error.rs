@@ -27,9 +27,9 @@ pub enum Error {
     /// The user has stopped the message on its way.
     #[error("It was stopped before it was sent")]
     Stopped,
-    /// Two messages cannot be sent at once.
-    #[error("Another message is just being sent, try it again in a moment")]
-    Sending,
+    /// The message was handed over and it is late to take it back.
+    #[error("Claude has already read the message")]
+    AlreadyRead,
     /// It was sent or taken out meanwhile.
     #[error("The message is not in the queue any more")]
     NotQueued,

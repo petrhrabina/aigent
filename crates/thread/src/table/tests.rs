@@ -46,7 +46,16 @@ fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> Meta {
             SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_123),
         ),
         options: Some(json!({ "model": "opus" })),
-        queue: vec!["And \"then\"".into(), "🦭".into()],
+        queue: vec![
+            Waiting {
+                text: "And \"then\"".into(),
+                mode: SendMode::Now,
+            },
+            Waiting {
+                text: "🦭".into(),
+                mode: SendMode::AfterTurn,
+            },
+        ],
     }
 }
 
@@ -145,4 +154,26 @@ fn pages_hear_of_a_thread_only_when_they_can_see_the_change() {
     assert_eq!(news(), []);
     table.remove(&meta.thread).unwrap();
     assert_eq!(news(), change);
+}
+
+#[test]
+fn messages_from_before_the_ways_wait_for_the_end_of_all() {
+    let (_folder, path) = place();
+    let table = open(&path);
+    let ids = add(&table, &["app"]);
+    table.set(&meta("a", &ids[0], "/code/app")).unwrap();
+    let old = json!(["one", "two\nlines"]).to_string();
+    table
+        .0
+        .write(move |it| {
+            it.execute("UPDATE thread_meta SET queue = ?1", [old])?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let waiting = |text: &str| Waiting {
+        text: text.into(),
+        mode: SendMode::WhenDone,
+    };
+    let queue = table.metas().unwrap().remove(0).queue;
+    assert_eq!(queue, [waiting("one"), waiting("two\nlines")]);
 }

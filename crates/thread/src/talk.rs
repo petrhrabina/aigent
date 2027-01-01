@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use claude_agent::{
     Assistant, ContextUsage, Conversation, Elicitation, Event, Message, Session,
@@ -16,11 +16,14 @@ use transcript::{Item, ItemContent, ItemId, Outcome};
 use workspace::WorkspaceId;
 
 use crate::choices::{mode_named, written};
+use crate::queue::{
+    Hold, Moment, Next, Queue, Queued, SendMode, ends_with_question, joined,
+};
 use crate::request::Asked;
-use crate::table::Meta;
+use crate::table::{Meta, Waiting};
 use crate::{
-    Chat, ChatOptions, ClaudeState, ContextUse, Decision, Error, Mode, Model, Queue,
-    Queued, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Chat, ChatOptions, ClaudeState, ContextUse, Decision, Error, Mode, Model,
+    Thread, ThreadDetail, ThreadId, ThreadStatus,
 };
 
 /// The name of a thread nobody has written anything to yet.
@@ -35,6 +38,10 @@ pub(crate) const NOT_SENT: &str = "The message could not be sent";
 const FAILED: &str = "The last answer has failed";
 const ENDED: &str = "Claude has ended";
 const RESTARTED: &str = "Aigent was closed meanwhile";
+
+/// How long Claude may take to begin speaking by itself after something has ended in the background. It
+/// takes it milliseconds, and mostly it says by itself that it will not.
+const SETTLING: Duration = Duration::from_secs(2);
 
 /// A thread that the window was told about. It lives until its workspace is removed.
 pub(crate) struct Talk {
@@ -76,8 +83,8 @@ pub(crate) struct State {
     pub is_used: bool,
     /// The message that waits until Claude starts, or is just being handed over.
     pub sending: Option<String>,
-    /// The one that is being sent was in the queue, so it goes back there when it is not sent.
-    is_from_queue: bool,
+    /// Those of the queue that are being sent, they go back there when they are not sent.
+    leaving: Vec<Queued>,
     /// The user has stopped it before it was sent.
     pub is_cancelled: bool,
     /// The id of the last message, until the turn that answers it ends.
@@ -86,7 +93,15 @@ pub(crate) struct State {
     /// disk before that.
     unanswered: Option<(String, String)>,
     is_working: bool,
+    /// The user has stopped the turn and it has not ended yet.
+    is_stopping: bool,
     has_failed: bool,
+    /// The last answer ends with a question.
+    has_question: bool,
+    /// Until when Claude can begin to speak by itself, `None` when it will not.
+    settles: Option<Instant>,
+    /// Claude Code says when it begins and ends to work, so the wait for it need not run out.
+    says_when_done: bool,
     /// What was chosen, it holds after a restart too.
     pub options: ChatOptions,
     /// The mode of the running Claude, it can change it by itself.
@@ -96,10 +111,7 @@ pub(crate) struct State {
     asked: VecDeque<Asked>,
     /// The tasks of the subagents, by their ids.
     agents: HashMap<String, String>,
-    pub queue: VecDeque<Queued>,
-    /// Why the queue waits for the user.
-    pub held: Option<&'static str>,
-    last_queued: u64,
+    pub queue: Queue,
     pub context: Option<ContextUse>,
     pub note: Option<String>,
     /// How many commands and subagents run in the background.
@@ -127,20 +139,22 @@ impl Talk {
                 session_number: 0,
                 is_used: false,
                 sending: None,
-                is_from_queue: false,
+                leaving: Vec::new(),
                 is_cancelled: false,
                 asked_by: None,
                 unanswered: None,
                 is_working: false,
+                is_stopping: false,
                 has_failed: false,
+                has_question: false,
+                settles: None,
+                says_when_done: false,
                 options: ChatOptions::default(),
                 mode: None,
                 granted: None,
                 asked: VecDeque::new(),
                 agents: HashMap::new(),
-                queue: VecDeque::new(),
-                held: None,
-                last_queued: 0,
+                queue: Queue::default(),
                 context: None,
                 note: None,
                 background: 0,
@@ -159,7 +173,7 @@ impl State {
     pub fn status(&self) -> ThreadStatus {
         if !self.asked.is_empty() {
             ThreadStatus::Waiting
-        } else if self.is_in_turn() {
+        } else if self.is_in_turn() || self.alarm().is_some() {
             ThreadStatus::Working
         } else if self.has_failed {
             ThreadStatus::Failed
@@ -171,7 +185,36 @@ impl State {
     /// Whether Claude is in the middle of a turn. A subagent in the background can ask for something after
     /// its end, then a message need not wait.
     pub(crate) fn is_in_turn(&self) -> bool {
-        self.is_working || self.sending.is_some()
+        self.is_working
+            || self.sending.is_some()
+            || self.queue.messages.iter().any(Queued::is_given)
+    }
+
+    fn moment(&self) -> Moment {
+        Moment {
+            is_in_turn: self.is_in_turn(),
+            takes_more: self.is_working
+                && !self.is_stopping
+                && self.sending.is_none()
+                && self.session.is_some(),
+            has_request: !self.asked.is_empty(),
+            background: self.background,
+            is_settling: self.settles.is_some_and(|it| it > Instant::now()),
+            has_question: self.has_question,
+        }
+    }
+
+    /// When the queue can go on, if Claude says nothing until then. `None` when it does not wait for that.
+    pub(crate) fn alarm(&self) -> Option<Instant> {
+        let first = self.queue.messages.first()?;
+        let hold = self.queue.waits_for(first, &self.moment());
+        self.settles.filter(|_| hold == Some(Hold::Settling))
+    }
+
+    /// Nothing holds the queue any more, only nobody was there to see it.
+    pub(crate) fn is_due(&self) -> bool {
+        let first = self.queue.messages.first();
+        first.is_some_and(|it| self.queue.waits_for(it, &self.moment()).is_none())
     }
 
     /// Whether it works or waits for the user.
@@ -190,13 +233,13 @@ impl State {
             && !self.is_used
             && !self.has_work()
             && self.written().is_empty()
-            && self.queue.is_empty()
+            && self.queue.messages.is_empty()
     }
 
     /// What would be lost with this process: the message on its way and the one being written.
     fn written(&self) -> String {
         let sent = self.unanswered.as_ref().map(|(_, text)| text);
-        joined(self.sending.as_ref().or(sent), &self.draft)
+        before(self.sending.as_ref().or(sent), &self.draft)
     }
 
     pub fn meta(&self) -> Meta {
@@ -211,7 +254,15 @@ impl State {
             draft: self.written(),
             created: self.is_new.then_some(self.thread.created),
             options: written(&self.options),
-            queue: self.queue.iter().map(|it| it.text.clone()).collect(),
+            queue: self
+                .queue
+                .messages
+                .iter()
+                .map(|it| Waiting {
+                    text: it.text.clone(),
+                    mode: it.mode,
+                })
+                .collect(),
         }
     }
 
@@ -239,10 +290,8 @@ impl State {
                 models,
                 context: self.context.clone(),
                 requests: self.asked.iter().map(|it| it.request.clone()).collect(),
-                queue: Queue {
-                    messages: self.queue.iter().cloned().collect(),
-                    held: self.held.map(str::to_string),
-                },
+                queue: self.queue.clone(),
+                moment: self.moment(),
                 claude: self.claude.clone(),
                 note: self.note.clone(),
             }),
@@ -266,23 +315,26 @@ impl State {
     }
 
     /// A message is on its way.
-    pub fn begin(&mut self, text: String, is_from_queue: bool) {
+    pub fn begin(&mut self, text: String) {
         self.is_cancelled = false;
-        self.is_from_queue = is_from_queue;
         self.sending = Some(text);
-        // What waits goes on with it.
-        self.held = None;
+        // The user goes on, and what waits goes on with it.
+        self.queue.held = None;
+        self.has_question = false;
         self.is_unsaved = true;
     }
 
     /// Claude Code has taken the message over, but nobody knows yet whether it has read it.
     pub fn sent(&mut self, id: String, text: String) {
+        self.sending = None;
+        self.leaving.clear();
+        self.begin_turn(id, text);
+    }
+
+    /// The message of the user begins a turn.
+    fn begin_turn(&mut self, id: String, text: String) {
         let now = SystemTime::now();
         let reader = self.reader.get_or_insert_default();
-        if self.is_working {
-            // It was sent at once and cuts the answer off.
-            reader.cut(&id, now);
-        }
         reader.sent(&id, &text, now);
         self.note = None;
         if self.is_new
@@ -294,81 +346,112 @@ impl State {
         self.thread.modified = now;
         // Claude Code takes it back from the archive by itself.
         self.thread.archived = false;
-        self.sending = None;
         self.asked_by = Some(id.clone());
         self.unanswered = Some((id, text));
         self.is_working = true;
+        self.is_stopping = false;
         self.has_failed = false;
+        self.has_question = false;
+        self.settles = None;
         self.is_used = true;
         self.is_unsaved = true;
     }
 
-    /// The message was not sent. It is a draft again, until the window takes it over, or the first one in
-    /// the queue.
+    /// The message was not sent. It is a draft again, until the window takes it over, or those of the queue
+    /// that it was made of are the first ones there.
     pub(crate) fn not_sent(&mut self, why: &'static str) {
         let text = self.sending.take();
-        if self.is_from_queue {
-            if let Some(text) = text {
-                let id = self.next_id();
-                self.queue.push_front(Queued { id, text });
-            }
+        let leaving = std::mem::take(&mut self.leaving);
+        if leaving.is_empty() {
+            self.draft = before(text.as_ref(), &self.draft);
         } else {
-            self.draft = joined(text.as_ref(), &self.draft);
+            self.queue.give_back(leaving);
         }
-        self.hold(why);
+        self.queue.hold(why);
         self.is_unsaved = true;
+    }
+
+    /// The user stops what Claude does. What waits goes on only with the next message.
+    pub(crate) fn stop(&mut self) {
+        self.is_cancelled = self.sending.is_some();
+        self.is_stopping = self.is_working;
+        self.queue.hold(STOPPED);
     }
 
     // The queue
 
-    fn next_id(&mut self) -> u64 {
-        self.last_queued += 1;
-        self.last_queued
-    }
-
-    pub(crate) fn enqueue(&mut self, text: String) {
-        let id = self.next_id();
-        self.queue.push_back(Queued { id, text });
+    /// The user sends a message. Returns whether it is to be sent at once, otherwise it waits.
+    pub(crate) fn send(&mut self, text: String, mode: SendMode) -> bool {
+        let moment = self.moment();
+        let goes_on = mode != SendMode::WhenDone;
+        let is_free = self.queue.messages.is_empty()
+            && self.queue.holds(mode, &moment).is_none();
+        if !moment.is_in_turn && (goes_on || is_free) {
+            self.begin(text);
+            return true;
+        }
         self.is_unsaved = true;
+        if goes_on && self.queue.held.is_some() {
+            // What was stopped is only ending. The new message is the one that goes on.
+            self.queue.push_first(mode, text);
+        } else {
+            self.queue.push(mode, text);
+        }
+        false
     }
 
     /// The queue as it was at the end of the last run. It waits, the user need not remember it.
-    pub(crate) fn restore_queue(&mut self, texts: Vec<String>) {
-        for text in texts {
-            self.enqueue(text);
+    pub(crate) fn restore_queue(&mut self, queue: Vec<Waiting>) {
+        for Waiting { text, mode } in queue {
+            self.queue.push(mode, text);
         }
-        self.hold(RESTARTED);
-        self.is_unsaved = false;
+        self.queue.hold(RESTARTED);
     }
 
-    /// Lets the queue wait for the user. An empty one has nothing to wait with.
-    pub fn hold(&mut self, why: &'static str) {
-        if !self.queue.is_empty() {
-            self.held = Some(why);
-        }
-    }
-
-    pub(crate) fn place_in_queue(&self, id: u64) -> Option<usize> {
-        self.queue.iter().position(|it| it.id == id)
-    }
-
-    pub fn take_queued(&mut self, id: u64) -> Option<String> {
-        let queued = self.queue.remove(self.place_in_queue(id)?)?;
-        if self.queue.is_empty() {
-            self.held = None;
-        }
+    pub(crate) fn take_queued(&mut self, id: u64) -> Option<String> {
+        let taken = self.queue.take(id)?;
         self.is_unsaved = true;
-        Some(queued.text)
+        Some(taken)
     }
 
-    /// The message whose turn has come: Claude has finished and nothing holds the queue.
-    pub(crate) fn begin_next(&mut self) -> Option<String> {
-        if self.is_in_turn() || self.held.is_some() {
-            return None;
+    /// The message that is to be sent or handed over now.
+    pub(crate) fn go_on(&mut self) -> Option<Next> {
+        let next = self.queue.next(&self.moment())?;
+        if let Next::Begin(messages) = &next {
+            self.begin(joined(messages));
+            self.leaving.clone_from(messages);
         }
-        let text = self.queue.pop_front()?.text;
-        self.begin(text.clone(), true);
-        Some(text)
+        Some(next)
+    }
+
+    /// Claude has read the message, or begins with it now. One that was not handed over is not meant.
+    fn read_queued(&mut self, id: &str) {
+        let Some(text) = self.queue.read(id) else {
+            return;
+        };
+        self.is_unsaved = true;
+        if self.is_working {
+            let reader = self.reader.get_or_insert_default();
+            reader.taken_in(id, &text, SystemTime::now());
+        } else {
+            // The turn has ended before Claude got to it, and this is the next one.
+            self.begin_turn(id.to_string(), text);
+        }
+    }
+
+    /// What became of a message, in the words of Claude Code.
+    fn learn_fate(&mut self, news: &Value) {
+        let Some(id) = news["command_uuid"].as_str() else {
+            return;
+        };
+        match news["state"].as_str() {
+            Some("started") => self.read_queued(id),
+            // By a stop. The user decides what is next.
+            Some("cancelled") if self.queue.returned(id) => {
+                self.queue.hold(STOPPED);
+            }
+            _ => {}
+        }
     }
 
     // The options and the requests
@@ -459,6 +542,9 @@ impl State {
     }
 
     fn read(&mut self, message: &Message) {
+        for id in read_with(message) {
+            self.read_queued(id);
+        }
         self.reader.get_or_insert_default().read(message);
         self.learn_use(message);
         match message {
@@ -478,6 +564,9 @@ impl State {
             }
             Message::Result(result) => self.end_turn(result),
             Message::System(news) => self.news(news),
+            Message::Other(news) if news["type"] == "command_lifecycle" => {
+                self.learn_fate(news);
+            }
             _ => {}
         }
     }
@@ -495,13 +584,43 @@ impl State {
         self.asked_by = None;
         self.is_unsaved |= self.unanswered.take().is_some();
         self.is_working = false;
+        if std::mem::take(&mut self.is_stopping) {
+            // Claude Code has dropped them, whether it says so or not.
+            self.queue.return_all();
+        }
+        if self.says_when_done {
+            self.settle_later();
+        }
+        let answer = self.reader.as_ref().and_then(|it| it.last_answer());
+        self.has_question = answer.is_some_and(ends_with_question);
         let outcome = self.reader.as_ref().and_then(transcript::Reader::outcome);
         self.has_failed = outcome == Some(Outcome::Failed);
         // By a message that is on its way the user has gone on already.
         if self.has_failed && self.sending.is_none() {
-            self.hold(FAILED);
+            self.queue.hold(FAILED);
         }
         self.thread.modified = SystemTime::now();
+    }
+
+    fn settle_later(&mut self) {
+        self.settles = Some(Instant::now() + SETTLING);
+    }
+
+    /// Claude Code begins to work, or has finished all.
+    fn learn_state(&mut self, state: &str) {
+        self.says_when_done = true;
+        match state {
+            // It can be for a message that is just being sent, or Claude speaks by itself in a moment.
+            "running" if self.settles.is_some() => self.settle_later(),
+            "idle" => {
+                self.settles = None;
+                // A turn that nobody has asked for need not have a result.
+                if self.asked_by.is_none() {
+                    self.is_working = false;
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Each answer says how much of the conversation Claude has read for it.
@@ -551,7 +670,17 @@ impl State {
             }
             "background_tasks_changed" => {
                 let tasks = news.other.get("tasks").and_then(Value::as_array);
-                self.background = tasks.map_or(0, Vec::len);
+                // Claude Code has some of its own that run all the time.
+                let counts = |it: &&Value| it["ambient"] != true;
+                self.background =
+                    tasks.map_or(0, |it| it.iter().filter(counts).count());
+                self.settle_later();
+            }
+            "task_updated" | "task_notification" => self.settle_later(),
+            // Each turn begins with it, also the one that Claude begins by itself.
+            "init" => self.is_working |= self.is_used,
+            "session_state_changed" => {
+                self.learn_state(text("state").unwrap_or_default());
             }
             _ => {}
         }
@@ -561,17 +690,16 @@ impl State {
     /// has not taken.
     pub fn close(&mut self, error: Option<&str>) -> Option<String> {
         let was_working = std::mem::take(&mut self.is_working);
+        self.queue.return_all();
         self.forget_claude();
         self.asked_by = None;
-        if was_working {
-            self.hold(ENDED);
-        }
+        self.queue.hold(ENDED);
         let unanswered = self.unanswered.take();
         let returned = unanswered.filter(|_| was_working).map(|(id, text)| {
             if let Some(reader) = &mut self.reader {
                 reader.take_back(&id);
             }
-            self.draft = joined(Some(&text), &self.draft);
+            self.draft = before(Some(&text), &self.draft);
             text
         });
         self.is_unsaved = true;
@@ -616,6 +744,9 @@ impl State {
     fn forget_claude(&mut self) {
         self.claude = ClaudeState::Off;
         self.background = 0;
+        self.is_stopping = false;
+        self.settles = None;
+        self.says_when_done = false;
         self.asked.clear();
         self.agents.clear();
         self.mode = None;
@@ -650,6 +781,17 @@ pub(crate) fn context_use(usage: &ContextUsage) -> ContextUse {
     }
 }
 
+/// The ids of the messages that Claude has read before it said this.
+fn read_with(message: &Message) -> impl Iterator<Item = &str> {
+    let fields = match message {
+        Message::Assistant(Assistant { other, .. })
+        | Message::Result(TurnResult { other, .. }) => Some(other),
+        _ => None,
+    };
+    let ids = fields.and_then(|it| it.get("user_message_uuids")?.as_array());
+    ids.into_iter().flatten().filter_map(Value::as_str)
+}
+
 /// The ids of the messages that a turn has answered, `None` when Claude Code does not say so.
 fn answered_by(result: &TurnResult) -> Option<Vec<&str>> {
     if let Some(ids) = result.other.get("user_message_uuids") {
@@ -678,7 +820,7 @@ fn title(text: &str) -> Option<String> {
 }
 
 /// The message that comes back is before what was written meanwhile.
-fn joined(first: Option<&String>, second: &str) -> String {
+fn before(first: Option<&String>, second: &str) -> String {
     match first {
         None => second.to_string(),
         Some(first) if second.is_empty() => first.clone(),
@@ -769,17 +911,94 @@ mod tests {
             "errors": ["Broken"], "user_message_uuids": ["m1"],
         });
         let mut state = after(&[]);
-        state.enqueue("later".into());
+        state.queue.push(SendMode::AfterTurn, "later".into());
         let hear = |state: &mut State| {
             let message = serde_json::from_value(failure.clone()).unwrap();
             state.hear(Event::Message(message));
         };
         hear(&mut state);
-        assert_eq!(state.held, Some(FAILED));
+        assert_eq!(state.queue.held, Some(FAILED));
         // The user goes on, and only then Claude tells of the end once more.
-        state.begin("next".into(), false);
+        state.begin("next".into());
         hear(&mut state);
-        assert_eq!(state.held, None);
+        assert_eq!(state.queue.held, None);
+    }
+
+    /// A message that was handed over into the turn of `Fix it`, known as `m2`.
+    fn with_given() -> State {
+        let mut state = after(&[]);
+        let id = state.queue.push(SendMode::Now, "And this".into());
+        assert!(state.queue.given(id, "m2".into()));
+        state
+    }
+
+    fn hear(state: &mut State, message: Value) {
+        let message = serde_json::from_value(message).unwrap();
+        assert_eq!(state.hear(Event::Message(message)), None);
+    }
+
+    fn said(state: &State) -> Vec<String> {
+        let items = state.reader.as_ref().unwrap().items().iter();
+        let users = items.filter_map(|it| match &it.content {
+            ItemContent::User(text) => Some(text.clone()),
+            _ => None,
+        });
+        users.collect()
+    }
+
+    #[test]
+    fn a_message_is_read_also_when_only_the_answer_says_so() {
+        for (answered, expected) in [
+            (json!(["m1"]), ThreadStatus::Working),
+            (json!(["m1", "m2"]), ThreadStatus::Idle),
+        ] {
+            let mut state = with_given();
+            let count = answered.as_array().unwrap().len();
+            let result = json!({ "type": "result", "subtype": "success", "user_message_uuids": answered });
+            hear(&mut state, result);
+            assert_eq!(said(&state).len(), count);
+            // Claude Code begins another turn with the one that was not read.
+            assert_eq!(state.status(), expected);
+        }
+    }
+
+    #[test]
+    fn what_claude_has_not_read_waits_after_its_end() {
+        let mut state = with_given();
+        let kept = state.meta().queue;
+        assert_eq!(kept[0].text, "And this", "it is saved until it is read");
+        state.close(Some("It fell"));
+        assert_eq!(state.queue.held, Some(ENDED));
+        assert!(!state.queue.messages[0].is_given());
+        assert_eq!(
+            said(&state),
+            [] as [&str; 0],
+            "the first one is a draft again"
+        );
+    }
+
+    #[test]
+    fn claude_speaks_by_itself_before_the_queue_goes_on() {
+        let state_is = |state: &str| json!({ "type": "system", "subtype": "session_state_changed", "state": state });
+        let task = json!({ "type": "system", "subtype": "task_notification" });
+        let init = json!({ "type": "system", "subtype": "init" });
+        let end = json!({ "type": "result", "subtype": "success" });
+        let mut state = after(&[state_is("running"), end.clone()]);
+        state.queue.push(SendMode::WhenDone, "last".into());
+        // The turn is over, but Claude Code has not said that all is.
+        assert!(state.alarm().is_some());
+        assert_eq!(state.status(), ThreadStatus::Working);
+        hear(&mut state, state_is("idle"));
+        assert!(state.is_due());
+
+        hear(&mut state, task);
+        assert!(state.alarm().is_some() && !state.is_due());
+        hear(&mut state, init);
+        assert!(state.is_in_turn());
+        hear(&mut state, end);
+        hear(&mut state, state_is("idle"));
+        assert!(state.is_due());
+        assert_eq!(state.status(), ThreadStatus::Idle);
     }
 
     #[test]
@@ -827,8 +1046,8 @@ mod tests {
     #[test]
     fn a_message_that_comes_back_is_before_what_was_written_meanwhile() {
         let first = "Fix it".to_string();
-        assert_eq!(joined(None, "now"), "now");
-        assert_eq!(joined(Some(&first), ""), "Fix it");
-        assert_eq!(joined(Some(&first), "now"), "Fix it\nnow");
+        assert_eq!(before(None, "now"), "now");
+        assert_eq!(before(Some(&first), ""), "Fix it");
+        assert_eq!(before(Some(&first), "now"), "Fix it\nnow");
     }
 }

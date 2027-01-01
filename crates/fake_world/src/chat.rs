@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use thread::{
     ChatOption, ChatOptions, ClaudeState, ContextUse, Decision, Error, Grant, Mode,
-    Model, Permission, Queue, Queued, Request, RequestKind, ThreadStatus,
-    begins_anew,
+    Model, Moment, Next, Permission, Queue, Request, RequestKind, SendMode,
+    ThreadStatus, begins_anew, ends_with_question, joined,
 };
 use transcript::{FileEdit, Item, ItemContent, ItemId, Outcome, ToolState, ToolUse};
 
@@ -18,6 +18,9 @@ use crate::conversation::{self, Step};
 const CHARACTER: Duration = Duration::from_millis(12);
 
 const TITLE_LENGTH: usize = 60;
+
+/// What Claude knows the messages by that it was handed, it reads all of them at once.
+const GIVEN: &str = "given";
 
 const CONTEXT_MAX: u64 = 200_000;
 
@@ -42,7 +45,6 @@ pub struct Chat {
     given: Option<ThreadStatus>,
     options: ChatOptions,
     queue: Queue,
-    last_queued: u64,
     turn: Option<Turn>,
 }
 
@@ -96,7 +98,6 @@ impl Chat {
                 effort: Some("medium".into()),
             },
             queue: Queue::default(),
-            last_queued: 0,
             turn: None,
         }
     }
@@ -211,10 +212,9 @@ impl Chat {
             let Some(step) = turn.steps.front() else {
                 let ended = turn.step_started;
                 self.end(Outcome::Done, ended, clock);
-                if !self.queue.messages.is_empty() {
-                    let next = self.queue.messages.remove(0);
-                    self.start(next.text, ended, clock);
-                }
+                // What was to be read in this turn is the first in the next one.
+                self.queue.return_all();
+                self.go_on(ended, clock);
                 continue;
             };
             let end = turn.step_started + step.length();
@@ -227,6 +227,7 @@ impl Chat {
             turn.steps.pop_front();
             turn.step_started = end;
             turn.is_allowed = false;
+            let is_tool = matches!(step, Step::Tool(_));
             match step {
                 Step::Think(_) => {}
                 Step::Text(text) => {
@@ -237,14 +238,50 @@ impl Chat {
                 Step::Fail(error) => {
                     self.add(ItemContent::Error(error.into()), clock.time(end));
                     self.end(Outcome::Failed, end, clock);
-                    self.hold("The last answer has failed");
+                    self.queue.return_all();
+                    self.queue.hold("The last answer has failed");
                 }
+            }
+            if is_tool {
+                self.take_in(end, clock);
             }
         }
     }
 
-    fn hold(&mut self, why: &str) {
-        self.queue.held = (!self.queue.messages.is_empty()).then(|| why.to_string());
+    /// Claude reads what it was handed, which is after each tool.
+    fn take_in(&mut self, at: Duration, clock: Clock) {
+        while let Some(text) = self.queue.read(GIVEN) {
+            self.add(ItemContent::User(text), clock.time(at));
+        }
+    }
+
+    fn moment(&self) -> Moment {
+        let turn = self.turn.as_ref();
+        let mut answers = self.done.iter().rev();
+        let answer = answers.find_map(|item| match &item.content {
+            ItemContent::Assistant(text) => Some(text.as_str()),
+            _ => None,
+        });
+        Moment {
+            is_in_turn: turn.is_some(),
+            takes_more: turn.is_some(),
+            has_request: turn.is_some_and(|it| it.asks(self.options.mode).is_some()),
+            background: 0,
+            is_settling: false,
+            has_question: answer.is_some_and(ends_with_question),
+        }
+    }
+
+    /// Sends what does not wait for anything any more.
+    fn go_on(&mut self, at: Duration, clock: Clock) {
+        while let Some(next) = self.queue.next(&self.moment()) {
+            match next {
+                Next::Begin(messages) => self.start(joined(&messages), at, clock),
+                Next::HandOver { id, .. } => {
+                    self.queue.given(id, GIVEN.to_string());
+                }
+            }
+        }
     }
 
     fn start(&mut self, text: String, at: Duration, clock: Clock) {
@@ -258,7 +295,12 @@ impl Chat {
         self.add(ItemContent::User(text), clock.time(at));
     }
 
-    pub fn send(&mut self, text: &str, clock: Clock) -> Result<(), Error> {
+    pub fn send(
+        &mut self,
+        text: &str,
+        mode: SendMode,
+        clock: Clock,
+    ) -> Result<(), Error> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Error::Empty);
@@ -266,15 +308,14 @@ impl Chat {
         if begins_anew(text) {
             return Err(Error::BeginsAnew);
         }
-        if self.turn.is_some() {
-            self.last_queued += 1;
-            self.queue.messages.push(Queued {
-                id: self.last_queued,
-                text: text.to_string(),
-            });
+        let text = text.to_string();
+        let goes_on = mode != SendMode::WhenDone;
+        if goes_on && self.turn.is_none() {
+            self.start(text, clock.now, clock);
         } else {
-            self.start(text.to_string(), clock.now, clock);
+            self.queue.push(mode, text);
         }
+        self.go_on(clock.now, clock);
         Ok(())
     }
 
@@ -292,7 +333,8 @@ impl Chat {
         }
         self.add(ItemContent::Stopped, time);
         self.end(Outcome::Stopped, clock.now, clock);
-        self.hold("Claude was stopped");
+        self.queue.return_all();
+        self.queue.hold("Claude was stopped");
         Ok(())
     }
 
@@ -318,6 +360,7 @@ impl Chat {
             if *decision == Decision::AllowAlways {
                 self.options.mode = Mode::AcceptEdits;
             }
+            self.go_on(clock.now, clock);
             return Ok(());
         }
         turn.steps = conversation::after_rejection().into();
@@ -348,25 +391,20 @@ impl Chat {
                 turn.step_started = clock.now;
             }
         }
-    }
-
-    fn place(&self, id: u64) -> Result<usize, Error> {
-        let place = self.queue.messages.iter().position(|it| it.id == id);
-        place.ok_or(Error::NotQueued)
+        self.go_on(clock.now, clock);
     }
 
     pub fn take_queued(&mut self, id: u64) -> Result<String, Error> {
-        let taken = self.queue.messages.remove(self.place(id)?);
-        if self.queue.messages.is_empty() {
-            self.queue.held = None;
-        }
-        Ok(taken.text)
+        self.queue.take(id).ok_or(Error::NotQueued)
+    }
+
+    pub(crate) fn clear_queue(&mut self) {
+        self.queue.messages.clear();
+        self.queue.held = None;
     }
 
     pub(crate) fn raise_queued(&mut self, id: u64) -> Result<(), Error> {
-        let place = self.place(id)?;
-        self.queue.messages.swap(place, place.saturating_sub(1));
-        Ok(())
+        self.queue.raise(id).then_some(()).ok_or(Error::NotQueued)
     }
 
     pub(crate) fn send_queued(
@@ -374,11 +412,10 @@ impl Chat {
         id: u64,
         clock: Clock,
     ) -> Result<(), Error> {
-        let text = self.take_queued(id)?;
-        if self.turn.is_some() {
-            self.stop(clock)?;
+        if !self.queue.hurry(id) {
+            return Err(Error::NotQueued);
         }
-        self.start(text, clock.now, clock);
+        self.go_on(clock.now, clock);
         Ok(())
     }
 
@@ -454,6 +491,7 @@ impl Chat {
                 .into_iter()
                 .collect(),
             queue: self.queue.clone(),
+            moment: self.moment(),
             claude: ClaudeState::Ready,
             note: None,
         }

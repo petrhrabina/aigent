@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use claude_agent::{Claude, Page, Priority};
+use claude_agent::{Claude, Page};
 use db::Database;
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::future::join_all;
@@ -25,10 +25,10 @@ use crate::choices::sdk_mode;
 use crate::claude::within;
 use crate::shared::{CALL, READING, Shared, changed, not_changed, option_name};
 use crate::table::Meta;
-use crate::talk::{NEW_THREAD, STOPPED};
+use crate::talk::NEW_THREAD;
 use crate::{
     ChatOption, ClaudeSettings, Conversations, Decision, Error, News, Profile,
-    ProfileId, Thread, ThreadDetail, ThreadId, begins_anew, checked_title,
+    ProfileId, SendMode, Thread, ThreadDetail, ThreadId, begins_anew, checked_title,
     main_thread,
 };
 
@@ -330,7 +330,7 @@ impl Conversations for LocalConversations {
         busy.collect()
     }
 
-    fn send(&self, id: &ThreadId, text: &str) -> Result<(), Error> {
+    fn send(&self, id: &ThreadId, text: &str, mode: SendMode) -> Result<(), Error> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Error::Empty);
@@ -345,57 +345,58 @@ impl Conversations for LocalConversations {
             if state.draft.trim() == text {
                 state.draft.clear();
             }
-            if state.is_in_turn() {
-                state.enqueue(text.to_string());
-                if state.held.take().is_some() {
-                    // What was stopped is only ending. The new message is the one that goes on.
-                    state.queue.rotate_right(1);
-                }
-                return false;
-            }
-            state.begin(text.to_string(), false);
-            true
+            state.send(text.to_string(), mode)
         });
         if has_begun {
-            self.shared.deliver_or_return(&talk, text, None)
-        } else {
-            Ok(())
+            self.shared.deliver_or_return(&talk, text)?;
         }
+        self.shared.go_on(&talk);
+        Ok(())
     }
 
     fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String, Error> {
         let talk = self.shared.talk(id)?;
-        let taken = self
-            .shared
-            .change(&talk, |state| state.take_queued(message));
-        taken.ok_or(Error::NotQueued)
+        let taken = self.shared.take_queued(&talk, message)?;
+        // What was behind it need not wait any more.
+        self.shared.go_on(&talk);
+        Ok(taken)
+    }
+
+    fn clear_queue(&self, id: &ThreadId) -> Result<(), Error> {
+        let talk = self.shared.talk(id)?;
+        // The last ones first, so that none of them leaves meanwhile.
+        let messages: Vec<_> = {
+            let state = talk.state.lock();
+            state.queue.messages.iter().rev().map(|it| it.id).collect()
+        };
+        for message in messages {
+            match self.shared.take_queued(&talk, message) {
+                // It is in the conversation, or will be in a moment.
+                Ok(_) | Err(Error::NotQueued | Error::AlreadyRead) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<(), Error> {
         let talk = self.shared.talk(id)?;
         self.shared.change(&talk, |state| {
-            let place = state.place_in_queue(message);
-            let place = place.ok_or(Error::NotQueued)?;
-            if place > 0 {
-                state.queue.swap(place, place - 1);
-                state.is_unsaved = true;
-            }
-            Ok(())
+            let is_here = state.queue.raise(message);
+            state.is_unsaved |= is_here;
+            is_here.then_some(()).ok_or(Error::NotQueued)
         })
     }
 
     fn send_queued(&self, id: &ThreadId, message: u64) -> Result<(), Error> {
         let talk = self.shared.talk(id)?;
-        let (text, priority) = self.shared.change(&talk, |state| {
-            if state.sending.is_some() {
-                return Err(Error::Sending);
-            }
-            let priority = state.is_in_turn().then_some(Priority::Now);
-            let text = state.take_queued(message).ok_or(Error::NotQueued)?;
-            state.begin(text.clone(), true);
-            Ok((text, priority))
+        self.shared.change(&talk, |state| {
+            let is_here = state.queue.hurry(message);
+            state.is_unsaved |= is_here;
+            is_here.then_some(()).ok_or(Error::NotQueued)
         })?;
-        self.shared.deliver_or_return(&talk, &text, priority)
+        self.shared.go_on(&talk);
+        Ok(())
     }
 
     fn choose(&self, id: &ThreadId, option: &ChatOption) -> Result<(), Error> {
@@ -452,8 +453,7 @@ impl Conversations for LocalConversations {
             if !state.is_busy() {
                 return Err(Error::Finished);
             }
-            state.is_cancelled = state.sending.is_some();
-            state.hold(STOPPED);
+            state.stop();
             Ok(state.session.clone().filter(|_| state.sending.is_none()))
         })?;
         let Some(session) = session else {
@@ -483,7 +483,10 @@ impl Conversations for LocalConversations {
     ) -> Result<(), Error> {
         let talk = self.shared.talk(id)?;
         self.shared
-            .change(&talk, |state| state.answer(request, decision))
+            .change(&talk, |state| state.answer(request, decision))?;
+        // What was to be read in this turn had to wait for it.
+        self.shared.go_on(&talk);
+        Ok(())
     }
 
     fn forget(&self, workspace: &WorkspaceId) {

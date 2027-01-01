@@ -28,6 +28,10 @@ const SYNTHETIC: &str = "<synthetic>";
 /// What Claude Code puts in place of an answer that was not asked for.
 const NO_ANSWER: &str = "No response requested.";
 
+/// The field of a stored message that Claude has read inside of a turn. `claude_agent` adds it, Claude Code
+/// keeps such a message in another form.
+const MID_TURN: &str = "is_mid_turn";
+
 /// The kinds of news that say nothing for the transcript. Any other one is a kind that this version
 /// does not know.
 const OTHER_NEWS: [&str; 34] = [
@@ -169,9 +173,15 @@ impl Reader {
         self.items.take_changed()
     }
 
-    /// The user has written the message `id` that ends the answer which is being written.
-    pub fn cut(&mut self, id: &str, time: SystemTime) {
-        self.stop(ItemId::new(format!("{id}/cut")), Some(time));
+    /// A message of the user that Claude has just read in the middle of its turn, which goes on.
+    pub fn taken_in(
+        &mut self,
+        id: &str,
+        text: &str,
+        time: SystemTime,
+    ) -> Vec<ItemId> {
+        self.take_in(id, text, Some(time));
+        self.items.take_changed()
     }
 
     /// The message `id` was not taken by Claude after all, so it is not a part of the conversation.
@@ -189,6 +199,18 @@ impl Reader {
         let mut items = self.items.list().iter().rev();
         items.find_map(|item| match &item.content {
             ItemContent::TurnEnd(end) => Some(end.outcome),
+            _ => None,
+        })
+    }
+
+    /// The last text of Claude in the last turn.
+    #[must_use]
+    pub fn last_answer(&self) -> Option<&str> {
+        let items = self.items.list().iter().rev();
+        let mut said =
+            items.take_while(|it| !matches!(it.content, ItemContent::User(_)));
+        said.find_map(|item| match &item.content {
+            ItemContent::Assistant(text) => Some(text.as_str()),
             _ => None,
         })
     }
@@ -422,7 +444,20 @@ impl Reader {
         }
         if !said.is_empty() && !is_for_claude(message) {
             let id = message.uuid.as_deref().unwrap_or_default();
-            self.hear(&parent, id, &said.join("\n"), time);
+            let text = said.join("\n");
+            if message.other.get(MID_TURN) == Some(&Value::Bool(true)) {
+                self.take_in(id, &text, time);
+            } else {
+                self.hear(&parent, id, &text, time);
+            }
+        }
+    }
+
+    /// A message that the turn has taken in, so it does not begin another one.
+    fn take_in(&mut self, id: &str, text: &str, time: Option<SystemTime>) {
+        let id = ItemId::new(id);
+        if self.items.get(&id).is_none() {
+            self.put(&None, id, time, ItemContent::User(text.to_string()));
         }
     }
 

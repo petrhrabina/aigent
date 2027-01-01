@@ -14,7 +14,12 @@ use settings::{KeyRow, Problem};
 use crate::menu;
 
 /// Where a command may have its key when it has none in the whole window.
-const PLACES: [&str; 3] = ["Input mode=editor", "Terminal", "ThreadRequest"];
+const PLACES: [&str; 4] = [
+    "Input mode=editor",
+    "Terminal",
+    "ThreadRequest",
+    "ThreadMessage",
+];
 
 /// The names of keys that are not one letter.
 const NAMED: [&str; 15] = [

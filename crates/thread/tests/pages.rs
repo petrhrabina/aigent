@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use worktree::{New, Store as _, Worktree};
 
 use ::thread::{
-    ClaudeSettings, Conversations as _, ProfileId, ThreadId, ThreadStatus,
+    ClaudeSettings, Conversations as _, ProfileId, SendMode, ThreadId, ThreadStatus,
 };
 use home::Home;
 use page::{Folders, LocalPages, News, Scope, Source as _};
@@ -193,7 +193,10 @@ impl Test {
 impl Test {
     /// What Claude says to a message, which is a command of the stand-in.
     fn ask(&self, thread: &ThreadId, message: &str) -> String {
-        self.home.talks.send(thread, message).unwrap();
+        self.home
+            .talks
+            .send(thread, message, SendMode::AfterTurn)
+            .unwrap();
         let started = Instant::now();
         loop {
             let detail = self.home.talks.read(thread).unwrap();

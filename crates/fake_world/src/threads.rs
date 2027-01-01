@@ -10,8 +10,8 @@ use git::Patch;
 use loadable::Listing;
 use project::ProjectId;
 use thread::{
-    ChatOption, Conversations, Decision, Error, News, Profile, ProfileId, Thread,
-    ThreadDetail, ThreadId, ThreadStatus, checked_title, main_thread,
+    ChatOption, Conversations, Decision, Error, News, Profile, ProfileId, SendMode,
+    Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title, main_thread,
 };
 use transcript::{FileEdit, Item};
 use workspace::{Workspace, WorkspaceId};
@@ -409,8 +409,8 @@ impl Conversations for FakeWorld {
         threads
     }
 
-    fn send(&self, id: &ThreadId, text: &str) -> Result<(), Error> {
-        self.change_chat(id, |chat, clock| chat.send(text, clock))?;
+    fn send(&self, id: &ThreadId, text: &str, mode: SendMode) -> Result<(), Error> {
+        self.change_chat(id, |chat, clock| chat.send(text, mode, clock))?;
         self.data().drafts.remove(id);
         Ok(())
     }
@@ -437,6 +437,13 @@ impl Conversations for FakeWorld {
 
     fn take_queued(&self, id: &ThreadId, message: u64) -> Result<String, Error> {
         self.change_chat(id, |chat, _| chat.take_queued(message))
+    }
+
+    fn clear_queue(&self, id: &ThreadId) -> Result<(), Error> {
+        self.change_chat(id, |chat, _| {
+            chat.clear_queue();
+            Ok(())
+        })
     }
 
     fn raise_queued(&self, id: &ThreadId, message: u64) -> Result<(), Error> {

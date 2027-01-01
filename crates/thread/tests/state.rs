@@ -11,8 +11,8 @@ use std::time::{Duration, SystemTime};
 
 use ::thread::{
     Attention, Chat, ChatOption, ChatOptions, ClaudeState, Conversations, Decision,
-    Error, Event, News, Profile, ProfileId, Queue, Thread, ThreadDetail, ThreadId,
-    ThreadStatus, Threads,
+    Error, Event, Moment, News, Profile, ProfileId, Queue, SendMode, Thread,
+    ThreadDetail, ThreadId, ThreadStatus, Threads,
 };
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
@@ -107,6 +107,7 @@ impl Conversations for Talks {
                 context: None,
                 requests: Vec::new(),
                 queue: Queue::default(),
+                moment: Moment::default(),
                 claude: ClaudeState::Off,
                 note: None,
             }),
@@ -154,7 +155,7 @@ impl Conversations for Talks {
         unreachable!("{HERE}")
     }
 
-    fn send(&self, _: &ThreadId, _: &str) -> Result<(), Error> {
+    fn send(&self, _: &ThreadId, _: &str, _: SendMode) -> Result<(), Error> {
         unreachable!("{HERE}")
     }
 
@@ -171,6 +172,10 @@ impl Conversations for Talks {
     }
 
     fn take_queued(&self, _: &ThreadId, _: u64) -> Result<String, Error> {
+        unreachable!("{HERE}")
+    }
+
+    fn clear_queue(&self, _: &ThreadId) -> Result<(), Error> {
         unreachable!("{HERE}")
     }
 

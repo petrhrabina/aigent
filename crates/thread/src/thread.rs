@@ -19,6 +19,7 @@ mod error;
 mod local;
 mod model;
 mod page_tools;
+mod queue;
 mod request;
 mod shared;
 mod state;
@@ -37,8 +38,7 @@ use worktree::WorktreeId;
 
 pub use chat::{
     Chat, ChatOption, ChatOptions, Choice, ClaudeState, ContextUse, Decision, Grant,
-    Mode, Model, Permission, Question, Queue, Queued, Request, RequestKind,
-    begins_anew,
+    Mode, Model, Permission, Question, Request, RequestKind, begins_anew,
 };
 pub use claude::ClaudeSettings;
 pub use error::Error;
@@ -46,6 +46,9 @@ pub use local::{LocalConversations, Setup};
 pub use model::{
     Attention, Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId,
     ThreadStatus, attention, checked_title, main_thread, place,
+};
+pub use queue::{
+    Hold, Moment, Next, Queue, Queued, SendMode, ends_with_question, joined,
 };
 pub use state::{Event, Threads};
 
@@ -179,15 +182,20 @@ pub trait Conversations: Send + Sync {
     /// user, or has something running in the background. It does not wait.
     fn busy(&self) -> Vec<(WorkspaceId, Thread)>;
 
-    /// Sends a message. Puts it into the queue when Claude is answering just now. After an error nothing was
-    /// sent.
+    /// Sends a message, `mode` says when Claude gets it if it works just now. One that cannot leave at once
+    /// waits in the queue. After an error nothing was sent.
     ///
     /// # Errors
     ///
     /// [`Error::Empty`], [`Error::BeginsAnew`] for one that [`begins_anew`], [`Error::Stopped`] when it was
     /// stopped before it was sent, [`Error::Unknown`] when there is no such thread. Fails when Claude does
     /// not start.
-    fn send(&self, thread: &ThreadId, text: &str) -> Result<(), Error>;
+    fn send(
+        &self,
+        thread: &ThreadId,
+        text: &str,
+        mode: SendMode,
+    ) -> Result<(), Error>;
 
     /// Stops the answer. The queue stays and waits for the user.
     ///
@@ -222,23 +230,30 @@ pub trait Conversations: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`Error::NotQueued`] when it is not there any more, [`Error::Unknown`] when there is no such thread.
+    /// [`Error::NotQueued`] when it is not there any more, [`Error::AlreadyRead`] when Claude was handed it
+    /// and does not give it back, [`Error::Unknown`] when there is no such thread.
     fn take_queued(&self, thread: &ThreadId, message: u64) -> Result<String, Error>;
 
-    /// Moves a message of the queue before the one that is ahead of it.
+    /// Takes all messages out of the queue, but for those that Claude does not give back.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unknown`] when there is no such thread.
+    fn clear_queue(&self, thread: &ThreadId) -> Result<(), Error>;
+
+    /// Moves a message of the queue before the one that is ahead of it and waits for the same.
     ///
     /// # Errors
     ///
     /// [`Error::NotQueued`] when it is not there any more, [`Error::Unknown`] when there is no such thread.
     fn raise_queued(&self, thread: &ThreadId, message: u64) -> Result<(), Error>;
 
-    /// Sends a message of the queue at once, which ends the answer that is being written. The rest of the
-    /// queue goes on after it.
+    /// Sends a message of the queue as [`SendMode::Now`]. The rest of the queue goes on after it.
     ///
     /// # Errors
     ///
-    /// [`Error::NotQueued`] when it is not there any more, [`Error::Sending`] when another one is just being
-    /// sent, [`Error::Unknown`] when there is no such thread. Fails when Claude does not take it.
+    /// [`Error::NotQueued`] when it is not there any more or is on its way already, [`Error::Unknown`] when
+    /// there is no such thread. One that Claude does not take is in the queue again.
     fn send_queued(&self, thread: &ThreadId, message: u64) -> Result<(), Error>;
 
     /// What Claude has changed by the edit of the file at `path`, from the texts in the conversation, so it

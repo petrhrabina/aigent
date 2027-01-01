@@ -109,7 +109,8 @@ context = "Terminal"
 
 - **Klávesa:** `cmd`, `ctrl`, `alt`, `shift` a písmeno nebo jméno (`enter`, `escape`, `tab`, `space`, `up`,
   `pagedown`, `f7`, …), spojené pomlčkou.
-- **Místo (`context`):** `Terminal`, `ThreadRequest` (Claude se na něco ptá), `Input && mode == editor` (editor
+- **Místo (`context`):** `Terminal`, `ThreadRequest` (Claude se na něco ptá), `ThreadMessage` (pole se zprávou
+  pro Clauda: `thread::SendNow` je `cmd-shift-enter`, `thread::SendToQueue` `cmd-alt-enter`), `Input && mode == editor` (editor
   souboru), `Input` (každé textové pole). Bez něj platí v celém okně, i tam, kde má klávesa jinou výchozí práci.
 - Pozdější řádek vyhrává. Dva řádky se stejnou klávesou i místem ohlásí okno jako chybu a platí druhý.
 - Paleta, tlačítko palety v titulku i nabídka macOS ukazují klávesu, která právě platí.

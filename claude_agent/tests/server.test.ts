@@ -606,7 +606,7 @@ describe('call', () => {
   });
 
   test.each([
-    ['cancelAsyncMessage', true],
+    ['cancelAsyncMessage', false],
     ['getTaskOutput', { output: 'line', total_bytes: 9000, truncated: true }],
   ])('the SDK still has %s, which its types do not show', async (method, expected) => {
     await using host = await openHost();
