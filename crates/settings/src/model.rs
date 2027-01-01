@@ -154,7 +154,7 @@ pub struct ClaudeSettings {
     pub program: String,
     /// The name of the one that new threads start with, empty is none.
     pub default_preset: String,
-    /// Those that the user has written, in their order.
+    /// Those of the user in their order, the default ones while there are none of theirs.
     pub presets: Vec<Preset>,
 }
 
@@ -166,13 +166,19 @@ impl ClaudeSettings {
         self.presets.iter().find(|it| it.name == name)
     }
 
-    /// An error when the preset of new threads is not there.
-    pub(crate) fn check(&self) -> Result<(), String> {
-        let is_there =
-            self.default_preset.trim().is_empty() || self.preset_of_new().is_some();
-        is_there.then_some(()).ok_or_else(|| {
-            format!("{DEFAULT_PRESET} names no preset that can be used")
-        })
+    /// Forgets the preset of new threads when it is not there. It is a mistake only of somebody who has
+    /// chosen it: the default one is among the default presets, those of the user need not have it.
+    pub(crate) fn settle(&mut self, is_chosen: bool) -> Result<(), String> {
+        if self.default_preset.trim().is_empty() || self.preset_of_new().is_some() {
+            return Ok(());
+        }
+        self.default_preset.clear();
+        if is_chosen {
+            return Err(format!(
+                "{DEFAULT_PRESET} names no preset that can be used"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -220,14 +226,15 @@ impl Settings {
     pub fn with(&self, key: &str, value: Option<&Value>) -> Result<Self, String> {
         let setting = crate::Setting::find(key)
             .ok_or_else(|| format!("there is no setting {key}"))?;
+        let is_chosen = value.is_some();
         let value = value.cloned().unwrap_or_else(|| setting.default_value());
         setting.check(&value)?;
         let mut values = self.values();
         setting.put(&mut values, value);
-        let settings: Self =
+        let mut settings: Self =
             serde_json::from_value(values).map_err(|error| error.to_string())?;
         if key == DEFAULT_PRESET {
-            settings.claude.check()?;
+            settings.claude.settle(is_chosen)?;
         }
         Ok(settings)
     }

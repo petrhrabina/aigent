@@ -52,6 +52,43 @@ const PRESETS: &str = "[claude]\ndefault-preset = \"Plan\"\n\
     [[claude.presets]]\nname = \"Plan\"\nmodel = \"haiku\"\nmode = \"plan\"\n\
     [[claude.presets]]\nname = \"Edit\"\nmode = \"acceptEdits\"\n";
 
+/// Nothing is written at first: a new thread starts with one of the default presets and the other is one
+/// click away.
+#[gpui_kit::test]
+fn the_default_presets_are_there_until_the_user_writes_others(
+    cx: &mut TestAppContext,
+) {
+    let test = open("settings-default-presets", 0, cx);
+    assert_eq!(test.world.settings_file(), "");
+    test.click("new-thread", cx);
+    assert_eq!(test.count_label("Auto · Opus · Medium", cx), 1);
+    test.click("preset-Plan", cx);
+    assert_eq!(test.count_label("Plan · Fable · Extra high", cx), 1);
+    let menus = |cx: &mut TestAppContext| {
+        ["mode", "model", "effort"].map(|menu| test.count(menu, cx))
+    };
+    assert_eq!(menus(cx), [0; 3]);
+
+    // Those of the user take the place of both, and none has to be the one of new threads.
+    test.write_settings("[[claude.presets]]\nname = \"Mine\"\n", cx);
+    assert_eq!(test.mistakes("settings.toml", cx), [] as [&str; 0]);
+    assert_eq!(test.count("preset-Mine", cx), 1);
+    assert_eq!(test.count("preset-Auto", cx), 0);
+    test.run(OpenSettings, cx);
+    test.click_label("Claude Code", cx);
+    assert_eq!(test.count("reset", cx), 0, "there is nothing to go back to");
+    test.write_settings("claude.default-preset = \"Plan\"\n", cx);
+    test.click("reset", cx);
+    test.wait_for_write(cx);
+    assert_eq!(test.world.settings_file(), "", "it is Auto again");
+
+    // And without any there are the menus.
+    test.write_settings("claude.presets = []\n", cx);
+    assert_eq!(test.mistakes("settings.toml", cx), [] as [&str; 0]);
+    assert_eq!(menus(cx), [1; 3]);
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn a_new_thread_has_the_default_preset_of_now(cx: &mut TestAppContext) {
     let test = open("settings-presets", 0, cx);

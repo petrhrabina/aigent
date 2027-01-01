@@ -70,10 +70,10 @@ impl Settings {
         }
         match serde_json::from_value::<Self>(values) {
             Ok(mut settings) => {
-                if let Err(message) = settings.claude.check() {
+                let is_chosen = default_preset.is_some();
+                if let Err(message) = settings.claude.settle(is_chosen) {
                     let line = default_preset.map(|it| line_of(text, it.start));
                     problems.push(Problem { line, message });
-                    settings.claude.default_preset.clear();
                 }
                 (settings, problems)
             }

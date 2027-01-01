@@ -73,13 +73,39 @@ impl World {
         settings: ClaudeSettings,
         cx: &mut TestAppContext,
     ) -> Test<LocalParts> {
-        let world = LocalParts::in_environment(open_store(), environment)
-            .with_claude(settings)
-            .unwrap();
-        if world.workspaces().list().unwrap().is_empty() {
-            world.workspaces().add(&self.cwd).unwrap();
+        let parts = LocalParts::in_environment(open_store(), environment);
+        self.open_parts(parts, capture, settings, cx)
+    }
+
+    /// The same for a user without presets, who has the menus instead of them.
+    fn open_with_menus(
+        &self,
+        capture: Capture,
+        settings: ClaudeSettings,
+        cx: &mut TestAppContext,
+    ) -> Test<LocalParts> {
+        let files = Places {
+            settings: paths::Directory::settings_path().unwrap(),
+            keys: paths::Directory::keymap_path().unwrap(),
+        };
+        fs::write(&files.settings, "claude.presets = []\n").unwrap();
+        let parts = LocalParts::new(open_store())
+            .with_settings(Arc::new(SettingsFiles::new(files)));
+        self.open_parts(parts, capture, settings, cx)
+    }
+
+    fn open_parts(
+        &self,
+        parts: LocalParts,
+        capture: Capture,
+        settings: ClaudeSettings,
+        cx: &mut TestAppContext,
+    ) -> Test<LocalParts> {
+        let parts = parts.with_claude(settings).unwrap();
+        if parts.workspaces().list().unwrap().is_empty() {
+            parts.workspaces().add(&self.cwd).unwrap();
         }
-        open_again(capture, world, cx)
+        open_again(capture, parts, cx)
     }
 
     pub(super) fn starts(&self) -> usize {
@@ -744,7 +770,8 @@ async fn questions_of_claude_are_answered_in_a_form(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_plan_is_returned_with_a_note_and_then_approved(cx: &mut TestAppContext) {
     let world = World::new();
-    let test = world.open("claude-plan", cx);
+    let capture = capture_all_threads("claude-plan");
+    let test = world.open_with_menus(capture, world.settings(), cx);
     test.click("new-thread", cx);
     test.choose("mode", Mode::Plan.name(), cx);
     assert_eq!(test.chat(cx).options.mode, Mode::Plan);
@@ -793,7 +820,7 @@ async fn the_choices_come_from_claude_and_hold_after_a_restart(
         settings
     };
     let capture = capture_all_threads("claude-choices");
-    let test = world.open_with(capture, settings(), cx);
+    let test = world.open_with_menus(capture, settings(), cx);
     test.click("new-thread", cx);
     // They are known once Claude has started.
     test.wait_until(cx, |state, cx| {
@@ -825,7 +852,7 @@ async fn the_choices_come_from_claude_and_hold_after_a_restart(
     test.draw(cx);
     let capture = close(test, cx);
 
-    let test = world.open_with(capture, settings(), cx);
+    let test = world.open_with_menus(capture, settings(), cx);
     assert_eq!(test.detail(cx).thread.id, id);
     assert_eq!(test.chat(cx).options, options);
     for (flag, value) in [
@@ -946,7 +973,7 @@ async fn presets_take_the_place_of_the_menus(cx: &mut TestAppContext) {
         .await;
     assert_eq!(test.count("preset-Fast", cx), 0);
     assert_eq!(test.chat(cx).options, options);
-    fs::write(&path, "").unwrap();
+    fs::write(&path, "claude.presets = []\n").unwrap();
     test.wait_for(cx, |window, _| is_there(window, "mode"))
         .await;
     assert_eq!(test.chat(cx).options, options);

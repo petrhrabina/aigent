@@ -1,5 +1,7 @@
 //! What presets of Claude there are. They are written by hand, so a button opens their file.
 
+use std::iter;
+
 use gpui_kit::component::setting::{SettingField, SettingItem};
 use gpui_kit::component::{
     ActiveTheme, Sizable, button::Button, h_flex, label::Label, v_flex,
@@ -10,6 +12,23 @@ use gpui_kit::{
 };
 use settings::{File, Preset, Setting};
 use window::WindowState;
+
+/// What a new thread can start with, each with its label, and which of them is the default. The user's own
+/// presets need not have the default one, then it is none.
+pub(crate) fn choices(
+    state: &Entity<WindowState>,
+    default: SharedString,
+    cx: &App,
+) -> (Vec<(SharedString, SharedString)>, SharedString) {
+    let presets = state.read(cx).settings(cx).claude.presets.iter();
+    let names = presets.map(|it| SharedString::from(it.name.clone()));
+    let names: Vec<_> = names.collect();
+    let is_there = names.contains(&default);
+    let default = if is_there { default } else { "".into() };
+    let none = ("".into(), "None".into());
+    let names = names.into_iter().map(|name| (name.clone(), name));
+    (iter::once(none).chain(names).collect(), default)
+}
 
 pub(crate) fn item(
     setting: &'static Setting,
@@ -27,9 +46,9 @@ pub(crate) fn item(
             .w_full()
             .gap_2()
             .children(
-                presets
-                    .is_empty()
-                    .then(|| Label::new("There are none yet.")),
+                presets.is_empty().then(|| {
+                    Label::new("There are none, so the message has menus.")
+                }),
             )
             .children(rows)
             .child(

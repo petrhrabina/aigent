@@ -64,7 +64,10 @@ folder = "/Users/jana/code/aigent-plugins"
 ### Presety Clauda
 
 Preset je pojmenovaná volba modelu, úsilí a režimu. Každý má pod zprávou pro Clauda tlačítko a ta tlačítka nahradí
-tři nabídky. Vedle nich je napsané, co platí teď. Bez presetů zůstávají nabídky.
+tři nabídky. Vedle nich je napsané, co platí teď.
+
+Výchozí jsou dva: `Auto` (Opus, úsilí `medium`, režim `auto`), se kterým začínají nové threads, a `Plan` (Fable, úsilí
+`xhigh`, režim `plan`). Když napíšeš vlastní, nahradí oba. S `claude.presets = []` nebudou žádné a zůstanou nabídky.
 
 ```toml
 [claude]
@@ -89,7 +92,10 @@ mode = "plan"
   Thread si svůj text drží i po restartu, také když se preset v souboru změní nebo zmizí. Text není v logu ani v deníku.
 - Režim `bypassPermissions` preset mít nesmí, Claude by se na nic neptal.
 - Chybný preset okno ohlásí i s řádkem a vynechá, ostatní platí.
-- Presety se čtou jen z `~/.aigent/settings.toml`. Soubor ve složce projektu se nečte, cizí repozitář tedy žádný nepřidá.
+- Když vlastní presety nemají `Auto` a `default-preset` nenapíšeš, začínají nové threads bez presetu. Stejně tak
+  s `default-preset = ""`.
+- Vlastní presety se čtou jen z `~/.aigent/settings.toml`. Soubor ve složce projektu se nečte, cizí repozitář tedy žádný
+  nepřidá.
 - Změna souboru změní hned tlačítka, ne threads, které už jsou.
 
 ### Pluginy

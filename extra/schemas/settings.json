@@ -244,7 +244,7 @@
           "type": "string"
         },
         "presets": {
-          "description": "Named choices of model, effort and mode, and a text for the system prompt. Each is a button below the message. They are written in settings.toml.",
+          "description": "Named choices of model, effort and mode, and a text for the system prompt. Each is a button below the message. Those that you write in settings.toml take the place of the default ones.",
           "type": "array",
           "items": {
             "type": "object",

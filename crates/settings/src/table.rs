@@ -397,7 +397,7 @@ pub const SETTINGS: [Setting; 43] = [
         "claude.presets",
         "Presets",
         "Named choices of model, effort and mode, and a text for the system prompt. Each is a button \
-         below the message. They are written in settings.toml.",
+         below the message. Those that you write in settings.toml take the place of the default ones.",
         Kind::Presets,
     ),
     setting(

@@ -70,16 +70,22 @@ left-out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
 
 [claude]
 program = "" # it is looked for
-default-preset = "" # the name of a preset, empty is none
-presets = []
-# In your own file each preset is a table. All but the name can be left out:
-#
-# [[claude.presets]]
-# name   = "Daily"
-# model  = "opus"
-# effort = "medium"
-# mode   = "plan"     # default, acceptEdits, plan, auto, dontAsk
-# system = "Be brief." # for threads that start with the preset
+default-preset = "Auto" # the one that new threads start with, empty is none
+
+# Each of them is a button below the message. Your own ones take the place of all of these, and with
+# `presets = []` there are the menus of the mode, the model and the effort. All but the name can be
+# left out. `system = "Be brief."` is a text for the threads that start with the preset.
+[[claude.presets]]
+name = "Auto"
+model = "opus"
+effort = "medium"
+mode = "auto" # default, acceptEdits, plan, auto, dontAsk
+
+[[claude.presets]]
+name = "Plan"
+model = "fable"
+effort = "xhigh"
+mode = "plan"
 
 [plugins]
 folder = "" # nothing is installed

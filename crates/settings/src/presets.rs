@@ -1,7 +1,7 @@
 //! The presets of `settings.toml`: what one can have Claude work with by one click.
 //!
-//! They are only in the file of the user. A project has no settings of its own, so a repository that
-//! somebody else wrote cannot add one.
+//! They are only in the default settings and in the file of the user. A project has no settings of its
+//! own, so a repository that somebody else wrote cannot add one.
 
 use std::fmt;
 use std::ops::Range;
@@ -184,9 +184,43 @@ mod tests {
         mode = \"plan\"\nsystem = \"Be brief.\"\n\n\
         [[claude.presets]]\nname = \"Plan\"\nmode = \"plan\"\n";
 
+    /// The default ones are there without a file. Those of the user take the place of all of them, and
+    /// need not have the one that new threads start with by default.
+    #[test]
+    fn the_default_presets_hold_until_the_user_writes_others() {
+        let (settings, problems) = read("");
+        assert_eq!(problems, [] as [&str; 0]);
+        assert_eq!(names(&settings), ["Auto", "Plan"]);
+        assert_eq!(settings.claude.preset_of_new().unwrap().name, "Auto");
+
+        let none = [] as [&str; 0];
+        for (text, there) in [
+            ("[[claude.presets]]\nname = \"Mine\"\n", &["Mine"][..]),
+            ("claude.presets = []\n", &none[..]),
+            ("claude.default-preset = \"\"\n", &["Auto", "Plan"][..]),
+        ] {
+            let (settings, problems) = read(text);
+            assert_eq!(problems, [] as [&str; 0], "{text}");
+            assert_eq!(names(&settings), there, "{text}");
+            assert_eq!(settings.claude.preset_of_new(), None, "{text}");
+        }
+
+        // The window puts it back to the default one, which is not among these.
+        let (mine, _) = read("[[claude.presets]]\nname = \"Mine\"\n");
+        let back = mine.with("claude.default-preset", None).unwrap();
+        assert_eq!(back.claude.default_preset, "");
+        // To write it there is another thing, that is a mistake.
+        let (_, problems) = read(
+            "[claude]\ndefault-preset = \"Auto\"\n[[claude.presets]]\nname = \"Mine\"\n",
+        );
+        assert_eq!(
+            problems,
+            ["line 2: claude.default-preset names no preset that can be used"]
+        );
+    }
+
     #[test]
     fn the_presets_come_in_their_order_with_what_they_name() {
-        assert_eq!(names(&Settings::default()), [] as [&str; 0]);
         let (settings, problems) = read(TWO);
         assert_eq!(problems, [] as [&str; 0]);
         let daily = Preset {

@@ -175,7 +175,8 @@ impl Fields {
         let text = |value: &Value| {
             SharedString::from(value.as_str().unwrap_or_default().to_string())
         };
-        let choices = |choices: Vec<(SharedString, SharedString)>| {
+        let choices = |choices: Vec<(SharedString, SharedString)>,
+                       default: SharedString| {
             let now = text(value);
             let set = self.set.clone();
             let field = SettingField::scrollable_dropdown(
@@ -183,7 +184,7 @@ impl Fields {
                 move |_| now.clone(),
                 move |chosen, cx| set(key, Some(json!(chosen.as_ref())), cx),
             );
-            field.default_value(text(&default))
+            field.default_value(default)
         };
         let item = match setting.kind {
             Kind::Switch => {
@@ -221,27 +222,23 @@ impl Fields {
                 let all = all.iter().map(|(name, label)| {
                     (SharedString::from(*name), SharedString::from(*label))
                 });
-                SettingItem::new(setting.title, choices(all.collect()))
+                SettingItem::new(
+                    setting.title,
+                    choices(all.collect(), text(&default)),
+                )
             }
             Kind::Preset => {
-                let presets = &state.read(cx).settings(cx).claude.presets;
-                let names = presets.iter().map(|it| it.name.as_str());
-                let names = [("", "None")]
-                    .into_iter()
-                    .chain(names.map(|name| (name, name)));
-                let names = names.map(|(name, label)| {
-                    (
-                        SharedString::from(name.to_string()),
-                        SharedString::from(label.to_string()),
-                    )
-                });
-                SettingItem::new(setting.title, choices(names.collect()))
+                let (names, default) = presets::choices(state, text(&default), cx);
+                SettingItem::new(setting.title, choices(names, default))
             }
             Kind::Presets => return presets::item(setting, state, cx),
             Kind::Theme { is_dark } => {
                 let names = ui::theme_names(is_dark, cx).into_iter();
                 let names = names.map(|name| (name.clone(), name));
-                SettingItem::new(setting.title, choices(names.collect()))
+                SettingItem::new(
+                    setting.title,
+                    choices(names.collect(), text(&default)),
+                )
             }
             Kind::List | Kind::Color | Kind::Colors { .. } | Kind::Font => {
                 let is_default = setting.is_default(value);
