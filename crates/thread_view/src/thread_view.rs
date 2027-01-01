@@ -2,6 +2,7 @@
 
 mod composer;
 mod context;
+mod glide;
 mod item;
 mod messages;
 mod output;
@@ -141,14 +142,16 @@ impl ThreadView {
             }
             return;
         };
-        if !std::mem::replace(&mut self.is_shown, true) {
-            self.wants_focus = true;
-        }
+        let was_shown = std::mem::replace(&mut self.is_shown, true);
         let detail = state.conversation(cx).filter(|it| it.thread.id == id);
         let status = detail.map(|it| it.thread.status);
         let has_chat = detail.is_some_and(|it| it.chat.is_some());
         let detail = detail.cloned();
 
+        if !was_shown {
+            self.wants_focus = true;
+            self.transcript.read(cx).rest();
+        }
         if self.thread.as_ref() != Some(&id) {
             self.show_thread(id, window, cx);
             self.wants_focus = true;

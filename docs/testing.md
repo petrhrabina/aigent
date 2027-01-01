@@ -144,7 +144,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 **Rychlost** velkých souborů a diffů (`-- diff`) změří `cargo run --release -p workbench --example large [-- část názvu]`: otevření, písmeno, vrácení, posun a hledání. Z jejích čísel jsou meze v `document/src/limits.rs` a `LONG` v `diff_view`.
 
-**Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun a krok streamu. Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
+**Rychlost** dlouhého rozhovoru změří `cargo run --profile fastdev -p workbench --example transcript [-- počet položek]`: otevření, snímek, posun, krok streamu a psanou odpověď s pohybem (kolik snímků a co jeden stojí). Kreslí celé okno skutečným písmem, bez okna na obrazovce a bez práce grafické karty. Není to test, čísla závisí na tom, co počítač zrovna dělá.
 
 ### Okno nad skutečnými částmi
 

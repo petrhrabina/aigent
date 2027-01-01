@@ -145,7 +145,8 @@ impl ItemView {
                 state,
             }
         });
-        markdown(&shown.state)
+        // Only words that are added fade in, what the text begins with is there at once.
+        markdown(&shown.state).stream_fade(self.is_working)
     }
 
     /// The row that opens and closes the rest of the item.

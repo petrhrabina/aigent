@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::env;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread::sleep as thread_sleep;
 use std::time::{Duration, Instant};
 
 use fake_world::{FakeWorld, long_answer, long_conversation};
@@ -24,6 +25,13 @@ use thread::{ThreadId, ThreadStatus};
 use transcript::{Item, ItemContent, ItemId};
 use window::{Layout, WindowState};
 use workbench::Workbench;
+
+/// How fast an answer comes in `measure_answer`.
+const LETTERS: usize = 12;
+const STEP: Duration = Duration::from_millis(50);
+const STEPS: usize = 100;
+/// How many times the display could draw the window in a step.
+const FRAMES: u32 = 3;
 
 /// The window with a counter of its draws.
 struct Counted {
@@ -110,6 +118,61 @@ impl Bench {
             ms(times[count / 2]),
             ms(times[count * 95 / 100]),
         );
+    }
+
+    /// An answer that grows by `LETTERS` each `STEP`, as it does in the application: Claude works, motion
+    /// is on, and the window is drawn as often as it asks for. It goes at the real speed, because the kit
+    /// fades words by the clock of the computer. Draws with new letters are apart from those between them.
+    fn measure_answer(&mut self, name: &str, base: &[Arc<Item>], answer: &str) {
+        self.cx.update(|cx| cx.set_reduce_motion(false));
+        self.give(Vec::new(), ThreadStatus::Waiting);
+        self.settle();
+        self.give(growing(base, answer, LETTERS), ThreadStatus::Working);
+        self.settle();
+        let (mut with_letters, mut between, mut draws) = (Vec::new(), Vec::new(), 0);
+        for step in 0..STEPS {
+            let items = growing(base, answer, (step + 2) * LETTERS);
+            self.give(items, ThreadStatus::Working);
+            for frame in 0..FRAMES {
+                let (started, before) = (Instant::now(), self.draws.get());
+                self.cx.advance_clock(STEP / FRAMES);
+                let window = self.window;
+                let asked = self.cx.update_window(window, |_, window, cx| {
+                    window.simulate_next_frame(cx);
+                });
+                asked.expect("the window is open");
+                self.settle();
+                let busy = started.elapsed();
+                let count = self.draws.get() - before;
+                draws += count;
+                if let Ok(count @ 1..) = u32::try_from(count) {
+                    // The world waits for 30 ms before it tells of them.
+                    let times = if frame == 1 {
+                        &mut with_letters
+                    } else {
+                        &mut between
+                    };
+                    times.push(busy / count);
+                }
+                thread_sleep((STEP / FRAMES).saturating_sub(busy));
+            }
+        }
+        self.cx.update(|cx| cx.set_reduce_motion(true));
+        let ms = |time: Duration| time.as_secs_f64() * 1000.;
+        for (what, mut times) in
+            [("new letters", with_letters), ("between", between)]
+        {
+            times.sort();
+            println!(
+                "{:<34} best {:6.2} ms   median {:6.2} ms   95 % {:6.2} ms",
+                format!("{name}, {what}"),
+                ms(times[0]),
+                ms(times[times.len() / 2]),
+                ms(times[times.len() * 95 / 100]),
+            );
+        }
+        let frames = STEPS * usize::try_from(FRAMES).expect("a few");
+        println!("{draws} draws in {frames} frames of the display");
     }
 }
 
@@ -218,8 +281,9 @@ fn main() {
     bench.measure("a frame at the end", 50, |bench, _| bench.frame());
 
     let (base, answer) = (items, long_answer(7).repeat(2));
+    let streamed = answer.clone();
     bench.measure("a step of a stream, following", 300, |bench, ix| {
-        let items = growing(&base, &answer, (ix + 1) * 40);
+        let items = growing(&base, &streamed, (ix + 1) * 40);
         bench.give(items, ThreadStatus::Waiting);
         bench.cx.advance_clock(Duration::from_millis(30));
         bench.settle();
@@ -237,4 +301,8 @@ fn main() {
     bench.measure("scrolling down by 200 px", 300, |bench, _| {
         bench.scroll(px(-200.));
     });
+
+    let (short, long) = (long_conversation(12), long_conversation(count));
+    bench.measure_answer("short", &short, &answer);
+    bench.measure_answer("long", &long, &answer);
 }
