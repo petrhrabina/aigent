@@ -249,9 +249,11 @@ fn a_change_of_a_file_is_seen_without_a_restart() {
         "pages/prices.mdx",
         &prices(false).replace("Prices", "Goods"),
     );
-    test.wait_for_page("prices.mdx");
+    // The word of the record can come only now. It is told once, so the page is read again after it.
+    while test.page("prices.mdx").title != "Goods" {
+        test.wait_for_page("prices.mdx");
+    }
     assert_eq!(test.titles(), ["Goods"]);
-    assert_eq!(test.page("prices.mdx").title, "Goods");
 
     // A mistake says its line, and the other pages stay.
     world.write(
