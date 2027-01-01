@@ -69,6 +69,7 @@ flowchart LR
 ```
 
 - **Velikost:** aspoň 100 mutantů z jednoho crate, vždy celé soubory. Jinak `SIZE=300`.
+- **Doba:** asi hodina a čtvrt a pak CI nad PR. Změřeno na vlně 1: 142 mutantů, testy crate 15 minut, testy okna 39, Claude 19.
 - **Ověření:** každý nový test musí na svém mutantovi spadnout, to zkouší workflow a ne Claude.
 - **Skutečná chyba:** Claude ji potvrdí testem a opraví. PR se sloučí samo, oprava je v jeho popisu a komentář na ni upozorní. Stejně tak na otázku, kterou neuměl rozhodnout.
 - **Kód změněný po vlně** se znovu nezkouší, na změněné řádky je `task test:mutants`.
