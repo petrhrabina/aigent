@@ -9,7 +9,7 @@
 # The key of the application is in the keychain, encoded in base64 as the item `aigent-claude`. What the
 # application may do is in its settings on GitHub: https://github.com/settings/apps/aigent-claude/permissions
 #
-# Agents have to use it, see CLAUDE.md.
+# Agents have to use it, see README.md.
 set -eu
 
 app=aigent-claude

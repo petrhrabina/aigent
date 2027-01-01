@@ -10,13 +10,19 @@ vars:
   FOLDER: lib/ghostty-vt
 
 tasks:
+  default:
+    desc: Vypíše úlohy
+    summary: Výchozí úloha, když zadáš jen ghostty.
+    cmd: { task: ':default' }
+
+  # Hotová je jen pro macOS. Na Linuxu, kde běží testy na GitHubu, se přeloží ze zdrojů. Bez ní se workspace nepřeloží,
+  # proto ji mají všechny úlohy, které překládají, před sebou (prepare).
   library:
-    desc: Stáhne hotovou knihovnu libghostty-vt a ověří její otisk
+    desc: Připraví knihovnu libghostty-vt a ověří otisk
     summary: |
-      Hotová je jen pro macOS. Na Linuxu, kde běží testy na GitHubu, se přeloží ze zdrojů: potřebuje Zig 0.17.
-      Bez ní se workspace nepřeloží, proto ji mají všechny úlohy, které překládají, před sebou (prepare).
-      Novou verzi je potřeba měnit zároveň
-      s libghostty-vt v kořenovém Cargo.toml, její build.rs říká, ke které verzi patří.
+      Před samotným cargo, jiné úlohy ji pustí samy.
+      Novou verzi změň i v kořenovém Cargo.toml.
+      Na Linuxu potřebuje Zig 0.17.
     run: once
     cmds:
       - task: library:macos
@@ -32,12 +38,12 @@ tasks:
     status:
       - test "$(cat {{.FOLDER}}/version)" = "{{.SHA256}}"
     cmds:
-      - rm -rf {{.FOLDER}}
-      - mkdir -p {{.DOWNLOAD}} {{.FOLDER}}/lib
+      # Před stažením, aby se uklidilo i po jeho chybě.
       - defer: rm -rf {{.DOWNLOAD}}
-      - curl --fail --location --silent --show-error --output {{.DOWNLOAD}}/{{.NAME}} https://release.files.ghostty.org/libghostty-vt/{{.VERSION}}/{{.NAME}}
-      - echo "{{.SHA256}}  {{.DOWNLOAD}}/{{.NAME}}" | shasum --algorithm 256 --check --quiet
+      - task: download
+        vars: { FILE: '{{.NAME}}', INTO: '{{.DOWNLOAD}}', DIGEST: '{{.SHA256}}' }
       - unzip -q {{.DOWNLOAD}}/{{.NAME}} -d {{.DOWNLOAD}}
+      - mkdir -p {{.FOLDER}}/lib
       # Překladač Rustu neumí knihovnu pro dva procesory najednou.
       - lipo -thin {{if eq ARCH "amd64"}}x86_64{{else}}{{ARCH}}{{end}} -output {{.FOLDER}}/lib/libghostty-vt.a {{.FRAMEWORK}}/libghostty-vt.a
       - mv {{.FRAMEWORK}}/Headers {{.FOLDER}}/include
@@ -49,20 +55,47 @@ tasks:
     vars:
       # Ze stejných zdrojů a se stejnými volbami jako build.rs knihovny libghostty-vt-sys.
       SOURCE_SHA256: e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
-      NAME: libghostty-vt-{{.VERSION}}
-      SOURCE: '{{.FOLDER}}/source'
     status:
       - test "$(cat {{.FOLDER}}/version)" = "{{.SOURCE_SHA256}}"
+    cmd:
+      task: library:from-source
+      vars: { DIGEST: '{{.SOURCE_SHA256}}' }
+
+  # Zig ověřuje až tahle úloha: preconditions se vyhodnotí před status, takže by v library:linux chyběl, i když je
+  # knihovna hotová.
+  library:from-source:
+    internal: true
+    vars:
+      NAME: libghostty-vt-{{.VERSION}}
+      SOURCE: '{{.FOLDER}}/source'
+    preconditions:
+      - sh: command -v zig
+        msg: 'Chybí Zig 0.17: https://ziglang.org/download'
     cmds:
-      # Ne v preconditions: ty se ověřují, i když je knihovna hotová a Zig není potřeba.
-      - "command -v zig || { echo 'Chybí Zig 0.17: https://ziglang.org/download' >&2; exit 1; }"
-      - rm -rf {{.FOLDER}}
-      - mkdir -p {{.SOURCE}}
       - defer: rm -rf {{.SOURCE}}
-      - curl --fail --location --silent --show-error --output {{.SOURCE}}/{{.NAME}}.tar.gz https://release.files.ghostty.org/libghostty-vt/{{.VERSION}}/{{.NAME}}.tar.gz
-      - echo "{{.SOURCE_SHA256}}  {{.SOURCE}}/{{.NAME}}.tar.gz" | sha256sum --check --quiet
+      - task: download
+        vars: { FILE: '{{.NAME}}.tar.gz', INTO: '{{.SOURCE}}', DIGEST: '{{.DIGEST}}' }
       - tar --extract --gzip --file {{.SOURCE}}/{{.NAME}}.tar.gz --directory {{.SOURCE}}
-      - >-
-        cd {{.SOURCE}}/{{.NAME}} && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline
-        -Demit-xcframework=false -Dapp-runtime=none --prefix "{{.ROOT_DIR}}/{{.FOLDER}}"
-      - echo {{.SOURCE_SHA256}} > {{.FOLDER}}/version
+      - task: zig-build
+        vars: { SOURCE: '{{.SOURCE}}/{{.NAME}}' }
+      - echo {{.DIGEST}} > {{.FOLDER}}/version
+
+  zig-build:
+    internal: true
+    requires:
+      vars: [SOURCE]
+    dir: '{{.SOURCE}}'
+    cmd: >-
+      zig build -Demit-lib-vt=true -Doptimize=ReleaseFast -Dcpu=baseline
+      -Demit-xcframework=false -Dapp-runtime=none --prefix "{{.ROOT_DIR}}/{{.FOLDER}}"
+
+  # Smaže starou knihovnu a stáhne archiv od autorů Ghostty. Archiv s jiným otiskem odmítne.
+  download:
+    internal: true
+    requires:
+      vars: [FILE, INTO, DIGEST]
+    cmds:
+      - rm -rf {{.FOLDER}}
+      - mkdir -p {{.INTO}}
+      - curl --fail --location --silent --show-error --output {{.INTO}}/{{.FILE}} https://release.files.ghostty.org/libghostty-vt/{{.VERSION}}/{{.FILE}}
+      - echo "{{.DIGEST}}  {{.INTO}}/{{.FILE}}" | {{if eq OS "linux"}}sha256sum{{else}}shasum --algorithm 256{{end}} --check --quiet

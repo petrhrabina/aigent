@@ -2,6 +2,10 @@
 members  = ["crates/*"]
 resolver = "3"
 
+# The name for README.md, the workspace has no package of its own.
+[workspace.metadata]
+name = "Aigent"
+
 [workspace.package]
 version      = "0.4.6"
 edition      = "2024"

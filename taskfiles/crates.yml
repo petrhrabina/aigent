@@ -8,25 +8,34 @@ vars:
   TIMINGS_DIR: target/crates-analysis
 
 tasks:
+  default:
+    desc: Vypíše úlohy
+    summary: Výchozí úloha, když zadáš jen crates.
+    cmd: { task: ':default' }
+
+  # Spojí čas překladu každého crate, historii změn v gitu a vazby mezi moduly. Bez CRATE rozebírá moduly toho, který
+  # stojí nejvíc. Po změně zdrojů napřed změří překlad: asi půl minuty, poprvé pár minut a 5 GB v target/.
   analyze:
-    desc: 'Ukáže, které rozdělení crates ušetří nejvíc překladu: task crates:analyze [CRATE=jméno]'
+    desc: Seřadí crates podle ušetřeného překladu
     summary: |
-      Spojí čas překladu každého crate, historii změn v gitu a vazby mezi moduly.
-      Moduly rozebírá u crate, který stojí nejvíc, nebo u CRATE=jméno.
-      SINCE="3 months ago" změní, jak stará historie se počítá.
-      Po změně zdrojů napřed změří překlad (asi půl minuty, poprvé pár minut a 5 GB v target/).
+      Podklad pro rozdělení crate.
+      Jeden crate: task crates:analyze CRATE=lsp
+      Kratší historie: SINCE="3 months ago"
     deps: [timings]
     cmd: >-
       cargo xtask crates --timings {{.TIMINGS_DIR}}/cargo-timings/cargo-timing.html
       --crate "{{.CRATE}}" --since "{{.SINCE | default "12 months ago"}}"
 
   exports:
-    desc: 'Ukáže exporty, které patří do jiného crate: task crates:exports [CRATE=jméno]'
+    desc: Vypíše exporty, které patří do jiného crate
+    summary: |
+      Podklad pro přesun kódu mezi crates.
+      Jeden crate: task crates:exports CRATE=lsp
     cmd: cargo xtask exports {{.CRATE}}
 
   timings:
-    internal: true
     deps: [':prepare']
+    internal: true
     # Stejný seznam jako u check v checks.yml.
     sources:
       - crates/**/*

@@ -7,6 +7,20 @@ přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, j
 Části jsou `workspace`, `project`, `worktree`, `thread`, `workflow`, `page`, `record`, `document`, `lsp`,
 `plugin`, `git`, `explorer`, `search`, `terminal`, `taskfile` a `settings`. Co který crate dělá, je v [crates.md](crates.md).
 
+## Pojmy
+
+| Pojem | Co to je |
+|---|---|
+| Workspace | codebase s hlavní složkou, má stránky, workflows, projekty a vlastní threads |
+| Project | dlouhodobý kontext práce, nezaniká |
+| Worktree | místo práce na projektu s vlastní složkou a větví, vzniká a zaniká, má jeden hlavní thread |
+| Thread | rozhovor s Claudem. Řadí se podle složky (`cwd`), odkaz na projekt platí, jen když složka není žádný worktree |
+| Agent | agent uvnitř workflow, řídí ho program |
+| Draft | `workflow::Draft`: workflow otevřené v editoru, žije jako jeho záložka (`TabKind::Workflow`) |
+| View | co ukazuje záložka stránky (`window::View`): přehled, projekt, stránka dokumentace, workflow, problémy, nastavení |
+| Root | worktree nebo hlavní složka, nad kterou pracují nástroje. Následuje otevřený thread, záložka souboru má vlastní `cwd` |
+| Preset | pojmenovaná volba modelu, úsilí a režimu Clauda. Účet je `thread::Profile` |
+
 ## Jedna část
 
 Část jsou nejvýš dva crates.
@@ -28,6 +42,7 @@ přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, j
 - **Chyba patří části.** `<část>::Error` přes `thiserror` jmenuje, co se očekává: soubor není, git
   odmítl, jméno je obsazené. Chyba v logice není hodnota, program na ní spadne přes `assert!` nebo
   `expect` s větou, proč nemůže nastat. `anyhow` není typ chyby knihovny.
+- **Volání ven zapisuje `diagnostics::Call`** a akci uživatele `diagnostics::note`. Chybu části ukáže okno jako `Notice`.
 - **Co není nabízené, je `None`.** Okno bez terminálu nedostane entitu terminálu a na nic se jí nezeptá.
 
 ## Kdo na kom závisí
@@ -60,6 +75,10 @@ v [Události a příkazy](#události-a-příkazy).
 - Kruh mezi crates nejde přeložit, kruh mezi moduly odmítne `cargo xtask lint`.
 - Změna crate přeloží znovu všechny, které na něm stojí, i nepřímo. Kolik jich je, hlídá pravidlo
   `rebuild-count`: číslo v `xtask/rebuilds.txt` smí jen klesat.
+
+Nahoře v okně jsou dvě řady záložek: workspaces se stavem svých threads, pod nimi větev a threads vybraného
+workspace. Střed má vlastní pruh záložek, první je vždy stránka a zavřít nejde. Thread není stránka, je v panelu
+vpravo.
 
 ## Události a příkazy
 

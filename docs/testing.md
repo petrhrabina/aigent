@@ -41,6 +41,12 @@ CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každ�
 - **Cache** přeložených knihoven ukládá jen `main` a `next`. Ostatní větve čtou tu z `main`.
 - **Testy změněných crates** pustí ručně `task test:changed`.
 
+### Posun `main`
+
+`next` je trvalá pracovní větev, `main` poslední vyzkoušená verze. Uživatel `main` posune na `next`, když je CI zelené a
+aplikaci si vyzkoušel: `git push origin next:main`. Tlačítko na GitHubu k tomu neslouží, squash i rebase vytvoří commity
+znovu a větve se rozejdou.
+
 ### Pull request do `main`
 
 Spadlé PR opraví Claude a zelené se samo sloučí (squash).

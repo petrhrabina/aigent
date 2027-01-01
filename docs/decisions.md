@@ -1,6 +1,6 @@
 # Rozhodnutí
 
-Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co rozhodl uživatel, je v `CLAUDE.md` a v [plan.md](plan.md).
+Co bylo při přestavbě Lapce na Aigent rozhodnuto bez uživatele, a proč. Co rozhodl uživatel, je v `README.md` a v [plan.md](plan.md).
 
 ## Licence a převzatý obsah
 

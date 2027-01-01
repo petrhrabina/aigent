@@ -9,22 +9,33 @@ vars:
   CODESIGN_IDENTITY: '{{.CODESIGN_IDENTITY | default "-"}}'
 
 tasks:
+  default:
+    desc: Vypíše úlohy
+    summary: Výchozí úloha, když zadáš jen mac.
+    cmd: { task: ':default' }
+
+  # UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji. Oba cíle přidá
+  # rustup target add x86_64-apple-darwin aarch64-apple-darwin.
   binary:
-    desc: 'Přeloží vydání pro macOS do target/release-lto: task mac:binary [UNIVERSAL=true]'
+    desc: Přeloží vydání do target/release-lto
     summary: |
-      UNIVERSAL=true přeloží pro Intel i Apple Silicon, spojí oba do jedné binárky a podepíše ji.
-      Potřebuje oba cíle: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-    platforms: [darwin]
+      Samotná binárka bez balíčku Aigent.app.
+      I pro Intel: task mac:binary UNIVERSAL=true
+      K tomu potřebuje cíle obou procesorů v rustup.
     deps: [':prepare']
+    platforms: [darwin]
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
     cmds:
-      - cmd: cargo build --bin aigent --profile {{.MAC_PROFILE}}
+      - task: compile
+        vars: &mac-profile
+          MAC_PROFILE: '{{.MAC_PROFILE}}'
         if: '[ "{{.UNIVERSAL}}" != true ]'
       - for: [x86_64-apple-darwin, aarch64-apple-darwin]
-        cmd: cargo build --bin aigent --profile {{.MAC_PROFILE}} --target={{.ITEM}}
+        task: compile
+        vars:
+          MAC_PROFILE: '{{.MAC_PROFILE}}'
+          TARGET: '{{.ITEM}}'
         if: '[ "{{.UNIVERSAL}}" = true ]'
       - cmd: >-
           lipo target/x86_64-apple-darwin/{{.MAC_PROFILE}}/aigent
@@ -37,7 +48,11 @@ tasks:
         if: '[ "{{.UNIVERSAL}}" = true ]'
 
   app:
-    desc: 'Sestaví podepsaný Aigent.app do target/release-lto/macos: task mac:app [UNIVERSAL=true]'
+    desc: Sestaví podepsaný Aigent.app
+    summary: |
+      Aplikace bez instalace a bez obrazu disku.
+      Bude v target/release-lto/macos.
+      I pro Intel: task mac:app UNIVERSAL=true
     platforms: [darwin]
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
@@ -45,8 +60,7 @@ tasks:
       MAC_APP: '{{.MAC_DIR}}/Aigent.app'
     cmds:
       - task: binary
-        vars: &mac-profile
-          MAC_PROFILE: '{{.MAC_PROFILE}}'
+        vars: *mac-profile
       - mkdir -p {{.MAC_APP}}/Contents/MacOS {{.MAC_APP}}/Contents/Resources
       - cp -fRp extra/macos/Aigent.app {{.MAC_DIR}}
       - cp -fp target/{{.MAC_PROFILE}}/aigent {{.MAC_APP}}/Contents/MacOS
@@ -58,7 +72,11 @@ tasks:
           FILE: '{{.MAC_APP}}'
 
   dmg:
-    desc: 'Zabalí Aigent.app do podepsaného Aigent.dmg: task mac:dmg [UNIVERSAL=true]'
+    desc: Zabalí Aigent.app do podepsaného Aigent.dmg
+    summary: |
+      Soubor pro vydání.
+      I pro Intel: task mac:dmg UNIVERSAL=true
+      Certifikát: CODESIGN_IDENTITY=otisk
     platforms: [darwin]
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-lto"}}'
@@ -72,12 +90,13 @@ tasks:
         vars:
           FILE: '{{.MAC_DIR}}/Aigent.dmg'
 
+  # Profil release-local (thin LTO) se linkuje rychleji než release-lto, který používá mac:dmg pro vydání.
   install:
-    desc: Sestaví Aigent.app a nainstaluje ho do /Applications
+    desc: Sestaví Aigent.app a dá ho do /Applications
     summary: |
-      Nahradí verzi, která v /Applications už je. Spuštěný Aigent běží dál ve staré verzi, dokud ho nezavřeš.
-      Profil release-local (thin LTO) se linkuje rychleji než release-lto, který používá mac:dmg pro vydání.
-      Plně optimalizovaný build: task mac:install MAC_PROFILE=release-lto
+      Nahradí verzi, která tam už je.
+      Spuštěný Aigent běží ve staré do zavření.
+      Jako vydání: MAC_PROFILE=release-lto
     platforms: [darwin]
     vars:
       MAC_PROFILE: '{{.MAC_PROFILE | default "release-local"}}'
@@ -91,11 +110,19 @@ tasks:
       - rm -rf {{.INSTALLED}}
       - mv {{.INSTALLED}}.new {{.INSTALLED}}
 
+  # Bez TARGET překládá pro procesor tohoto počítače.
+  compile:
+    internal: true
+    requires:
+      vars: [MAC_PROFILE]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    cmd: cargo build --bin aigent --profile {{.MAC_PROFILE}}{{if .TARGET}} --target={{.TARGET}}{{end}}
+
   sign:
     internal: true
     requires:
       vars: [FILE]
-    cmds:
-      - >-
-        /usr/bin/codesign -vvv --deep --entitlements extra/entitlements.plist --strict
-        --options=runtime --force -s {{.CODESIGN_IDENTITY}} {{.FILE}}
+    cmd: >-
+      /usr/bin/codesign -vvv --deep --entitlements extra/entitlements.plist --strict
+      --options=runtime --force -s {{.CODESIGN_IDENTITY}} {{.FILE}}

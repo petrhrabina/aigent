@@ -4,13 +4,20 @@
 version: '3'
 
 tasks:
+  default:
+    desc: Vypíše úlohy
+    summary: Výchozí úloha, když zadáš jen repo.
+    cmd: { task: ':default' }
+
+  # Sloučení do main dokončí git commit: jen tak nad ním git pustí hook pre-commit. Stažení main se naopak smí jen
+  # posunout dopředu. Pouští ji i Claude Code po založení worktree: cestu k hookům přitom přepíše na hlavní složku,
+  # ale každý worktree má používat hooky ze své větve.
   setup:
-    desc: Zapne git hooky z .githooks a pravidla slučování (jednou po naklonování)
+    desc: Zapne git hooky a pravidla slučování
     summary: |
-      Sloučení do main se zastaví před commitem a dokončí ho git commit: jen tak nad ním git pustí hook pre-commit.
-      Stažení main se naopak smí jen posunout dopředu.
-      Pouští ji i Claude Code po založení worktree: cestu k hookům přitom přepíše na hlavní složku,
-      ale každý worktree má používat hooky ze své větve.
+      Jednou po naklonování.
+      git merge se pak v main zastaví před commitem
+      a dokončí ho git commit.
     status:
       - test "$(git config --get core.hooksPath)" = .githooks
       - test "$(git config --get branch.main.mergeOptions)" = "--no-ff --no-commit"
@@ -20,11 +27,13 @@ tasks:
       - git config branch.main.mergeOptions '--no-ff --no-commit'
       - git config pull.ff only
 
+  # Nástroje v Rustu instaluje cargo-binstall jako hotové programy do ~/.cargo/bin, ostatní Homebrew. Miri je součást
+  # nightly překladače MIRI_TOOLCHAIN, běžný překlad ho nepoužívá.
   setup:tools:
-    desc: Doinstaluje chybějící nástroje, které používají ostatní úlohy
+    desc: Doinstaluje chybějící nástroje ostatních úloh
     summary: |
-      Nástroje v Rustu instaluje cargo-binstall jako hotové programy do ~/.cargo/bin, ostatní Homebrew.
-      Miri je součást nightly překladače {{.MIRI_TOOLCHAIN}}, běžný překlad ho nepoužívá.
+      Když úloha ohlásí, že nástroj chybí.
+      Potřebuje rustup a Homebrew.
     cmds:
       - cmd: brew install cargo-binstall
         if: '! command -v cargo-binstall'
@@ -37,7 +46,10 @@ tasks:
       - rustup toolchain install {{.MIRI_TOOLCHAIN}} --profile minimal --component miri,rust-src
 
   deps:ubuntu:
-    desc: Nainstaluje knihovny pro překlad na Ubuntu, používá ji jen CI (přes sudo)
+    desc: Nainstaluje knihovny pro překlad na Ubuntu
+    summary: |
+      Příprava počítače pro CI na GitHubu.
+      Instaluje přes sudo.
     platforms: [linux]
     cmds:
       - sudo apt-get update --quiet --quiet
@@ -46,24 +58,34 @@ tasks:
         libvulkan-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev zsh lsof
 
   prune:
-    desc: Smaže lokální větve a worktree, které jsou sloučené
+    desc: Smaže lokální sloučené větve a worktrees
+    summary: |
+      Úklid po sloučení.
+      Po založení větve ho udělá hook post-checkout.
     cmd: sh .githooks/scripts/prune-merged.sh
 
   cache:stats:
-    desc: Ukáže, kolik překladu ušetřila sdílená cache (sccache)
+    desc: Ukáže, co ušetřila sdílená cache (sccache)
+    summary: |
+      Ověří, že worktrees sdílejí překlad.
     preconditions:
       - sh: command -v sccache
         msg: '{{.MISSING_TOOL}}'
     cmd: sccache --show-stats
 
+  # Složky mimo běžnou práci (debug, vydání, měření) smaže po třech dnech bez použití.
   sweep:
-    desc: Zmenší target/, když přerostl limit nebo dochází místo na disku
+    desc: Zmenší target/ nad limitem nebo na plném disku
     summary: |
-      Smaže naše crates a nechá přeložené knihovny. Složky mimo běžnou práci (debug, vydání, měření)
-      smaže po třech dnech bez použití. Pouští se sama před testy každého commitu, limit je ve skriptu.
+      Smaže naše crates a nechá knihovny.
+      Limit je v .githooks/scripts/sweep-build.sh.
+      Před každým commitem ji pustí hook.
     cmd: sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
 
   clean:
-    desc: Smaže target/, další překlad poběží celý znovu
+    desc: Smaže celou složku target/
+    summary: |
+      Když je sestavení poškozené.
+      Další překlad poběží celý znovu.
     prompt: Smazat celou složku target/?
     cmd: cargo clean

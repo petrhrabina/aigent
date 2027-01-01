@@ -6,15 +6,17 @@ version: '3'
 
 tasks:
   default:
-    desc: 'Totéž co checks:commit'
+    desc: Pustí checks:commit
+    summary: Zkratka pro kontroly před commitem.
     cmd: { task: commit }
 
+  # Clippy a testy pouští CI na GitHubu nad každým PR a po pushi do větve next, viz docs/testing.md. Pravidla stavby
+  # (lint:structure) běží celá: nová závislost, po které se překládá víc, neprojde.
   commit:
-    desc: 'Před commitem: opraví formát a zkontroluje, co jde rychle, nic nepřekládá'
+    desc: Opraví formát a pustí kontroly bez překladu
     summary: |
-      Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
-      Clippy a testy pouští CI na GitHubu nad každým PR a po pushi do větve next, viz docs/testing.md.
-      Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
+      Pouští ji git hook před každým commitem.
+      Mění soubory: formát.
     cmds:
       - task: fmt
       - task: lint:structure
@@ -23,26 +25,25 @@ tasks:
       - task: :claude_agent:checks:version
       - task: :claude_agent:checks:ts
 
+  # Běží vedle sebe a doběhnou všechny, i když některá selže.
   static:
-    desc: 'Kontroly, které náš kód nepřekládají, pustí všechny, i když některá selže: job Lint na GitHubu'
+    desc: Pustí kontroly, které nepřekládají náš kód
     summary: |
-      Běží vedle sebe. Výstup každé pohromadě: task --output group checks:static
+      Úloha Lint na GitHubu. Nic neopravuje.
+      Výstup každé kontroly pohromadě:
+      task --output group checks:static
     cmds:
       # lint:licenses běží bez sítě a závislosti potřebuje stažené.
       - cargo fetch --locked --quiet
       - task: static:all
 
-  static:all:
-    internal: true
-    # Závislosti doběhnou všechny, teprve pak úloha selže. Pořadí v nich nezáleží.
-    failfast: false
-    deps: [fmt:check, lint:structure, lint:xtask, spell, lint:deps, lint:coupling, lint:licenses]
-
+  # Mění soubory: formát, to, co umí opravit clippy, a zkrátí seznam starých nálezů.
   full:
-    desc: 'Po větším celku: všechny kontroly zdarma i s dlouhými náhodnými testy, opraví, co umí'
+    desc: Pustí všechny kontroly zdarma a opraví, co umí
     summary: |
-      Trvá asi čtvrt hodiny. Kdy se pouští, říká docs/testing.md.
-      Mění soubory: formát, to, co umí opravit clippy, a zkrátí seznam starých nálezů.
+      Po větším celku práce, ne po každé změně.
+      Trvá asi čtvrt hodiny a mění soubory.
+      Kdy se pouští, říká docs/testing.md.
     cmds:
       - task: fmt
       - task: :claude_agent:fmt
@@ -65,11 +66,12 @@ tasks:
       # Poslední, aby vedle měření nic nepřekládalo.
       - task: :test:speed
 
+  # BASE je tag nebo commit posledního vydání: mutace berou změny od něj.
   build:
-    desc: 'Před vydáním: vše z checks:full a k tomu nejdražší kontroly'
+    desc: Pustí checks:full a nejdražší kontroly
     summary: |
-      Pouští ji člověk, ne agent.
-      Mutace berou změny od posledního vydání: task checks:build BASE=<tag nebo commit>
+      Před vydáním. Pouští ji člověk, ne agent.
+      task checks:build BASE=tag-minulého-vydání
     requires:
       vars: [BASE]
     cmds:
@@ -81,7 +83,10 @@ tasks:
         vars: { BASE: '{{.BASE}}' }
 
   check:
-    desc: Rychle najde chyby překladu, nic nevyrobí
+    desc: Najde chyby překladu, nic nevyrobí
+    summary: |
+      Nejrychlejší kontrola při psaní kódu.
+      Jeden crate: task checks:check -- -p lsp
     deps: [':prepare']
     # Stejný seznam mají crates.yml a test.yml: mezi soubory ho Task sdílet neumí.
     sources: &rust-sources
@@ -96,91 +101,118 @@ tasks:
     cmd: cargo check {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   watch:
-    desc: Kontroluje kód po každém uložení, dokud ho neukončíte (bacon)
+    desc: Kontroluje kód po každém uložení (bacon)
     summary: |
-      Běží v terminálu vedle editoru a ukazuje jen chyby. Klávesy: w check, c clippy, t testy, q konec.
+      Běží v terminálu vedle editoru do ukončení.
+      w check, c clippy, t testy, q konec.
       Úlohy jsou v .config/bacon.toml.
-    interactive: true
     deps: [':prepare']
+    interactive: true
     preconditions:
       - sh: command -v bacon
         msg: '{{.MISSING_TOOL}}'
     cmd: bacon {{.CLI_ARGS}}
 
   fmt:
-    desc: Zformátuje kód (rustfmt)
-    cmd: cargo fmt --all
+    desc: Zformátuje kód v Rustu (rustfmt)
+    summary: |
+      Oprava po checks:fmt:check.
+      TypeScript formátuje claude_agent:fmt.
+    cmd: { task: rustfmt }
 
   fmt:check:
-    desc: Řekne, co není zformátované, nic nemění (rustfmt)
-    cmd: cargo fmt --all --check
+    desc: Vypíše nezformátovaný kód (rustfmt)
+    summary: |
+      Kontrola formátu beze změny souborů.
+      Opraví ho checks:fmt.
+    cmd: { task: rustfmt, vars: { ARGS: --check } }
 
   lint:
-    desc: Vypíše podezřelý kód a proč je podezřelý, nic neopravuje (clippy)
+    desc: Vypíše podezřelý kód a důvod (clippy)
+    summary: |
+      Nic neopravuje, to dělá checks:lint:fix.
+      Jeden crate: task checks:lint -- -p lsp
     deps: [':prepare']
     cmd: cargo clippy {{.CHECKS_BUILD}} {{.CLI_ARGS}}
 
   lint:fix:
-    desc: Opraví podezřelý kód, který opravit umí, zbytek vypíše (clippy)
+    desc: Opraví podezřelý kód, zbytek vypíše (clippy)
+    summary: |
+      Hromadná oprava po checks:lint.
+      Mění soubory, i když nejsou v commitu.
     deps: [':prepare']
     sources: *rust-sources
-    cmds:
+    cmd:
       # cargo fix občas uvázne a čeká navždy. Po limitu úlohu pusť znovu.
-      - cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CHECKS_BUILD}}
-        timeout: 8m
+      cmd: cargo clippy --fix --allow-dirty --allow-staged {{.CHECKS_BUILD}}
+      timeout: 8m
 
+  # Pravidla a seznamy v xtask/baseline.txt a xtask/rebuilds.txt popisuje docs/crates.md. Vyřešené řádky a nižší čísla
+  # v nich úloha zapíše sama.
   lint:structure:
-    desc: Najde exporty, které nikdo nečte, tlačítka bez tooltipu, nové kruhy mezi moduly, závislosti proti směru, crates se jménem, které nic neříká, a změnu, po které se překládá víc crates
+    desc: Zkontroluje pravidla stavby crates a modulů
     summary: |
-      Pravidla unused-export, module-cycle, button-tooltip, other-system, crate-direction a crate-name, viz docs/crates.md.
-      Co platilo před zavedením pravidel, je v xtask/baseline.txt. Vyřešené řádky úloha smaže sama, nové nálezy ji shodí.
-      Pravidlo rebuild-count: kolik crates se znovu přeloží po změně každého crate, je v xtask/rebuilds.txt.
-      Vyšší číslo úlohu shodí a ta vypíše, které crates přibyly a přes kterou závislost. Nižší zapíše sama.
-      Závislosti jen pro testy (dev-dependencies) se nepočítají. Řádek nového crate přidá task checks:lint:structure:fix.
+      Exporty, kruhy, směr závislostí, tooltipy
+      a kolik crates se po změně znovu přeloží.
+      Pravidla popisuje docs/crates.md.
     sources: &structure-sources
       - crates/**/*
       - Cargo.toml
       - xtask/**/*
       - exclude: xtask/target/**/*
-    cmd: cargo xtask lint
+    cmd: { task: xtask-lint }
 
   lint:structure:fix:
-    desc: 'Změní nové nečtené exporty na pub(crate) a přidá nový crate do xtask/rebuilds.txt, včetně starých exportů: task checks:lint:structure:fix -- --all'
-    cmd: cargo xtask lint --fix {{.CLI_ARGS}}
-
-  lint:coupling:
-    desc: 'Hlídá provázanost modulů: známku a že netvoří žádný kruh (cargo-coupling)'
+    desc: Opraví nové nečtené exporty na pub(crate)
     summary: |
-      Kruh nesmí být žádný, ani přes test. Známka C je dnešní stav a smí jen nahoru, co ji drží, je v docs/decisions.md.
-      Historie gitu se nepočítá, jinak by se výsledek měnil i bez změny kódu. S historií a s tím, co opravit
-      první: cargo coupling --hotspots .
+      Nový crate přidá do xtask/rebuilds.txt.
+      Opraví i staré exporty:
+      task checks:lint:structure:fix -- --all
+    cmd: { task: xtask-lint, vars: { ARGS: '--fix {{.CLI_ARGS}}' } }
+
+  # Známka smí jen nahoru, co ji drží, je v docs/decisions.md. Historie gitu se nepočítá, jinak by se výsledek měnil
+  # i bez změny kódu.
+  lint:coupling:
+    desc: Ověří známku a kruhy modulů (cargo-coupling)
+    summary: |
+      Kruh nesmí být žádný, ani přes test.
+      Co opravit první, i podle historie gitu:
+      cargo coupling --hotspots .
+    sources: *structure-sources
     preconditions:
       - sh: command -v cargo-coupling
         msg: '{{.MISSING_TOOL}}'
-    sources: *structure-sources
     cmd: cargo coupling --check --no-git --min-grade C --max-circular 0 .
 
   lint:deps:
-    desc: 'Najde závislosti, které crate nepoužívá, oprava: task checks:lint:deps -- --fix (cargo-shear)'
+    desc: Najde nepoužité závislosti (cargo-shear)
+    summary: |
+      Taková závislost zbytečně překládá crate.
+      Oprava: task checks:lint:deps -- --fix
+    sources: *structure-sources
     preconditions:
       - sh: command -v cargo-shear
         msg: '{{.MISSING_TOOL}}'
-    sources: *structure-sources
     cmd: cargo shear {{.CLI_ARGS}}
 
   doc:
-    desc: 'Najde v komentářích odkazy, které nikam nevedou, web k prohlížení: task doc (rustdoc)'
+    desc: Najde v komentářích mrtvé odkazy (rustdoc)
+    summary: |
+      Kontrola po přejmenování typu nebo modulu.
+      Web k prohlížení otevře task doc.
     deps: [':prepare']
     sources: *rust-sources
     env:
       RUSTDOCFLAGS: -D warnings
     cmd: cargo doc {{.DOC_BUILD}}
 
+  # Takový soubor se nepřekládá a jeho testy nikdy neběží. Každý crate trvá asi minutu, proto úloha není v checks:commit
+  # ani v checks:full.
   orphans:
-    desc: 'Najde soubory .rs, které žádný mod nepřipojuje, trvá desítky minut (cargo-modules)'
+    desc: Najde .rs mimo strom modulů (cargo-modules)
     summary: |
-      Takový soubor se nepřekládá a jeho testy nikdy neběží. Každý crate trvá asi minutu, proto úloha
-      není v checks:commit ani v checks:full. Pouští se jednou za čas ručně.
+      Ručně jednou za čas, trvá desítky minut.
+      Testy v takovém souboru nikdy neběží.
     deps: [':prepare']
     preconditions:
       - sh: command -v cargo-modules
@@ -188,19 +220,25 @@ tasks:
     vars:
       METADATA: { sh: cargo metadata --no-deps --format-version 1 }
       PACKAGES: { ref: (fromJson .METADATA).packages }
-    cmds:
-      - for: { var: PACKAGES }
-        cmd: cargo modules orphans --package {{.ITEM.name}} --lib --cfg-test --deny
+    cmd:
+      for: { var: PACKAGES }
+      cmd: cargo modules orphans --package {{.ITEM.name}} --lib --cfg-test --deny
 
   lint:licenses:
-    desc: Najde závislosti s nepovolenou licencí, z neznámého zdroje a druhou verzi GPUI nebo tracing, bez sítě (cargo-deny)
+    desc: Ověří licence a zdroje závislostí (cargo-deny)
+    summary: |
+      Hlídá i druhou verzi GPUI nebo tracing.
+      Běží bez sítě, díry hledá checks:audit.
     preconditions: &cargo-deny
       - sh: command -v cargo-deny
         msg: '{{.MISSING_TOOL}}'
     cmd: cargo deny --offline --log-level error --config .config/deny.toml check licenses sources bans
 
   lint:xtask:
-    desc: Zkontroluje a otestuje samotný nástroj xtask
+    desc: Zkontroluje a otestuje nástroj xtask
+    summary: |
+      xtask je vlastní workspace: ostatní kontroly
+      ani testy ho neberou.
     sources:
       - xtask/**/*
       - exclude: xtask/target/**/*
@@ -209,24 +247,45 @@ tasks:
       - cargo clippy --quiet --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
       - cargo test --quiet --manifest-path xtask/Cargo.toml
 
+  # Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
   lint:analyzer:
-    desc: Vypíše chyby, které vidí editor, trvá minuty a hlásí i falešné (rust-analyzer)
+    desc: Vypíše chyby, které vidí editor (rust-analyzer)
     summary: |
-      rust-analyzer je hlavně pomocník v editoru: doplňování, přechod na definici, chyby při psaní.
-      Rozumí kódu méně než překladač, proto hlásí i chyby, které nejsou. Nepouští se nikde automaticky.
+      Když editor ukazuje jiné chyby než překlad.
+      Trvá minuty a hlásí i falešné chyby.
     deps: [':prepare']
     cmd: rust-analyzer diagnostics . --severity error
 
   spell:
-    desc: Najde překlepy v kódu i dokumentaci (typos)
+    desc: Najde překlepy v kódu a dokumentaci (typos)
+    summary: |
+      Česky psané soubory a výjimky
+      jsou v .config/typos.toml.
     preconditions:
       - sh: command -v typos
         msg: '{{.MISSING_TOOL}}'
     cmd: typos --config .config/typos.toml
 
+  # Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v .config/deny.toml.
   audit:
-    desc: Hledá známé bezpečnostní díry a nepovolené licence v závislostech (cargo-deny)
+    desc: Hledá známé díry v závislostech (cargo-deny)
     summary: |
-      Seznam děr stahuje z https://rustsec.org. Co se už ví, je s důvodem v .config/deny.toml, nová díra úlohu shodí.
+      Díry přibývají i bez naší změny.
+      Ověří i licence. Potřebuje síť.
+      Známé díry jsou v .config/deny.toml.
     preconditions: *cargo-deny
     cmd: cargo deny --log-level error --config .config/deny.toml check {{.CLI_ARGS}}
+
+  static:all:
+    # Pořadí v nich nezáleží.
+    deps: [fmt:check, lint:structure, lint:xtask, spell, lint:deps, lint:coupling, lint:licenses]
+    internal: true
+    failfast: false
+
+  rustfmt:
+    internal: true
+    cmd: cargo fmt --all {{.ARGS}}
+
+  xtask-lint:
+    internal: true
+    cmd: cargo xtask lint {{.ARGS}}

@@ -1,32 +1,46 @@
-<h1 align="center">
-  <img src="extra/images/logo.png" width=200 height=200/><br>
-  Aigent
-</h1>
+# Aigent
 
-<h4 align="center">Lightning-fast And Powerful Code Editor</h4>
+<p align="center">
+  <img src="extra/images/logo.png" width=200 height=200/>
+</p>
 
-<details>
-<summary>Aigent</summary>
-> **Aigent is a fork of [Lapce](https://github.com/lapce/lapce).** The original project is at [github.com/lapce/lapce](https://github.com/lapce/lapce), with its own [documentation](https://docs.lapce.dev), releases and community.
+<h3 align="center">Agentic Code Editor</h3>
 
-Aigent is written in Rust for macOS with Apple silicon. Its window is in gpui-kit. The editor with the old window, which was in [Floem](https://github.com/lapce/floem), is in the git tag `floem-final`.
-</details>
+**Aigent is a fork of [Lapce](https://github.com/lapce/lapce).** It is a code editor for macOS with terminals, git worktrees,
+conversations with Claude Code and workflows of agents. It is written in Rust, its window is in gpui-kit.
 
-## Features
-* Conversations with [Claude Code](https://code.claude.com/docs), each over a workspace, a project or a git worktree
-* Workflows of agents, and pages made of the data that they find out
-* An editor with language servers over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/): completion, diagnostics and code actions
-* Plugins of Lapce, which start the language servers. They run in [WASI](https://wasi.dev/) and are installed from a [folder of yours](docs/settings.md#pluginy)
-* Terminals over the library of [Ghostty](https://ghostty.org/), the changes in git, and the search in files
+## Structure
 
-## Installation
+- `crates/` is the application, divided by its parts: [the map of the crates](docs/crates.md), [the rules and terms](docs/architecture.md).
+- `claude_agent/` is the program over the Claude Agent SDK that a crate carries inside: [its API and protocol](claude_agent/README.md).
+- `defaults/` has the default settings and keys, those of the user are in `~/.aigent`: [how to write them](docs/settings.md).
+- `taskfiles/` has the tasks by their topic, `xtask/` is the tool that checks how the crates are built.
+- More is in the documents on [tests and CI](docs/testing.md), [pages](docs/pages.md), [workflows](docs/workflows.md)
+  and [why it is so](docs/decisions.md).
 
-There are no releases yet. The [guide](docs/building-from-source.md) tells how to build Aigent from source.
+## Start
 
-## Contributing
+1. Install [Rust](https://rustup.rs/), the Command Line Tools of Xcode, [Task](https://taskfile.dev/) and [Bun](https://bun.sh/).
+2. Run the task `repo:setup` once after cloning, and `repo:setup:tools` for the tools of the checks.
+3. Run the task `run`. Before `cargo` by hand, run `claude_agent:build` and `ghostty:library`: nothing compiles without them.
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+The same step by step, with the commands, is in the guide to [building from source](docs/building-from-source.md).
 
-## License
+## Rules
 
-Aigent is released under the Apache License Version 2, as Lapce is. You can find a copy of the license text here: [`LICENSE`](LICENSE).
+- Write the code and its comments in English. The user sees the name Aigent, a new environment variable starts with `AIGENT_`.
+- Confirm a bug by a test that fails because of it, then repair the code. Name the test in the commit.
+- Do not hide errors: no `.ok()` and no `unwrap_or_default()` over a `Result` without a record of the error.
+- Copy no code from Zed and no scripts from the application Ghostty, they are under GPL.
+- Work in the branch `next`, pull before a push, and commit and push each finished part. The repository is public: nothing private.
+- Push to another branch only when the user asks. Only the user moves `main`.
+- With each push look whether the last CI run of `next` has failed. If so, repair it at once.
+- Agents commit, push and use `gh` only by `.githooks/scripts/as-claude.sh`, and write a comment only when the user asks for it.
+- Never skip the git hooks.
+- Run locally only Clippy of the crates you change and chosen tests, one build at a time by `.githooks/scripts/one-build.sh`.
+- CI does not build the crate `app`: who changes it runs its Clippy.
+- Only the user starts `checks:build`, `test:mutants:wave` and the paid `claude_agent:e2e`, `claude_agent:chat`, `claude_agent:workflow`.
+- Run `checks:full` only after a large piece of work, for a plan in its middle and at its end.
+- Work in the main folder, without a worktree. A plan from plan mode is written by one background agent, part after part.
+- That agent gets only the parts and files it needs and does not commit. The main session reviews, measures and commits.
+- When the user tries a change out, merge it only after they say it is as they want.
