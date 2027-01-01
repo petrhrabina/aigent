@@ -24,7 +24,7 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 
 ## Na GitHubu
 
-CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každé PR do `main`. Běží na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`.
+CI (`.github/workflows/ci.yml`) testuje každé PR do `main`, i draft, a pak `main` po sloučení. Běží na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`.
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
@@ -35,27 +35,23 @@ CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každ�
 | Parts | testy ostatních crates a příklady v komentářích |
 | CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
 
-- **Push do `next`:** běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+- **Push do větve PR:** novější commit zastaví běh nad starším.
 - **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
 - **Co CI nedělá:** překlad crate `app`, který volá Objective-C, větve kódu jen pro macOS, dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
-- **Cache** přeložených knihoven ukládá jen `main` a `next`. Ostatní větve čtou tu z `main`.
+- **Cache** přeložených knihoven ukládá jen `main`, větve ji čtou.
 - **Testy změněných crates** pustí ručně `task test:changed`.
-
-### Posun `main`
-
-`next` je trvalá pracovní větev, `main` poslední vyzkoušená verze. Uživatel `main` posune na `next`, když je CI zelené a
-aplikaci si vyzkoušel: `git push origin next:main`. Tlačítko na GitHubu k tomu neslouží, squash i rebase vytvoří commity
-znovu a větve se rozejdou.
 
 ### Pull request do `main`
 
-Spadlé PR opraví Claude a zelené se samo sloučí (squash).
+1. Práce začne větví z `main` a **draft** PR, jehož popis je plán. Draft se sám nesloučí a Claude na GitHubu ho neopravuje.
+2. Každá hotová část je commit a push, CI ji otestuje.
+3. Uživatel si větev vyzkouší (`task run`) a označí PR jako připravené (Ready for review).
+4. Od té chvíle spadlé PR opraví Claude a zelené se samo sloučí (squash).
 
 - **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka nebo Clauda, které není draft.
 - **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy a jeho opravu ještě jednou ověří samo workflow. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
 - **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se zeptá v komentáři.
 - **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
-- **`next` se srovná sám:** `sync-next.yml` po každé změně `main` sloučí `main` do `next`. Při konfliktu spadne a sloučí se ručně.
 - **Identita:** všechno píše aplikace `aigent-claude` (`CI_APP_CLIENT_ID`, `CI_APP_KEY`). S `GITHUB_TOKEN` by se po pushi žádné CI nespustilo. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
 
 ### Vlny mutants
@@ -71,7 +67,6 @@ flowchart LR
   A --> C[Claude píše testy]
   C --> R[PR do main]
   R --> M[CI a sloučení]
-  M --> S[main do next]
 ```
 
 - **Velikost:** aspoň 100 mutantů z jednoho crate, vždy celé soubory. Jinak `SIZE=300`.

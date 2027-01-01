@@ -178,7 +178,7 @@ tasks:
       PASSED: { sh: 'gh run list --repo {{.GH_REPO}} --workflow ci.yml --commit "$(git rev-parse origin/main)" --status success --json url --jq ".[].url"' }
     preconditions:
       - sh: git cat-file -e {{.EXAMINED}}
-        msg: 'Větev main ještě nemá .cargo/mutants-examined.txt, nejdřív ji posuň na next.'
+        msg: 'Větev main ještě nemá .cargo/mutants-examined.txt, nejdřív do ní slouč PR, které ho přidá.'
       - sh: test -z '{{.PULLS}}'
         msg: 'Minulá vlna ještě není sloučená: {{.PULLS}}'
       - sh: test -z '{{.RUNS}}'

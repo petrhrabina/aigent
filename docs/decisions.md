@@ -88,11 +88,10 @@ To, co popisují tyhle body, je jen v tagu `floem-final`. Zůstávají tu jako p
 
 ## Postup
 
-- **Větve se slučují lokálně**, čekání na GitHub zdržovalo.
-- **`next` je trvalá pracovní větev a `main` se na ni jen posouvá** (rozhodl uživatel 1. 1. 2027). Pushuje do něj jen uživatel. Výjimka jsou PR, které se do `main` slučují samy, hlavně vlny mutants: po každém se `main` sám sloučí do `next`. Dřív šly PR rovnou do `main` a zpátky je nikdo nesloučil, větve se rozešly a stejná práce byla v obou jako jiné commity.
+- **Pracuje se ve větvi s draft PR a do `main` se slučuje squashem** (rozhodl uživatel 1. 1. 2027). Uživatel si větev vyzkouší a označí PR jako připravené, pak se sloučí samo. Nahrazuje trvalou pracovní větev `next`: squash z PR v ní chyběl, větve se rozcházely a muselo je srovnávat zvláštní workflow.
 - **Mutants se zkouší po vlnách, které pouští uživatel** (rozhodl uživatel 1. 1. 2027). Vlna má kolem 100 mutantů, testy k nim píše Claude na GitHubu a PR se slučuje samo, i když při tom opravil chybu v aplikaci. Zamítnuto: jeden běh přes celou aplikaci. Má 11 500 mutantů, trval by přes den a stovky nálezů by někdo musel projít najednou.
 - **Spadlé CI pull requestu opravuje Claude** (rozhodl uživatel 31. 12. 2026). Popis PR je plán, takže má podle čeho poznat, jestli je špatně kód, nebo test. Zamítnuto: PR Steward (jen pro plány Team a Enterprise) a `/autofix-pr` (zapíná se u každého PR zvlášť a nemá strop pokusů).
-- **Clippy a testy pouští GitHub po pushi do `next`, hook před commitem jen to, co nic nepřekládá** (rozhodl uživatel 31. 12. 2026). Nahrazuje starší zápisy níže, podle kterých testy běží před commitem nebo před sloučením. Pracuje se bez worktree, kód píše vždy jeden agent v hlavní složce: neplatí ani tři agenti a dva worktree.
+- **Clippy a testy pouští GitHub nad PR, hook před commitem jen to, co nic nepřekládá** (rozhodl uživatel 31. 12. 2026). Nahrazuje starší zápisy níže, podle kterých testy běží před commitem nebo před sloučením. Pracuje se bez worktree, kód píše vždy jeden agent v hlavní složce: neplatí ani tři agenti a dva worktree.
 - **Na GitHubu běží všechno na Linuxu, macOS se zkouší jen na počítači autora** (rozhodl uživatel 31. 12. 2026). Linux je rychlejší a nečeká se na volný Mac. Co na něm neprojde, nemá smysl zkoušet na macOS. Kód kvůli tomu má větev pro Linux v `pty` (procesy terminálu) a `git` (koš), testy mačkají klávesy Macu přes `ui::start_kit`. Crate `app` se na GitHubu nepřekládá.
 - **Windows ani Linux se nepodporují.** Uživatel je nepoužívá. Větve podle systému, které v kódu zbyly, jsou v `xtask/baseline.txt`.
 

@@ -10,8 +10,8 @@ tasks:
     summary: Zkratka pro kontroly před commitem.
     cmd: { task: commit }
 
-  # Clippy a testy pouští CI na GitHubu nad každým PR a po pushi do větve next, viz docs/testing.md. Pravidla stavby
-  # (lint:structure) běží celá: nová závislost, po které se překládá víc, neprojde.
+  # Clippy a testy pouští CI na GitHubu nad každým PR, viz docs/testing.md. Pravidla stavby (lint:structure)
+  # běží celá: nová závislost, po které se překládá víc, neprojde.
   commit:
     desc: Opraví formát a pustí kontroly bez překladu
     summary: |
