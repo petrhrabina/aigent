@@ -392,7 +392,8 @@ impl Test<LocalParts> {
     /// The titles of the tabs of files. A file with something unsaved says so.
     pub(super) fn tabs(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| {
-            let tabs = window.find_all_by_role(gpui_kit::Role::Tab);
+            let center = window.within("center-tabs");
+            let tabs = center.find_all_by_role(gpui_kit::Role::Tab);
             let labels = tabs.iter().filter_map(|tab| tab.label());
             labels
                 .skip(1)
@@ -791,7 +792,8 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
         "root",
         "problems",
         "browse-files",
-        "workspace-switcher",
+        "add-workspace",
+        "open-palette",
         "new-project",
     ] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
@@ -855,9 +857,10 @@ fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppConte
     let test = open_again(capture_all_threads("real-gone"), world, cx);
     assert_eq!(names(&test, cx), "app other");
     assert_eq!(test.count("retry-folder", cx), 1);
+    assert_eq!(test.count_label("app, its folder is missing", cx), 1);
     // Nothing works over a folder that is not there, so nothing asks for it either.
     assert_eq!(test.count_label("Explorer", cx), 0);
-    for hidden in ["root", "browse-files"] {
+    for hidden in ["root", "thread-row", "browse-files"] {
         assert_eq!(test.count(hidden, cx), 0, "{hidden}");
     }
     test.click("retry-folder", cx);
@@ -866,6 +869,7 @@ fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppConte
     fs::rename(&moved, &cwd).unwrap();
     test.click("retry-folder", cx);
     assert_eq!(test.count("retry-folder", cx), 0);
+    assert_eq!(test.count_label("app, its folder is missing", cx), 0);
     test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     assert_eq!(test.tree(cx), ["a.txt"]);
     test.capture.expect_errors(&[]);

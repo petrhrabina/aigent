@@ -112,7 +112,7 @@ context = "Terminal"
 - **Místo (`context`):** `Terminal`, `ThreadRequest` (Claude se na něco ptá), `Input && mode == editor` (editor
   souboru), `Input` (každé textové pole). Bez něj platí v celém okně, i tam, kde má klávesa jinou výchozí práci.
 - Pozdější řádek vyhrává. Dva řádky se stejnou klávesou i místem ohlásí okno jako chybu a platí druhý.
-- Paleta, pole v titulku i nabídka macOS ukazují klávesu, která právě platí.
+- Paleta, tlačítko palety v titulku i nabídka macOS ukazují klávesu, která právě platí.
 
 ## Motivy
 

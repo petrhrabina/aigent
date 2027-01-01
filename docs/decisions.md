@@ -178,7 +178,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **`Workspace::missing` říká, že složka není na disku.** Workspace v seznamu zůstane, přehled to řekne a nabídne podívat se znovu nebo ho odebrat. Nástroje nad složkou se do té doby nenabízejí, jinak by každý start zapsal stejné chyby.
 - **Odebrání workspace se ptá jen na to, co by se ztratilo:** na neuložené soubory a na threads, kde Claude pracuje. Jinak se neztratí nic, složka zůstane na disku a jde přidat znovu, oznámení to řekne. S projekty (fáze 7) se otázka musí zvážit znovu.
 - **Složka se přidá pod svou skutečnou cestou** (`canonicalize`), takže odkaz ani jiná velikost písmen nevytvoří druhý workspace.
-- **Seznam se přeřazuje po jednom místě**, z přepínače i z palety. Zamítnuto: tažení, nabídka kitu ho neumí.
+- **Seznam se přeřazuje po jednom místě**, z nabídky na záložce i z palety. Zamítnuto: tažení, nabídka kitu ho neumí.
 - **`cmd-p` otevře do fáze 8 paletu příkazů**, protože soubory ještě hledat nejde. Dotaz bez předpony a s předponou, kterou backend neumí, ukáže seznam režimů. Zamítnuto: prázdný režim souborů a klávesa, která nic neudělá.
 - **Příkaz, který zrovna nemá co dělat, není v paletě** (zpět bez historie, zavřít záložku bez souboru). Rozhoduje o tom stejná funkce jako o klávesách.
 - **Ze status baru zmizelo napevno napsané `LF`**, u souboru s CRLF lhalo.
@@ -245,7 +245,7 @@ Zadání je v [plan.md](plan.md). Tady je, co při něm rozhodl orchestrátor.
 - **Seznam se nestránkuje a rozhovor se čte celý.** 503 rozhovorů trvá 70 ms (poprvé 205 ms se startem sidecaru), rozhovor s 36 MB 250 ms, podruhé nic. Měřeno na vytíženém počítači.
 - **Text zprávy ani jméno threadu nejsou v logu**, jméno bývá první zpráva. Dřív log text zprávy obsahoval.
 - **Panel, který se zavře s kurzorem v poli, focus vrátí oknu**, jinak by po něm nefungovala žádná klávesa.
-- **Záložku ve status baru má jen 20 naposledy použitých threads**, otevřený a ty, o kterých má uživatel vědět (pracují, čekají, selhaly, nepřečtené). Ostatní najde tlačítko „+N“ v paletě. S 500 záložkami trval snímek 300 ms místo 13 ms (neoptimalizovaný překlad). Zamítnuto: kreslit jen viditelné záložky, ve stovkách by stejně nikdo nehledal.
+- **Záložku má jen 20 naposledy použitých threads**, otevřený a ty, o kterých má uživatel vědět (pracují, čekají, selhaly, nepřečtené). Ostatní najde tlačítko „+N“ v paletě. S 500 záložkami trval snímek 300 ms místo 13 ms (neoptimalizovaný překlad). Zamítnuto: kreslit jen viditelné záložky, ve stovkách by stejně nikdo nehledal.
 - **P3 vyšel: stažené gramatiky jdou do kitu za běhu.** Vydání `v0.4.5+1f9f9dd` z `lapce/tree-sitter-grammars` má 200 knihoven (ABI 13 a 14) a tree-sitter 0.27 načte všechny. Z tabulky má barvy 117 ze 122 jazyků: 18 z gramatik přeložených v kitu a 99 ze stažených. Bez barev jsou Fluent, Haxe, QL, RCL a WIT, ty vydání nemá. Ověřeno na Vue (vložený TypeScript a SCSS) a Kotlinu, které kit přeložené nemá, a na všech ostatních načtením.
 - **Jména barev z dotazů Helixu se překládají na jména kitu** (`grammars/src/query.rs`). Bez toho by neměly barvu třeba čísla (`constant.numeric`), nadpisy a vlastnosti. Překlad přidává předponu (`number.constant.numeric`), protože dvě jména v jednom vzoru nesmí splynout. Operátory, závorky a proměnné nechává bez barvy výchozí motiv kitu, náš One Dark je barví.
 - **Vložený jazyk, který nemáme v tabulce, se z dotazu vyškrtne.** Většina dotazů vkládá do komentářů gramatiku pro slova TODO a FIXME. Stálo by to čas při každém otevření.

@@ -319,8 +319,7 @@ fn from_the_first_start_to_the_first_commit(cx: &mut TestAppContext) {
     test.click("add-first-workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec![cwd.clone()]));
     test.until("the workspace", cx, |it, cx| {
-        it.count("add-first-workspace", cx) == 0
-            && it.count("workspace-switcher", cx) == 1
+        it.count("add-first-workspace", cx) == 0 && it.count_label("shop", cx) == 1
     });
 
     test.go_to_file("main", "src/main.rs", cx);

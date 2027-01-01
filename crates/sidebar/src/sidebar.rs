@@ -1,14 +1,13 @@
-//! The left panel: the switch of workspaces, the menu, a nested project, the trees and the footer.
+//! The left panel: the menu, a nested project, the trees and the footer.
 //!
 //! `WindowState` has what is selected and the data, the panel keeps only the state of the trees and
-//! the switch of the archive. Threads are not here: they have tabs in the status bar, and the
-//! palette finds the archived ones.
+//! the switch of the archive. Workspaces and threads are not here: they have tabs, and the
+//! palette finds the archived threads.
 
 mod items;
 mod section;
 mod sources;
 mod tree_panel;
-mod workspaces;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -21,18 +20,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
-    sidebar::{
-        Sidebar, SidebarFooter, SidebarHeader, SidebarItem, SidebarMenu,
-        SidebarMenuItem,
-    },
+    sidebar::{Sidebar, SidebarFooter, SidebarItem, SidebarMenu, SidebarMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext, Context, Entity, EntityId,
     InteractiveElement, IntoElement, ParentElement, Rems, Render, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div,
-    relative, rems,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, assets, div, rems,
 };
 use loadable::Loadable;
 use lsp_view::PlacesPanel;
@@ -47,7 +42,6 @@ use items::{action, active, placeholder, project_item, run_item, worktree_item};
 use section::{AddButton, ArchiveToggle, Section};
 use sources::{FileExplorerSource, PageSource};
 use tree_panel::{TreePanel, TreePanelEvent};
-pub use workspaces::rename_workspace;
 
 pub const WIDTH: Rems = rems(16.25);
 
@@ -279,53 +273,6 @@ impl SidebarPanel {
                 Some(("Project pages", self.project_pages.clone()))
             }
         }
-    }
-
-    /// The selected workspace. A click opens the list of all, in the collapsed panel only the icon
-    /// is left.
-    fn header(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let state = self.state.read(cx);
-        let icon = Icon::new(assets::IconName::FolderGit2)
-            .size_4()
-            .flex_shrink_0();
-        let header = if state.is_sidebar_collapsed {
-            SidebarHeader::new().child(icon)
-        } else {
-            let (name, label) = match (&state.workspace, state.workspaces(cx)) {
-                (Some(workspace), _) => {
-                    (workspace.name.clone(), workspace.label.clone())
-                }
-                (None, Loadable::Failed(error)) => {
-                    ("Failed".into(), error.to_string())
-                }
-                (None, Loadable::Loading) => ("Loading…".into(), String::new()),
-                (None, Loadable::Ready(_)) => ("No workspace".into(), String::new()),
-            };
-            SidebarHeader::new()
-                .child(icon)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .line_height(relative(1.25))
-                        .child(div().truncate().child(name))
-                        .child(div().text_xs().truncate().child(label)),
-                )
-                .child(Icon::new(IconName::ChevronsUpDown).size_4().flex_shrink_0())
-        };
-
-        let entity = self.state.clone();
-        let switcher = header.dropdown_menu(move |menu, _, cx| {
-            workspaces::switcher_menu(menu, &entity, cx)
-        });
-
-        // The menu is only as wide as its contents, the column stretches it to the whole width.
-        v_flex()
-            .id("workspace-switcher")
-            .test_support()
-            .w_full()
-            .child(switcher)
     }
 
     /// The profile of Claude, a click opens the list of all.
@@ -671,7 +618,6 @@ impl SidebarPanel {
             .text_color(cx.theme().sidebar_foreground)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .child(div().pt_3().px_3().child(self.header(cx)))
             .child(
                 h_flex().px_3().py_2().child(
                     Button::new("back")
@@ -760,7 +706,6 @@ impl Render for SidebarPanel {
             .collapsed(is_collapsed)
             .w(WIDTH)
             .gap_0()
-            .header(self.header(cx))
             .children(if is_project {
                 self.project_sections(cx)
             } else {

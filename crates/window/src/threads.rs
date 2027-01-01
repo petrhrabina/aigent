@@ -16,6 +16,7 @@ use thread::{
 use workspace::{Workspace, WorkspaceId};
 use worktree::{Worktree, WorktreeId};
 
+use crate::workspaces::stepped;
 use crate::{Notice, NoticeLevel, WindowState};
 
 impl WindowState {
@@ -122,7 +123,7 @@ impl WindowState {
         self.read_threads(cx)?.detail().ready()
     }
 
-    /// The tabs of the status bar.
+    /// The threads that have a tab, see [`Threads::tabs`].
     #[must_use]
     pub fn thread_tabs<'a>(&self, cx: &'a App) -> Vec<&'a Thread> {
         self.read_threads(cx).map_or_default(Threads::tabs)
@@ -388,6 +389,20 @@ impl WindowState {
             self.close_thread_panel(cx);
         } else {
             self.open_thread(thread, cx);
+        }
+    }
+
+    /// Opens the thread of the next tab or of the one before. After the last one is the first.
+    pub fn step_thread(&mut self, is_next: bool, cx: &mut Context<Self>) {
+        self.note("step thread", if is_next { "next" } else { "previous" });
+        let tabs = self.thread_tabs(cx);
+        let shown = self.data.shown_thread();
+        let now = tabs.iter().position(|it| Some(&it.id) == shown);
+        let next = stepped(now, tabs.len(), is_next);
+        let next = next.filter(|next| Some(*next) != now);
+        let next = next.and_then(|it| tabs.get(it)).map(|it| it.id.clone());
+        if let Some(next) = next {
+            self.open_thread(next, cx);
         }
     }
 

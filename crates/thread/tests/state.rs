@@ -36,6 +36,8 @@ struct Talks {
     status: Mutex<Option<ThreadStatus>>,
     /// What is told after the next list is read and before it comes to who has asked.
     late: Mutex<Option<News>>,
+    /// The same after a conversation is read.
+    late_read: Mutex<Vec<News>>,
 }
 
 fn thread(profile: &str, name: &str) -> Thread {
@@ -93,6 +95,9 @@ impl Conversations for Talks {
                 content: ItemContent::Assistant(text.to_string()),
             })
         });
+        for news in self.late_read.lock().unwrap().drain(..) {
+            self.news.send(&news);
+        }
         Ok(ThreadDetail {
             thread: thread(profile, name),
             items: items.collect(),
@@ -459,5 +464,29 @@ fn a_list_does_not_take_back_what_was_told_while_it_was_read(
         cx.run_until_parked();
         let expected = [Attention::Waiting, Attention::Failed][round % 2];
         assert_eq!(attention_of(&threads, "app", cx), Some(expected));
+    }
+}
+
+/// Nobody reads the conversation again once its panel is closed, so the older state would stay.
+#[gpui_kit::test]
+fn a_conversation_does_not_take_back_what_was_told_while_it_was_read(
+    cx: &mut TestAppContext,
+) {
+    let (talks, threads) = shown(cx);
+    // Which of the two comes first is by chance.
+    for _ in 0..30 {
+        *talks.late_read.lock().unwrap() = vec![
+            News::Changed(ThreadId::new("main-b")),
+            told("app", ThreadStatus::Failed),
+        ];
+        open(&threads, "main-b", cx);
+        cx.run_until_parked();
+        threads.update(cx, |it, cx| it.open(None, cx));
+        cx.run_until_parked();
+        let failed = Some(Attention::Failed);
+        assert_eq!(attention_of(&threads, "app", cx), failed);
+        threads.update(cx, Threads::read_list);
+        cx.run_until_parked();
+        assert_eq!(attention_of(&threads, "app", cx), None);
     }
 }

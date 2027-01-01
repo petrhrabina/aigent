@@ -1013,7 +1013,8 @@ fn a_change_of_the_settings_is_seen_in_an_open_terminal(cx: &mut TestAppContext)
 fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
     let test = open("terminal-answers", 4, cx);
     test.run(ToggleBottom, cx);
-    assert_eq!(test.count_label("gpui", cx), 1);
+    // The tab of the terminal has the name of the folder, as that of the workspace has.
+    assert_eq!(test.count_label("gpui", cx), 2);
     drop(test.shell(0).take_written());
     // Where the cursor is, and which background the window has.
     test.shell(0)
@@ -1022,6 +1023,7 @@ fn a_program_gets_its_answers_and_names_its_tab(cx: &mut TestAppContext) {
     let written = test.shell(0).take_written();
     assert!(written.starts_with("\x1b[2;3R\x1b]11;rgb:"), "{written:?}");
     assert_eq!(test.count_label("my editor", cx), 1);
+    assert_eq!(test.count_label("gpui", cx), 1);
 
     // What a program holds back is shown after a while, though it never says so.
     test.shell(0).print("\x1b[?2026hheld");

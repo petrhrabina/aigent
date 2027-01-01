@@ -599,8 +599,10 @@ impl Threads {
         if known.is_none_or(|detail| detail.thread.id != id) {
             self.open.detail = Loadable::Loading;
         }
-        // This read is newer than the one that waits, which could otherwise end after it.
+        // This read is newer than the one that waits, which could otherwise end after it, and than what was
+        // told till now.
         self.open.ticker = None;
+        self.open.is_stale = false;
         let reading =
             self.ask(false, "thread", id.to_string(), cx, move |it| it.read(&id));
         self.open.reading = Some(cx.spawn(async move |this, cx| {
@@ -659,7 +661,10 @@ impl Threads {
     ) {
         match &read {
             Ok(detail) => {
-                if let Some(workspace) = self.workspace.clone() {
+                // What was told since the read began is in the list already, and can be newer than this.
+                if !self.open.is_stale
+                    && let Some(workspace) = self.workspace.clone()
+                {
                     self.put(&workspace, &detail.thread);
                 }
             }

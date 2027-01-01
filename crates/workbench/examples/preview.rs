@@ -227,6 +227,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Failed, cx);
         state.toggle_bottom(cx);
     }),
+    // `give_states` makes a workspace in each state.
+    ("workspace-tabs", 4, |_, _| {}),
     // The tabs in all states, `finish_unseen` makes the one that "finished unseen".
     ("status-threads", 0, |state, cx| {
         // Fewer tabs, so that all the states fit next to each other.
@@ -452,6 +454,48 @@ fn finish_unseen(
     cx.advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     cx.update(|cx| state.update(cx, window::WindowState::close_thread_panel));
+    // The notification would cover the tabs.
+    cx.run_until_parked();
+    cx.advance_clock(Duration::from_secs(10));
+}
+
+/// A thread fails in the first workspace, one waits in the second, the folder of the third is missing, in the
+/// fourth one has finished unseen, and in a new one Claude works.
+fn give_states(
+    cx: &mut HeadlessAppContext,
+    state: &Entity<WindowState>,
+    world: &FakeWorld,
+) {
+    cx.run_until_parked();
+    workspace::Store::add(world, "/code/shop".as_ref())
+        .expect("the folder is not a workspace yet");
+    let all = workspace::Store::list(world).expect("the mock world has a list");
+    world
+        .lose_folder(&all[2].id, true)
+        .expect("the mock world has this workspace");
+    for (index, statuses) in [
+        (1, &[ThreadStatus::Waiting][..]),
+        (3, &[ThreadStatus::Working, ThreadStatus::Idle]),
+        (5, &[ThreadStatus::Working]),
+    ] {
+        let profile = ProfileId::new("main");
+        let thread = Conversations::add(world, &all[index].id, &profile)
+            .expect("a thread can be made in any workspace");
+        for status in statuses {
+            world
+                .give_items(&thread.id, Vec::new(), *status)
+                .expect("the thread was just made");
+        }
+    }
+    cx.run_until_parked();
+    cx.update(|cx| {
+        state.update(cx, |state, cx| {
+            open_thread(state, ThreadStatus::Idle, cx);
+        });
+    });
+    // The notifications would cover the tabs.
+    cx.run_until_parked();
+    cx.advance_clock(Duration::from_secs(10));
 }
 
 /// The items in the picture of this name, and what is clicked in it.
@@ -1171,6 +1215,9 @@ fn main() {
         cx.update(|cx| state.update(cx, prepare));
         if name.starts_with("plugins") {
             show_plugins(&mut cx, window);
+        }
+        if name == "workspace-tabs" {
+            give_states(&mut cx, &state, &world);
         }
         if name == "status-threads" {
             finish_unseen(&mut cx, &state, &world);

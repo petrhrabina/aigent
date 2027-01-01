@@ -486,8 +486,10 @@ fn expect_no_other_error(test: &Test) {
 fn let_work_end(test: &Test, cx: &mut TestAppContext) {
     let works = |cx: &TestAppContext| {
         test.look(cx, |state, cx| {
-            let mut threads = state.all_threads(cx).iter();
-            threads.any(|it| it.status == ThreadStatus::Working)
+            // The tab of a workspace out of sight has the wheel too.
+            let busy = Conversations::busy(test.world.as_ref());
+            let mut busy = busy.iter();
+            busy.any(|(_, it)| it.status == ThreadStatus::Working)
                 || state.running_run(cx).is_some()
         })
     };

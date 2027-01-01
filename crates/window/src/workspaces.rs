@@ -12,6 +12,21 @@ use loadable::Loadable;
 use crate::data::{Leaving, Panel, View};
 use crate::{NoticeLevel, WindowState, update};
 
+/// The index after this one or before it, around at the ends. Without one it begins at the nearer end.
+pub(crate) fn stepped(
+    now: Option<usize>,
+    count: usize,
+    is_next: bool,
+) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (now, is_next) {
+        (Some(now), true) if now < last => now + 1,
+        (Some(now), false) if now > 0 => now - 1,
+        (_, true) => 0,
+        (_, false) => last,
+    })
+}
+
 impl WindowState {
     /// Draws the list, and does what its changes mean for the window.
     pub(crate) fn follow_workspaces(
@@ -68,6 +83,19 @@ impl WindowState {
     ) {
         self.note("select workspace", &workspace.id);
         self.leave(Leaving::Workspace(workspace), cx);
+    }
+
+    /// To the next workspace of the list or to the one before. After the last one is the first.
+    pub fn step_workspace(&mut self, is_next: bool, cx: &mut Context<Self>) {
+        self.note("step workspace", if is_next { "next" } else { "previous" });
+        let shown = self.data.workspace.as_ref().map(|it| &it.id);
+        let workspaces = self.workspaces(cx).items();
+        let now = workspaces.iter().position(|it| Some(&it.id) == shown);
+        let next = stepped(now, workspaces.len(), is_next);
+        let next = next.filter(|next| Some(*next) != now);
+        if let Some(next) = next.and_then(|it| workspaces.get(it)).cloned() {
+            self.select_workspace(next, cx);
+        }
     }
 
     /// Shows the workspace, or loads it anew when it is the shown one. Then its files stay open.

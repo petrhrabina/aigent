@@ -112,6 +112,24 @@ key    = "ctrl-shift-tab"
 action = "aigent::PreviousTab"
 
 [[keys]]
+key    = "cmd-alt-right"
+action = "aigent::NextWorkspace"
+
+[[keys]]
+key    = "cmd-alt-left"
+action = "aigent::PreviousWorkspace"
+
+# With up and down instead the editor adds a caret.
+
+[[keys]]
+key    = "cmd-alt-shift-right"
+action = "aigent::NextThread"
+
+[[keys]]
+key    = "cmd-alt-shift-left"
+action = "aigent::PreviousThread"
+
+[[keys]]
 key    = "cmd-shift-e"
 action = "aigent::ShowExplorer"
 
