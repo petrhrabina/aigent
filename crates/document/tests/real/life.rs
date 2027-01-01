@@ -120,7 +120,10 @@ async fn a_server_that_has_died_is_told_and_starts_only_when_it_is_asked_for(
     test.servers.restart(&test.cwd);
     test.wait_for_hovers(&open, cx);
     assert_eq!(server.asked("initialize").len(), 2);
-    assert_eq!(server.seen().unwrap().text, "fn two() {}\n");
+    // It tells what it can do before it is given the text.
+    test.wait_for(&open, cx, "text", |_| {
+        server.seen().is_some_and(|it| it.text == "fn two() {}\n")
+    });
     assert_eq!(failures(), ["Volt"]);
     test.capture.expect_errors(&["stopped"]);
 }
