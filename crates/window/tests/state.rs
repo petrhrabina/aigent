@@ -293,7 +293,7 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     });
     test.read_with(cx, |state, cx| {
         assert_eq!(state.current_project(cx).unwrap().name, "Returns");
-        assert_eq!((&state.view, state.panel), (&View::Project, Panel::Project));
+        assert_eq!(state.view, View::Project);
         assert_ne!(state.context(cx).unwrap().items(), []);
     });
 
@@ -307,9 +307,9 @@ fn project_is_created_and_opened(cx: &mut TestAppContext) {
     assert_eq!(problem.level(), "WARN");
     assert!(problem.summary().contains("already exists"));
 
-    test.act(cx, window::WindowState::close_panel);
+    test.act(cx, window::WindowState::go_home);
     test.read(cx, |state| {
-        assert_eq!((&state.view, state.panel), (&View::Overview, Panel::Main));
+        assert_eq!(state.view, View::Overview);
         assert_eq!(state.project, None);
     });
 }
@@ -447,7 +447,7 @@ fn main_thread_of_a_worktree_is_created_once(cx: &mut TestAppContext) {
     let before = count(cx);
     for _ in 0..2 {
         test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
-        test.act(cx, window::WindowState::open_home);
+        test.act(cx, window::WindowState::go_home);
     }
     assert_eq!(count(cx), before + 1);
     test.act(cx, |state, cx| state.open_worktree(worktree.id.clone(), cx));
@@ -615,12 +615,11 @@ fn back_and_forward_return_to_the_places_with_their_project(
     };
     test.act(cx, |state, cx| state.open_project(project.clone(), cx));
     test.act(cx, window::WindowState::open_problems);
-    test.act(cx, window::WindowState::close_panel);
+    test.act(cx, window::WindowState::go_home);
     assert_eq!(place(cx), (None, View::Overview));
 
     test.act(cx, window::WindowState::go_back);
     assert_eq!(place(cx), (Some(project.clone()), View::Problems));
-    assert_eq!(test.read(cx, |state| state.panel), Panel::Project);
     test.act(cx, window::WindowState::go_back);
     assert_eq!(place(cx), (Some(project.clone()), View::Project));
     test.act(cx, window::WindowState::go_back);
@@ -1323,7 +1322,7 @@ fn what_comes_late_finds_its_workspace(cx: &mut TestAppContext) {
         cx,
     );
     assert_eq!(test.tabs(cx), [""; 0], "{}", other.display());
-    assert_eq!(test.read(cx, |state| state.panel), Panel::Main);
+    assert_eq!(test.read(cx, |state| state.panel), Panel::FileExplorer);
     test.select_workspace(0, cx);
     assert_eq!(test.tabs(cx), [README, TASKS]);
     assert_eq!(test.read(cx, |state| state.tab), Some(0));
@@ -1888,7 +1887,7 @@ fn a_search_runs_only_while_somebody_sees_it(cx: &mut TestAppContext) {
         state.open_panel(Panel::Search, cx);
         let contents = state.search().unwrap().contents.clone();
         contents.update(cx, |it, cx| it.search(query("ThemeSelection"), cx));
-        state.open_panel(Panel::Main, cx);
+        state.open_panel(Panel::FileExplorer, cx);
     });
     assert_eq!(state_of(cx), "Stopped");
     test.act(cx, |state, cx| state.open_panel(Panel::Search, cx));
@@ -2208,9 +2207,9 @@ fn layout_is_saved_after_a_pause_and_comes_back(cx: &mut TestAppContext) {
     let layout = Layout::load(world.as_ref());
     assert_eq!(layout.place, Some(place(4.0)));
     let test = start_with(capture, world, layout, cx);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.workspace.as_ref().unwrap().name, "zed-fork");
-        assert_eq!(state.shown_panel(), Panel::FileExplorer);
+        assert_eq!(state.shown_panel(cx), Some(Panel::FileExplorer));
         assert!(state.is_bottom_open && !state.is_sidebar_collapsed);
         assert_eq!(state.panel_sizes, sizes);
     });
@@ -2287,6 +2286,41 @@ fn each_workspace_has_its_thread_and_worktree_after_a_restart(
     assert_eq!(test.read(cx, |state| state.cwd()), Some(worktree.cwd));
     assert_eq!(test.read(cx, |state| state.panel), Panel::FileExplorer);
     test.capture.expect_errors(&[]);
+}
+
+/// The names of the panels that are gone must not throw away what is saved next to them.
+#[test]
+fn a_layout_with_a_panel_of_an_older_version_is_read_whole() {
+    let capture = capture("state-old-panels");
+    let folder = tempfile::tempdir().unwrap();
+    let database = Database::open(&folder.path().join("test.db")).unwrap();
+    let store = LocalStore::new(database.clone());
+    for (old, new) in [
+        ("Main", "FileExplorer"),
+        ("Project", "FileExplorer"),
+        ("ProjectPages", "Pages"),
+        ("Changes", "Changes"),
+    ] {
+        let saved = |panel: &str| {
+            json!({
+                "place": {
+                    "display": "a screen", "x": 1.0, "y": 2.0, "width": 1000.0,
+                    "height": 700.0, "is_fullscreen": false,
+                },
+                "workspace": "aigent",
+                "left": { "aigent": { "thread": "t", "root": "/code/aigent" } },
+                "panel": panel,
+                "is_sidebar_collapsed": true,
+                "is_bottom_open": true,
+                "sizes": { "bottom_height": 300.0, "thread_width": 500.0 },
+                "terminals": {},
+            })
+        };
+        database.set_state("layout", &saved(old)).unwrap();
+        let read = serde_json::to_value(Layout::load(&store)).unwrap();
+        assert_eq!(read, saved(new), "{old}");
+    }
+    capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]

@@ -546,8 +546,7 @@ fn go(workspace: usize, steps: &[Step], done: &RefCell<Vec<Act>>) {
             });
         }
         is_first = false;
-        cx.update_window(test.window, |_, window, _| window.activate_window())
-            .unwrap();
+        test.activate(cx);
         left = go_until_closed(&test, left, done, cx);
     }
 }
@@ -583,6 +582,7 @@ fn go_until_closed<'a>(
             return &steps[index + 1..];
         }
         test.draw(cx);
+        assert_eq!(test.count("rail", cx), 1, "the rail is always in sight");
         expect_no_other_error(test);
     }
     let_work_end(test, cx);

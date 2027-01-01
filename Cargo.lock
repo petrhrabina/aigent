@@ -9634,13 +9634,9 @@ dependencies = [
  "search_view",
  "thiserror 1.0.69",
  "thread",
- "thread_view",
  "ui",
  "window",
- "workflow",
- "workflow_view",
  "workspace",
- "worktree",
 ]
 
 [[package]]

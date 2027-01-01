@@ -27,14 +27,15 @@ use window::WindowState;
 use worktree::New;
 use worktree::Worktree;
 
-/// How many documents of the context are listed, the rest is only counted.
+/// How many documents of the workspace are listed, the rest is only counted. Those of the project are all
+/// here, as nothing else leads to them.
 const SHOWN_PAGES: usize = 12;
 
 pub struct ProjectView {
     state: Entity<WindowState>,
 }
 
-/// The form of a new project, the sidebar opens it too.
+/// The form of a new project, the panel Pages opens it too.
 pub fn new_project(state: Entity<WindowState>, window: &mut Window, cx: &mut App) {
     let fields = vec![
         Field {
@@ -344,13 +345,14 @@ impl ProjectView {
                         .iter()
                         .filter(|it| of_project(&it.scope) == is_project)
                         .collect();
-                    let hidden = pages.len().saturating_sub(SHOWN_PAGES);
+                    let most = if is_project { pages.len() } else { SHOWN_PAGES };
+                    let hidden = pages.len().saturating_sub(most);
                     v_flex()
                         .flex_1()
                         .min_w_0()
                         .gap_1()
                         .child(message(format!("{label} · {}", pages.len()), cx))
-                        .children(pages.into_iter().take(SHOWN_PAGES).map(|it| {
+                        .children(pages.into_iter().take(most).map(|it| {
                             let (entity, it) = (self.state.clone(), it.clone());
                             h_flex()
                                 .id(SharedString::from(format!(

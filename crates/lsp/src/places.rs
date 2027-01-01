@@ -53,6 +53,12 @@ impl Places {
         &self.found
     }
 
+    /// Whether somebody has asked for a list, also for one that is empty.
+    #[must_use]
+    pub fn is_listed(&self) -> bool {
+        !self.found.title.is_empty()
+    }
+
     /// Begins with an empty list, whose places a server is being asked for.
     pub fn begin(&mut self, cwd: PathBuf, title: String, cx: &mut Context<Self>) {
         self.reading = None;

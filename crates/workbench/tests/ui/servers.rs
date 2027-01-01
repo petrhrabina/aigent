@@ -459,7 +459,7 @@ fn references_are_listed_with_their_lines(cx: &mut TestAppContext) {
     test.pass_a_while(cx);
     test.sidebar_says("References to helper", cx);
     let listed = test.read_with(cx, |state, cx| {
-        assert_eq!(state.panel, Panel::Places);
+        assert_eq!(state.shown_panel(cx), Some(Panel::Places));
         let files = state.places().read(cx).found().files.iter();
         let lines = files.flat_map(|file| {
             let lines = file.lines.iter();
@@ -473,6 +473,9 @@ fn references_are_listed_with_their_lines(cx: &mut TestAppContext) {
         line("b.rs", 3, "fn other() { helper() }"),
     ];
     assert_eq!(listed, expected);
+    // The list has an icon of its own, so the user can leave it and return.
+    test.click("Explorer", cx);
+    test.click("References", cx);
     test.click("place-line-1-0", cx);
     test.pass_a_while(cx);
     assert_eq!(test.place(cx).0, "b.rs");

@@ -9,7 +9,7 @@ use worktree::WorktreeId;
 
 use crate::WindowState;
 use crate::data::{
-    EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, TabOf, View,
+    EditorTab, FilePlace, Leaving, Location, Reveal, TabKind, TabOf, View,
 };
 
 /// How many places the history keeps.
@@ -364,12 +364,6 @@ impl WindowState {
             || location.view != self.data.location.view;
         self.data.project = location.project;
         self.set_view(location.view);
-        // The menu of a project belongs to it, the tools (Explorer, search) stay open.
-        self.data.panel = match (&self.data.project, self.data.panel) {
-            (Some(_), Panel::Main) => Panel::Project,
-            (None, Panel::Project | Panel::ProjectPages) => Panel::Main,
-            (_, panel) => panel,
-        };
         self.changed(cx);
         if let Some(FilePlace { tab, line, column }) = location.file {
             self.show_file(tab, Some(Reveal::Place(line, column)), cx);

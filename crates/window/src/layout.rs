@@ -96,7 +96,7 @@ impl Data {
             workspace: self.last_workspace.clone(),
             left,
             left_last: Left::default(),
-            // Neither a project is open after a start nor a list of places.
+            // There is no list of places after a start.
             panel: self.panel.of_new(),
             is_sidebar_collapsed: self.is_sidebar_collapsed,
             is_bottom_open: self.is_bottom_open,

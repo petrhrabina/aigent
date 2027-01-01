@@ -336,28 +336,25 @@ impl WindowState {
 
     /// Whether there is something to show in the panel.
     #[must_use]
-    pub fn offers_panel(&self, panel: Panel) -> bool {
+    pub fn offers_panel(&self, panel: Panel, cx: &App) -> bool {
         match panel {
             Panel::Changes => self.offers_changes(),
             Panel::Search => self.offers_search(),
             Panel::FileExplorer => self.offers_explorer(),
-            Panel::Pages | Panel::ProjectPages => self.offers_pages(),
+            Panel::Pages => self.offers_pages(),
             Panel::Workflows => self.offers_workflows(),
-            Panel::Project => self.data.workspace.is_some(),
-            Panel::Places => self.offers_servers(),
-            Panel::Main => true,
+            Panel::Places => self.places.read(cx).is_listed(),
         }
     }
 
-    /// The panel that is in the sidebar. The selected one need not be offered, such as after a
-    /// switch to a workspace whose folder is gone.
+    /// The panel that is in sight. `None` when the user has hidden it, and when the selected one is not
+    /// offered, such as without a workspace.
     #[must_use]
-    pub fn shown_panel(&self) -> Panel {
-        if self.offers_panel(self.data.panel) {
-            self.data.panel
-        } else {
-            Panel::Main
-        }
+    pub fn shown_panel(&self, cx: &App) -> Option<Panel> {
+        let panel = self.data.panel;
+        let is_shown =
+            !self.data.is_sidebar_collapsed && self.offers_panel(panel, cx);
+        is_shown.then_some(panel)
     }
 
     /// The journal of problems, for the page that shows them.

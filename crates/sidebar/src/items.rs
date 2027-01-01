@@ -1,22 +1,15 @@
-//! The single items of the menu: projects, worktrees, runs and rows in place of them.
+//! The single items of the menus: a project and a row in place of a list.
 
-use gpui_kit::component::{
-    ActiveTheme, Icon, IconName, Sizable, h_flex, sidebar::SidebarMenuItem,
-};
-use project::Project;
 use std::error::Error;
-use thread::ThreadStatus;
-use thread_view::thread_icon;
-use window::{View, WindowState};
-use workflow::Run;
-use workflow_view::run_icon;
-use worktree::Worktree;
 
+use gpui_kit::component::{ActiveTheme, Icon, IconName, sidebar::SidebarMenuItem};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, Context, Entity, ParentElement, SharedString, Styled, assets, div,
 };
 use loadable::Loadable;
+use project::Project;
+use window::{View, WindowState};
 
 /// An item that calls a method of the state when it is clicked.
 pub fn action(
@@ -64,46 +57,6 @@ pub fn placeholder<T, E: Error>(
     }
 }
 
-/// A worktree and the state of its main thread, a click opens it in the panel on the right.
-pub(crate) fn worktree_item(
-    worktree: &Worktree,
-    state: &Entity<WindowState>,
-    cx: &App,
-) -> SidebarMenuItem {
-    let data = state.read(cx);
-    let thread = data.main_thread_of(worktree, cx);
-    let is_active = thread.is_some_and(|it| data.shown_thread() == Some(&it.id));
-    let status = thread.map(|it| it.status);
-    let is_missing = worktree.missing;
-    let id = worktree.id.clone();
-
-    let item = SidebarMenuItem::new(worktree.name.clone())
-        .id(SharedString::from(id.to_string()))
-        .icon(assets::IconName::GitBranch)
-        .suffix(move |_, cx| {
-            h_flex()
-                .gap_2()
-                .when(is_missing, |this| {
-                    this.child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().warning)
-                            .child("missing"),
-                    )
-                })
-                // There is no need to tell about rest.
-                .children(
-                    status
-                        .filter(|status| *status != ThreadStatus::Idle)
-                        .map(|status| thread_icon(status, cx).small()),
-                )
-        });
-    let item = action(item, state, move |state, cx| {
-        state.open_worktree(id.clone(), cx);
-    });
-    active(item, is_active, cx)
-}
-
 /// A project and how many of its threads wait for the user.
 pub(crate) fn project_item(
     project: &Project,
@@ -111,9 +64,11 @@ pub(crate) fn project_item(
     cx: &App,
 ) -> SidebarMenuItem {
     let id = project.id.clone();
-    let waiting = state.read(cx).waiting_in(&id, cx);
-    let running = state.read(cx).running_run(cx);
+    let data = state.read(cx);
+    let waiting = data.waiting_in(&id, cx);
+    let running = data.running_run(cx);
     let is_running = running.is_some_and(|run| run.project == id);
+    let is_open = data.view == View::Project && data.project.as_ref() == Some(&id);
 
     let icon = Icon::new(assets::IconName::Layers)
         .when(is_running, |icon| icon.text_color(cx.theme().info));
@@ -121,45 +76,13 @@ pub(crate) fn project_item(
         .id(SharedString::from(id.to_string()))
         .icon(icon)
         .suffix(move |_, cx| {
-            h_flex()
-                .gap_1()
-                .when(waiting > 0, |this| {
-                    this.child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().warning)
-                            .child(format!("{waiting} waiting")),
-                    )
-                })
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size_4()
-                        .text_color(cx.theme().muted_foreground),
-                )
-        });
-    action(item, state, move |state, cx| {
-        state.open_project(id.clone(), cx);
-    })
-}
-
-pub(crate) fn run_item(
-    run: &Run,
-    state: &Entity<WindowState>,
-    cx: &App,
-) -> SidebarMenuItem {
-    let id = run.id.clone();
-    let is_open = matches!(state.read(cx).view, View::Workflow(_))
-        && state.read(cx).open_run_id(cx) == Some(&id);
-    let ago = ui::ago(run.started);
-    let item = SidebarMenuItem::new(run.workflow.name.clone())
-        .id(SharedString::from(id.to_string()))
-        .icon(run_icon(run.state, cx))
-        .suffix(move |_, cx| {
             div()
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(ago.clone())
+                .text_color(cx.theme().warning)
+                .when(waiting > 0, |this| this.child(format!("{waiting} waiting")))
         });
-    let item = action(item, state, move |state, cx| state.open_run(id.clone(), cx));
+    let item = action(item, state, move |state, cx| {
+        state.open_project(id.clone(), cx);
+    });
     active(item, is_open, cx)
 }

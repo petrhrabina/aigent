@@ -37,13 +37,12 @@ use gpui_kit::component::{
     input::CursorBlink,
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
-    sidebar::COLLAPSED_WIDTH,
     v_flex,
 };
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, StyleRefinement,
-    Styled, Task, Window, div, px,
+    Focusable, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    StyleRefinement, Styled, Task, Window, div, px,
 };
 use lsp_view::ProblemsView;
 use overview::Overview;
@@ -98,9 +97,6 @@ const SEARCH_DELAY: Duration = Duration::from_millis(200);
 /// at rest.
 const BLINKING: Duration = Duration::from_secs(10);
 
-/// How long the kit moves the width of the sidebar after it was collapsed or opened, with a reserve.
-const SIDEBAR_MOVES: Duration = Duration::from_millis(400);
-
 /// A view that is drawn as it was the last time, until it says by `notify` that it has changed. A change
 /// of one view builds all the views around it, so without this each letter of a terminal would build
 /// the sidebar, the center and the thread again. The view has to fill its place: it is not asked how
@@ -151,9 +147,6 @@ pub struct Workbench {
     throwing_away: Option<(ThrowAway, DialogId)>,
     workspace_strip: Strip<WorkspaceId>,
     thread_strip: Strip<ThreadId>,
-    is_sidebar_collapsed: bool,
-    /// The wait until the width of the sidebar is still again.
-    sidebar_moving: Option<Task<()>>,
 }
 
 impl Workbench {
@@ -167,12 +160,6 @@ impl Workbench {
             this.page.follow(&state, window, cx);
             this.ask(window, cx);
             this.ask_to_throw_away(window, cx);
-            let is_collapsed = state.read(cx).is_sidebar_collapsed;
-            if std::mem::replace(&mut this.is_sidebar_collapsed, is_collapsed)
-                != is_collapsed
-            {
-                this.move_sidebar(cx);
-            }
             // The keys of the window hold only with the focus in what is drawn. It is not looked at in
             // `render`, which would then be repeated with each output of a hidden terminal.
             if !this.state.read(cx).is_bottom_seen(cx)
@@ -225,10 +212,22 @@ impl Workbench {
             SettingsView::new(state.clone(), plugins, commands, window, cx)
         });
         let changes = panels::changes(&state, window, cx);
+        let sidebar =
+            cx.new(|cx| SidebarPanel::new(state.clone(), changes, window, cx));
+        // What had the focus in a panel goes with the panel. Without the focus in the window its keys would do
+        // nothing.
+        let panel = sidebar.focus_handle(cx);
+        cx.on_focus_out(&panel.clone(), window, move |this, left, window, cx| {
+            let is_same = window.focused(cx) == left.blurred.upgrade();
+            // It is still there when only the window is no longer active.
+            if is_same && !panel.contains_focused(window, cx) {
+                this.focus.focus(window, cx);
+            }
+        })
+        .detach();
         let mut this = Self {
             focus,
-            sidebar: cx
-                .new(|cx| SidebarPanel::new(state.clone(), changes, window, cx)),
+            sidebar,
             overview: cx.new(|cx| Overview::new(state.clone(), cx)),
             project: cx.new(|cx| ProjectView::new(state.clone(), cx)),
             page: open_page::OpenPage::default(),
@@ -250,42 +249,19 @@ impl Workbench {
             throwing_away: None,
             workspace_strip: Strip::new(),
             thread_strip: Strip::new(),
-            is_sidebar_collapsed: state.read(cx).is_sidebar_collapsed,
-            sidebar_moving: None,
             state,
         };
         this.set_up(window, cx);
         this
     }
 
-    /// The kit moves the width of the sidebar for a while, and a kept view has the width it is given. So
-    /// it is not kept until it is still.
-    fn move_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_moving = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SIDEBAR_MOVES).await;
-            let ended = this.update(cx, |this, cx| {
-                this.sidebar_moving = None;
-                cx.notify();
-            });
-            if ended.is_err() {
-                tracing::debug!("the window was closed while its sidebar moved");
-            }
-        }));
+    fn sidebar_width(&self, window: &Window, cx: &App) -> Pixels {
+        let has_panel = self.state.read(cx).shown_panel(cx).is_some();
+        sidebar::width(has_panel).to_pixels(window.rem_size())
     }
 
-    fn sidebar_width(&self, window: &Window) -> Pixels {
-        if self.is_sidebar_collapsed {
-            COLLAPSED_WIDTH
-        } else {
-            sidebar::WIDTH.to_pixels(window.rem_size())
-        }
-    }
-
-    fn sidebar(&self, window: &Window) -> AnyElement {
-        if self.sidebar_moving.is_some() {
-            return self.sidebar.clone().into_any_element();
-        }
-        let width = self.sidebar_width(window);
+    fn sidebar(&self, window: &Window, cx: &App) -> AnyElement {
+        let width = self.sidebar_width(window, cx);
         let place = StyleRefinement::default().w(width).h_full().flex_shrink_0();
         cached_unless_a11y(self.sidebar.clone().into(), place, window)
     }
@@ -679,7 +655,7 @@ impl Render for Workbench {
         let bottom_height = sizes.bottom_height.map_or(BOTTOM_HEIGHT, px);
         // By the letters, but never out of the window.
         let zoom = window.rem_size() / DEFAULT_REM;
-        let beside = self.sidebar_width(window) + CENTER_WIDTH;
+        let beside = self.sidebar_width(window, cx) + CENTER_WIDTH;
         let widest = (window.viewport_size().width - beside).max(CENTER_WIDTH);
         let thread_widths = (THREAD_WIDTHS.start * zoom).min(widest)
             ..(THREAD_WIDTHS.end * zoom).min(widest);
@@ -759,7 +735,7 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.sidebar(window))
+                    .child(self.sidebar(window, cx))
                     .child(
                         v_flex()
                             .h_full()

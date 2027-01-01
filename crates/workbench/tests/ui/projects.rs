@@ -7,6 +7,7 @@ use diagnostics::capture_all_threads;
 use gpui_kit::SharedString;
 use window::LocalParts;
 use window::Question;
+use workbench::actions::NewProject;
 use workspace::Store as _;
 use worktree::{Worktree, WorktreeId};
 
@@ -77,7 +78,7 @@ async fn a_project_is_worked_on_in_a_worktree_from_its_start_to_its_end(
     first.workspaces().add(&world.cwd).unwrap();
     let test = open_again(capture_all_threads("projects-real"), first, cx);
 
-    test.click("new-project", cx);
+    test.run(NewProject, cx);
     test.write("Invoices", cx);
     test.click("submit-form", cx);
     let project = test.read(cx, |state| state.project.clone()).unwrap();

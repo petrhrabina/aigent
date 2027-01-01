@@ -174,6 +174,13 @@ impl<B> Test<B> {
         }
     }
 
+    /// Only an active window tells where the focus goes, and the one of a user is active.
+    fn activate(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+        self.draw(cx);
+    }
+
     fn draw(&self, cx: &mut TestAppContext) {
         for _ in 0..2 {
             self.settle_terminals(cx);
@@ -498,7 +505,6 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
             Panel::Changes,
             Panel::Pages,
             Panel::Workflows,
-            Panel::Main,
         ] {
             test.act(cx, |state, cx| state.open_panel(panel, cx));
         }
@@ -513,9 +519,6 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
             });
         for project in projects {
             test.act(cx, |state, cx| state.open_project(project.id, cx));
-            test.act(cx, |state, cx| {
-                state.open_panel(Panel::ProjectPages, cx);
-            });
         }
         // The palette opens the archived ones, so they have to draw too. One is enough.
         let archived = threads.iter().find(|it| it.archived).cloned();
@@ -740,22 +743,88 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
         is_folder: false,
     };
     test.act(cx, |state, cx| state.open_page(scope, page, cx));
-    // A page that is being read stays, the first row leads to the overview.
+    // The panel leaves the center as it is, the first row leads to the overview.
     test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
     assert!(test.read(cx, |state| matches!(state.view, View::Page { .. })));
     test.click("home", cx);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
 
-    test.act(cx, window::WindowState::open_problems);
-    test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
-    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
-
+    // The overview is of the workspace also for who comes from a project.
     let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
-    test.act(cx, |state, cx| state.open_project(project, cx));
-    test.act(cx, window::WindowState::open_problems);
-    test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
-    assert_eq!(test.read(cx, |state| state.view.clone()), View::Project);
+        test.read_with(cx, |state, cx| state.projects(cx).items()[0].clone());
+    test.click_label(&project.name, cx);
+    test.read(cx, |state| {
+        assert_eq!(state.view, View::Project);
+        assert_eq!(state.project.as_ref(), Some(&project.id));
+    });
+    test.click("home", cx);
+    test.read(cx, |state| {
+        assert_eq!((&state.view, &state.project), (&View::Overview, &None));
+    });
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn the_icons_of_the_rail_switch_and_hide_the_panel(cx: &mut TestAppContext) {
+    const ICONS: [&str; 5] = ["Explorer", "Search", "Changes", "Pages", "Workflows"];
+    let test = open("ui-rail", AT_REST, cx);
+    test.activate(cx);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    let center = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            (state.view.clone(), state.tab, state.tabs.clone())
+        })
+    };
+    let before = center(cx);
+    let shown = |cx: &mut TestAppContext| {
+        for icon in ICONS {
+            assert_eq!(test.count(icon, cx), 1, "{icon}");
+        }
+        let panel = test.look(cx, WindowState::shown_panel);
+        assert_eq!(test.count("panel", cx), usize::from(panel.is_some()));
+        assert_eq!(center(cx), before);
+        panel
+    };
+    assert_eq!(shown(cx), Some(Panel::FileExplorer));
+    for (icon, panel) in ICONS.into_iter().zip([
+        Panel::FileExplorer,
+        Panel::Search,
+        Panel::Changes,
+        Panel::Pages,
+        Panel::Workflows,
+    ]) {
+        if shown(cx) != Some(panel) {
+            test.click(icon, cx);
+        }
+        assert_eq!(shown(cx), Some(panel));
+        test.click(icon, cx);
+        assert_eq!(shown(cx), None, "the second click on {icon}");
+        test.click(icon, cx);
+        assert_eq!(shown(cx), Some(panel));
+    }
+
+    // The key and the button hide what is open and bring it back.
+    for _ in 0..2 {
+        test.press("cmd-b", cx);
+        assert_eq!(shown(cx), None);
+        test.click("toggle-sidebar", cx);
+        assert_eq!(shown(cx), Some(Panel::Workflows));
+    }
+    // The keys hold also when what had the focus has gone with its panel.
+    test.press("cmd-shift-f", cx);
+    for expected in [None, Some(Panel::Search)] {
+        test.press("cmd-b", cx);
+        assert_eq!(shown(cx), expected);
+    }
+    test.click("Changes", cx);
+    // An icon of a hidden sidebar opens its own panel.
+    test.press("cmd-b", cx);
+    test.click("Search", cx);
+    assert_eq!(shown(cx), Some(Panel::Search));
+    // No place has been asked for.
+    assert_eq!(test.count("References", cx), 0);
+    assert_eq!(test.count("profile-switcher", cx), 1);
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
@@ -769,9 +838,7 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
         test.thread("crate acp", cx),
         test.thread("Mermaid", cx),
     );
-    // The sidebar no longer shows threads, each thread of the workspace that is not archived has a
-    // tab.
-    assert_eq!(test.count("new-project", cx), 1);
+    // Each thread of the workspace that is not archived has a tab.
     let tabs = test.read_with(cx, |state, cx| state.thread_tabs(cx).len());
     assert!(tabs > 3);
     for thread in [&mdx, &waiting, &working] {
@@ -1012,12 +1079,12 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.press("down", cx);
     test.press("enter", cx);
     assert!(is_open(cx));
-    // Meanwhile the jump to a project has expanded the sidebar.
-    assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
-    test.write("sidebar toggle", cx);
+    // The jump to a project has left the panel hidden.
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+    test.write("show problems", cx);
     test.press("enter", cx);
     assert!(!is_open(cx));
-    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
 
     // Escape first erases the text after the prefix, the second time it closes the palette.
     test.run(OpenCommands, cx);
@@ -1189,6 +1256,8 @@ fn palette_goes_to_a_place_in_a_file_and_begins_with_the_last_files(
     // One that was closed is there too.
     test.run(CloseTab, cx);
     test.run(CloseTab, cx);
+    // The tree of files has it as well.
+    test.press("cmd-b", cx);
     test.run(OpenPalette, cx);
     assert_eq!(test.count_label("README.md", cx), 1);
     test.press("escape", cx);

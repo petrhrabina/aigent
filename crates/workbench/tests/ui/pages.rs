@@ -189,7 +189,10 @@ impl<B: 'static> Test<B> {
 
 fn titles_in(window: &gpui_kit::Window) -> Vec<String> {
     let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
-    let labels = rows.iter().filter_map(|row| row.label());
+    // The list of projects is below the tree.
+    let is_project = |id: &ElementId| *id == ElementId::from("projects");
+    let rows = rows.iter().filter(|row| !row.path().iter().any(is_project));
+    let labels = rows.filter_map(|row| row.label());
     labels.map(std::string::ToString::to_string).collect()
 }
 
@@ -391,6 +394,30 @@ fn links_lead_to_pages_files_and_the_web(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+/// The page of the project is the only way to them.
+#[gpui_kit::test]
+fn a_project_lists_all_its_pages(cx: &mut TestAppContext) {
+    let disk = Disk::new();
+    let cwd = disk.folder("app", &["CLAUDE.md"]);
+    let folders = folders();
+    for number in 0..20 {
+        let path = folders.pages.join(format!("projects/links-{number}.mdx"));
+        fs::write(path, LINKS).unwrap();
+    }
+    let world = LocalParts::new(open_store());
+    let world = world.with_pages(folders).unwrap();
+    let workspace = world.workspaces().add(&cwd).unwrap();
+    let shop = world.projects().add(&workspace.cwd, "Shop", "");
+    let project = shop.unwrap().id;
+    let test = open_again(capture_all_threads("pages-many"), world, cx);
+    test.act(cx, |state, cx| state.open_project(project, cx));
+    for number in 0..20 {
+        let id = format!("From the project-links-{number}.mdx");
+        assert_eq!(test.count(SharedString::from(id), cx), 1, "{number}");
+    }
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
     cx: &mut TestAppContext,
@@ -442,8 +469,6 @@ async fn a_project_has_pages_of_its_own_and_its_page_lists_them(
         "Prices of the project"
     );
     assert_eq!(test.table(cx), 1);
-    test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
-    assert_eq!(test.page_titles(cx), ["Prices of the project"]);
     test.act(cx, |state, cx| state.open_link("../links.mdx", cx));
     assert_eq!(test.read_with(cx, WindowState::title), "Links");
     test.expect_rest(cx);

@@ -794,7 +794,6 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
         "browse-files",
         "add-workspace",
         "open-palette",
-        "new-project",
     ] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
@@ -897,17 +896,23 @@ fn a_folder_that_is_a_workspace_is_refused_with_a_word(cx: &mut TestAppContext) 
 fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/deep/a.rs", "target/deep/b.o", "c.md"]);
-    let test = open_real("real-lazy", &[&cwd], cx);
+    let other = disk.folder("other", &["d.md"]);
+    let test = open_real("real-lazy", &[&cwd, &other], cx);
+    test.activate(cx);
     let log = test.capture.diagnostics.run_file().to_path_buf();
     let read = || {
         let log = fs::read_to_string(&log).unwrap();
         log.matches("files is done").count()
     };
-    assert_eq!(read(), 0, "the panel is closed");
-    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     assert_eq!((test.tree(cx).len(), read()), (3, 1));
     test.click_label("src", cx);
     assert_eq!((test.tree(cx).len(), read()), (4, 2));
+    test.press("cmd-b", cx);
+    let other = test.workspaces(cx)[1].clone();
+    test.act(cx, |state, cx| state.select_workspace(other, cx));
+    assert_eq!(read(), 2, "the panel is hidden");
+    test.press("cmd-b", cx);
+    assert_eq!((test.tree(cx), read()), (vec!["d.md".into()], 3));
     test.capture.expect_errors(&[]);
 }
 

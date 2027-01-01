@@ -27,13 +27,9 @@ search        = { workspace = true }
 search_view   = { workspace = true }
 thiserror     = { workspace = true }
 thread        = { workspace = true }
-thread_view   = { workspace = true }
 ui            = { workspace = true }
 window        = { workspace = true }
-workflow      = { workspace = true }
-workflow_view = { workspace = true }
 workspace     = { workspace = true }
-worktree      = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true }

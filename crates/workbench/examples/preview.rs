@@ -72,7 +72,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
     ("project-pages", 1, |state, cx| {
         open_project(state, 0, cx);
-        state.open_panel(Panel::ProjectPages, cx);
+        state.open_panel(Panel::Pages, cx);
     }),
     ("thread-waiting", 0, |state, cx| {
         open_thread(state, ThreadStatus::Waiting, cx);
@@ -687,7 +687,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
     }),
     ("real-page-project", Folder::Pages, |state, cx| {
         open_project(state, 0, cx);
-        state.open_panel(Panel::ProjectPages, cx);
+        state.open_panel(Panel::Pages, cx);
         let project = state.projects(cx).items()[0].id.clone();
         let page = Page {
             id: "summary.mdx".into(),

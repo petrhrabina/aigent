@@ -45,13 +45,13 @@ pub enum View {
     Settings,
 }
 
-/// What the sidebar shows between its header and its footer.
+/// What the sidebar shows next to its rail of icons. The aliases are of panels that an older version has
+/// saved in the layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Panel {
-    /// The projects, worktrees and what leads to the rest.
-    #[default]
-    Main,
     /// The tree of files.
+    #[default]
+    #[serde(alias = "Main", alias = "Project")]
     FileExplorer,
     /// Search in the contents of files.
     Search,
@@ -59,14 +59,11 @@ pub enum Panel {
     Changes,
     /// The places that a language server has named, such as the references to a name.
     Places,
-    /// The documentation of the workspace.
+    /// The documentation of the workspace and the projects.
+    #[serde(alias = "ProjectPages")]
     Pages,
     /// The workflows of the workspace.
     Workflows,
-    /// What is in the project that the user has entered.
-    Project,
-    /// The documentation of that project.
-    ProjectPages,
 }
 
 /// What a tab in the center shows.
@@ -349,7 +346,7 @@ pub struct Data {
     pub(crate) left: BTreeMap<String, Left>,
     /// The id of the workspace that was selected last, in the last run too.
     pub(crate) last_workspace: Option<String>,
-    /// Whether the sidebar is hidden.
+    /// Whether the panel of the sidebar is hidden. Its rail of icons stays.
     pub is_sidebar_collapsed: bool,
     /// The bottom panel with the terminals.
     pub is_bottom_open: bool,
@@ -377,10 +374,10 @@ impl DerefMut for Data {
 }
 
 impl Panel {
-    /// What stays of it where nothing is open yet: neither a project nor a list of places.
+    /// What stays of it where nothing is open yet: there is no list of places.
     pub(crate) fn of_new(self) -> Self {
         match self {
-            Self::Project | Self::ProjectPages | Self::Places => Self::Main,
+            Self::Places => Self::default(),
             panel => panel,
         }
     }
@@ -554,9 +551,7 @@ impl Data {
             }
         }
         // Its list is not here any more.
-        if self.desk.panel == Panel::Places {
-            self.desk.panel = Panel::Main;
-        }
+        self.desk.panel = self.desk.panel.of_new();
         self.desk.workspace = workspace;
         self.throw_away = None;
     }

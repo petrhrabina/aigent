@@ -316,6 +316,8 @@ fn from_the_first_start_to_the_first_commit(cx: &mut TestAppContext) {
         ],
     );
     let test = computer.start("journey-first", cx);
+    // There is nothing to put in a panel yet.
+    assert_eq!((test.count("rail", cx), test.count("panel", cx)), (1, 0));
     test.click("add-first-workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec![cwd.clone()]));
     test.until("the workspace", cx, |it, cx| {
@@ -351,8 +353,8 @@ fn from_the_first_start_to_the_first_commit(cx: &mut TestAppContext) {
     assert_eq!(head.message(), Ok("The first one\n"));
 
     // The field is empty for the next message.
-    test.press("cmd-shift-e", cx);
-    test.press("ctrl-shift-g", cx);
+    test.click("Explorer", cx);
+    test.click("Changes", cx);
     test.click_center_tab(1, cx);
     test.write("x", cx);
     test.press("cmd-s", cx);
@@ -921,9 +923,9 @@ fn all_is_where_it_was_after_the_end(cx: &mut TestAppContext) {
     let test = computer.start_with(capture, cx);
     test.until_on_screen("ready>", cx);
     assert_eq!(test.terminals(cx).len(), 3);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.workspace.as_ref().unwrap().name, "shop");
-        assert_eq!(state.shown_panel(), Panel::Changes);
+        assert_eq!(state.shown_panel(cx), Some(Panel::Changes));
         assert!(state.is_bottom_open && state.is_thread_open);
     });
     test.until("the changes", cx, |it, cx| it.listed(cx).len() == 2);
