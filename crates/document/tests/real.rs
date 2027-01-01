@@ -6,7 +6,8 @@
     reason = "a test fails by a panic, in its helpers too"
 )]
 
-// A list of one range is what is meant.
+#[path = "real/across.rs"]
+mod across;
 #[path = "real/disk.rs"]
 mod disk;
 #[path = "real/life.rs"]
