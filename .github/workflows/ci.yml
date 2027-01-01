@@ -1,6 +1,6 @@
-# Tests what goes to main and what was pushed to `next`, the branch of the work, on Linux: it is faster there than on
-# macOS. When a pull request fails, claude-fix.yml repairs it; when it passes, auto-merge.yml merges it. The crate
-# `app`, which calls Objective-C, is built only on the computer of the author. What each part checks: docs/testing.md.
+# Tests each pull request and what came to main, on Linux: it is faster there than on macOS. When a pull request
+# fails, claude-fix.yml repairs it; when it passes, auto-merge.yml merges it. The crate `app`, which calls
+# Objective-C, is built only on the computer of the author. What each part checks: docs/testing.md.
 name: CI
 
 on:
@@ -10,7 +10,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, edited]
   # On main it also saves the built libraries, which the pull requests read.
   push:
-    branches: [main, next]
+    branches: [main]
   workflow_dispatch:
 
 # One run at a time. A newer commit of a pull request cancels the older run. Of those that wait after a push GitHub
@@ -133,21 +133,3 @@ jobs:
           CLIPPY: ${{ needs.clippy.result }}
           TEST: ${{ needs.test.result }}
           RESULTS: ${{ toJSON(needs) }}
-
-  # What waits was pushed before anybody knew of the fault, so it has it too.
-  stop:
-    name: Stop what waits
-    needs: [lint, clippy, test]
-    if: failure() && github.event_name == 'push' && github.ref_name == 'next'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - run: |
-          for state in pending queued; do
-            gh run list --workflow ci.yml --branch "$GITHUB_REF_NAME" --status "$state" --json databaseId --jq '.[].databaseId'
-          done | grep -vx "$GITHUB_RUN_ID" | sort -u | xargs -n 1 gh run cancel || true
