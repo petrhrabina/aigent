@@ -82,7 +82,7 @@ tasks:
       Ověřuje testy, ne kód: „missed“ znamená, že kód šel rozbít a žádný test nespadl.
       Bere jen řádky změněné proti main, i bez commitu, nové soubory až po git add. Celý crate: task test:mutants -- -p buffer
       Příprava trvá asi 3 minuty, každé rozbití 5 až 40 sekund. Co se vynechává, je v .cargo/mutants.toml.
-      Celou aplikaci zkouší GitHub, viz test:mutants:workflow.
+      Celou aplikaci zkouší po částech GitHub, viz test:mutants:wave.
       Výsledky jsou v target/mutants/mutants.out. „Timeout“ nevadí: rozbitý kód uvázl, takže by si ho testy všimly.
     deps: [':prepare']
     preconditions:
@@ -100,19 +100,45 @@ tasks:
       # Kód 3 znamená timeout, i když k němu něco testům uniklo.
       - test ! -s target/mutants/mutants.out/missed.txt
 
-  mutants:workflow:
-    desc: 'Vyrobí workflow Mutants pro GitHub, s jedním jobem na každý crate ve složce crates/'
+  mutants:wave:
+    desc: 'Pustí na GitHubu další vlnu: rozbije další soubory, Claude dopíše testy a PR se samo sloučí do main: task test:mutants:wave [SIZE=300]'
     summary: |
-      Pusť ji, když crate přibude, zmizí nebo hodně vyroste. Velký crate rozdělí na části, protože GitHub dá jednomu
-      jobu nejvýš 6 hodin. Job nemá crate, ve kterém není co rozbít, a app, který jde přeložit jen na macOS.
-      Sama se workflow nespouští, celá aplikace trvá mnoho hodin:
-        gh workflow run mutants.yml --ref next
-        gh workflow run mutants.yml --ref next -f crate=git
-        gh workflow run mutants.yml --ref next -f base=main
+      Píše na GitHub pod tvým účtem, proto ji pouští jen uživatel.
+      Jde pustit z kterékoli větve a pracovní složky se nedotkne: větev mutants-N založí přímo z main na GitHubu.
+      SIZE je nejmenší počet rozbitých míst, soubory se nedělí. Naráz jde jen jedna vlna.
+      Které soubory už některá vlna zkusila, je v .cargo/mutants-examined.txt, pořadí crates v .cargo/mutants-order.txt.
+    cmds:
+      # Zvlášť, protože další úloha z něj počítá číslo vlny.
+      - git fetch --quiet origin main
+      - task: mutants:wave:start
+
+  mutants:wave:start:
+    internal: true
+    vars:
+      SIZE: '{{.SIZE | default "100"}}'
+      EXAMINED: origin/main:.cargo/mutants-examined.txt
+      NUMBER: { sh: "git show {{.EXAMINED}} | awk '/^# [0-9]+$/ { last = $2 } END { print last + 1 }'" }
+      BRANCH: mutants-{{.NUMBER}}
+      # Složka má víc remotes a gh by si vybral jiný.
+      GH_REPO: { sh: git remote get-url origin }
+      PULLS: { sh: "gh pr list --repo {{.GH_REPO}} --state open --limit 200 --json headRefName,url --jq '.[] | select(.headRefName | startswith(\"mutants-\")) | .url'" }
+      RUNS: { sh: "gh run list --repo {{.GH_REPO}} --workflow mutants.yml --json status,url --jq '.[] | select(.status != \"completed\") | .url'" }
+      PASSED: { sh: 'gh run list --repo {{.GH_REPO}} --workflow ci.yml --commit "$(git rev-parse origin/main)" --status success --json url --jq ".[].url"' }
     preconditions:
-      - sh: command -v cargo-mutants && command -v jq
-        msg: '{{.MISSING_TOOL}}'
-    cmd: cargo mutants --workspace --list --json | jq --raw-output --from-file .github/scripts/mutants-workflow.jq > .github/workflows/mutants.yml
+      - sh: git cat-file -e {{.EXAMINED}}
+        msg: 'Větev main ještě nemá .cargo/mutants-examined.txt, nejdřív ji posuň na next.'
+      - sh: test -z '{{.PULLS}}'
+        msg: 'Minulá vlna ještě není sloučená: {{.PULLS}}'
+      - sh: test -z '{{.RUNS}}'
+        msg: 'Jiný běh mutants ještě neskončil: {{.RUNS}}'
+      - sh: test -n '{{.PASSED}}'
+        msg: 'Na posledním commitu main ještě neprošlo CI: gh run list --branch main'
+    cmds:
+      # Zbytek po nepovedené vlně stejného čísla tím nahradí.
+      - git push --force origin origin/main:refs/heads/{{.BRANCH}}
+      - gh workflow run mutants.yml --repo {{.GH_REPO}} --ref {{.BRANCH}} --raw-field size={{.SIZE | shellQuote}}
+      - cmd: echo 'Vlna {{.NUMBER}} běží, sleduj ji na {{.GH_REPO | trimSuffix ".git"}}/actions/workflows/mutants.yml?query=branch%3A{{.BRANCH}}'
+        silent: true
 
   miri:
     desc: 'Pustí testy v interpretu, který najde chyby paměti v unsafe kódu (miri): task test:miri [CRATES=fuzzy]'

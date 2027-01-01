@@ -15,6 +15,9 @@ test.each([
   "gh api repos/a/b/pulls -f title=x",
   "gh api -X DELETE repos/a/b",
   "gh api --method PUT repos/a/b",
+  "task test:mutants:wave",
+  "cd /a && SIZE=300 task -y test:mutants:wave SIZE=300",
+  "sh .githooks/scripts/as-claude.sh task test:mutants:wave",
 ])("refuses %s", (line) => expect(writesAsOwner(line)).toBe(true));
 
 test.each([
@@ -30,4 +33,8 @@ test.each([
   "gh api repos/a/b/rulesets -q .",
   "gh api -X GET search/code -f q=x",
   "gh auth status",
+  "task --dry test:mutants:wave",
+  "task test:mutants:wave --summary",
+  "task test:mutants -- -p buffer",
+  "git grep -n task test:mutants:wave",
 ])("allows %s", (line) => expect(writesAsOwner(line)).toBe(false));

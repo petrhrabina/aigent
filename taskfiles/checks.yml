@@ -13,7 +13,7 @@ tasks:
     desc: 'Před commitem: opraví formát a zkontroluje, co jde rychle, nic nepřekládá'
     summary: |
       Pouští ji git hook před každým commitem, i před tím, který dokončuje sloučení. Mění soubory: formát.
-      Clippy a testy pouští CI na GitHubu po pushi do větve next, viz docs/testing.md.
+      Clippy a testy pouští CI na GitHubu nad každým PR a po pushi do větve next, viz docs/testing.md.
       Pravidla stavby (lint:structure) běží celá, trvají pár sekund: nová závislost, po které se překládá víc, neprojde.
     cmds:
       - task: fmt
@@ -22,6 +22,21 @@ tasks:
       - task: :claude_agent:fmt
       - task: :claude_agent:checks:version
       - task: :claude_agent:checks:ts
+
+  static:
+    desc: 'Kontroly, které náš kód nepřekládají, pustí všechny, i když některá selže: job Lint na GitHubu'
+    summary: |
+      Běží vedle sebe. Výstup každé pohromadě: task --output group checks:static
+    cmds:
+      # lint:licenses běží bez sítě a závislosti potřebuje stažené.
+      - cargo fetch --locked --quiet
+      - task: static:all
+
+  static:all:
+    internal: true
+    # Závislosti doběhnou všechny, teprve pak úloha selže. Pořadí v nich nezáleží.
+    failfast: false
+    deps: [fmt:check, lint:structure, lint:xtask, spell, lint:deps, lint:coupling, lint:licenses]
 
   full:
     desc: 'Po větším celku: všechny kontroly zdarma i s dlouhými náhodnými testy, opraví, co umí'

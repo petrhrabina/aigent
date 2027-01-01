@@ -45,10 +45,20 @@ function isGhWrite(args: string[]): boolean {
   return !!how && !how.startsWith("-") && !READS.includes(how);
 }
 
+/** A task that pushes and starts a workflow. It can be behind a script that only runs it. */
+function isTaskWrite(words: string[]): boolean {
+  const at = words.findIndex((word) => /(^|\/)(go-)?task$/.test(word));
+  const args = at < 0 || (at > 0 && !/(^|\/)(ba|z)?sh$/.test(words[0])) ? [] : words.slice(at + 1);
+  return (
+    args.some((it) => /(^|:)mutants:wave$/.test(it)) && !args.some((it) => ["--dry", "-n", "--summary"].includes(it))
+  );
+}
+
 export function writesAsOwner(line: string): boolean {
-  return commandsOf(line).some(([program, ...args]) => {
+  return commandsOf(line).some((words) => {
+    const [program, ...args] = words;
     const name = program?.split("/").pop();
-    return (name === "git" && isGitWrite(args)) || (name === "gh" && isGhWrite(args));
+    return (name === "git" && isGitWrite(args)) || (name === "gh" && isGhWrite(args)) || isTaskWrite(words);
   });
 }
 
@@ -63,6 +73,7 @@ if (import.meta.main) {
           permissionDecisionReason:
             "This would be done in the name of the user. Agents commit, push and write to GitHub only as aigent-claude[bot]:\n" +
             "sh .githooks/scripts/as-claude.sh git commit … | git push … | gh pr create …\n" +
+            "Only the user starts `task test:mutants:wave`.\n" +
             "When the application may not do it, say so to the user. Do not go around it.",
         },
       }),

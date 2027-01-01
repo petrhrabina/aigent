@@ -22,19 +22,62 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 | `claude_agent:checks:version` | změna programu v `claude_agent/` zvýšila verzi v `package.json` |
 | `claude_agent:checks:ts` | typy a testy TypeScriptu, jen když se `claude_agent/` změnil |
 
-## Po pushi
+## Na GitHubu
 
-Větev `next` testuje GitHub Actions (`.github/workflows/ci.yml`) na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`. Běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každé PR do `main`. Běží na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`.
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
-| Lint | formát, pravidla stavby, překlepy, závislosti, licence, provázanost, clippy nad celým kódem i testy, odkazy v komentářích |
+| Plan | jen u PR: popis je plán ve správném tvaru (`.github/scripts/plan.ts`), jinak se nic dalšího nespustí |
+| Lint | `task checks:static`: formát, pravidla stavby, překlepy, závislosti, licence, provázanost |
+| Clippy | clippy nad celým kódem i testy, odkazy v komentářích |
 | Window | testy okna (`workbench`) |
 | Parts | testy ostatních crates a příklady v komentářích |
+| CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
 
+- **Push do `next`:** běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
 - **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
 - **Co CI nedělá:** překlad crate `app`, který volá Objective-C, větve kódu jen pro macOS, dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
+- **Cache** přeložených knihoven ukládá jen `main` a `next`. Ostatní větve čtou tu z `main`.
 - **Testy změněných crates** pustí ručně `task test:changed`.
+
+### Pull request do `main`
+
+Spadlé PR opraví Claude a zelené se samo sloučí (squash).
+
+- **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka nebo Clauda, které není draft.
+- **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy a jeho opravu ještě jednou ověří samo workflow. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
+- **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se zeptá v komentáři.
+- **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
+- **`next` se srovná sám:** `sync-next.yml` po každé změně `main` sloučí `main` do `next`. Při konfliktu spadne a sloučí se ručně.
+- **Identita:** všechno píše aplikace `aigent-claude` (`CI_APP_CLIENT_ID`, `CI_APP_KEY`). S `GITHUB_TOKEN` by se po pushi žádné CI nespustilo. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
+
+### Vlny mutants
+
+`task test:mutants:wave` pustí další vlnu: GitHub schválně rozbije další kus kódu a Claude dopíše testy tam, kde si toho žádný nevšiml. Pouští ji jen uživatel, vždy po jedné.
+
+```mermaid
+flowchart LR
+  T[task test:mutants:wave] --> B[větev mutants-N z main]
+  B --> P[výběr souborů]
+  P --> O[testy crate]
+  O --> A[testy okna]
+  A --> C[Claude píše testy]
+  C --> R[PR do main]
+  R --> M[CI a sloučení]
+  M --> S[main do next]
+```
+
+- **Velikost:** aspoň 100 mutantů z jednoho crate, vždy celé soubory. Jinak `SIZE=300`.
+- **Ověření:** každý nový test musí na svém mutantovi spadnout, to zkouší workflow a ne Claude.
+- **Skutečná chyba:** Claude ji potvrdí testem a opraví. PR se sloučí samo, oprava je v jeho popisu a komentář na ni upozorní. Stejně tak na otázku, kterou neuměl rozhodnout.
+- **Kód změněný po vlně** se znovu nezkouší, na změněné řádky je `task test:mutants`.
+
+| Soubor | Co v něm je |
+| --- | --- |
+| `.cargo/mutants-order.txt` | pořadí crates: napřed ty, kde se dá ztratit práce |
+| `.cargo/mutants-examined.txt` | soubory, které už některá vlna prozkoušela |
+| `.cargo/mutants.toml` | mutanty, které žádný test zachytit nemůže, každý s důvodem |
 
 ## Po větším celku
 
@@ -198,7 +241,7 @@ Obojí předchozí a k tomu:
 | `test:miri` | chyby paměti v `unsafe` kódu | je asi stokrát pomalejší |
 | `test:mutants` | samotné testy: rozbije změněné řádky a hlásí ty, u kterých žádný test nespadl | trvá i přes půl hodiny |
 
-Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. Celou aplikaci zkouší GitHub ve workflow Mutants, který má job na každý crate a spouští se jen ručně, až na commitu projde CI: `gh workflow run mutants.yml --ref next`. Vyrábí ho `task test:mutants:workflow`, ručně se nemění. TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
+Mutace berou řádky změněné od `BASE`, tedy od posledního vydání: `task checks:build BASE=<commit nebo tag>`. Celou aplikaci zkouší po kusech [vlny mutants](#vlny-mutants). TypeScript v `claude_agent/` rozbíjí `task claude_agent:mutants`, na desítky minut a jen ručně.
 
 ## Kam patří nový test
 

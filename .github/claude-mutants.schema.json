@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mutants", "faults", "questions"],
+  "properties": {
+    "mutants": {
+      "type": "array",
+      "description": "One verdict for each line of missed.txt",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mutant", "verdict", "test", "package", "pattern", "reason"],
+        "properties": {
+          "mutant": { "type": "string", "description": "The line of missed.txt, word for word" },
+          "verdict": { "enum": ["caught", "excluded", "left"] },
+          "test": { "type": "string", "description": "Full name of the test that notices it. Only for caught, otherwise empty" },
+          "package": { "type": "string", "description": "The crate of that test. Only for caught, otherwise empty" },
+          "pattern": { "type": "string", "description": "What was added to exclude_re, without the quotes of TOML. Only for excluded, otherwise empty" },
+          "reason": { "type": "string", "description": "Why no test notices it, in Czech, one or two sentences. Empty for caught" }
+        }
+      }
+    },
+    "faults": {
+      "type": "array",
+      "description": "Faults of the application that were found and repaired",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "test", "repair"],
+        "properties": {
+          "what": { "type": "string", "description": "What was wrong and how the user would notice, in Czech" },
+          "test": { "type": "string", "description": "Name of the test that failed because of it" },
+          "repair": { "type": "string", "description": "What the repair does, in Czech" }
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "description": "What the author has to decide, in Czech, each understandable without the code",
+      "items": { "type": "string" }
+    }
+  }
+}

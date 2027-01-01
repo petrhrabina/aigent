@@ -1,0 +1,2 @@
+# The files whose mutants a wave has tried (`task test:mutants:wave`), under the number of the wave. Each wave adds its
+# own by its pull request. A file that is deleted from here is tried again.

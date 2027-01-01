@@ -62,7 +62,8 @@
 - **Agenti používají jen účet `aigent-claude[bot]`, nikdy uživatelův.** Commit, push i zápis přes `gh` proto dělej přes `sh .githooks/scripts/as-claude.sh git commit …`, `… git push …` a `… gh pr create …`. Bez něj je hook `only-as-claude.ts` odmítne, čtení povolí. Do `main` pushuje jen uživatel. Komentář piš, jen když o něj uživatel řekne.
 - Po naklonování spusť `task repo:setup`. Zapne git hooky z `.githooks` a pravidla slučování.
 - `next` je trvalá pracovní větev, `main` je poslední vyzkoušená verze. Uživatel ji posune na `next`, když je CI zelené a aplikaci si vyzkoušel: `git push origin next:main`. Tlačítko na GitHubu nepoužívej, squash i rebase vytvoří commity znovu a větve se rozejdou.
-- PR agentů míří do `next`, nikdy do `main`. Co se přesto dostane jen do `main`, hned se sloučí i do `next`.
+- Do `main` vede PR jen z vlny mutants: CI ho otestuje, spadlé opraví Claude, zelené se samo sloučí a `main` se sám sloučí do `next`. Před pushem do `next` proto udělej `git pull`. Jak to funguje: [docs/testing.md](docs/testing.md#na-githubu).
+- Další vlnu (`task test:mutants:wave`) pouští jen uživatel, z kterékoli větve.
 - Větev stačí vytvořit. Hook `post-checkout` ji posadí na nejnovější `main` a smaže sloučené větve a jejich worktree.
 - Lokálně pouštěj jen clippy nad crates, které měníš, a vybrané testy podle jména. Celé sady testů patří CI.
 - Hotovou větev sluč v hlavní složce: `git merge <větev>` se zastaví před commitem, dokončí ho `git commit`, a tím projde stejným hookem. Naráz smí běžet jen jedno sloučení.

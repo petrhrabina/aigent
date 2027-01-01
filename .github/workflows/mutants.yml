@@ -1,694 +1,390 @@
-# Made by `task test:mutants:workflow` from the folder crates/, do not change it by hand.
-#
-# Breaks the code on purpose and lists what no test noticed (cargo-mutants), with one job for each crate. It
-# takes many hours, so it is only started by hand. What one job does: mutants-crate.yml. A job waits for
-# another one only so that computers are left for CI.
+# One wave of mutants: breaks the next files of the application on purpose, and for what no test noticed Claude writes
+# tests, which come to main by a pull request. It is started only by hand, by `task test:mutants:wave`, on a branch
+# `mutants-<number>` that is made from main. What a wave takes and how it is divided is in .github/scripts/wave.ts.
 name: Mutants
 
 on:
   workflow_dispatch:
     inputs:
-      crate:
-        description: Only this crate. All of them when it is empty.
-      base:
-        description: Only the lines changed since this commit. The whole code when it is empty.
+      size:
+        description: How many mutants at least, in whole files
+        default: '100'
+
+concurrency:
+  group: mutants
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: never
+  RUSTC_WRAPPER: ''
+  GH_REPO: ${{ github.repository }}
+  BRANCH: ${{ github.ref_name }}
+  WORK: /tmp/mutants-wave
+
 jobs:
-  # A test that fails without any mutant would seem to have noticed them all.
-  tests:
-    name: CI has passed
+  pick:
+    name: Pick the files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      number: ${{ steps.pick.outputs.number }}
+      crate: ${{ steps.pick.outputs.crate }}
+      count: ${{ steps.pick.outputs.count }}
+      files: ${{ steps.pick.outputs.files }}
+      parts: ${{ steps.pick.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A test that fails without any mutant would seem to have noticed them all.
+      - name: The commit is of main and CI has passed on it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ $GITHUB_REF =~ ^refs/heads/mutants-[0-9]+$ ]] || ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo 'A wave runs only on a branch mutants-<number> made from main: task test:mutants:wave' >&2
+            exit 1
+          fi
+          if ! gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json url --jq '.[0].url' | grep .; then
+            echo 'CI has not passed on this commit.' >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-mutants
+          cache: test
+          builds: 'false'
+      - id: pick
+        shell: bash
+        env:
+          SIZE: ${{ inputs.size }}
+        run: |
+          cargo mutants --workspace --list --json > /tmp/list.json
+          bun .github/scripts/wave.ts pick /tmp/list.json "$SIZE" "$BRANCH" > /tmp/wave.txt
+          tee -a "$GITHUB_OUTPUT" < /tmp/wave.txt
+          {
+            if grep -qx 'crate=' /tmp/wave.txt; then
+              echo 'Every file has been tried, there is nothing left for a wave.'
+            else
+              echo '```'
+              cat /tmp/wave.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  nothing:
+    name: Nothing is left
+    needs: pick
+    if: needs.pick.outputs.crate == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - run: gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  own:
+    name: Own tests ${{ matrix.part }}
+    needs: pick
+    if: needs.pick.outputs.crate != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.pick.outputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest,cargo-mutants
+          cache: test
+      # Some tests talk to the real Claude Code, over a made-up API. It is not signed in.
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: task claude_agent:build ghostty:library
+      - shell: bash
+        env:
+          FILES: ${{ needs.pick.outputs.files }}
+          PART: ${{ matrix.part }}
+        run: jq -r '.[]' <<< "$FILES" | xargs .github/scripts/mutants-wave.sh own "$PART"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: own-${{ strategy.job-index }}
+          path: ${{ env.WORK }}/missed.txt
+          if-no-files-found: error
+          overwrite: true
+
+  gather:
+    name: Gather what was missed
+    needs: [pick, own]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      parts: ${{ steps.gather.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - id: gather
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRATE: ${{ needs.pick.outputs.crate }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern 'own-*' --dir own
+          cat own/*/missed.txt > missed.txt
+          bun .github/scripts/wave.ts gather missed.txt "$CRATE" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: missed
+          path: missed.txt
+          if-no-files-found: error
+          overwrite: true
+
+  # They notice some of what the tests of the crate do not, and take minutes for each.
+  above:
+    name: Tests above ${{ matrix.part }}
+    needs: gather
+    if: needs.gather.outputs.parts != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.gather.outputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest,cargo-mutants
+          cache: test
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: task claude_agent:build ghostty:library
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ matrix.part }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name missed --dir /tmp/missed
+          .github/scripts/mutants-wave.sh above "$PART" /tmp/missed/missed.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: above-${{ strategy.job-index }}
+          path: ${{ env.WORK }}/missed.txt
+          if-no-files-found: error
+          overwrite: true
+
+  left:
+    name: Gather what is left
+    needs: [gather, above]
+    if: ${{ !cancelled() && needs.gather.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.above.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
+    outputs:
+      missed: ${{ steps.left.outputs.missed }}
     steps:
-      - run: gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json url --jq '.[0].url' | grep .
+      - id: left
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-  buffer:
-    needs: [tests, workbench]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"buffer\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: buffer
-      part: ${{ matrix.part }}/4
-      base: ${{ inputs.base }}
-  claude_agent:
-    needs: [tests, lsp]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"claude_agent\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: claude_agent
-      part: ${{ matrix.part }}/5
-      base: ${{ inputs.base }}
-  db:
-    needs: [tests, page_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"db\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: db
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  diagnostics:
-    needs: [tests, buffer]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"diagnostics\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: diagnostics
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  diff_view:
-    needs: [tests, document]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"diff_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: diff_view
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  document:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"document\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: document
-      part: ${{ matrix.part }}/20
-      base: ${{ inputs.base }}
-  document_view:
-    needs: [tests, pty]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"document_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: document_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  encoding:
-    needs: [tests, math]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"encoding\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: encoding
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  events:
-    needs: [tests, db]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"events\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: events
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  explorer:
-    needs: [tests, record]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"explorer\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: explorer
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  fs:
-    needs: [tests, diff_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"fs\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: fs
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  fuzzy:
-    needs: [tests, language]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"fuzzy\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: fuzzy
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  git:
-    needs: [tests, terminal]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"git\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: git
-      part: ${{ matrix.part }}/7
-      base: ${{ inputs.base }}
-  git_view:
-    needs: [tests, grammars]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"git_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: git_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  grammars:
-    needs: [tests, search]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"grammars\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: grammars
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  http_client:
-    needs: [tests, search_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"http_client\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: http_client
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  keeper:
-    needs: [tests, fuzzy]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"keeper\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: keeper
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  language:
-    needs: [tests, project]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"language\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: language
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  loadable:
-    needs: [tests, process]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"loadable\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: loadable
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  lsp:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"lsp\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: lsp
-      part: ${{ matrix.part }}/16
-      base: ${{ inputs.base }}
-  lsp_view:
-    needs: [tests, fs]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"lsp_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: lsp_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  math:
-    needs: [tests, workspace]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"math\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: math
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  mermaid:
-    needs: [tests, transcript]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"mermaid\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: mermaid
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  overview:
-    needs: [tests, paths]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"overview\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: overview
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  page:
-    needs: [tests, workflow_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"page\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: page
-      part: ${{ matrix.part }}/7
-      base: ${{ inputs.base }}
-  page_view:
-    needs: [tests, mermaid]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"page_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: page_view
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  paths:
-    needs: [tests, document_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"paths\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: paths
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  plugin:
-    needs: [tests, terminal_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"plugin\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: plugin
-      part: ${{ matrix.part }}/7
-      base: ${{ inputs.base }}
-  process:
-    needs: [tests, explorer]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"process\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: process
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  project:
-    needs: [tests, worktree]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"project\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: project
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  project_view:
-    needs: [tests, git_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"project_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: project_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  pty:
-    needs: [tests, settings]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"pty\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: pty
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  record:
-    needs: [tests, claude_agent]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"record\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: record
-      part: ${{ matrix.part }}/3
-      base: ${{ inputs.base }}
-  search:
-    needs: [tests, thread_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"search\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: search
-      part: ${{ matrix.part }}/4
-      base: ${{ inputs.base }}
-  search_view:
-    needs: [tests, settings_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"search_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: search_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  settings:
-    needs: [tests, git]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"settings\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: settings
-      part: ${{ matrix.part }}/4
-      base: ${{ inputs.base }}
-  settings_view:
-    needs: [tests, diagnostics]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"settings_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: settings_view
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  sidebar:
-    needs: [tests, ui]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"sidebar\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: sidebar
-      part: ${{ matrix.part }}/3
-      base: ${{ inputs.base }}
-  taskfile:
-    needs: [tests, lsp_view]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"taskfile\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: taskfile
-      part: ${{ matrix.part }}/1
-      base: ${{ inputs.base }}
-  terminal:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"terminal\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: terminal
-      part: ${{ matrix.part }}/11
-      base: ${{ inputs.base }}
-  terminal_view:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"terminal_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: terminal_view
-      part: ${{ matrix.part }}/13
-      base: ${{ inputs.base }}
-  thread:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"thread\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: thread
-      part: ${{ matrix.part }}/12
-      base: ${{ inputs.base }}
-  thread_view:
-    needs: [tests, window]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"thread_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: thread_view
-      part: ${{ matrix.part }}/5
-      base: ${{ inputs.base }}
-  transcript:
-    needs: [tests, workflow]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"transcript\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: transcript
-      part: ${{ matrix.part }}/7
-      base: ${{ inputs.base }}
-  ui:
-    needs: [tests, page]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"ui\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: ui
-      part: ${{ matrix.part }}/4
-      base: ${{ inputs.base }}
-  window:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"window\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: window
-      part: ${{ matrix.part }}/14
-      base: ${{ inputs.base }}
-  workbench:
-    needs: [tests, thread]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workbench\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: workbench
-      part: ${{ matrix.part }}/7
-      base: ${{ inputs.base }}
-  workflow:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workflow\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: workflow
-      part: ${{ matrix.part }}/14
-      base: ${{ inputs.base }}
-  workflow_view:
-    needs: [tests]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workflow_view\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: workflow_view
-      part: ${{ matrix.part }}/10
-      base: ${{ inputs.base }}
-  workspace:
-    needs: [tests, sidebar]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"workspace\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: workspace
-      part: ${{ matrix.part }}/2
-      base: ${{ inputs.base }}
-  worktree:
-    needs: [tests, plugin]
-    if: "!cancelled() && needs.tests.result == 'success' && contains(fromJson('[\"\", \"worktree\"]'), inputs.crate)"
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [0, 1, 2]
-    uses: ./.github/workflows/mutants-crate.yml
-    with:
-      crate: worktree
-      part: ${{ matrix.part }}/3
-      base: ${{ inputs.base }}
+          PATTERN: ${{ needs.above.result == 'success' && 'above-*' || 'missed' }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern "$PATTERN" --dir parts
+          cat parts/*/missed.txt > missed.txt
+          echo "missed=$(wc -l < missed.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          {
+            echo 'No test noticed these:'
+            echo '```'
+            cat missed.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: left
+          path: missed.txt
+          if-no-files-found: error
+          overwrite: true
+
+  # It has no token that can write: what comes out of it is a patch.
+  cover:
+    name: Claude writes the tests
+    needs: left
+    if: ${{ !cancelled() && needs.left.result == 'success' && needs.left.outputs.missed != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CONTEXT: /tmp/claude-mutants
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: cargo-nextest,cargo-mutants
+          cache: test
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: task claude_agent:build ghostty:library
+      - name: Prepare the question
+        id: ask
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name left --dir "$CONTEXT"
+          # What the setup has changed for GitHub is a commit of its own, it does not belong to the work.
+          git add --all
+          git commit --quiet --allow-empty --message 'ci: setup'
+          base=$(git rev-parse HEAD)
+          {
+            echo "base=$base"
+            echo 'schema<<END_OF_SCHEMA'
+            jq -c . .github/claude-mutants.schema.json
+            echo END_OF_SCHEMA
+            echo 'prompt<<END_OF_PROMPT'
+            cat .github/claude-mutants.md
+            echo
+            echo "The folder with the context: $CONTEXT"
+            echo "The commit you start from, BASE: $base"
+            echo END_OF_PROMPT
+          } >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        id: claude
+        timeout-minutes: 75
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.ask.outputs.prompt }}
+          # Without Agent: the hooks of the project prepare a worktree for each, of no use here.
+          claude_args: >-
+            --model opus
+            --max-turns 400
+            --add-dir /tmp/claude-mutants
+            --allowedTools Bash Read Edit Write Glob Grep
+            --disallowedTools Agent WebFetch WebSearch
+            --json-schema '${{ steps.ask.outputs.schema }}'
+      # Before the check: a mutant could leave something in the folder.
+      - name: Take the work
+        id: work
+        shell: bash
+        env:
+          BASE: ${{ steps.ask.outputs.base }}
+          FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          mkdir -p /tmp/result
+          # From the file and not from the output, which may be too long for a variable.
+          jq -e '[.[] | select(.type == "result")] | last | .structured_output' "$FILE" > /tmp/result/answer.json
+          git add --all
+          git diff --cached --binary --no-renames "$BASE" > /tmp/result/work.patch
+          cost=$(jq -r '[.[] | select(.type == "result") | .total_cost_usd] | last // "?"' "$FILE")
+          echo "By the prices of the API Claude cost $cost USD." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the work
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.ask.outputs.base }}
+          WORK: /tmp/check/work
+        run: |
+          # The scripts and the list from before: he could have changed those he had.
+          mkdir /tmp/check
+          git archive "$BASE" .github/scripts | tar --extract --directory /tmp/check
+          gh run download "$GITHUB_RUN_ID" --name left --dir /tmp/check/left
+          if ! /tmp/check/.github/scripts/mutants-wave.sh check /tmp/check/left/missed.txt /tmp/result/answer.json 2>&1 | tee /tmp/check/log.txt; then
+            {
+              echo 'The work of Claude has not passed the check:'
+              echo '```'
+              tail -n 60 /tmp/check/log.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cp "$WORK/unmatched.txt" /tmp/result/
+      # When the check has failed too, so that the work can be looked at.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.work.outcome == 'success' }}
+        with:
+          name: work
+          path: /tmp/result
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Open the pull request
+    needs: [pick, left, cover]
+    if: ${{ !cancelled() && needs.left.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.cover.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Put the wave together
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COVERED: ${{ needs.cover.result == 'success' }}
+          NUMBER: ${{ needs.pick.outputs.number }}
+          CRATE: ${{ needs.pick.outputs.crate }}
+          COUNT: ${{ needs.pick.outputs.count }}
+          FILES: ${{ needs.pick.outputs.files }}
+          OWNER: ${{ github.repository_owner }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name left --dir /tmp/wave
+          if test "$COVERED" = true; then
+            gh run download "$GITHUB_RUN_ID" --name work --dir /tmp/wave
+            # Empty when he could only say why each mutant stays.
+            test ! -s /tmp/wave/work.patch || git apply --index /tmp/wave/work.patch
+            git -c core.quotePath=false diff --cached --name-only --no-renames | bun .github/scripts/wave.ts paths
+          fi
+          bun .github/scripts/wave.ts publish /tmp/wave
+          git add .cargo/mutants-examined.txt
+      # With GITHUB_TOKEN the pull request would start no CI.
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Push it and open the pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: aigent-claude[bot]
+          TITLE: '${{ needs.pick.outputs.crate }}: tests for the mutants of wave ${{ needs.pick.outputs.number }}'
+        run: |
+          git config user.name "$BOT"
+          git config user.email "$(gh api "users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
+          git commit --quiet --message "$TITLE"
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
+          # A run started again can find its commit there already.
+          git fetch --quiet "$remote" "refs/heads/$BRANCH"
+          git diff --quiet FETCH_HEAD HEAD || git push "$remote" "HEAD:refs/heads/$BRANCH"
+          if ! gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url' | grep .; then
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file /tmp/wave/body.md
+          fi
+          if test -e /tmp/wave/comment.md; then
+            gh pr comment "$BRANCH" --edit-last --create-if-none --body-file /tmp/wave/comment.md
+          fi
