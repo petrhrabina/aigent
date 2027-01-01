@@ -565,7 +565,8 @@ fn an_end_that_a_reading_has_found_is_told() {
     let world = world();
     let mut news = talks(&world).changed();
     let (read, listed) = (new_thread(&world), new_thread(&world));
-    for id in [&read, &listed] {
+    // The one that is read is the last to end, so the other one is at its end by then too.
+    for id in [&listed, &read] {
         talks(&world).send(id, "fail", SendMode::AfterTurn).unwrap();
     }
     while chat(&world, &read).0.thread.status == ThreadStatus::Working {
@@ -580,6 +581,10 @@ fn an_end_that_a_reading_has_found_is_told() {
             ended.push(thread.id);
         }
     }
-    // Also of the one that nobody has read.
-    assert_eq!(ended, [read, listed]);
+    // Also of the one that nobody has read. Each is told once, whichever comes first.
+    assert_eq!(ended.len(), 2, "{ended:?}");
+    assert!(
+        ended.contains(&read) && ended.contains(&listed),
+        "{ended:?}"
+    );
 }
