@@ -3,7 +3,7 @@
 
 use ::thread::{
     ChatOption, ChatOptions, Choice, ContextUse, Grant, Hold, Mode, Question,
-    Queued, begins_anew,
+    Queued, SystemText, begins_anew,
 };
 use serde_json::Value;
 
@@ -227,6 +227,201 @@ fn the_user_is_told_that_the_model_has_gone() {
     test.home.talks.start(&id).unwrap();
     let note = test.chat(&id).note.unwrap();
     assert!(note.contains("OPUS is no longer offered"), "{note}");
+}
+
+/// An empty text is what the preset does not name.
+fn preset(
+    name: &str,
+    model: &str,
+    effort: &str,
+    mode: &str,
+    system: &str,
+) -> Preset {
+    let given = |text: &str| Some(text.to_string()).filter(|it| !it.is_empty());
+    Preset {
+        name: name.into(),
+        model: given(model),
+        effort: given(effort),
+        mode: given(mode),
+        system: given(system).map(SystemText::new),
+    }
+}
+
+#[test]
+fn a_new_thread_starts_with_the_default_preset() {
+    let world = World::new();
+    let models: &[(&str, &[&str])] = &[("default", LEVELS), ("opus", LEVELS)];
+    let test = world.open_with(settings(&world, models));
+    let older = test.create();
+    test.choose(&older, &effort("low"));
+    test.ask(&older, "echo hi");
+    let kept = test.options(&older);
+
+    let daily = preset("Daily", "opus", "", "plan", "Be brief.");
+    let id = test.create_with(Some(&daily));
+    let expected = ChatOptions {
+        mode: Mode::Plan,
+        model: Some("opus".into()),
+        // The preset says nothing of it, so it is the last one.
+        effort: Some("low".into()),
+        system: Some(SystemText::new("Be brief.")),
+    };
+    assert_eq!(test.options(&id), expected);
+    // The same one is given until something is written to it, and then it has the preset of that time.
+    test.home.talks.start(&id).unwrap();
+    assert_eq!(test.create_with(Some(&daily)), id);
+    test.choose(&id, &effort("high"));
+    assert_eq!(test.create_with(Some(&daily)), id);
+    assert_eq!(test.options(&id).effort.as_deref(), Some("high"));
+    let other = preset("Other", "", "low", "acceptEdits", "");
+    assert_eq!(test.create_with(Some(&other)), id);
+    assert_eq!(test.options(&id).system, None);
+    assert_eq!(test.options(&id).mode, Mode::AcceptEdits);
+    assert_eq!(test.create_with(Some(&daily)), id);
+    assert_eq!(test.told(&id, "flag permission-mode"), "plan");
+    assert_eq!(test.told(&id, "flag model"), "opus");
+
+    // Without a preset a new one asks, and the one that was there before has not changed.
+    let plain = test.create();
+    assert_eq!(test.options(&plain).mode, Mode::Ask);
+    assert_eq!(test.options(&plain).system, None);
+    assert_eq!(test.options(&older), kept);
+}
+
+#[test]
+fn a_preset_is_chosen_at_once_and_what_is_not_offered_is_told() {
+    let world = World::new();
+    let models: &[(&str, &[&str])] =
+        &[("default", LEVELS), ("opus", LEVELS), ("haiku", &[])];
+    let test = world.open_with(settings(&world, models));
+    let id = test.create();
+    test.ask(&id, "echo hi");
+    let apply = |preset: &Preset| {
+        test.home.talks.apply(&id, preset).unwrap();
+        let chat = test.chat(&id);
+        (chat.options, chat.note)
+    };
+    let (options, note) = apply(&preset("All", "opus", "high", "auto", "Brief."));
+    let all = ChatOptions {
+        mode: Mode::Auto,
+        model: Some("opus".into()),
+        effort: Some("high".into()),
+        // It has begun without the text, and Claude Code cannot take it any more.
+        system: None,
+    };
+    assert_eq!((options, note), (all.clone(), None));
+    assert_eq!(world.claude.starts().len(), 1);
+
+    // Only what it names is changed.
+    let (options, _) = apply(&preset("Mode", "", "", "plan", ""));
+    let planned = ChatOptions {
+        mode: Mode::Plan,
+        ..all
+    };
+    assert_eq!(options, planned);
+
+    // The stand-in, as Claude Code, would take any of these names.
+    let (options, note) = apply(&preset("New", "fable", "ultra", "default", ""));
+    let asks = ChatOptions {
+        mode: Mode::Ask,
+        ..planned
+    };
+    assert_eq!(options, asks);
+    assert_eq!(
+        note.unwrap(),
+        "Claude did not take the model: it does not offer fable. \
+         Claude did not take the effort: OPUS does not have ultra"
+    );
+    let (options, note) = apply(&preset("Auto", "haiku", "", "auto", ""));
+    assert_eq!(options.model.as_deref(), Some("haiku"));
+    assert_eq!((options.effort, options.mode), (None, Mode::Ask));
+    assert_eq!(
+        note.unwrap(),
+        "Claude did not take the mode: HAIKU does not have it"
+    );
+    // Also the whole name of a model, which is kept as Claude Code has it in its list.
+    let (options, _) = apply(&preset("Whole", "claude-opus", "", "", ""));
+    assert_eq!(options.model.as_deref(), Some("opus"));
+
+    // In the middle of a turn, as the menus do it.
+    test.send(&id, "write one");
+    test.wait(&id, |it| it.thread.status == ThreadStatus::Working);
+    let (options, _) = apply(&preset("Low", "opus", "low", "", ""));
+    assert_eq!(options.effort.as_deref(), Some("low"));
+    test.home.talks.stop(&id).unwrap();
+    test.wait(&id, |it| it.thread.status == ThreadStatus::Idle);
+}
+
+#[test]
+fn a_preset_from_before_the_start_is_told_when_claude_starts() {
+    let world = World::new();
+    let models: &[(&str, &[&str])] = &[("default", LEVELS), ("opus", LEVELS)];
+    let test = world.open_with(settings(&world, models));
+    let id = test.create();
+    // Nobody knows yet what there is, so all is kept.
+    let wrong = preset("Wrong", "fable", "ultra", "plan", "Brief.");
+    test.home.talks.apply(&id, &wrong).unwrap();
+    let chat = test.chat(&id);
+    assert_eq!(chat.options.model.as_deref(), Some("fable"));
+    assert_eq!(chat.options.effort.as_deref(), Some("ultra"));
+    assert_eq!(chat.note, None);
+    test.home.talks.start(&id).unwrap();
+    let chat = test.chat(&id);
+    assert_eq!((chat.options.model, chat.options.effort), (None, None));
+    assert_eq!(chat.options.mode, Mode::Plan);
+    assert_eq!(
+        chat.note.unwrap(),
+        "The model fable is not offered, Claude uses the default one. \
+         Claude did not take the effort: DEFAULT does not have ultra"
+    );
+}
+
+#[test]
+fn the_text_of_a_preset_is_of_the_thread_that_begins_with_it() {
+    let world = World::new();
+    let test = world.open();
+    let id = test.create();
+    test.home.talks.start(&id).unwrap();
+    // Claude runs and nothing was said, so it starts again with the text, and is ready then.
+    let daily = preset("Daily", "", "", "", "Be brief.");
+    test.home.talks.apply(&id, &daily).unwrap();
+    assert_eq!(world.claude.starts().len(), 2);
+    assert_eq!(test.chat(&id).claude, ClaudeState::Ready);
+    test.home.talks.apply(&id, &daily).unwrap();
+    assert_eq!(world.claude.starts().len(), 2, "it is the same text");
+    test.ask(&id, "echo hi");
+    let other = preset("Other", "", "", "plan", "Be wordy.");
+    test.home.talks.apply(&id, &other).unwrap();
+    let options = test.options(&id);
+    assert_eq!(options.system, daily.system);
+    assert_eq!(options.mode, Mode::Plan);
+    assert_eq!(world.claude.starts().len(), 2);
+    test.home.talks.keep_draft(&id, "kept").unwrap();
+    drop(test);
+
+    let test = world.open();
+    test.list();
+    assert_eq!(test.options(&id), options);
+    assert_eq!(test.told(&id, "flag permission-mode"), "plan");
+}
+
+#[test]
+fn a_thread_that_does_not_start_keeps_its_preset() {
+    let world = World::new();
+    let mut missing = world.settings();
+    missing.program = Some(world.cwd().join("nothing"));
+    let test = world.open_with(missing);
+    let daily = preset("Daily", "opus", "high", "plan", "Be brief.");
+    let id = test.create_with(Some(&daily));
+    test.home.talks.start(&id).unwrap_err();
+    let options = test.options(&id);
+    assert_eq!(options.model.as_deref(), Some("opus"));
+    assert_eq!(options.system, daily.system);
+    test.home.talks.keep_draft(&id, "kept").unwrap();
+    drop(test);
+    let test = world.open();
+    test.list();
+    assert_eq!(test.options(&id), options);
 }
 
 #[test]

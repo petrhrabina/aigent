@@ -6,6 +6,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{ClipboardItem, OwnedMenuItem, SharedString};
 use plugin::{ListSource, PluginState};
 use serde_json::json;
+use thread::Mode;
 use window::Notice;
 use workbench::actions::{
     CopyPath, NextTab, OpenSettings, OpenThemes, PreviousTab, Quit, ZoomIn,
@@ -24,7 +25,7 @@ impl Test {
         self.draw(cx);
     }
 
-    fn write_settings(&self, text: &str, cx: &mut TestAppContext) {
+    pub(super) fn write_settings(&self, text: &str, cx: &mut TestAppContext) {
         self.world.write_settings(text);
         self.draw(cx);
     }
@@ -45,6 +46,77 @@ impl Test {
     fn theme(cx: &TestAppContext) -> String {
         cx.read(|cx| cx.theme().theme_name().to_string())
     }
+}
+
+const PRESETS: &str = "[claude]\ndefault-preset = \"Plan\"\n\
+    [[claude.presets]]\nname = \"Plan\"\nmodel = \"haiku\"\nmode = \"plan\"\n\
+    [[claude.presets]]\nname = \"Edit\"\nmode = \"acceptEdits\"\n";
+
+#[gpui_kit::test]
+fn a_new_thread_has_the_default_preset_of_now(cx: &mut TestAppContext) {
+    let test = open("settings-presets", 0, cx);
+    let options = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| {
+            let chat = state.conversation(cx).unwrap().chat.as_ref().unwrap();
+            (chat.options.mode, chat.options.model.clone())
+        })
+    };
+    test.click("new-thread", cx);
+    let before = options(cx);
+    let older = test.read(cx, |it| it.shown_thread().cloned()).unwrap();
+    test.write_settings(PRESETS, cx);
+    assert_eq!(options(cx), before, "one that is there stays as it was");
+    let planned = (Mode::Plan, Some("haiku".to_string()));
+    test.click("new-thread", cx);
+    assert_eq!(options(cx), planned);
+    // The command that begins another conversation makes a new thread too.
+    test.click("preset-Edit", cx);
+    test.click_label("Message", cx);
+    test.write("/clear", cx);
+    test.press("enter", cx);
+    assert_eq!(options(cx), planned);
+    // And so does a worktree without one.
+    let project =
+        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
+    test.act(cx, |state, cx| {
+        let new = worktree::New {
+            project,
+            branch: "second-try".into(),
+            from: None,
+            folder: None,
+        };
+        state.add_worktree(new, cx).detach();
+    });
+    let worktree = test.read_with(cx, |state, cx| {
+        let mut all = state.worktrees(cx).items().iter();
+        all.find(|it| it.name == "second-try").unwrap().id.clone()
+    });
+    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    assert_eq!(options(cx), planned);
+    test.act(cx, |state, cx| state.open_thread(older, cx));
+    assert_eq!(options(cx), before);
+
+    // The page shows them, and the one of new threads is chosen from them.
+    test.run(OpenSettings, cx);
+    test.click_label("Claude Code", cx);
+    assert_eq!(test.count("presets", cx), 1);
+    assert_eq!(test.count("open-presets", cx), 1);
+    let set = |name: &str, cx: &mut TestAppContext| {
+        test.act(cx, |state, cx| {
+            state.preferences().clone().update(cx, |it, cx| {
+                it.set("claude.default-preset", Some(json!(name)), cx);
+            });
+        });
+        test.wait_for_write(cx);
+    };
+    set("Nobody", cx);
+    assert_eq!(test.world.settings_file(), PRESETS);
+    set("Edit", cx);
+    let written = test.world.settings_file();
+    assert_eq!(written, PRESETS.replacen("Plan", "Edit", 1));
+    test.click("new-thread", cx);
+    assert_eq!(options(cx).0, Mode::AcceptEdits);
+    test.capture.expect_errors(&[]);
 }
 
 #[gpui_kit::test]

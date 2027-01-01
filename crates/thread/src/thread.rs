@@ -19,6 +19,7 @@ mod error;
 mod local;
 mod model;
 mod page_tools;
+mod presets;
 mod queue;
 mod request;
 mod shared;
@@ -47,9 +48,11 @@ pub use model::{
     Attention, Place, Profile, ProfileId, Thread, ThreadDetail, ThreadId,
     ThreadStatus, attention, checked_title, main_thread, place,
 };
+pub use presets::{choices_of, mode_of, selected_preset};
 pub use queue::{
     Hold, Moment, Next, Queue, Queued, SendMode, ends_with_question, joined,
 };
+pub use settings::{Preset, SystemText};
 pub use state::{Event, Threads};
 
 /// What the conversations say by themselves.
@@ -108,7 +111,8 @@ pub trait Conversations: Send + Sync {
     /// [`Error::Unknown`] or [`Error::Gone`] when there is none. Fails when it cannot be read.
     fn read(&self, thread: &ThreadId) -> Result<ThreadDetail, Error>;
 
-    /// A new thread in the main folder of the workspace. It cannot be made directly elsewhere.
+    /// A new thread in the main folder of the workspace. It cannot be made directly elsewhere. It starts with
+    /// the preset, without one with the last model and effort and in the mode that asks.
     ///
     /// # Errors
     ///
@@ -117,9 +121,11 @@ pub trait Conversations: Send + Sync {
         &self,
         workspace: &WorkspaceId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error>;
 
-    /// The main thread of a worktree. Makes it when there is none under this profile.
+    /// The main thread of a worktree. Makes it when there is none under this profile, and only then it starts
+    /// with the preset.
     ///
     /// # Errors
     ///
@@ -130,6 +136,7 @@ pub trait Conversations: Send + Sync {
         workspace: &WorkspaceId,
         worktree: &WorktreeId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error>;
 
     /// Gives the thread another title.
@@ -225,6 +232,15 @@ pub trait Conversations: Send + Sync {
     /// [`Error::Mode`] or [`Error::NotTaken`] when Claude or this account does not have the option,
     /// [`Error::Unknown`] when there is no such thread.
     fn choose(&self, thread: &ThreadId, option: &ChatOption) -> Result<(), Error>;
+
+    /// Chooses all that the preset names, the rest stays. What Claude does not offer is told by [`Chat::note`],
+    /// while Claude does not run once it starts. The text for the system prompt is taken over only by a thread
+    /// that nothing was said in yet, Claude Code cannot change that of a conversation.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Unknown`] when there is no such thread. Fails when Claude does not answer.
+    fn apply(&self, thread: &ThreadId, preset: &Preset) -> Result<(), Error>;
 
     /// Takes a message out of the queue and returns its text. `message` is the id of the [`Queued`].
     ///

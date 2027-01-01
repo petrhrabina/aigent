@@ -64,6 +64,15 @@ impl WindowState {
     fn use_settings(&mut self, cx: &mut Context<Self>) {
         self.leave_out(cx);
         self.use_autosave(cx);
+        self.use_preset(cx);
+    }
+
+    /// Has new threads start with the default preset. Those that are there stay as they are.
+    pub(crate) fn use_preset(&self, cx: &mut Context<Self>) {
+        let preset = self.settings(cx).claude.preset_of_new().cloned();
+        if let Some(threads) = &self.threads {
+            threads.update(cx, |it, _| it.set_preset(preset));
+        }
     }
 
     /// Has each file be saved so long after the last letter.

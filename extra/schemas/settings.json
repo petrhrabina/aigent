@@ -238,6 +238,54 @@
         "program": {
           "description": "The full path of the program. Empty is the one that is found. It holds from the next start of Aigent when Claude runs already.",
           "type": "string"
+        },
+        "default-preset": {
+          "description": "What a new thread starts with. Empty is the last model and effort, and the mode that asks.",
+          "type": "string"
+        },
+        "presets": {
+          "description": "Named choices of model, effort and mode, and a text for the system prompt. Each is a button below the message. They are written in settings.toml.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "description": "What is on the button, each preset has another.",
+                "type": "string",
+                "minLength": 1
+              },
+              "model": {
+                "description": "As Claude Code calls it, such as opus, or its whole name.",
+                "type": "string",
+                "minLength": 1
+              },
+              "effort": {
+                "description": "How much Claude thinks, such as medium. Each model has its own ones.",
+                "type": "string",
+                "minLength": 1
+              },
+              "mode": {
+                "description": "When Claude asks.",
+                "type": "string",
+                "enum": [
+                  "default",
+                  "acceptEdits",
+                  "plan",
+                  "auto",
+                  "dontAsk"
+                ]
+              },
+              "system": {
+                "description": "Added to the system prompt of a thread that starts with the preset.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },

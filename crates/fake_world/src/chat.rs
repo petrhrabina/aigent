@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use thread::{
     ChatOption, ChatOptions, ClaudeState, ContextUse, Decision, Error, Grant, Mode,
-    Model, Moment, Next, Permission, Queue, Request, RequestKind, SendMode,
-    ThreadStatus, begins_anew, ends_with_question, joined,
+    Model, Moment, Next, Permission, Preset, Queue, Request, RequestKind, SendMode,
+    ThreadStatus, begins_anew, choices_of, ends_with_question, joined,
 };
 use transcript::{FileEdit, Item, ItemContent, ItemId, Outcome, ToolState, ToolUse};
 
@@ -44,6 +44,8 @@ pub struct Chat {
     /// The state that a test has given together with the items.
     given: Option<ThreadStatus>,
     options: ChatOptions,
+    /// What of the last preset Claude does not offer.
+    note: Option<String>,
     queue: Queue,
     turn: Option<Turn>,
 }
@@ -96,10 +98,55 @@ impl Chat {
                 mode: Mode::Auto,
                 model: Some("opus".into()),
                 effort: Some("medium".into()),
+                system: None,
             },
+            note: None,
             queue: Queue::default(),
             turn: None,
         }
+    }
+
+    /// A new thread that starts with the preset, without one as the others here.
+    pub(crate) fn with_preset(preset: Option<&Preset>) -> Self {
+        let mut chat = Self::empty();
+        if let Some(preset) = preset {
+            chat.options = ChatOptions::default();
+            chat.take(preset);
+        }
+        chat
+    }
+
+    /// Chooses what the preset names, the clock need not know of it.
+    fn take(&mut self, preset: &Preset) {
+        let models = models();
+        let mut missing = Vec::new();
+        for choice in choices_of(preset) {
+            match choice {
+                ChatOption::Model(Some(name))
+                    if models.iter().all(|it| it.value != name) =>
+                {
+                    missing.push(format!("The model {name} is not offered"));
+                }
+                ChatOption::Model(model) => self.options.model = model,
+                ChatOption::Effort(effort) => self.options.effort = effort,
+                ChatOption::Mode(mode) => self.options.mode = mode,
+            }
+        }
+        if !missing.is_empty() {
+            self.note = Some(missing.join(". "));
+        }
+        let has_begun = !self.done.is_empty()
+            || self.turn.is_some()
+            || !self.queue.messages.is_empty();
+        if !has_begun {
+            self.options.system.clone_from(&preset.system);
+        }
+    }
+
+    pub(crate) fn apply(&mut self, preset: &Preset, clock: Clock) {
+        let before = self.options.mode;
+        self.take(preset);
+        self.follow_mode(before, clock);
     }
 
     /// A thread that exists from the start. Its last message fits the time of its change.
@@ -384,6 +431,11 @@ impl Chat {
             ChatOption::Model(model) => self.options.model = model,
             ChatOption::Effort(effort) => self.options.effort = effort,
         }
+        self.follow_mode(before, clock);
+    }
+
+    /// What was asked about need not be any more.
+    fn follow_mode(&mut self, before: Mode, clock: Clock) {
         if let Some(turn) = &mut self.turn {
             let asked = turn.asks(before).is_some();
             // The wait for a permission does not count as work of the tool.
@@ -493,7 +545,7 @@ impl Chat {
             queue: self.queue.clone(),
             moment: self.moment(),
             claude: ClaudeState::Ready,
-            note: None,
+            note: self.note.clone(),
         }
     }
 }
@@ -501,6 +553,7 @@ impl Chat {
 fn models() -> Vec<Model> {
     let model = |value: &str, name: &str, description: &str| Model {
         value: value.into(),
+        resolved: None,
         name: name.into(),
         description: description.into(),
         efforts: ["low", "medium", "high", "max"].map(String::from).into(),

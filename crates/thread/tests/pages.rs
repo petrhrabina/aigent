@@ -247,7 +247,12 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     test.write_price(None, "Apple");
     test.wait_for_titles(&test.scope(), &["long", "Prices"]);
     let profile = ProfileId::new("main");
-    let thread = test.home.talks.add(&test.workspace, &profile).unwrap().id;
+    let thread = test
+        .home
+        .talks
+        .add(&test.workspace, &profile, None)
+        .unwrap()
+        .id;
     test.home.talks.watch(Some(&thread));
 
     // Exactly these need no permission.
@@ -311,7 +316,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     let inner = test
         .home
         .talks
-        .of_worktree(&test.workspace, &worktree, &profile)
+        .of_worktree(&test.workspace, &worktree, &profile, None)
         .unwrap();
     test.home.talks.watch(Some(&inner.id));
     let list = test.ask(&inner.id, "tool list_pages {}");

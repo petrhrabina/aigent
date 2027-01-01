@@ -23,7 +23,7 @@ use crate::request::Asked;
 use crate::table::{Meta, Waiting};
 use crate::{
     Chat, ChatOptions, ClaudeState, ContextUse, Decision, Error, Mode, Model,
-    Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Preset, SystemText, Thread, ThreadDetail, ThreadId, ThreadStatus,
 };
 
 /// The name of a thread nobody has written anything to yet.
@@ -118,6 +118,8 @@ pub(crate) struct State {
     background: usize,
     /// Since when nobody looks at it and it does nothing.
     pub quiet_since: Option<Instant>,
+    /// The preset of new threads when it was made.
+    pub made_with: Option<Preset>,
     /// Another thing is known of it than what the database has.
     pub is_unsaved: bool,
 }
@@ -159,6 +161,7 @@ impl Talk {
                 note: None,
                 background: 0,
                 quiet_since: None,
+                made_with: None,
                 is_unsaved: false,
             }),
             reading: Mutex::new(()),
@@ -234,6 +237,34 @@ impl State {
             && !self.has_work()
             && self.written().is_empty()
             && self.queue.messages.is_empty()
+    }
+
+    /// Something was said in it, or is on its way.
+    fn has_begun(&self) -> bool {
+        let has_items = self
+            .reader
+            .as_ref()
+            .is_some_and(|it| !it.items().is_empty());
+        !self.is_new
+            || self.is_used
+            || self.has_work()
+            || self.unanswered.is_some()
+            || !self.queue.messages.is_empty()
+            || has_items
+    }
+
+    /// Takes over the text for the system prompt, unless the conversation has begun without it. Claude gets it
+    /// only when it starts, so one that runs already is returned: it has to start again.
+    pub(crate) fn begin_with(
+        &mut self,
+        system: Option<&SystemText>,
+    ) -> Option<Arc<Session>> {
+        if self.has_begun() || self.options.system.as_ref() == system {
+            return None;
+        }
+        self.options.system = system.cloned();
+        self.is_unsaved = true;
+        self.session.is_some().then(|| self.put_away()).flatten()
     }
 
     /// What would be lost with this process: the message on its way and the one being written.

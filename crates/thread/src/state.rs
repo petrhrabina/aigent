@@ -19,8 +19,8 @@ use worktree::{Worktree, WorktreeId};
 
 use crate::{
     Attention, ChatOption, ClaudeState, Conversations, Decision, Error, News,
-    Profile, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, attention,
-    begins_anew, main_thread,
+    Preset, Profile, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    attention, begins_anew, main_thread,
 };
 
 /// The changes of a conversation are gathered for this long, so a streamed answer is drawn 33 times a second
@@ -126,6 +126,8 @@ pub struct Threads {
     /// The last conversation that was open in each workspace out of sight, so that it is here at once after a
     /// return.
     left: HashMap<WorkspaceId, ThreadDetail>,
+    /// What a new thread starts with.
+    preset: Option<Preset>,
     /// Those whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     /// The messages that are being written and wait for their pause.
@@ -164,6 +166,7 @@ impl Threads {
             looking_elsewhere: None,
             open: Open::default(),
             left: HashMap::new(),
+            preset: None,
             starting: HashMap::new(),
             drafts: HashMap::new(),
         };
@@ -722,12 +725,27 @@ impl Threads {
 
     // Threads
 
+    /// What each thread that is made from now on starts with, `None` is as the last one was.
+    pub fn set_preset(&mut self, preset: Option<Preset>) {
+        self.preset = preset;
+    }
+
+    /// How the log calls it, its text is private.
+    fn preset_name(&self) -> String {
+        let name = self.preset.as_ref().map(|it| it.name.as_str());
+        name.map_or_default(|it| format!(", preset {it}"))
+    }
+
     /// Makes a thread in the main folder of the workspace. It is told of by [`Event::Made`].
     pub fn add(&mut self, cx: &mut Context<Self>) {
         note("create thread", "");
         let made = self.place().map(|(workspace, profile)| {
-            let params = format!("{workspace}, profile {profile}");
-            let call = move |it: &dyn Conversations| it.add(&workspace, &profile);
+            let params =
+                format!("{workspace}, profile {profile}{}", self.preset_name());
+            let preset = self.preset.clone();
+            let call = move |it: &dyn Conversations| {
+                it.add(&workspace, &profile, preset.as_ref())
+            };
             (params, call)
         });
         self.make("The thread was not created", "create_thread", made, cx);
@@ -737,9 +755,11 @@ impl Threads {
     pub fn open_worktree(&mut self, worktree: WorktreeId, cx: &mut Context<Self>) {
         note("open worktree", &worktree);
         let made = self.place().map(|(workspace, profile)| {
-            let params = format!("{worktree}, profile {profile}");
+            let params =
+                format!("{worktree}, profile {profile}{}", self.preset_name());
+            let preset = self.preset.clone();
             let call = move |it: &dyn Conversations| {
-                it.of_worktree(&workspace, &worktree, &profile)
+                it.of_worktree(&workspace, &worktree, &profile, preset.as_ref())
             };
             (params, call)
         });
@@ -958,6 +978,25 @@ impl Threads {
             "set_chat_option",
             params,
             move |it| it.choose(&thread, &option),
+            cx,
+        )
+        .detach();
+    }
+
+    /// Chooses all that the preset names. Its text is private, the log has only the name.
+    pub fn apply(
+        &mut self,
+        thread: ThreadId,
+        preset: Preset,
+        cx: &mut Context<Self>,
+    ) {
+        let params = format!("{thread}, {}", preset.name);
+        note("apply preset", &params);
+        self.change_open(
+            "The preset does not hold",
+            "apply_preset",
+            params,
+            move |it| it.apply(&thread, &preset),
             cx,
         )
         .detach();

@@ -205,8 +205,10 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             init(cx);
-            let [settings, keys] = examples("toml")[..] else {
-                panic!("one example of the settings and one of the keys");
+            let [settings, presets, keys] = examples("toml")[..] else {
+                panic!(
+                    "one example of the settings, one of presets and one of the keys"
+                );
             };
             let read = Configuration::default().next(Ok(settings), Ok(keys));
             assert_eq!(read.settings_problems, []);
@@ -214,6 +216,10 @@ mod tests {
             assert!(read.settings.editor.format_on_save);
             assert_eq!(read.keys.len(), 4);
             assert_eq!(load(&read.keys, cx), []);
+            let read = Configuration::default().next(Ok(presets), Ok(""));
+            assert_eq!(read.settings_problems, []);
+            assert_eq!(read.settings.claude.presets.len(), 2);
+            assert!(read.settings.claude.preset_of_new().is_some());
             let [theme] = examples("json")[..] else {
                 panic!("one example of a theme");
             };

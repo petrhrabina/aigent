@@ -294,6 +294,7 @@ impl WindowState {
             told_folders: Vec::new(),
         };
         state.use_autosave(cx);
+        state.use_preset(cx);
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }

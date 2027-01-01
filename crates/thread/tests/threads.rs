@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use ::thread::{
     Chat, ClaudeSettings, ClaudeState, Conversations as _, Decision, Error, News,
-    Permission, ProfileId, Request, RequestKind, SendMode, Thread, ThreadDetail,
-    ThreadId, ThreadStatus,
+    Permission, Preset, ProfileId, Request, RequestKind, SendMode, Thread,
+    ThreadDetail, ThreadId, ThreadStatus,
 };
 use conversations::{Said, Stored, uuid};
 use diagnostics::Failure as _;
@@ -118,8 +118,12 @@ impl Test {
 
     /// A new thread in sight, as the button makes it.
     fn create(&self) -> ThreadId {
-        let profile = ProfileId::new("main");
-        let thread = self.home.talks.add(&self.workspace, &profile).unwrap();
+        self.create_with(None)
+    }
+
+    fn create_with(&self, preset: Option<&Preset>) -> ThreadId {
+        let (talks, profile) = (&self.home.talks, ProfileId::new("main"));
+        let thread = talks.add(&self.workspace, &profile, preset).unwrap();
         self.home.talks.watch(Some(&thread.id));
         thread.id
     }

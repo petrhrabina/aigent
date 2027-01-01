@@ -5,7 +5,7 @@ use serde_json::Value;
 use toml_edit::{Array, DocumentMut, Item, Table};
 
 use crate::table::whole;
-use crate::{Problem, Setting, syntax};
+use crate::{Kind, Problem, Setting, syntax};
 
 /// The text with the setting changed. `None` and the default value take it out, so that only what is
 /// different is written. A text that is not TOML is refused: writing it anew would lose what is in it.
@@ -20,6 +20,10 @@ pub fn changed(
 ) -> Result<String, Problem> {
     let setting = Setting::find(key)
         .ok_or_else(|| Problem::whole(format!("there is no setting {key}")))?;
+    if setting.kind == Kind::Presets {
+        let message = format!("{key} is changed only by hand");
+        return Err(Problem::whole(message));
+    }
     if let Some(value) = value {
         setting.check(value).map_err(Problem::whole)?;
     }
@@ -213,6 +217,26 @@ mod tests {
     fn the_comments_of_an_empty_file_stay_above() {
         let text = changed("# mine\n", "editor.wrap", Some(&json!(true))).unwrap();
         assert_eq!(text, "# mine\n[editor]\nwrap = true\n");
+    }
+
+    #[test]
+    fn the_presets_stay_as_they_are_written() {
+        let presets = "# mine\n[[claude.presets]]\nname = \"A\" # the first\n\n\
+                       [[claude.presets]]\nname = \"B\"\n";
+        let name = Some(json!("B"));
+        let text = changed(presets, "claude.default-preset", name.as_ref()).unwrap();
+        assert!(
+            text.contains(presets.trim_start_matches("# mine\n")),
+            "{text}"
+        );
+        let (settings, problems) = crate::Settings::default().read(&text);
+        assert_eq!(problems, []);
+        assert_eq!(settings.claude.default_preset, "B");
+        assert_eq!(settings.claude.presets.len(), 2);
+        let text = changed(&text, "claude.default-preset", None).unwrap();
+        assert_eq!(crate::Settings::default().read(&text).1, []);
+        assert!(text.contains("name = \"A\" # the first"), "{text}");
+        assert!(changed(&text, "claude.presets", Some(&json!([]))).is_err());
     }
 
     #[test]

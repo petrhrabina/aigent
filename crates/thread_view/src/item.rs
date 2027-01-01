@@ -510,9 +510,12 @@ impl Render for ItemView {
     }
 }
 
-/// The tooltip that says what a click does.
-fn does(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |window, cx| Tooltip::new(text).build(window, cx)
+/// The tooltip that says what a click does, or what something is.
+pub(crate) fn does(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 fn framed(cx: &App) -> Div {

@@ -23,13 +23,16 @@ use worktree::{WorktreeId, repository};
 
 use crate::choices::sdk_mode;
 use crate::claude::within;
-use crate::shared::{CALL, READING, Shared, changed, not_changed, option_name};
+use crate::presets::choices_of;
+use crate::shared::{
+    CALL, READING, Shared, changed, not_changed, offered, option_name,
+};
 use crate::table::Meta;
-use crate::talk::NEW_THREAD;
+use crate::talk::{NEW_THREAD, Talk};
 use crate::{
-    ChatOption, ClaudeSettings, Conversations, Decision, Error, News, Profile,
-    ProfileId, SendMode, Thread, ThreadDetail, ThreadId, begins_anew, checked_title,
-    main_thread,
+    ChatOption, ChatOptions, ClaudeSettings, Conversations, Decision, Error, News,
+    Preset, Profile, ProfileId, SendMode, Thread, ThreadDetail, ThreadId,
+    begins_anew, checked_title, main_thread,
 };
 
 /// How long Claude may take to stop. Then it is closed, a stop has to work always.
@@ -136,14 +139,43 @@ impl LocalConversations {
     }
 
     /// A new thread in the folder. One that nobody has written anything to is given again, so that they
-    /// do not pile up.
-    fn make(&self, workspace: &WorkspaceId, cwd: &Path) -> Thread {
+    /// do not pile up. It starts anew when the preset is another one than when it was made.
+    fn make(
+        &self,
+        workspace: &WorkspaceId,
+        cwd: &Path,
+        preset: Option<&Preset>,
+    ) -> Result<Thread, Error> {
+        let options = self.options_of_new(preset)?;
         for talk in self.shared.talks_of(workspace) {
-            let state = talk.state.lock();
-            let is_free = state.is_blank() && !state.is_placed;
-            if is_free && !state.thread.archived && state.thread.cwd == cwd {
-                return state.thread.clone();
+            let (is_free, is_same) = {
+                let state = talk.state.lock();
+                let is_free = state.is_blank()
+                    && !state.is_placed
+                    && !state.thread.archived
+                    && state.thread.cwd == cwd;
+                (is_free, state.made_with.as_ref() == preset)
+            };
+            if !is_free {
+                continue;
             }
+            if !is_same {
+                // One that is just starting was told of the options before.
+                let _opening = talk.opening.lock();
+                let session = self.shared.change(&talk, |state| {
+                    // The user can have written to it meanwhile.
+                    state.is_blank().then(|| {
+                        state.options = options.clone();
+                        state.made_with = preset.cloned();
+                        state.put_away()
+                    })
+                });
+                if session.is_none() {
+                    continue;
+                }
+            }
+            let thread = talk.state.lock().thread.clone();
+            return Ok(thread);
         }
         let now = SystemTime::now();
         // Claude Code takes the id over, so the thread keeps it for ever.
@@ -155,8 +187,79 @@ impl LocalConversations {
             ..Shared::blank(id, cwd)
         };
         let talk = self.shared.add(workspace, thread.clone(), true);
-        talk.state.lock().options = self.shared.choices.lock().for_new();
-        thread
+        let mut state = talk.state.lock();
+        state.options = options;
+        state.made_with = preset.cloned();
+        Ok(thread)
+    }
+
+    /// What the preset does not name is as without it. What Claude does not offer is told when it starts.
+    fn options_of_new(&self, preset: Option<&Preset>) -> Result<ChatOptions, Error> {
+        let choices = self.shared.choices.lock().clone();
+        let mut options = choices.for_new();
+        let Some(preset) = preset else {
+            return Ok(options);
+        };
+        for option in choices_of(preset) {
+            options = changed(options, &option, &choices.models)?;
+        }
+        options.system.clone_from(&preset.system);
+        Ok(options)
+    }
+
+    /// Chooses one thing. [`Talk::opening`] has to be held: a Claude that is just starting was told of the
+    /// options before. `is_checked` refuses what a running Claude has not offered.
+    fn choose_now(
+        &self,
+        talk: &Talk,
+        option: &ChatOption,
+        is_checked: bool,
+    ) -> Result<(), Error> {
+        let models = self.shared.choices.lock().models.clone();
+        let (session, before) = {
+            let state = talk.state.lock();
+            (state.session.clone(), state.options.clone())
+        };
+        let options = changed(before.clone(), option, &models)?;
+        if let Some(session) = session {
+            if is_checked {
+                offered(&options, option, &models)?;
+            }
+            let (told, wanted) = (options.clone(), option.clone());
+            let has_effort = before.effort == options.effort;
+            let done = within(CALL, async move {
+                match wanted {
+                    ChatOption::Mode(mode) => {
+                        return session.set_permission_mode(sdk_mode(mode)).await;
+                    }
+                    ChatOption::Model(_) => {
+                        session.set_model(told.model.as_deref()).await?;
+                        if has_effort {
+                            return Ok(());
+                        }
+                    }
+                    ChatOption::Effort(_) => {}
+                }
+                // Without a level it goes back to that of the model.
+                let settings = json!({ "effortLevel": told.effort });
+                session.apply_settings(settings).await
+            });
+            match done {
+                Ok(()) => {}
+                // The next one is told when it starts.
+                Err(fault) if fault.is_end() => {}
+                Err(fault) => return Err(not_changed(option_name(option), fault)),
+            }
+        }
+        let is_mode = matches!(option, ChatOption::Mode(_));
+        self.shared
+            .change(talk, |state| state.choose(options.clone(), is_mode));
+        if !is_mode {
+            self.shared.know(|known| {
+                (known.model, known.effort) = (options.model, options.effort);
+            });
+        }
+        Ok(())
     }
 }
 
@@ -178,9 +281,14 @@ impl Conversations for LocalConversations {
         Ok(self.list(workspace, &cwd)?.into())
     }
 
-    fn add(&self, workspace: &WorkspaceId, _: &ProfileId) -> Result<Thread, Error> {
+    fn add(
+        &self,
+        workspace: &WorkspaceId,
+        _: &ProfileId,
+        preset: Option<&Preset>,
+    ) -> Result<Thread, Error> {
         let cwd = self.workspaces.find(workspace)?.cwd;
-        Ok(self.make(workspace, &cwd))
+        self.make(workspace, &cwd, preset)
     }
 
     fn of_worktree(
@@ -188,6 +296,7 @@ impl Conversations for LocalConversations {
         workspace: &WorkspaceId,
         id: &WorktreeId,
         _: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let row = self.workspaces.find(workspace)?;
         let worktree = self.shared.worktrees.find(&row.cwd, id)?;
@@ -200,7 +309,7 @@ impl Conversations for LocalConversations {
         if worktree.missing {
             return Err(Error::NoWorktreeFolder);
         }
-        Ok(self.make(&row.id, &worktree.cwd))
+        self.make(&row.id, &worktree.cwd, preset)
     }
 
     fn patch(
@@ -401,50 +510,43 @@ impl Conversations for LocalConversations {
 
     fn choose(&self, id: &ThreadId, option: &ChatOption) -> Result<(), Error> {
         let talk = self.shared.talk(id)?;
-        // One that is just starting was told of the options before.
         let _opening = talk.opening.lock();
-        let models = self.shared.choices.lock().models.clone();
-        let (session, before) = {
-            let state = talk.state.lock();
-            (state.session.clone(), state.options.clone())
-        };
-        let options = changed(before.clone(), option, &models)?;
-        if let Some(session) = session {
-            let (told, wanted) = (options.clone(), option.clone());
-            let has_effort = before.effort == options.effort;
-            let done = within(CALL, async move {
-                match wanted {
-                    ChatOption::Mode(mode) => {
-                        return session.set_permission_mode(sdk_mode(mode)).await;
-                    }
-                    ChatOption::Model(_) => {
-                        session.set_model(told.model.as_deref()).await?;
-                        if has_effort {
-                            return Ok(());
-                        }
-                    }
-                    ChatOption::Effort(_) => {}
+        self.choose_now(&talk, option, false)
+    }
+
+    fn apply(&self, id: &ThreadId, preset: &Preset) -> Result<(), Error> {
+        let talk = self.shared.talk(id)?;
+        let opening = talk.opening.lock();
+        // First, so that Claude starts again with all the choices.
+        let session = self
+            .shared
+            .change(&talk, |state| state.begin_with(preset.system.as_ref()));
+        let was_open = session.is_some();
+        drop(session);
+        let mut refused = Vec::new();
+        let chosen = choices_of(preset).iter().try_for_each(|option| {
+            match self.choose_now(&talk, option, true) {
+                Err(error @ Error::NotTaken { .. }) => {
+                    refused.push(error.to_string());
+                    Ok(())
                 }
-                // Without a level it goes back to that of the model.
-                let settings = json!({ "effortLevel": told.effort });
-                session.apply_settings(settings).await
-            });
-            match done {
-                Ok(()) => {}
-                // The next one is told when it starts.
-                Err(fault) if fault.is_end() => {}
-                Err(fault) => return Err(not_changed(option_name(option), fault)),
+                chosen => chosen,
             }
+        });
+        if !refused.is_empty() {
+            let note = refused.join(". ");
+            self.shared.change(&talk, |state| state.note = Some(note));
         }
-        let is_mode = matches!(option, ChatOption::Mode(_));
-        self.shared
-            .change(&talk, |state| state.choose(options.clone(), is_mode));
-        if !is_mode {
-            self.shared.know(|known| {
-                (known.model, known.effort) = (options.model, options.effort);
-            });
+        drop(opening);
+        if was_open && let Err(error) = self.shared.open(&talk) {
+            // The thread itself has it, and the choices hold.
+            tracing::warn!(
+                thread = id.as_str(),
+                error = &error as &dyn std::error::Error,
+                "Claude did not start again with a preset"
+            );
         }
-        Ok(())
+        chosen
     }
 
     fn stop(&self, id: &ThreadId) -> Result<(), Error> {

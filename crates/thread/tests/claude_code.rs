@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use ::thread::{
-    Chat, ChatOption, Decision, Hold, Mode, ProfileId, Queued, Request, RequestKind,
-    SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Chat, ChatOption, Decision, Hold, Mode, Preset, ProfileId, Queued, Request,
+    RequestKind, SendMode, SystemText, Thread, ThreadDetail, ThreadId, ThreadStatus,
 };
 use ::thread::{ClaudeSettings, Conversations as _};
 use claude_agent::{Event, Message, Options};
@@ -185,7 +185,7 @@ fn a_file_is_written_only_after_yes_and_the_thread_goes_on_after_a_restart() {
     let id = test
         .home
         .talks
-        .add(&test.workspace, &ProfileId::new("main"))
+        .add(&test.workspace, &ProfileId::new("main"), None)
         .unwrap()
         .id;
     test.home.talks.watch(Some(&id));
@@ -293,7 +293,7 @@ fn begin(test: &Test) -> ThreadId {
     let id = test
         .home
         .talks
-        .add(&test.workspace, &ProfileId::new("main"))
+        .add(&test.workspace, &ProfileId::new("main"), None)
         .unwrap()
         .id;
     test.home.talks.watch(Some(&id));
@@ -382,6 +382,57 @@ fn a_plan_is_approved_and_the_choices_hold() {
     let request = api.requests().last().unwrap().clone();
     assert!(request["model"].as_str().unwrap().contains("sonnet"));
     assert_eq!(request["output_config"]["effort"], "low");
+}
+
+#[test]
+fn the_text_of_a_preset_is_in_the_system_prompt_also_after_a_restart() {
+    let (_folder, root) = folder();
+    let api = FakeApi::start([text("Yes")]);
+    let test = open(&root, &api);
+    let preset = Preset {
+        name: "Daily".into(),
+        model: None,
+        effort: None,
+        mode: Some("plan".into()),
+        system: Some(SystemText::new("Answer as a lighthouse keeper.")),
+    };
+    let profile = ProfileId::new("main");
+    let talks = &test.home.talks;
+    let id = talks
+        .add(&test.workspace, &profile, Some(&preset))
+        .unwrap()
+        .id;
+    talks.watch(Some(&id));
+    talks.start(&id).unwrap();
+    let models = test.detail(&id).chat.unwrap().models;
+    let sonnet = models.iter().find(|it| it.value == "sonnet").unwrap();
+    let whole = sonnet.resolved.clone().unwrap();
+    // The whole name, Claude Code has the model under a short one.
+    let by_name = Preset {
+        model: Some(whole),
+        ..preset
+    };
+    talks.apply(&id, &by_name).unwrap();
+    let options = test.detail(&id).chat.unwrap().options;
+    assert_eq!(options.model.as_deref(), Some("sonnet"));
+    let has_text = |api: &FakeApi| {
+        let request = api.requests().last().unwrap().clone();
+        assert!(request["model"].as_str().unwrap().contains("sonnet"));
+        let system = request["system"].to_string();
+        assert!(system.contains("Claude Code"), "its own prompt stays");
+        system.contains("Answer as a lighthouse keeper.")
+    };
+    test.send(&id, "Who are you?", SendMode::AfterTurn);
+    test.wait(&id, ThreadStatus::Idle);
+    assert!(has_text(&api));
+    drop(test);
+
+    let test = open(&root, &api);
+    test.threads();
+    api.plan(text("Still"));
+    test.send(&id, "And now?", SendMode::AfterTurn);
+    test.wait(&id, ThreadStatus::Idle);
+    assert!(has_text(&api));
 }
 
 #[test]
@@ -543,7 +594,7 @@ fn claude_reads_a_page_without_asking_and_still_asks_before_a_file() {
     let id = test
         .home
         .talks
-        .add(&test.workspace, &ProfileId::new("main"))
+        .add(&test.workspace, &ProfileId::new("main"), None)
         .unwrap()
         .id;
     test.home.talks.watch(Some(&id));

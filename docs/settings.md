@@ -61,6 +61,37 @@ folder = "/Users/jana/code/aigent-plugins"
   v tom terminálu. 0 je vypne. Příkaz potřebuje zsh a aplikaci Ghostty jako výše, oznámení posílá jen nainstalovaný Aigent.
 - `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
 
+### Presety Clauda
+
+Preset je pojmenovaná volba modelu, úsilí a režimu. Každý má pod zprávou pro Clauda tlačítko a ta tlačítka nahradí
+tři nabídky. Vedle nich je napsané, co platí teď. Bez presetů zůstávají nabídky.
+
+```toml
+[claude]
+default-preset = "Daily"      # s ním začínají nové threads, i ten worktree
+
+[[claude.presets]]
+name   = "Daily"              # jediné povinné, každý má jiné
+model  = "opus"               # nebo celé jméno i s verzí
+effort = "medium"
+mode   = "plan"               # default, acceptEdits, plan, auto, dontAsk
+system = "Be brief."          # přidá se k systémovému promptu
+
+[[claude.presets]]
+name = "Plan"
+mode = "plan"
+```
+
+- Kliknutí nastaví jen to, co preset jmenuje. Co Claude nenabízí, řekne poznámka v threadu, zbytek platí. Dokud Claude
+  neběží, volba zůstane a poznámka přijde po jeho startu.
+- Vybraný je preset, kterému odpovídá, co v threadu platí teď. Když jich je víc, ten, který jmenuje nejvíc.
+- `system` platí jen pro thread, ve kterém ještě nic nebylo řečeno. Rozhovoru, který už běží, ho Claude Code změnit neumí.
+  Thread si svůj text drží i po restartu, také když se preset v souboru změní nebo zmizí. Text není v logu ani v deníku.
+- Režim `bypassPermissions` preset mít nesmí, Claude by se na nic neptal.
+- Chybný preset okno ohlásí i s řádkem a vynechá, ostatní platí.
+- Presety se čtou jen z `~/.aigent/settings.toml`. Soubor ve složce projektu se nečte, cizí repozitář tedy žádný nepřidá.
+- Změna souboru změní hned tlačítka, ne threads, které už jsou.
+
 ### Pluginy
 
 `plugins.folder` je složka repozitáře s pluginy a jejich seznamem `index.toml`. Když otevřeš soubor v jazyce, pro který

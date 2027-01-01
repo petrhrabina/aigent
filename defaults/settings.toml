@@ -70,6 +70,16 @@ left-out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
 
 [claude]
 program = "" # it is looked for
+default-preset = "" # the name of a preset, empty is none
+presets = []
+# In your own file each preset is a table. All but the name can be left out:
+#
+# [[claude.presets]]
+# name   = "Daily"
+# model  = "opus"
+# effort = "medium"
+# mode   = "plan"     # default, acceptEdits, plan, auto, dontAsk
+# system = "Be brief." # for threads that start with the preset
 
 [plugins]
 folder = "" # nothing is installed

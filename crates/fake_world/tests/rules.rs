@@ -108,7 +108,7 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
 
 fn new_thread(world: &FakeWorld) -> ThreadId {
     talks(world)
-        .add(&aigent(), &ProfileId::new("main"))
+        .add(&aigent(), &ProfileId::new("main"), None)
         .unwrap()
         .id
 }
@@ -187,7 +187,7 @@ fn each_worktree_of_the_world_has_one_main_thread() {
     }
     let missing = worktrees.iter().find(|it| it.missing).unwrap();
     let error = talks(&world)
-        .of_worktree(&aigent(), &missing.id, &main)
+        .of_worktree(&aigent(), &missing.id, &main, None)
         .unwrap_err();
     assert!(error.is_refusal(), "{error}");
 }

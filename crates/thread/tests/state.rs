@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use ::thread::{
     Attention, Chat, ChatOption, ChatOptions, ClaudeState, Conversations, Decision,
-    Error, Event, Moment, News, Profile, ProfileId, Queue, SendMode, Thread,
+    Error, Event, Moment, News, Preset, Profile, ProfileId, Queue, SendMode, Thread,
     ThreadDetail, ThreadId, ThreadStatus, Threads,
 };
 use futures::channel::mpsc::UnboundedReceiver;
@@ -130,7 +130,12 @@ impl Conversations for Talks {
         Vec::new()
     }
 
-    fn add(&self, _: &WorkspaceId, _: &ProfileId) -> Result<Thread, Error> {
+    fn add(
+        &self,
+        _: &WorkspaceId,
+        _: &ProfileId,
+        _: Option<&Preset>,
+    ) -> Result<Thread, Error> {
         unreachable!("{HERE}")
     }
 
@@ -139,6 +144,7 @@ impl Conversations for Talks {
         _: &WorkspaceId,
         _: &WorktreeId,
         _: &ProfileId,
+        _: Option<&Preset>,
     ) -> Result<Thread, Error> {
         unreachable!("{HERE}")
     }
@@ -168,6 +174,10 @@ impl Conversations for Talks {
     }
 
     fn choose(&self, _: &ThreadId, _: &ChatOption) -> Result<(), Error> {
+        unreachable!("{HERE}")
+    }
+
+    fn apply(&self, _: &ThreadId, _: &Preset) -> Result<(), Error> {
         unreachable!("{HERE}")
     }
 

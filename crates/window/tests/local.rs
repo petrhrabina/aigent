@@ -369,7 +369,7 @@ fn claude_runs_in_the_worktree_and_ends_with_it() {
     let main = ProfileId::new("main");
     let thread = test
         .talks()
-        .of_worktree(&test.workspace.id, &worktree.id, &main)
+        .of_worktree(&test.workspace.id, &worktree.id, &main, None)
         .unwrap()
         .id;
     test.talks().watch(Some(&thread));

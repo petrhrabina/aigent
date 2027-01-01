@@ -106,9 +106,13 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Idle, cx);
     }),
     ("thread-new", 0, |state, cx| state.create_thread(cx)),
+    // `write_presets` writes them before these are prepared.
+    ("presets-thread", 0, |state, cx| state.create_thread(cx)),
+    // `show_page_of_settings` opens the page of this one.
+    ("presets-settings", 0, |state, cx| state.open_settings(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
     ("settings", 0, |state, cx| state.open_settings(cx)),
-    // `show_plugins` opens the page of these.
+    // `show_page_of_settings` opens the page of these.
     ("plugins", 0, |state, cx| state.open_settings(cx)),
     ("plugins-no-folder", 0, |state, cx| state.open_settings(cx)),
     // The colours of the editor, of a diff and of a terminal are those of the theme too.
@@ -485,7 +489,7 @@ fn give_states(
         (5, &[ThreadStatus::Working]),
     ] {
         let profile = ProfileId::new("main");
-        let thread = Conversations::add(world, &all[index].id, &profile)
+        let thread = Conversations::add(world, &all[index].id, &profile, None)
             .expect("a thread can be made in any workspace");
         for status in statuses {
             world
@@ -552,11 +556,15 @@ fn give_items(
 }
 
 /// Clicks on the page of the plugins in the settings.
-fn show_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+fn show_page_of_settings(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    page: &str,
+) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.draw(cx).clear(cx);
-        let position = window.find_by_label("Plugins").bounds().center();
+        let position = window.find_by_label(page).bounds().center();
         let down = MouseDownEvent {
             position,
             click_count: 1,
@@ -572,6 +580,32 @@ fn show_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     })
     .expect("the window is still open");
 }
+
+const PRESETS: &str = r#"
+[claude]
+default-preset = "Daily"
+
+[[claude.presets]]
+name   = "Daily"
+model  = "opus"
+effort = "medium"
+mode   = "acceptEdits"
+system = "Be brief."
+
+[[claude.presets]]
+name = "Plan"
+mode = "plan"
+
+[[claude.presets]]
+name  = "Quick questions"
+model = "haiku"
+mode  = "default"
+
+[[claude.presets]]
+name   = "Deep"
+model  = "fable"
+effort = "max"
+"#;
 
 /// The file that both the user and another program change.
 const CHANGED: &str = "crates/mermaid/src/theme.rs";
@@ -1025,7 +1059,7 @@ fn with_claude(world: LocalParts, folder: &Path, kind: &Folder) -> LocalParts {
     let workspaces = world.workspaces().list().expect("it was added");
     let talks = world.conversations().expect("it has a profile");
     let thread = talks
-        .add(&workspaces[0].id, &ProfileId::new("main"))
+        .add(&workspaces[0].id, &ProfileId::new("main"), None)
         .expect("a thread can be made")
         .id;
     let ask = |text: &str, wanted: ThreadStatus| {
@@ -1227,9 +1261,16 @@ fn main() {
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
             );
         }
+        if name.starts_with("presets") {
+            world.write_settings(PRESETS);
+            cx.run_until_parked();
+        }
         cx.update(|cx| state.update(cx, prepare));
+        if name == "presets-settings" {
+            show_page_of_settings(&mut cx, window, "Claude Code");
+        }
         if name.starts_with("plugins") {
-            show_plugins(&mut cx, window);
+            show_page_of_settings(&mut cx, window, "Plugins");
         }
         if name == "workspace-tabs" {
             give_states(&mut cx, &state, &world);

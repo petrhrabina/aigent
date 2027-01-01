@@ -20,7 +20,8 @@ use thread::{
 };
 use ui::{failed, message};
 
-use crate::{ThreadView, context};
+use crate::names::{effort_name, model_name};
+use crate::{ThreadView, context, presets};
 
 /// Where the keys for the message work: in the field that it is written in.
 const CONTEXT: &str = "ThreadMessage";
@@ -109,7 +110,7 @@ impl ThreadView {
             )
     }
 
-    /// The mode is on the left, the context, the model, the effort and the send button on the right.
+    /// The mode, or the presets in place of all menus, is on the left, the context, the model, the effort and the send button on the right.
     fn toolbar(
         &self,
         thread: &ThreadId,
@@ -121,6 +122,10 @@ impl ThreadView {
         let options = &chat.options;
         let model = model_of(options, &chat.models);
         let is_starting = chat.claude == ClaudeState::Starting;
+        let presets = &self.state.read(cx).settings(cx).claude.presets;
+        let has_presets = !presets.is_empty();
+        let buttons = has_presets
+            .then(|| presets::buttons(&self.state, thread, chat, presets, cx));
         h_flex()
             .w_full()
             // In a narrow panel the right side goes below, the send button must not be out of it.
@@ -130,19 +135,30 @@ impl ThreadView {
             .p_2()
             .child(
                 h_flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .flex_wrap()
                     .gap_1()
-                    .child(self.mode(thread, options.mode, model, cx))
+                    .children(buttons)
+                    .when(!has_presets, |this| {
+                        this.child(self.mode(thread, options.mode, model, cx))
+                    })
                     .children(is_starting.then(|| message("Starting…", cx))),
             )
             .child(
                 h_flex()
                     .ml_auto()
+                    .min_w_0()
+                    .max_w_full()
                     .gap_1()
                     .children(
                         chat.context.as_ref().map(|it| context::number(it, cx)),
                     )
-                    .child(self.model(thread, options, chat))
-                    .children(self.effort(thread, options, model))
+                    .when(has_presets, |this| this.child(presets::now(chat, cx)))
+                    .when(!has_presets, |this| {
+                        this.child(self.model(thread, options, chat))
+                            .children(self.effort(thread, options, model))
+                    })
                     .when(is_busy, |this| {
                         this.child(
                             Button::new("stop-thread")
@@ -267,11 +283,6 @@ impl ThreadView {
     ) -> impl IntoElement + use<> {
         let chosen = options.model.as_deref().unwrap_or(Model::DEFAULT);
         let known = chat.models.iter().find(|it| it.value == chosen);
-        let name = known.map_or(chosen, |it| short(&it.name));
-        let name = match chosen {
-            Model::DEFAULT => "Default".to_string(),
-            _ => name.to_string(),
-        };
         let does = match (known, chat.models.is_empty()) {
             (Some(model), _) => format!("Model: {}", model.description),
             (None, true) => {
@@ -287,7 +298,7 @@ impl ThreadView {
                 (it.value != Model::DEFAULT).then(|| it.value.clone()),
             ),
         });
-        let button = Button::new("model").label(name).tooltip(does);
+        let button = Button::new("model").label(model_name(chat)).tooltip(does);
         self.menu(button, thread, choices.collect(), Anchor::BottomRight)
     }
 
@@ -389,22 +400,6 @@ fn model_of<'a>(options: &ChatOptions, models: &'a [Model]) -> Option<&'a Model>
     models.iter().find(|it| it.value == chosen)
 }
 
-/// The name without a remark in brackets, such as that it is recommended.
-fn short(name: &str) -> &str {
-    name.split(" (").next().unwrap_or(name)
-}
-
-fn effort_name(effort: &str) -> String {
-    match effort {
-        "xhigh" => "Extra high".to_string(),
-        effort => {
-            let mut letters = effort.chars();
-            let first = letters.next().map(|it| it.to_uppercase().to_string());
-            first.unwrap_or_default() + letters.as_str()
-        }
-    }
-}
-
 /// Something about the Claude of the thread that the user should not miss.
 fn warning(id: &'static str, text: &str, cx: &App) -> AnyElement {
     h_flex()
@@ -430,18 +425,4 @@ pub(crate) fn card(cx: &App) -> Div {
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().muted)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{effort_name, short};
-
-    #[test]
-    fn names_from_claude_are_made_short_for_a_button() {
-        assert_eq!(short("Default (recommended)"), "Default");
-        assert_eq!(short("Opus"), "Opus");
-        assert_eq!(effort_name("low"), "Low");
-        assert_eq!(effort_name("xhigh"), "Extra high");
-        assert_eq!(effort_name(""), "");
-    }
 }

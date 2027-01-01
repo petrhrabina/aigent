@@ -10,8 +10,9 @@ use git::Patch;
 use loadable::Listing;
 use project::ProjectId;
 use thread::{
-    ChatOption, Conversations, Decision, Error, News, Profile, ProfileId, SendMode,
-    Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title, main_thread,
+    ChatOption, Conversations, Decision, Error, News, Preset, Profile, ProfileId,
+    SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title,
+    main_thread,
 };
 use transcript::{FileEdit, Item};
 use workspace::{Workspace, WorkspaceId};
@@ -163,6 +164,7 @@ impl Data {
         workspace: &WorkspaceId,
         profile: &ProfileId,
         cwd: &Path,
+        preset: Option<&Preset>,
     ) -> Thread {
         let thread = Thread {
             id: ThreadId::new(self.new_id("thread")),
@@ -176,7 +178,8 @@ impl Data {
             archived: false,
             unread: false,
         };
-        self.chats.insert(thread.id.clone(), Chat::empty());
+        self.chats
+            .insert(thread.id.clone(), Chat::with_preset(preset));
         self.threads.push((workspace.clone(), thread.clone()));
         thread
     }
@@ -301,10 +304,11 @@ impl Conversations for FakeWorld {
         &self,
         workspace: &WorkspaceId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let mut data = self.answer();
         let cwd = data.known_workspace(workspace)?.cwd.clone();
-        Ok(data.new_thread(workspace, profile, &cwd))
+        Ok(data.new_thread(workspace, profile, &cwd, preset))
     }
 
     fn of_worktree(
@@ -312,6 +316,7 @@ impl Conversations for FakeWorld {
         _: &WorkspaceId,
         id: &WorktreeId,
         profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
         let (mut data, _) = self.threads_now();
         let worktree = data
@@ -329,7 +334,7 @@ impl Conversations for FakeWorld {
             return Err(Error::NoWorktreeFolder);
         }
         let workspace = data.workspace_of_worktree(id)?;
-        Ok(data.new_thread(&workspace, profile, &worktree.cwd))
+        Ok(data.new_thread(&workspace, profile, &worktree.cwd, preset))
     }
 
     fn retitle(&self, id: &ThreadId, title: &str) -> Result<(), Error> {
@@ -431,6 +436,13 @@ impl Conversations for FakeWorld {
     fn choose(&self, id: &ThreadId, option: &ChatOption) -> Result<(), Error> {
         self.change_chat(id, |chat, clock| {
             chat.set_option(option.clone(), clock);
+            Ok(())
+        })
+    }
+
+    fn apply(&self, id: &ThreadId, preset: &Preset) -> Result<(), Error> {
+        self.change_chat(id, |chat, clock| {
+            chat.apply(preset, clock);
             Ok(())
         })
     }

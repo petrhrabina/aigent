@@ -3,8 +3,8 @@
 
 use serde_json::Value;
 
-use crate::Color;
 use crate::model::{DEFAULTS, PALETTE};
+use crate::{Color, presets};
 
 /// The number without its fraction, if that is nothing.
 #[expect(
@@ -67,6 +67,10 @@ pub enum Kind {
     List,
     /// A colour, `#292C33`.
     Color,
+    /// The presets of Claude. They are written by hand, the window only shows them.
+    Presets,
+    /// The name of one of the presets, empty is none.
+    Preset,
     /// So many colours.
     Colors {
         /// Not one more nor less.
@@ -95,7 +99,7 @@ const FONT_SIZE: Kind = Kind::Number {
 };
 
 /// All of them in the order of the window.
-pub const SETTINGS: [Setting; 41] = [
+pub const SETTINGS: [Setting; 43] = [
     setting(
         "window.theme",
         "Theme",
@@ -384,6 +388,19 @@ pub const SETTINGS: [Setting; 41] = [
         Kind::Text,
     ),
     setting(
+        "claude.default-preset",
+        "Preset of new threads",
+        "What a new thread starts with. Empty is the last model and effort, and the mode that asks.",
+        Kind::Preset,
+    ),
+    setting(
+        "claude.presets",
+        "Presets",
+        "Named choices of model, effort and mode, and a text for the system prompt. Each is a button \
+         below the message. They are written in settings.toml.",
+        Kind::Presets,
+    ),
+    setting(
         "plugins.folder",
         "Folder of plugins",
         "The full path of a repository of plugins, with index.toml. The language server of a file that \
@@ -475,7 +492,8 @@ impl Setting {
                     format!("a whole number from {min} to {max}"),
                 )
             }
-            Kind::Text | Kind::Font | Kind::Theme { .. } => {
+            Kind::Presets => return presets::check(value),
+            Kind::Text | Kind::Font | Kind::Theme { .. } | Kind::Preset => {
                 (value.is_string(), "a text in quotes".to_string())
             }
             Kind::Choice(choices) => {
@@ -563,7 +581,7 @@ mod tests {
                 Kind::Switch => "boolean",
                 Kind::Number { .. } => "number",
                 Kind::Whole { .. } => "integer",
-                Kind::List | Kind::Colors { .. } => "array",
+                Kind::List | Kind::Colors { .. } | Kind::Presets => "array",
                 _ => "string",
             };
             assert_eq!(described["type"], kind, "{}", setting.key);
@@ -585,6 +603,16 @@ mod tests {
                     assert_eq!(described["items"]["pattern"], COLOR);
                     assert_eq!(described["minItems"], count);
                     assert_eq!(described["maxItems"], count);
+                }
+                Kind::Presets => {
+                    let preset = &described["items"];
+                    assert_eq!(preset["required"], json!(["name"]));
+                    assert_eq!(preset["additionalProperties"], false);
+                    let keys = preset["properties"].as_object().unwrap().keys();
+                    let keys: BTreeSet<_> = keys.map(String::as_str).collect();
+                    assert_eq!(keys, presets::KEYS.into_iter().collect());
+                    let modes = &preset["properties"]["mode"]["enum"];
+                    assert_eq!(*modes, json!(crate::PRESET_MODES));
                 }
                 _ => {}
             }
