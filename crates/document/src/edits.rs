@@ -334,6 +334,7 @@ mod tests {
             ("one, two", "one two", [3, 4, 3]),
             ("a", "", [0, 1, 0]),
             ("", "a", [0, 0, 1]),
+            ("xab", "ab", [0, 1, 0]),
             // The first bytes of both letters are the same, so are the last of the other two.
             ("xéy", "xèy", [1, 3, 3]),
             ("xéy", "xĩy", [1, 3, 3]),
@@ -346,6 +347,15 @@ mod tests {
         }
         let same = Rope::from("same");
         assert_eq!(Span::between(&same, &same, None), None);
+    }
+
+    /// A rope has a long text in pieces, which are others after an edit at its start.
+    #[test]
+    fn a_change_in_a_long_text_is_as_small() {
+        let text = "one line\n".repeat(2_000);
+        let longer = format!("x{text}");
+        assert_eq!(between(&text, &longer, None), [0, 0, 1]);
+        assert_eq!(between(&longer, &text, None), [0, 1, 0]);
     }
 
     #[test]

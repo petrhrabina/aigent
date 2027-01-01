@@ -566,4 +566,11 @@ mod tests {
         fs::write(&file, "theirs").unwrap();
         test.wait_for(&copy);
     }
+
+    #[test]
+    fn a_file_is_too_big_only_over_the_limit() {
+        assert_eq!(too_big(LARGEST_FILE), None);
+        let why = "it has 101 MB and the limit is 100 MB";
+        assert_eq!(too_big(LARGEST_FILE + 1).as_deref(), Some(why));
+    }
 }

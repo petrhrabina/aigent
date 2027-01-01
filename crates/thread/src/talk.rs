@@ -783,6 +783,34 @@ mod tests {
     }
 
     #[test]
+    fn the_context_is_as_full_as_the_last_answer_says() {
+        let answer = |usage: Value, agent: Value| json!({ "type": "assistant", "parent_tool_use_id": agent, "message": { "usage": usage } });
+        let usage = json!({
+            "input_tokens": 5, "cache_creation_input_tokens": 20,
+            "cache_read_input_tokens": 100, "output_tokens": 7,
+        });
+        let first = answer(usage, Value::Null);
+        // Claude Code answers some commands by itself, and a subagent has a context of its own.
+        let own = answer(
+            json!({ "input_tokens": 0, "output_tokens": 0 }),
+            Value::Null,
+        );
+        let of_agent = answer(json!({ "input_tokens": 900 }), json!("t"));
+        let used = |messages: &[Value]| after(messages).context.map(|it| it.used);
+        assert_eq!(used(std::slice::from_ref(&own)), None);
+        assert_eq!(used(&[first, own, of_agent]), Some(132));
+    }
+
+    #[test]
+    fn a_context_whose_size_is_not_known_has_none() {
+        let of = |most: u64| {
+            let usage = json!({ "totalTokens": 50, "maxTokens": most });
+            context_use(&serde_json::from_value(usage).unwrap()).max
+        };
+        assert_eq!([of(0), of(200)], [None, Some(200)]);
+    }
+
+    #[test]
     fn a_title_is_one_short_line() {
         assert_eq!(
             title("  Fix\n the\ttotal "),

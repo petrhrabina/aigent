@@ -573,6 +573,59 @@ fn a_thread_nobody_looks_at_finishes_unread_and_its_claude_is_closed() {
     assert!(!test.list()[0].unread);
 }
 
+/// The stand-in stores nothing, as Claude Code need not have done yet.
+#[test]
+fn what_is_not_on_the_disk_outlives_its_claude() {
+    let world = World::new();
+    let test = world.open_with(ClaudeSettings {
+        idle: Duration::from_millis(100),
+        ..world.settings()
+    });
+    let id = test.create();
+    test.ask(&id, "echo hi");
+    test.home.talks.watch(None);
+    wait_for_end(world.claude.starts()[0]);
+    until(
+        || test.chat(&id).claude == ClaudeState::Off,
+        || test.chat(&id).claude,
+    );
+    assert_eq!(test.said(&id), ["user: echo hi", "claude: hi", "Done"]);
+}
+
+/// The files of the subagents say nothing of their order.
+#[test]
+fn a_subagent_of_a_subagent_is_in_its_place() {
+    let world = World::new();
+    let (cwd, stored) = (world.cwd(), &world.stored);
+    let calls = |prompt: &str| {
+        let input = json!({ "subagent_type": "Explore", "prompt": prompt, "description": prompt });
+        Said::Tool("Agent", input, "It is there")
+    };
+    let said = [Said::User("Find it"), calls("first"), Said::Claude("Found")];
+    stored.store(&cwd, &uuid(1), &said, Duration::ZERO);
+    // In any order of these one comes before the one that it is inside of.
+    for (agent, prompt, next) in
+        [("a1", "second", "third"), ("a2", "first", "second")]
+    {
+        let said = [Said::User(prompt), calls(next), Said::Claude("Found")];
+        stored.store_subagent(&cwd, &uuid(1), agent, &said);
+    }
+    let said = [Said::User("third"), Said::Claude("It is here")];
+    stored.store_subagent(&cwd, &uuid(1), "a3", &said);
+
+    let test = world.open();
+    test.list();
+    let mut items = test.detail(&ThreadId::new(uuid(1))).items;
+    for depth in 1..=3 {
+        let inside = items.iter().find_map(|it| match &it.content {
+            ItemContent::Subagent(agent) => Some(agent.items.clone()),
+            _ => None,
+        });
+        items = inside.unwrap_or_else(|| panic!("{depth}: {items:?}"));
+        assert!(!items.is_empty(), "nothing is inside of the agent {depth}");
+    }
+}
+
 #[test]
 fn a_thread_is_renamed_archived_and_found_deleted() {
     let world = World::new();
@@ -582,6 +635,10 @@ fn a_thread_is_renamed_archived_and_found_deleted() {
     test.home.talks.retitle(&old, "  The search ").unwrap();
     refusal(test.home.talks.retitle(&old, " "));
     test.home.talks.put_away(&newer, true).unwrap();
+    // It can still be open.
+    let archived = test.detail(&newer);
+    assert!(archived.thread.archived);
+    assert_eq!(archived.items.len(), 3);
     drop(test);
 
     let test = world.open();

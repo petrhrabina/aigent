@@ -41,6 +41,8 @@ workspace    = { workspace = true }
 worktree     = { workspace = true }
 
 [dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
 fs       = { workspace = true }
 git2     = { workspace = true }
 jiff     = { workspace = true }

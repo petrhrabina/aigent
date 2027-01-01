@@ -241,7 +241,13 @@ mod tests {
         // The written word goes, and the kit counts characters.
         assert_eq!(place(&items[0]), (2, 4));
 
-        for (other, caret) in [("é.pu(xy)", 5), ("é.p.(x)", 5), ("ée.pu(x)", 6)] {
+        for (other, caret) in [
+            ("é.pu(xy)", 5),
+            ("é.p.(x)", 5),
+            ("ée.pu(x)", 6),
+            // As long as it was, and about another thing.
+            ("è.pu(x)", 5),
+        ] {
             assert!(!offered.is_for(&Rope::from(other), caret), "{other}");
         }
         assert!(

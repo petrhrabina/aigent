@@ -109,3 +109,28 @@ pub(crate) fn tab_size(indent: Indent) -> TabSize {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use grammars::{Grammars, Release};
+    use process::Environment;
+
+    use super::*;
+
+    /// A diff can ask for the colours before a file of the language is open.
+    #[gpui_kit::test]
+    fn a_language_keeps_the_grammar_that_came_before_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let csv = Language::called("csv").unwrap();
+        // It is compiled here, so nothing is read or downloaded.
+        let release = Release::current("test", Environment::inherited());
+        let Ok(loaded) = Grammars::new("/none".into(), release).load(csv) else {
+            panic!("CSV has no grammar");
+        };
+        add_grammars(loaded);
+        assert!(has_grammar(csv));
+        cx.update(|cx| introduce(csv, cx));
+        assert!(has_grammar(csv));
+    }
+}

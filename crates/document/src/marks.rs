@@ -134,3 +134,48 @@ impl Marks {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diagnostic_is_shown_with_all_that_the_server_has_said() {
+        let text = "é one";
+        let at = |column| Utf16Position { line: 0, column };
+        let all = [
+            (Severity::Error, DiagnosticSeverity::Error),
+            (Severity::Warning, DiagnosticSeverity::Warning),
+            (Severity::Info, DiagnosticSeverity::Info),
+            (Severity::Hint, DiagnosticSeverity::Hint),
+        ];
+        let items = all.map(|(severity, _)| CodeDiagnostic {
+            range: at(2)..at(5),
+            severity,
+            code: Some("E0308".into()),
+            source: Some("server".into()),
+            message: "it is bad".into(),
+            item: serde_json::Value::Null,
+        });
+        let told = FileDiagnostics {
+            cwd: "/app".into(),
+            path: "a.rs".into(),
+            server: 1,
+            revision: None,
+            items: items.into(),
+        };
+        let history = History::new(text, 1);
+        let mut marks = Marks::default();
+        assert_eq!(marks.replace(&told, &history), Ok(true));
+        let shown: Vec<_> = marks.to_show(history.text(), None).collect();
+        assert_eq!(shown.len(), all.len());
+        for (shown, (_, severity)) in shown.iter().zip(all) {
+            assert_eq!(shown.severity, severity);
+            assert_eq!(shown.code.as_deref(), Some("E0308"));
+            assert_eq!(shown.source.as_deref(), Some("server"));
+            assert_eq!(shown.message.as_ref(), "it is bad");
+            let columns = shown.range.start.character..shown.range.end.character;
+            assert_eq!(columns, 2..5);
+        }
+    }
+}

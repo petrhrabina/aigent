@@ -196,3 +196,35 @@ pub(crate) fn models_of(
 
 /// How Claude Code describes a model that is not among its own.
 const ADDED: &str = "Custom model";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Claude Code adds the chosen name to its list, whether there is such a model or not.
+    #[test]
+    fn a_chosen_model_is_there_unless_it_is_only_that_addition() {
+        let about = |description: &str| -> About {
+            let chosen = json!({
+                "value": "opus", "description": description, "resolvedModel": "opus",
+            });
+            let models = json!({ "models": [{ "value": "default" }, chosen] });
+            serde_json::from_value(models).unwrap()
+        };
+        let offered = |about: &About, known: &[Model]| {
+            let (models, is_there) = models_of(about, known, Some("opus"));
+            let values = models.into_iter().map(|it| it.value);
+            (values.collect::<Vec<_>>(), is_there)
+        };
+        let both = ["default", "opus"].map(String::from);
+        // Its name can be the whole one.
+        let (values, is_there) = offered(&about("Good"), &[]);
+        assert_eq!((&values[..], is_there), (&both[..], true));
+        let (values, is_there) = offered(&about(ADDED), &[]);
+        assert_eq!((&values[..], is_there), (&both[..1], false));
+        // One that the settings have added was there before it was chosen.
+        let known = models_of(&about(ADDED), &[], None).0;
+        let (values, is_there) = offered(&about(ADDED), &known);
+        assert_eq!((&values[..], is_there), (&both[..], true));
+    }
+}

@@ -151,6 +151,8 @@ fn a_model_and_an_effort_are_told_to_claude_and_kept() {
         ..ChatOptions::default()
     };
     assert_eq!(test.options(&id), expected);
+    let told = test.told(&id, "control");
+    assert!(told.contains(r#""effortLevel":null"#), "{told}");
     // What Claude refuses is not chosen.
     let error = refusal(test.home.talks.choose(&id, &model("refused")));
     assert!(
@@ -256,6 +258,28 @@ fn a_mode_is_kept_for_its_thread_and_follows_claude() {
     let test = world.open();
     test.list();
     assert_eq!(test.told(&id, "flag permission-mode"), "acceptEdits");
+}
+
+/// The settings of an organization can forbid it.
+#[test]
+fn the_user_is_told_that_claude_works_in_another_mode() {
+    let world = World::new();
+    let about = json!({ "current_permission_mode": "default" });
+    let mut settings = world.settings();
+    let about = about.to_string().into();
+    settings.env.push(("STAND_IN_ABOUT".into(), about));
+    let test = world.open_with(settings);
+    let id = test.create();
+    test.home.talks.start(&id).unwrap();
+    assert_eq!(test.chat(&id).note, None, "it is the one that was chosen");
+    test.ask(&id, "echo hi");
+
+    let id = test.create();
+    test.choose(&id, &ChatOption::Mode(Mode::Plan));
+    test.home.talks.start(&id).unwrap();
+    let note = "Claude did not take the mode Plan, it works in Ask";
+    assert_eq!(test.chat(&id).note.as_deref(), Some(note));
+    assert_eq!(test.options(&id).mode, Mode::Ask);
 }
 
 #[test]

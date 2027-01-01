@@ -297,6 +297,97 @@ fn an_import_comes_from_a_server_that_does_not_offer_it(cx: &mut TestAppContext)
     test.capture.expect_errors(&[]);
 }
 
+impl Test {
+    /// Accepts a word whose import the server gives only after it has said so many times that the text
+    /// has changed.
+    fn accept_late_import(
+        &self,
+        outdated: u64,
+        cx: &mut TestAppContext,
+    ) -> (Server, Open) {
+        let answers = json!({
+            "textDocument/completion": [{ "label": "HashMap", "data": 1 }],
+            "completionItem/resolve": { "$outdated": outdated, "$then": {
+                "label": "HashMap",
+                "additionalTextEdits": [
+                    { "range": range(0, 0..0), "newText": "use HashMap;\n" },
+                ],
+            }},
+        });
+        let (server, open, _) = self.open_served("fn one() {}\n", &answers, cx);
+        self.caret(&open, 11, cx);
+        self.write(&open, "H", cx);
+        self.pass_until(&open, cx, "completions", |cx| is_menu_open(&open, cx));
+        let enter = input::Enter {
+            secondary: false,
+            shift: false,
+        };
+        self.run(enter, cx);
+        (server, open)
+    }
+}
+
+/// The accepted word is a change of the text, which a server can read only after the question.
+#[gpui_kit::test]
+fn an_import_comes_from_a_server_that_reads_the_word_late(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-import-late", cx);
+    let (server, open) = test.accept_late_import(5, cx);
+    test.pass_until(&open, cx, "import", |cx| {
+        Test::text(&open, cx) == "use HashMap;\nfn one() {}HashMap\n"
+    });
+    assert_eq!(server.asked("completionItem/resolve").len(), 6);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_server_that_is_always_late_is_not_asked_for_ever(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-import-never", cx);
+    let (server, open) = test.accept_late_import(1000, cx);
+    let asked = |method: &str| server.asked(method).len();
+    test.pass_until(&open, cx, "questions", |_| {
+        asked("completionItem/resolve") == 6
+    });
+    // Far more than the pause before the next one, and another question is answered after it.
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        test.draw(cx);
+    }
+    test.run(ShowHover, cx);
+    test.pass_until(&open, cx, "hover", |_| asked("textDocument/hover") == 1);
+    assert_eq!(asked("completionItem/resolve"), 6);
+    assert_eq!(Test::text(&open, cx), "fn one() {}HashMap\n");
+    test.capture.expect_errors(&[]);
+}
+
+/// Only a word and the signs that the server has named bring a menu.
+#[gpui_kit::test]
+fn a_space_asks_the_server_for_nothing(cx: &mut TestAppContext) {
+    let test = Test::plain("questions-space", cx);
+    let answers = json!({
+        "textDocument/completion": [{ "label": "push" }],
+        "textDocument/signatureHelp": { "signatures": [{ "label": "one(a: u8)" }] },
+    });
+    let (server, open, _) = test.open_served("fn one() {}\n", &answers, cx);
+    let asked = || {
+        let methods = ["textDocument/completion", "textDocument/signatureHelp"];
+        methods.map(|method| server.asked(method).len())
+    };
+    test.caret(&open, 11, cx);
+    test.write(&open, " ", cx);
+    let copy = test.copy();
+    test.pass_until(&open, cx, "space", |_| server.seen() == Some(copy.clone()));
+    // What was asked before the hover is written down before it.
+    test.run(ShowHover, cx);
+    test.pass_until(&open, cx, "hover", |_| {
+        !server.asked("textDocument/hover").is_empty()
+    });
+    assert_eq!(asked(), [0, 0]);
+    test.write(&open, ".", cx);
+    test.pass_until(&open, cx, "completions", |cx| is_menu_open(&open, cx));
+    assert_eq!(asked(), [1, 0]);
+    test.capture.expect_errors(&[]);
+}
+
 /// Of the questions about one text and the next one only the last is left to the server.
 #[gpui_kit::test]
 fn a_question_about_an_older_text_is_given_up(cx: &mut TestAppContext) {

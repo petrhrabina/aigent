@@ -376,6 +376,8 @@ mod tests {
         let long = "x".repeat(LETTERS + 5) + "\nafter";
         assert!(part_of(&long, 1).contains("from_line 2"));
         assert_eq!(part_of(&long, 2), "after");
+        let longer = "x".repeat(LETTERS * 2);
+        assert!(part_of(&longer, 1).chars().count() < LETTERS + 200);
     }
 
     #[test]

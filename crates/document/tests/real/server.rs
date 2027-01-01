@@ -81,7 +81,8 @@ impl Server {
 
     /// What it says that it can do, and its answers by the methods. An answer is the result, or one of
     /// `$never`, `$late` with one that it sends after the question was given up, `$die`, and `$edit`
-    /// with an edit that it asks for first. To the others it answers `null`. `$progress` is a list of
+    /// with an edit that it asks for first. Of the one with `$outdated` it says so many times that the text has
+    /// changed, and then it gives `$then`. To the others it answers `null`. `$progress` is a list of
     /// what it says of a work of its own once it runs. With `$says` it logs each message that it is given.
     pub(crate) fn script(&self, capabilities: &Value, answers: &Value) {
         let script = json!({ "capabilities": capabilities, "answers": answers });
@@ -194,6 +195,8 @@ struct Script {
     asked: fs::File,
     /// The answers that it sends once the question with this id is given up.
     late: Vec<(Value, Value)>,
+    /// How many questions it has refused, as the text has changed.
+    refused: u64,
     /// The command that waits for its edit.
     command: Value,
 }
@@ -218,6 +221,7 @@ impl Script {
                 .open(folder.join("asked"))
                 .unwrap(),
             late: Vec::new(),
+            refused: 0,
             command: Value::Null,
         }
     }
@@ -268,6 +272,13 @@ impl Script {
                 "params": { "edit": result["$edit"] },
             });
             write(output, &ask);
+        } else if result["$outdated"].as_u64() > Some(self.refused) {
+            self.refused += 1;
+            let error = json!({ "code": -32801, "message": "content modified" });
+            let refusal = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+            write(output, &refusal);
+        } else if !result["$then"].is_null() {
+            write(output, &answer(id, &result["$then"]));
         } else {
             write(output, &answer(id, result));
         }

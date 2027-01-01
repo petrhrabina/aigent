@@ -281,6 +281,21 @@ fn a_file_that_is_gone_can_be_saved_again_and_comes_back(cx: &mut TestAppContext
     test.capture.expect_errors(&[]);
 }
 
+/// There is nothing in it that could be lost, so nobody is asked when it is closed.
+#[gpui_kit::test]
+fn an_empty_file_that_is_gone_has_nothing_to_save(cx: &mut TestAppContext) {
+    let test = Test::plain("disk-gone-empty", cx);
+    let open = test.open("", cx);
+    fs::remove_file(test.file()).unwrap();
+    Test::look(&open, cx);
+    let state = Test::state(&open, cx);
+    assert_eq!(state.trouble, Some(Trouble::Gone));
+    assert!(!state.is_only_here && !state.is_unsaved);
+    test.write(&open, "a", cx);
+    assert!(Test::state(&open, cx).is_only_here);
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn the_folder_of_the_file_is_made_again(cx: &mut TestAppContext) {
     let test = Test::plain("disk-folder", cx);
@@ -507,6 +522,23 @@ fn a_save_takes_a_letter_that_is_being_composed(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+/// What is written between the two would tear them apart.
+#[gpui_kit::test]
+fn a_caret_does_not_stay_inside_of_a_break_that_was_just_made(
+    cx: &mut TestAppContext,
+) {
+    let test = Test::plain("disk-break", cx);
+    let open = test.open("a\nb\n", cx);
+    test.caret(&open, 1, cx);
+    test.write(&open, "\r", cx);
+    assert_eq!(Test::text(&open, cx), "a\r\nb\n");
+    assert_eq!(Test::carets(&open, cx), [1..1]);
+    test.write(&open, "y", cx);
+    assert_eq!(Test::text(&open, cx), "ay\r\nb\n");
+    test.assert_same(&open, cx);
+    test.capture.expect_errors(&[]);
+}
+
 /// The kit 1.2.0 puts the caret past the end of the text, where the next letter is a panic.
 #[gpui_kit::test]
 fn a_line_moves_down_with_a_caret_inside_of_its_break(cx: &mut TestAppContext) {
@@ -591,5 +623,35 @@ fn a_scrolled_editor_stays_where_it_is_when_nothing_moves(cx: &mut TestAppContex
     test.outside(&open, &format!("{content}last = 2\n"), cx);
     test.draw(cx);
     assert_eq!(offset(cx), before);
+    test.capture.expect_errors(&[]);
+}
+
+/// The lines in sight stay in sight, however many come or go above them.
+#[gpui_kit::test]
+fn a_change_above_what_is_in_sight_does_not_move_it(cx: &mut TestAppContext) {
+    let test = Test::plain("disk-scroll-above", cx);
+    let lines: Vec<_> = (0..300).map(|it| format!("v{it} = 1\n")).collect();
+    let open = test.open(&lines.concat(), cx);
+    test.edit(&open, cx, |editor, _, cx| {
+        editor.set_scroll_offset(point(px(0.), px(-2_000.)), cx);
+    });
+    test.draw(cx);
+    let sight = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let editor = open.editor.read(cx);
+            let height = editor.line_height().unwrap();
+            (editor.scroll_offset().y, height)
+        })
+    };
+    let (before, height) = sight(cx);
+    // Ten lines go and three come.
+    let new = ["a = 1\n", "b = 1\n", "c = 1\n"].concat();
+    test.outside(&open, &(new.clone() + &lines[10..].concat()), cx);
+    test.draw(cx);
+    assert_eq!(sight(cx).0, before + height * 7.);
+    // Only three come.
+    test.outside(&open, &(new.clone() + &new + &lines[10..].concat()), cx);
+    test.draw(cx);
+    assert_eq!(sight(cx).0, before + height * 4.);
     test.capture.expect_errors(&[]);
 }
