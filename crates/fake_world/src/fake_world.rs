@@ -44,7 +44,7 @@ use search::Found;
 use serde_json::Value;
 use simulation::Simulation;
 use terminal::FakeShell;
-use thread::{Profile, Thread, ThreadId};
+use thread::{Thread, ThreadId};
 use window::{Folders, Layout, Parts, Store};
 use workflow::{Checker, News, RunId};
 use workspace::{Workspace, WorkspaceId};
@@ -84,7 +84,6 @@ struct RunRecord {
 #[derive(Default)]
 struct Data {
     workspaces: Vec<(Workspace, Vec<Simulation>)>,
-    profiles: Vec<Profile>,
     projects: Vec<Project>,
     worktrees: Vec<Worktree>,
     threads: Vec<(WorkspaceId, Thread)>,
@@ -266,6 +265,7 @@ impl FakeWorld {
     /// Writes `settings.toml` as the user does in another program.
     pub fn write_settings(&self, text: &str) {
         if self.preferences.write(Some(text), None) {
+            self.follow_profiles();
             self.preferences_changed.send(&());
         }
     }
@@ -357,10 +357,6 @@ impl FakeWorld {
         let mut data = self.data();
         data.workspaces.push((workspace, simulations));
         data.gather_workspaces();
-    }
-
-    fn add_profile(&self, profile: Profile) {
-        self.data().profiles.push(profile);
     }
 
     fn set_pages(&self, scope: Scope, pages: Vec<MockPage>) {

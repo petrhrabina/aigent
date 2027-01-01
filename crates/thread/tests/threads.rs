@@ -12,6 +12,8 @@ mod controls;
 mod conversations;
 #[path = "support/home.rs"]
 mod home;
+#[path = "threads/profiles.rs"]
+mod profiles;
 #[path = "support/stand_in.rs"]
 mod stand_in;
 
@@ -82,7 +84,10 @@ impl World {
 
     fn open_in(&self, environment: Environment, settings: ClaudeSettings) -> Test {
         let path = self.folder.path().join("aigent.db");
-        let home = Home::open(&path, environment, settings, None);
+        self.open_home(Home::open(&path, environment, settings, None))
+    }
+
+    fn open_home(&self, home: Home) -> Test {
         let cwd = self.cwd();
         let known = home.workspaces.list().unwrap().pop();
         let workspace = known.unwrap_or_else(|| home.workspaces.add(&cwd).unwrap());
@@ -106,8 +111,7 @@ impl World {
 
 impl Test {
     fn list(&self) -> Vec<Thread> {
-        let profile = ProfileId::new("main");
-        let listing = self.home.talks.threads(&self.workspace, &profile).unwrap();
+        let listing = self.home.talks.threads(&self.workspace).unwrap();
         assert_eq!(listing.problems, []);
         listing.items
     }
@@ -738,12 +742,7 @@ fn claude_code_that_is_not_installed_is_no_fault() {
         ("HOME".into(), world.folder.path().into()),
     ];
     let test = world.open_in(Environment::with(variables), settings);
-    let profile = ProfileId::new("main");
-    let error = test
-        .home
-        .talks
-        .threads(&test.workspace, &profile)
-        .unwrap_err();
+    let error = test.home.talks.threads(&test.workspace).unwrap_err();
     assert!(matches!(error, Error::NotInstalled), "{error}");
     assert!(error.to_string().contains("https://claude.com"), "{error}");
 }

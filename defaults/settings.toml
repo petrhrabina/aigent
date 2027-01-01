@@ -4,44 +4,44 @@
 
 [window]
 theme = "dark"                # dark, light, or system
-dark-theme = "One Dark"
-light-theme = "Default Light"
-font-family = ""              # that of the system
-font-size = 16
+dark_theme = "One Dark"
+light_theme = "Default Light"
+font_family = ""              # that of the system
+font_size = 16
 zoom = 1.0
 
 [editor]
-font-family = "Menlo"
-font-size = 13
-line-height = 1.5              # times the size of the font
-tab-width = 4                  # of the character of a tab
+font_family = "Menlo"
+font_size = 13
+line_height = 1.5              # times the size of the font
+tab_width = 4                  # of the character of a tab
 wrap = false
-show-whitespace = false
-indent-guides = true
-line-numbers = true
-scroll-beyond-last-line = true
-close-brackets = true
-format-on-save = false
-autosave-delay = 0             # ms after the last letter, 0 never
+show_whitespace = false
+indent_guides = true
+line_numbers = true
+scroll_beyond_last_line = true
+close_brackets = true
+format_on_save = false
+autosave_delay = 0             # ms after the last letter, 0 never
 
 [terminal]
-font-family = "Fira Code" # empty is that of the editor
-font-size = 13 # 0 is that of the editor
-line-height = 1.0 # times the height of the font
+font_family = "Fira Code" # empty is that of the editor
+font_size = 13 # 0 is that of the editor
+line_height = 1.0 # times the height of the font
 padding = 1 # px
-cursor-blink = false
-hide-mouse-while-typing = true
-click-moves-cursor = true
+cursor_blink = false
+hide_mouse_while_typing = true
+click_moves_cursor = true
 scrollback = 10000 # lines
-notify-after-seconds = 10 # of a command or a task, 0 never
+notify_after_seconds = 10 # of a command or a task, 0 never
 foreground = "#FFFFFF"
 background = "#292C33"
-bold-color = "#EAEAEA"
-cursor-color = "#FFFFFF"
-cursor-text = "#292C33"
-selection-foreground = "#EAEAEA"
-selection-background = "#363A43"
-split-color = "#AD95B8"
+bold_color = "#EAEAEA"
+cursor_color = "#FFFFFF"
+cursor_text = "#292C33"
+selection_foreground = "#EAEAEA"
+selection_background = "#363A43"
+split_color = "#AD95B8"
 palette = [
   # black, red, green, yellow, blue, magenta, cyan, white
   "#1D1F21",
@@ -62,15 +62,18 @@ palette = [
   "#EAEAEA",
 ]
 shell = "" # the login shell of the user
-shell-arguments = ["-l"]
+shell_arguments = ["-l"]
 
 [files]
 # As in .gitignore. The tree, the list of files and the search do not have them.
-left-out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
+left_out = [".git", ".svn", ".hg", "CVS", ".DS_Store", "Thumbs.db"]
 
 [claude]
 program = "" # it is looked for
-default-preset = "Auto" # the one that new threads start with, empty is none
+default_preset = "Auto" # the one that new threads start with, empty is none
+# The folders of Claude Code that threads can be made under, as [[claude.profiles]] with a `name` and a
+# `config_dir`, and with a `default_preset` and `presets` of their own. Without them it is the usual one.
+profiles = []
 
 # Each of them is a button below the message. Your own ones take the place of all of these, and with
 # `presets = []` there are the menus of the mode, the model and the effort. All but the name can be

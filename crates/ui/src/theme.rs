@@ -205,8 +205,8 @@ mod tests {
             set(
                 &[
                     ("window.theme", json!("light")),
-                    ("window.font-size", json!(20)),
-                    ("editor.font-family", json!("Fira Code")),
+                    ("window.font_size", json!(20)),
+                    ("editor.font_family", json!("Fira Code")),
                 ],
                 cx,
             );
@@ -217,7 +217,7 @@ mod tests {
             assert_eq!(theme.mono_font_family.as_ref(), "Fira Code");
 
             // A theme that is not there is told, and another one is in its place.
-            set(&[("window.dark-theme", json!("Default Light"))], cx);
+            set(&[("window.dark_theme", json!("Default Light"))], cx);
             assert_eq!(cx.theme().theme_name().as_ref(), "One Dark");
             let mistakes = theme_mistakes(cx);
             assert_eq!(mistakes, ["there is no dark theme \"Default Light\""]);
@@ -248,7 +248,7 @@ mod tests {
             gpui_kit::init(cx);
             super::init(cx);
             watch_themes(folder.clone(), cx);
-            set(&[("window.dark-theme", json!("Night"))], cx);
+            set(&[("window.dark_theme", json!("Night"))], cx);
         });
         cx.run_until_parked();
         cx.update(|cx| {

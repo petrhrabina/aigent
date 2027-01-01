@@ -1,4 +1,4 @@
-//! What presets of Claude there are. They are written by hand, so a button opens their file.
+//! What presets and profiles of Claude there are. They are written by hand, so a button opens their file.
 
 use std::iter;
 
@@ -35,42 +35,97 @@ pub(crate) fn item(
     state: &Entity<WindowState>,
     cx: &App,
 ) -> SettingItem {
-    let presets = state.read(cx).settings(cx).claude.presets.clone();
-    let state = state.clone();
-    let field = SettingField::<SharedString>::render(move |_, _, cx| {
-        let state = state.clone();
-        let rows = presets.iter().map(|it| row(it, cx)).collect::<Vec<_>>();
-        v_flex()
-            .id("presets")
-            .test_support()
-            .w_full()
-            .gap_2()
-            .children(
-                presets.is_empty().then(|| {
-                    Label::new("There are none, so the message has menus.")
-                }),
-            )
-            .children(rows)
-            .child(
-                h_flex().child(
-                    Button::new("open-presets")
-                        .small()
-                        .label("Write presets")
-                        .tooltip("Open settings.toml, where the presets are written")
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| {
-                                state.open_file_of_settings(File::Settings, cx);
-                            });
-                        }),
-                ),
-            )
-    });
-    SettingItem::new(setting.title, field)
-        .layout(Axis::Vertical)
-        .description(setting.about)
+    let presets = &state.read(cx).settings(cx).claude.presets;
+    let list = List {
+        id: "presets",
+        rows: presets.iter().map(preset).collect(),
+        none: "There are none, so the message has menus.",
+        open: ("open-presets", "Write presets"),
+        tip: "Open settings.toml, where the presets are written",
+    };
+    list.item(setting, state)
 }
 
-fn row(preset: &Preset, cx: &App) -> impl IntoElement + use<> {
+/// The same for the profiles.
+pub(crate) fn profiles(
+    setting: &'static Setting,
+    state: &Entity<WindowState>,
+    cx: &App,
+) -> SettingItem {
+    let claude = &state.read(cx).settings(cx).claude;
+    let profiles = claude.profiles.iter().map(|it| {
+        let offered = claude.presets_of(&it.name).into_iter();
+        let offered = offered.map(|it| it.name).collect::<Vec<_>>();
+        let folder = it.written_folder().to_string();
+        let about = match &offered[..] {
+            [] => format!("{folder}, without presets"),
+            offered => format!("{folder}, presets {}", offered.join(", ")),
+        };
+        (it.name.clone(), about)
+    });
+    let list = List {
+        id: "profiles",
+        rows: profiles.collect(),
+        none: "There are none, so all threads are of the usual folder.",
+        open: ("open-profiles", "Write profiles"),
+        tip: "Open settings.toml, where the profiles are written",
+    };
+    list.item(setting, state)
+}
+
+/// What is written by hand and here only to look at.
+struct List {
+    id: &'static str,
+    /// The name of each and what is known of it.
+    rows: Vec<(String, String)>,
+    /// What is said when there is nothing.
+    none: &'static str,
+    /// The id and the label of the button that opens the file.
+    open: (&'static str, &'static str),
+    tip: &'static str,
+}
+
+impl List {
+    fn item(
+        self,
+        setting: &'static Setting,
+        state: &Entity<WindowState>,
+    ) -> SettingItem {
+        let Self {
+            id,
+            rows,
+            none,
+            open: (button, label),
+            tip,
+        } = self;
+        let state = state.clone();
+        let field = SettingField::<SharedString>::render(move |_, _, cx| {
+            let state = state.clone();
+            let button = Button::new(button)
+                .small()
+                .label(label)
+                .tooltip(tip)
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.open_file_of_settings(File::Settings, cx);
+                    });
+                });
+            v_flex()
+                .id(id)
+                .test_support()
+                .w_full()
+                .gap_2()
+                .children(rows.is_empty().then(|| Label::new(none)))
+                .children(rows.iter().map(|(name, about)| row(name, about, cx)))
+                .child(h_flex().child(button))
+        });
+        SettingItem::new(setting.title, field)
+            .layout(Axis::Vertical)
+            .description(setting.about)
+    }
+}
+
+fn preset(preset: &Preset) -> (String, String) {
     let choices = [
         ("model", preset.model.as_deref()),
         ("effort", preset.effort.as_deref()),
@@ -83,17 +138,20 @@ fn row(preset: &Preset, cx: &App) -> impl IntoElement + use<> {
     let choices = choices.iter();
     let choices =
         choices.filter_map(|(what, it)| Some(format!("{what} {}", (*it)?)));
-    let choices = choices.collect::<Vec<_>>().join(", ");
+    (preset.name.clone(), choices.collect::<Vec<_>>().join(", "))
+}
+
+fn row(name: &str, about: &str, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .w_full()
         .flex_wrap()
         .gap_x_3()
         .text_sm()
-        .child(div().child(preset.name.clone()))
+        .child(div().child(name.to_string()))
         .child(
             div()
                 .min_w_0()
                 .text_color(cx.theme().muted_foreground)
-                .child(choices),
+                .child(about.to_string()),
         )
 }

@@ -220,6 +220,11 @@ pub(crate) const STEPS: &[&str] = &["
         SELECT project.id, workspace.id, project.name, project.description, project.archived
         FROM project JOIN workspace ON workspace.cwd = project.cwd
         WHERE workspace.main = workspace.cwd;
+", "
+    -- The profile of Claude Code that the thread was made under, and the folder of Claude Code with its
+    -- conversation. NULL in a row from before, then the conversation is looked for in all folders.
+    ALTER TABLE thread_meta ADD COLUMN profile TEXT;
+    ALTER TABLE thread_meta ADD COLUMN config_dir TEXT;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

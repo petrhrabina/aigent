@@ -111,12 +111,7 @@ fn open_with(root: &Path, api: &FakeApi, pages: Option<page::Folders>) -> Test {
 
 impl Test {
     fn threads(&self) -> Vec<Thread> {
-        let profile = ProfileId::new("main");
-        self.home
-            .talks
-            .threads(&self.workspace, &profile)
-            .unwrap()
-            .items
+        self.home.talks.threads(&self.workspace).unwrap().items
     }
 
     fn detail(&self, id: &ThreadId) -> ThreadDetail {

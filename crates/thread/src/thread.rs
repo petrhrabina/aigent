@@ -12,6 +12,7 @@
 
 #![deny(missing_docs)]
 
+mod accounts;
 mod chat;
 mod choices;
 mod claude;
@@ -83,24 +84,23 @@ pub trait Conversations: Send + Sync {
     /// The news from now on, also of what the calls below have changed.
     fn changed(&self) -> UnboundedReceiver<News>;
 
-    /// The profiles of Claude Code that threads run under.
+    /// The profiles of Claude Code that threads run under, as the settings have them now. There is always one.
     ///
     /// # Errors
     ///
     /// Fails when they cannot be read.
     fn profiles(&self) -> Result<Vec<Profile>, Error>;
 
-    /// The threads of the repository of the workspace, those of all its worktrees and the archived ones too, the
+    /// The threads of the repository of the workspace, of all profiles, those of all its worktrees and the archived ones too, the
     /// last used first. Which of them are of which workspace says [`home`].
     ///
     /// # Errors
     ///
-    /// Fails when there is no such workspace, or when Claude Code cannot be asked. One thread that cannot
-    /// be read is a problem of the listing.
+    /// Fails when there is no such workspace, or when Claude Code cannot be asked. One thread or one profile of
+    /// more that cannot be read is a problem of the listing.
     fn threads(
         &self,
         workspace: &WorkspaceId,
-        profile: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error>;
 
     /// The thread with its conversation. Claude does not start by it.
@@ -110,12 +110,12 @@ pub trait Conversations: Send + Sync {
     /// [`Error::Unknown`] or [`Error::Gone`] when there is none. Fails when it cannot be read.
     fn read(&self, thread: &ThreadId) -> Result<ThreadDetail, Error>;
 
-    /// A new thread in the folder of the workspace. It cannot be made directly elsewhere. It starts with
+    /// A new thread in the folder of the workspace, which runs under the profile. It cannot be made directly elsewhere. It starts with
     /// the preset, without one with the last model and effort and in the mode that asks.
     ///
     /// # Errors
     ///
-    /// Fails when there is no such workspace.
+    /// [`Error::NoProfile`] when there is no such profile. Fails when there is no such workspace.
     fn add(
         &self,
         workspace: &WorkspaceId,

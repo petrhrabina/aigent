@@ -1499,14 +1499,9 @@ fn a_thread_that_is_gone_is_left_after_a_return(cx: &mut TestAppContext) {
     let thread = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     test.select_workspace(4, cx);
-    // The user looks at another account.
-    for index in [1, 0] {
-        test.act(cx, |state, cx| {
-            let threads = state.threads().unwrap().read(cx);
-            let profile = threads.profiles().items()[index].clone();
-            state.select_profile(profile, cx);
-        });
-    }
+    // Somebody deletes the conversation meanwhile.
+    test.world.lose_thread(&thread);
+    test.act(cx, WindowState::load_threads_elsewhere);
     test.select_workspace(0, cx);
     test.read(cx, |state| {
         assert_eq!(state.selected_thread, None);

@@ -1,27 +1,13 @@
-//! Claude Code of the one account: when it starts, how long is waited for it, and its errors in words
-//! for the user.
+//! Which Claude Code is used, how long is waited for it, and its errors in words for the user.
 
-use std::env;
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use claude_agent::{Claude, Settings};
 use crossbeam_channel::{RecvTimeoutError, bounded};
 use futures::executor::block_on;
-use parking_lot::Mutex;
-use process::Environment;
-
-use crate::{Profile, ProfileId};
-
-/// The variable of Claude Code with the folder of its settings and conversations.
-const CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
-
-/// The id of the one account there is now.
-pub(crate) const PROFILE: &str = "main";
 
 /// Which Claude Code to use and how. The defaults are those of the person.
 #[derive(Clone, Debug)]
@@ -87,133 +73,8 @@ fn is_too_old(reason: &str) -> bool {
         .any(|it| reason.contains(it))
 }
 
-pub(crate) struct Account {
-    pub settings: ClaudeSettings,
-    /// Nothing starts until it is known.
-    environment: Environment,
-    /// Where the user can have chosen the program.
-    chosen: Option<Arc<dyn settings::Files>>,
-    /// One for all threads. The number tells it from the one that was here before it.
-    running: Mutex<(u64, Option<Claude>)>,
-}
-
-impl Account {
-    pub fn new(
-        settings: ClaudeSettings,
-        environment: Environment,
-        chosen: Option<Arc<dyn settings::Files>>,
-    ) -> Self {
-        Self {
-            settings,
-            environment,
-            chosen,
-            running: Mutex::new((0, None)),
-        }
-    }
-
-    /// The account as the window shows it, by the folder of its settings.
-    pub fn profile(&self) -> Profile {
-        self.environment.wait();
-        let given = self
-            .settings
-            .env
-            .iter()
-            .find(|(name, _)| name == CONFIG_DIR);
-        let folder = given
-            .map(|(_, value)| value.clone())
-            .or_else(|| self.environment.variable(CONFIG_DIR))
-            .filter(|it| !it.is_empty())
-            .map(PathBuf::from);
-        let home = env::home_dir();
-        let name = match (&folder, &home) {
-            (None, _) => ".claude".to_string(),
-            (Some(folder), Some(home)) => folder
-                .strip_prefix(home)
-                .unwrap_or(folder)
-                .display()
-                .to_string(),
-            (Some(folder), None) => folder.display().to_string(),
-        };
-        Profile {
-            id: ProfileId::new(PROFILE),
-            name,
-        }
-    }
-
-    /// Asks Claude, and starts it when it does not run. When it turns out that it has ended, another
-    /// one is started and asked once more, so the call must not mind being made twice.
-    pub fn call<T, F>(
-        &self,
-        limit: Duration,
-        call: impl Fn(Claude) -> F,
-    ) -> Result<T, Fault>
-    where
-        T: Send + 'static,
-        F: Future<Output = Result<T, claude_agent::Error>> + Send + 'static,
-    {
-        let (number, claude) = self.running()?;
-        let answer = within(limit, call(claude));
-        let Err(fault) = answer else { return answer };
-        if !fault.is_end() {
-            return Err(fault);
-        }
-        self.forget(number);
-        let (number, claude) = self.running()?;
-        let answer = within(limit, call(claude));
-        if answer.as_ref().is_err_and(Fault::is_end) {
-            self.forget(number);
-        }
-        answer
-    }
-
-    /// The one that runs, for whoever asks it by themselves.
-    pub fn claude(&self) -> Result<Claude, Fault> {
-        let (number, claude) = self.running()?;
-        if !claude.has_ended() {
-            return Ok(claude);
-        }
-        self.forget(number);
-        Ok(self.running()?.1)
-    }
-
-    fn running(&self) -> Result<(u64, Claude), Fault> {
-        self.environment.wait();
-        // Whoever comes meanwhile waits for the same start.
-        let mut running = self.running.lock();
-        if let (number, Some(claude)) = &*running {
-            return Ok((*number, claude.clone()));
-        }
-        let settings = Settings {
-            claude_code: self.program(),
-            environment: self.environment.clone(),
-            env: self.settings.env.clone(),
-        };
-        let claude = within(START, Claude::start(settings))?;
-        let number = running.0 + 1;
-        *running = (number, Some(claude.clone()));
-        tracing::info!(number, "Claude starts");
-        Ok((number, claude))
-    }
-
-    /// The program to start, `None` is the one that is found.
-    fn program(&self) -> Option<PathBuf> {
-        let chosen = self.chosen.as_ref().map(|it| it.now());
-        let chosen = chosen.as_ref().map(|it| it.settings.claude.program.trim());
-        let chosen = chosen.filter(|it| !it.is_empty()).map(PathBuf::from);
-        chosen.or_else(|| self.settings.program.clone())
-    }
-
-    fn forget(&self, number: u64) {
-        let mut running = self.running.lock();
-        if running.0 == number {
-            tracing::warn!(number, "Claude has ended, the next use starts it again");
-            running.1 = None;
-        }
-    }
-}
-
 /// The first start unpacks a program of 75 MB.
-const START: Duration = Duration::from_secs(30);
+pub(crate) const START: Duration = Duration::from_secs(30);
 
 /// Waits for the answer, not longer than `limit`.
 pub(crate) fn within<T: Send + 'static>(
@@ -282,24 +143,5 @@ mod tests {
         let never = within::<()>(limit, futures::future::pending());
         assert!(matches!(never, Err(Fault::Late(_))));
         assert!(started.elapsed() < Duration::from_secs(20));
-    }
-
-    #[test]
-    fn nothing_starts_before_the_environment_is_known() {
-        let environment = Environment::unknown();
-        let account = Arc::new(Account::new(
-            ClaudeSettings {
-                env: vec![(CONFIG_DIR.into(), "/somewhere/claude".into())],
-                ..ClaudeSettings::default()
-            },
-            environment.clone(),
-            None,
-        ));
-        let (sender, told) = bounded(1);
-        thread::spawn(move || sender.send(account.profile().name).unwrap());
-        assert!(told.recv_timeout(Duration::from_millis(100)).is_err());
-        environment.tell();
-        let name = told.recv_timeout(Duration::from_secs(20)).unwrap();
-        assert_eq!(name, "/somewhere/claude");
     }
 }

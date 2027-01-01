@@ -752,6 +752,53 @@ fn the_settings_are_changed_broken_and_mended(cx: &mut TestAppContext) {
     test.capture.expect_errors(&[]);
 }
 
+#[gpui_kit::test]
+fn a_second_profile_is_written_used_and_taken_out(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "one\n")]);
+    let test = computer.start("journey-profiles", cx);
+    test.add_workspace(&cwd, cx);
+    test.click("new-thread", cx);
+    test.send("echo first", cx);
+    test.until_said("first", cx);
+
+    let folder = |name: &str| computer.world.disk.folder(name, &[]);
+    let (ultra, work) = (folder("ultra"), folder("work"));
+    let profile = |name: &str, folder: &Path| {
+        let folder = folder.display();
+        format!("[[claude.profiles]]\nname = '{name}'\nconfig_dir = '{folder}'\n")
+    };
+    let (ultra, file) = (profile("Ultra", &ultra), Computer::settings().settings);
+    fs::write(&file, format!("{ultra}{}", profile("Work", &work))).unwrap();
+    test.until("the profiles", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let threads = state.threads().unwrap().read(cx);
+            threads.profiles().items().len() == 2
+        })
+    });
+    // The one that is open is of a folder without a profile now, and goes on.
+    test.click_label("Message", cx);
+    test.send("echo on", cx);
+    test.until_said("on", cx);
+    test.click("new-thread", cx);
+    test.click_label("Work", cx);
+    test.send("env CLAUDE_CONFIG_DIR", cx);
+    test.until_said(work.to_str().unwrap(), cx);
+
+    fs::write(&file, &ultra).unwrap();
+    test.until("one profile", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let threads = state.threads().unwrap().read(cx);
+            threads.profiles().items().len() == 1
+        })
+    });
+    test.send("echo still here", cx);
+    test.until_said("still here", cx);
+    test.expect_rest(cx);
+    assert_eq!(test.take_told(), [""; 0]);
+    test.capture.expect_errors(&[]);
+}
+
 /// Where [`the_server_of_a_journey`] is asked to be a server.
 const SERVER: &str = "AIGENT_TEST_JOURNEY_SERVER";
 

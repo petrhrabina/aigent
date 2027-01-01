@@ -36,6 +36,14 @@ struct Talks {
     late: Mutex<Option<News>>,
     /// The same after a conversation is read.
     late_read: Mutex<Vec<News>>,
+    /// Whether the profile `work` is there too.
+    has_more_profiles: Mutex<bool>,
+    /// The workspace whose threads cannot be read.
+    broken: Mutex<Option<WorkspaceId>>,
+    /// Those whose threads were asked for.
+    asked: Mutex<Vec<String>>,
+    /// The profiles and the presets of those that were made.
+    made: Mutex<Vec<(String, String)>>,
 }
 
 fn thread(profile: &str, name: &str) -> Thread {
@@ -60,19 +68,25 @@ impl Conversations for Talks {
     }
 
     fn profiles(&self) -> Result<Vec<Profile>, Error> {
-        let profiles = ["main", "work"].map(|name| Profile {
-            id: ProfileId::new(name),
+        let has_more = *self.has_more_profiles.lock().unwrap();
+        let names = if has_more {
+            &["main", "work"][..]
+        } else {
+            &["main"]
+        };
+        let profiles = names.iter().map(|name| Profile {
+            id: ProfileId::new(*name),
             name: name.to_string(),
         });
-        Ok(profiles.into())
+        Ok(profiles.collect())
     }
 
-    fn threads(
-        &self,
-        _: &WorkspaceId,
-        profile: &ProfileId,
-    ) -> Result<Listing<Thread, Error>, Error> {
-        let mut threads = ["a", "b"].map(|name| thread(profile.as_str(), name));
+    fn threads(&self, of: &WorkspaceId) -> Result<Listing<Thread, Error>, Error> {
+        self.asked.lock().unwrap().push(of.to_string());
+        if self.broken.lock().unwrap().as_ref() == Some(of) {
+            return Err(Error::NotInstalled);
+        }
+        let mut threads = ["a", "b"].map(|name| thread("main", name));
         if let Some(status) = *self.status.lock().unwrap() {
             threads[1].status = status;
         }
@@ -130,10 +144,13 @@ impl Conversations for Talks {
     fn add(
         &self,
         _: &WorkspaceId,
-        _: &ProfileId,
-        _: Option<&Preset>,
+        profile: &ProfileId,
+        preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
-        unreachable!("{HERE}")
+        let preset = preset.map(|it| it.name.clone());
+        let mut made = self.made.lock().unwrap();
+        made.push((profile.to_string(), preset.unwrap_or_default()));
+        Ok(thread(profile.as_str(), &format!("new{}", made.len())))
     }
 
     fn retitle(&self, _: &ThreadId, _: &str) -> Result<(), Error> {
@@ -213,25 +230,57 @@ fn in_sight(threads: &Entity<Threads>, cx: &TestAppContext) -> Option<String> {
     })
 }
 
+/// As the settings of a user with two profiles.
+const TWO_PROFILES: &str = "[claude]\ndefault_preset = \"Plan\"\n\
+    [[claude.profiles]]\nname = \"main\"\nconfig_dir = \"/main\"\n\
+    [[claude.profiles]]\nname = \"work\"\nconfig_dir = \"/work\"\n\
+    default_preset = \"Auto\"\n";
+
 #[gpui_kit::test]
-fn another_account_has_its_own_threads(cx: &mut TestAppContext) {
-    let (_, threads) = shown(cx);
-    let listed = |cx: &TestAppContext| {
+fn a_thread_is_made_under_a_profile_with_its_preset(cx: &mut TestAppContext) {
+    let (talks, threads) = shown(cx);
+    let add = |profile: Option<&str>, cx: &mut TestAppContext| {
+        let profile = profile.map(ProfileId::new);
+        threads.update(cx, |it, cx| it.add(profile.as_ref(), cx));
+        cx.run_until_parked();
+        talks.made.lock().unwrap().last().unwrap().clone()
+    };
+    let (main, work) = ("main".to_string(), "work".to_string());
+    assert_eq!(add(None, cx), (main.clone(), "Auto".into()));
+    let name_of = |cx: &TestAppContext| {
         cx.read(|cx| {
-            let threads = threads.read(cx).list().items().iter();
-            threads.map(|it| it.id.to_string()).collect::<Vec<_>>()
+            let threads = threads.read(cx);
+            threads
+                .profile_of(&threads.list().items()[0])
+                .map(str::to_string)
         })
     };
-    assert_eq!(listed(cx), ["main-a", "main-b"]);
+    assert_eq!(name_of(cx), None, "there is no other one");
+
+    // The settings change while the window runs, and the conversation stays open.
     open(&threads, "main-a", cx);
     cx.run_until_parked();
-    threads.update(cx, |it, cx| {
-        let work = it.profiles().items()[1].clone();
-        it.select(work, cx);
-    });
-    assert_eq!(in_sight(&threads, cx), None, "it is of the other account");
+    *talks.has_more_profiles.lock().unwrap() = true;
+    let read = settings::Configuration::default().next(Ok(TWO_PROFILES), Ok(""));
+    threads.update(cx, |it, cx| it.set_settings(&read.settings.claude, cx));
+    assert_eq!(in_sight(&threads, cx).as_deref(), Some("main-a"));
     cx.run_until_parked();
-    assert_eq!(listed(cx), ["work-a", "work-b"]);
+    assert_eq!(name_of(cx).as_deref(), Some("main"));
+    assert_eq!(add(None, cx), (main.clone(), "Plan".into()));
+    assert_eq!(add(Some("work"), cx), (work.clone(), "Auto".into()));
+    // One that is gone gives way to the first one.
+    assert_eq!(add(Some("old"), cx).0, main);
+
+    // A command that begins another conversation stays in the profile of its thread.
+    open(&threads, "work-a", cx);
+    cx.run_until_parked();
+    let sent = threads.update(cx, |it, cx| {
+        let (thread, mode) = (ThreadId::new("work-a"), SendMode::AfterTurn);
+        it.send(thread, "/clear".into(), mode, cx)
+    });
+    cx.run_until_parked();
+    drop(sent);
+    assert_eq!(talks.made.lock().unwrap().last().unwrap().0, work);
 }
 
 /// The user would answer another conversation than the one that is open.
@@ -368,6 +417,38 @@ fn the_state_of_threads_out_of_sight_is_known(cx: &mut TestAppContext) {
     });
 }
 
+/// Nobody has asked for those out of sight, so their failure is not told. Who goes there is told.
+#[gpui_kit::test]
+fn other_profiles_read_the_lists_again_quietly(cx: &mut TestAppContext) {
+    let (talks, threads) = shown(cx);
+    know(&threads, &["shop"], cx);
+    cx.run_until_parked();
+    *talks.broken.lock().unwrap() = Some(WorkspaceId::new("shop"));
+    talks.asked.lock().unwrap().clear();
+    let told = Arc::new(Mutex::new(0));
+    let telling = told.clone();
+    cx.update(|cx| {
+        cx.subscribe(&threads, move |_, event, _| {
+            if matches!(event, Event::Incomplete { .. } | Event::Failed { .. }) {
+                *telling.lock().unwrap() += 1;
+            }
+        })
+        .detach();
+    });
+
+    let settings = settings::Configuration::default().next(Ok(TWO_PROFILES), Ok(""));
+    threads.update(cx, |it, cx| it.set_settings(&settings.settings.claude, cx));
+    cx.run_until_parked();
+    let mut asked = std::mem::take(&mut *talks.asked.lock().unwrap());
+    asked.sort();
+    assert_eq!(asked, ["app", "shop"]);
+    assert_eq!(*told.lock().unwrap(), 0);
+
+    threads.update(cx, Threads::look_elsewhere);
+    cx.run_until_parked();
+    assert_eq!(*told.lock().unwrap(), 1);
+}
+
 #[gpui_kit::test]
 fn a_folder_that_is_missing_is_not_read(cx: &mut TestAppContext) {
     let (talks, threads) = shown(cx);
@@ -431,26 +512,16 @@ fn the_open_conversation_is_here_at_once_after_a_return(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_eq!(go_to("shop", cx), None);
 
-    // What is gone is not kept, nor that of another account.
+    // What is gone is not kept.
     open(&threads, "main-a", cx);
     cx.run_until_parked();
     go_to("app", cx);
     know(&threads, &[], cx);
     assert_eq!(go_to("shop", cx), None);
-    know(&threads, &["shop"], cx);
-    go_to("app", cx);
-    open(&threads, "main-b", cx);
-    cx.run_until_parked();
-    go_to("shop", cx);
-    threads.update(cx, |it, cx| {
-        let work = it.profiles().items()[1].clone();
-        it.select(work, cx);
-    });
-    assert_eq!(go_to("app", cx), None);
 }
 
 #[gpui_kit::test]
-fn another_account_and_a_removal_forget_what_was_known(cx: &mut TestAppContext) {
+fn a_removal_forgets_what_was_known(cx: &mut TestAppContext) {
     let (talks, threads) = shown(cx);
     *talks.status.lock().unwrap() = Some(ThreadStatus::Working);
     know(&threads, &["shop", "blog"], cx);
@@ -461,22 +532,6 @@ fn another_account_and_a_removal_forget_what_was_known(cx: &mut TestAppContext) 
     know(&threads, &["blog"], cx);
     assert_eq!(attention_of(&threads, "shop", cx), None);
     assert_eq!(attention_of(&threads, "blog", cx), working);
-
-    *talks.status.lock().unwrap() = Some(ThreadStatus::Waiting);
-    threads.update(cx, |it, cx| {
-        let work = it.profiles().items()[1].clone();
-        it.select(work, cx);
-        assert!(it.list().ready().is_none());
-    });
-    assert_eq!(attention_of(&threads, "blog", cx), None);
-    // Those of the other account are read by themselves, and news of the last one do not mix with them.
-    cx.run_until_parked();
-    talks.news.send(&told("blog", ThreadStatus::Failed));
-    cx.run_until_parked();
-    let waiting = Some(Attention::Waiting);
-    assert_eq!(attention_of(&threads, "blog", cx), waiting);
-    assert_eq!(attention_of(&threads, "app", cx), waiting);
-    assert_eq!(attention_of(&threads, "shop", cx), None);
 }
 
 /// The list was read before the news and comes after them.

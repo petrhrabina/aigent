@@ -82,8 +82,7 @@ fn worktrees_of_aigent(world: &FakeWorld) -> Vec<Worktree> {
 #[test]
 fn threads_survive_their_worktree() {
     let world = world();
-    let main = ProfileId::new("main");
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     let worktrees = worktrees_of_aigent(&world);
     let worktree = worktrees[0].clone();
     let inside: Vec<_> = threads
@@ -98,7 +97,7 @@ fn threads_survive_their_worktree() {
         worktree::Store::remove(&world, &main_folder, &worktree.id, &loss, false);
     removed.unwrap();
     assert!(!worktrees_of_aigent(&world).contains(&worktree));
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     for id in inside {
         assert!(threads.iter().any(|it| it.id == id), "{id}");
     }
@@ -169,9 +168,8 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
 #[test]
 fn each_worktree_of_the_world_has_a_thread() {
     let world = world();
-    let main = ProfileId::new("main");
     let worktrees = worktrees_of_aigent(&world);
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     for worktree in &worktrees {
         let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
         assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
@@ -489,20 +487,19 @@ fn what_is_written_down_is_what_runs() {
 fn broken_things_say_why() {
     let world = world();
     let empty = WorkspaceId::new("phpilot");
-    let main = ProfileId::new("main");
     // When the window reads them by itself, and when the user comes.
     for _ in 0..2 {
-        let error = talks(&world).threads(&empty, &main).unwrap_err();
+        let error = talks(&world).threads(&empty).unwrap_err();
         assert_eq!(loadable::causes(&error).len(), 2);
     }
-    assert!(talks(&world).threads(&empty, &main).is_ok());
+    assert!(talks(&world).threads(&empty).is_ok());
     assert_eq!(
         Engine::workflows(&world, &empty).unwrap().items,
         [] as [std::sync::Arc<workflow::Workflow>; 0]
     );
 
     let builders = talks(&world)
-        .threads(&WorkspaceId::new("builders"), &main)
+        .threads(&WorkspaceId::new("builders"))
         .unwrap();
     assert_eq!(builders.problems.len(), 1);
     assert_ne!(builders.items, [] as [thread::Thread; 0]);
@@ -510,7 +507,7 @@ fn broken_things_say_why() {
     let scope = Scope::Workspace(aigent());
     assert!(page::Source::follow(&world, &scope, "release/rollback.mdx").is_err());
 
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     let locked = threads
         .iter()
         .find(|it| it.title.contains("locked"))

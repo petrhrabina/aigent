@@ -4,15 +4,12 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Placement, Selectable, Sizable,
     badge::Badge,
     button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::{
-    Anchor, App, Entity, InteractiveElement, IntoElement, ParentElement, Rems,
-    Styled, TestSupportExt, assets, div, rems,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, Rems, Styled,
+    TestSupportExt, assets, rems,
 };
-use loadable::Loadable;
-use thread::Profile;
 use window::{Panel, WindowState};
 
 /// 48 pixels with letters of the usual size.
@@ -90,76 +87,4 @@ pub(crate) fn rail(
         .border_r_1()
         .border_color(cx.theme().sidebar_border)
         .children(icons)
-        .child(div().flex_1())
-        .children(profiles(state, cx))
-}
-
-/// The profile of Claude, a click opens the list of all.
-fn profiles(
-    state: &Entity<WindowState>,
-    cx: &App,
-) -> Option<impl IntoElement + use<>> {
-    let threads = state.read(cx).threads()?.read(cx);
-    let name = match (threads.profile(), threads.profiles()) {
-        (Some(profile), _) => profile_label(profile),
-        (None, Loadable::Failed(error)) => error.to_string(),
-        (None, Loadable::Loading) => "Loading…".to_string(),
-        (None, Loadable::Ready(_)) => "No profile".to_string(),
-    };
-    let entity = state.clone();
-    let profiles = threads.profiles().items().to_vec();
-    let selected = threads.profile().cloned();
-    let button = Button::new("profile-switcher")
-        .ghost()
-        .large()
-        .icon(IconName::CircleUser)
-        .tooltip(format!("Profile of Claude: {name}"))
-        .tooltip_placement(Placement::Right);
-    // It is at the bottom of the window, so the menu opens upwards.
-    let menu =
-        button.dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-            profiles
-                .iter()
-                .fold(menu.scrollable(true), |menu, profile| {
-                    let (state, clicked) = (entity.clone(), profile.clone());
-                    menu.item(
-                        PopupMenuItem::new(profile_label(profile))
-                            .checked(selected.as_ref() == Some(profile))
-                            .on_click(move |_, _, cx| {
-                                state.update(cx, |state, cx| {
-                                    state.select_profile(clicked.clone(), cx);
-                                });
-                            }),
-                    )
-                })
-        });
-    Some(menu)
-}
-
-fn profile_label(profile: &Profile) -> String {
-    // A folder outside of the home one has its whole path as the name.
-    if profile.name.starts_with('/') {
-        profile.name.clone()
-    } else {
-        format!("~/{}", profile.name)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use thread::{Profile, ProfileId};
-
-    use super::profile_label;
-
-    #[test]
-    fn a_profile_outside_of_the_home_folder_has_its_whole_path() {
-        let label = |name: &str| {
-            profile_label(&Profile {
-                id: ProfileId::new("main"),
-                name: name.to_string(),
-            })
-        };
-        assert_eq!(label(".claude"), "~/.claude");
-        assert_eq!(label("/opt/claude"), "/opt/claude");
-    }
 }

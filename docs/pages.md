@@ -123,7 +123,7 @@ Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude
 | `threads` | `id`, `workspace`, `project`, `cwd`, `unread` |
 | `runs` | `id`, `workflow`, `workspace`, `project`, `name`, `state`, `started`, `ended`, `cost_usd` |
 
-- `threads` zná jen threads, u kterých si Aigent něco pamatuje: nepřečtené, rozepsanou zprávu, volby nebo frontu. Jména nemá, ta drží Claude Code.
+- `threads` zná jen threads, u kterých si Aigent něco pamatuje: ty, které v něm něco dělaly, a nepřečtené, rozepsané nebo s volbami. Jména nemá, ta drží Claude Code.
 - `project` v `threads` je projekt, do kterého thread zařadil uživatel. Thread ve worktree patří k projektu své složky a tady ho nemá.
 - `projects` má i archivované projekty.
 - `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`.

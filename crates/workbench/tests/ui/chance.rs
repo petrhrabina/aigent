@@ -395,9 +395,13 @@ fn changes(test: &Test, cx: &TestAppContext) -> Vec<Act> {
     let settings = [
         "",
         "[window]\ntheme = \"light\"\n",
-        "[editor]\nformat-on-save = true\nautosave-delay = 1000\n",
+        "[editor]\nformat_on_save = true\nautosave_delay = 1000\n",
+        "[editor]\ntab-width = 2\n",
+        "[[claude.profiles]]\nname = \"Ultra\"\nconfig_dir = \"~/.claude\"\n\
+         [[claude.profiles]]\nname = \"Work\"\nconfig_dir = \"~/.claude-work\"\n\
+         presets = [\"Plan\"]\n",
         "[editor\n",
-        "[window]\nfont-size = \"big\"\n",
+        "[window]\nfont_size = \"big\"\n",
     ];
     let settings = settings.map(Act::WriteSettings);
     let files: Vec<_> = test.read(cx, |state| {

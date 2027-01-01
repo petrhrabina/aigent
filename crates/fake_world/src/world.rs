@@ -8,7 +8,7 @@ use std::time::Duration;
 use lsp::Severity;
 use page::Scope;
 use project::ProjectId;
-use thread::{Profile, ProfileId, ThreadStatus};
+use thread::ThreadStatus;
 use workspace::{Workspace, WorkspaceId};
 
 use crate::FakeWorld;
@@ -54,12 +54,6 @@ const ARCHIVED: [&str; 25] = [
 ];
 
 pub fn fill(world: &FakeWorld) {
-    for (id, name) in [("main", ".claude"), ("ftmo", ".claude-ftmo")] {
-        world.add_profile(Profile {
-            id: ProfileId::new(id),
-            name: name.to_string(),
-        });
-    }
     world.plugins().fill();
     aigent(world);
     builders(world);
@@ -109,63 +103,50 @@ fn aigent_threads(
     aigent: &WorkspaceId,
     [main, acp_cwd, mermaid_cwd]: [&str; 3],
 ) {
-    for (profile, cwd, title, status, age) in [
+    for (cwd, title, status, age) in [
         (
-            "main",
             acp_cwd,
             "Find what still needs the crate acp",
             ThreadStatus::Waiting,
             2 * MINUTE,
         ),
         (
-            "main",
             mermaid_cwd,
             "Vykreslování Mermaid diagramů v chatu",
             ThreadStatus::Working,
             MINUTE,
         ),
         (
-            "main",
             main,
             "Obnovení session v projektu aigent",
             ThreadStatus::Failed,
             5 * HOUR,
         ),
         (
-            "main",
             main,
             "Compare GPUI with Floem",
             ThreadStatus::Idle,
             8 * HOUR,
         ),
         (
-            "main",
             main,
             "Dokument mdx-render.md", // spellchecker:disable-line
             ThreadStatus::Idle,
             20 * HOUR,
         ),
         (
-            "main",
             main,
             "Thread with a locked archive",
             ThreadStatus::Idle,
             26 * HOUR,
         ),
-        (
-            "ftmo",
-            main,
-            "Ověření session na PC",
-            ThreadStatus::Idle,
-            30 * HOUR,
-        ),
     ] {
-        world.add_thread(aigent, profile, cwd, title, status, age, false);
+        world.add_thread(aigent, cwd, title, status, age, false);
     }
     for (title, number) in ARCHIVED.into_iter().zip(1..) {
         let age = HOUR * (40 + number);
         let status = ThreadStatus::Idle;
-        world.add_thread(aigent, "main", main, title, status, age, true);
+        world.add_thread(aigent, main, title, status, age, true);
     }
 }
 
@@ -434,7 +415,7 @@ fn builders(world: &FakeWorld) {
             12 * HOUR,
         ),
     ] {
-        world.add_thread(&builders, "main", cwd, title, status, age, false);
+        world.add_thread(&builders, cwd, title, status, age, false);
     }
     // One of the threads is damaged, the others have to be shown all the same.
     world.damage_thread(&builders, "7c1f2a90.jsonl");
@@ -492,7 +473,7 @@ fn zed_fork(world: &FakeWorld) {
         (&main, "Merge the upstream", 31 * HOUR),
     ] {
         let status = ThreadStatus::Idle;
-        world.add_thread(&fork, "main", cwd, title, status, age, false);
+        world.add_thread(&fork, cwd, title, status, age, false);
     }
 }
 
@@ -509,13 +490,13 @@ fn gpui(world: &FakeWorld) {
         vec![],
     );
     let (title, status) = ("Seznámení s projektem", ThreadStatus::Idle);
-    world.add_thread(&gpui, "main", &main, title, status, HOUR, false);
+    world.add_thread(&gpui, &main, title, status, HOUR, false);
 
     // Made by Claude, and the user has it open.
     let worktree = world.put_worktree(Path::new(&main), "chat-scroll", false);
     let title = "Scrolling of a long conversation";
     let cwd = worktree.cwd.to_string_lossy();
-    world.add_thread(&gpui, "main", &cwd, title, status, 2 * HOUR, false);
+    world.add_thread(&gpui, &cwd, title, status, 2 * HOUR, false);
     let open = Workspace {
         id: WorkspaceId::new("chat-scroll"),
         name: worktree.name,

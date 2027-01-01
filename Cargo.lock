@@ -9615,7 +9615,6 @@ dependencies = [
  "search",
  "search_view",
  "thiserror 1.0.69",
- "thread",
  "ui",
  "window",
  "workspace",

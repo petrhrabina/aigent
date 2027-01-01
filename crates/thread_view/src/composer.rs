@@ -122,10 +122,14 @@ impl ThreadView {
         let options = &chat.options;
         let model = model_of(options, &chat.models);
         let is_starting = chat.claude == ClaudeState::Starting;
-        let presets = &self.state.read(cx).settings(cx).claude.presets;
+        let state = self.state.read(cx);
+        let presets = state
+            .find_thread(thread, cx)
+            .or_else(|| state.conversation(cx).map(|it| &it.thread))
+            .map_or_default(|it| state.presets_of(it, cx));
         let has_presets = !presets.is_empty();
         let buttons = has_presets
-            .then(|| presets::buttons(&self.state, thread, chat, presets, cx));
+            .then(|| presets::buttons(&self.state, thread, chat, &presets, cx));
         h_flex()
             .w_full()
             // In a narrow panel the right side goes below, the send button must not be out of it.

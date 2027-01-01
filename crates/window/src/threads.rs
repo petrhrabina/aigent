@@ -11,8 +11,8 @@ use gpui_kit::{App, AppContext, Context, Entity, Task};
 use loadable::Loadable;
 use settings::Preferences;
 use thread::{
-    Attention, Error, Event, Profile, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    Threads, closest,
+    Attention, Error, Event, Preset, ProfileId, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, Threads, closest,
 };
 use workspace::{Workspace, WorkspaceId};
 
@@ -159,6 +159,13 @@ impl WindowState {
         self.read_threads(cx).map_or_default(Threads::tabs)
     }
 
+    /// The presets that are offered in the thread, those of its profile.
+    #[must_use]
+    pub fn presets_of(&self, thread: &Thread, cx: &App) -> Vec<Preset> {
+        let claude = &self.settings(cx).claude;
+        claude.presets_of(thread.profile.as_str())
+    }
+
     /// The open thread, when Claude works in it.
     #[must_use]
     pub fn working_thread<'a>(&self, cx: &'a App) -> Option<&'a ThreadId> {
@@ -182,7 +189,6 @@ impl WindowState {
         self.read_threads(cx).map(|it| {
             serde_json::json!({
                 "profiles": it.profiles().summary(),
-                "profile": it.profile().map(|it| it.id.as_str()),
                 "list": it.list().summary(),
                 "unread": it.list().items().iter().filter(|it| it.unread).count(),
                 "open": it.detail().status(),
@@ -263,19 +269,6 @@ impl WindowState {
         if let Some(threads) = &self.threads {
             threads.update(cx, Threads::retry);
         }
-    }
-
-    /// Shows the threads of another configuration of Claude Code.
-    pub fn select_profile(&mut self, profile: Profile, cx: &mut Context<Self>) {
-        if let Some(threads) = &self.threads {
-            threads.update(cx, |it, cx| it.select(profile, cx));
-        }
-        // The open threads belonged to the previous profile.
-        for desk in self.data.desks_mut() {
-            desk.forget_thread();
-        }
-        self.forget_thread(cx);
-        self.changed(cx);
     }
 
     /// Reads the threads of the other workspaces, for the palette. It is done each time that it opens.
@@ -371,10 +364,19 @@ impl WindowState {
         }
     }
 
-    /// Makes a thread in the folder of the workspace and opens it in the panel.
+    /// Makes a thread in the folder of the workspace and opens it in the panel. It is of the first profile.
     pub fn create_thread(&mut self, cx: &mut Context<Self>) {
+        self.create(None, cx);
+    }
+
+    /// The same under this profile.
+    pub fn create_thread_of(&mut self, profile: &ProfileId, cx: &mut Context<Self>) {
+        self.create(Some(profile), cx);
+    }
+
+    fn create(&self, profile: Option<&ProfileId>, cx: &mut Context<Self>) {
         if let Some(threads) = &self.threads {
-            threads.update(cx, Threads::add);
+            threads.update(cx, |it, cx| it.add(profile, cx));
         }
     }
 

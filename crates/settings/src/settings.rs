@@ -19,6 +19,7 @@ mod model;
 mod plain;
 mod preferences;
 mod presets;
+mod profiles;
 mod read;
 mod table;
 
@@ -36,6 +37,7 @@ pub use model::{
 };
 pub use preferences::{Event, Preferences};
 pub use presets::{PRESET_MODES, Preset, SystemText};
+pub use profiles::Profile;
 pub use table::{Kind, SETTINGS, Setting};
 
 /// What is wrong in a file. It never has a value from the file in it, that can be private.

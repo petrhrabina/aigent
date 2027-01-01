@@ -43,7 +43,7 @@ impl World<'_> {
 
     fn threads(&self) -> Vec<Thread> {
         let id = &self.workspace.id;
-        let listing = self.talks.threads(id, &main_profile()).unwrap();
+        let listing = self.talks.threads(id).unwrap();
         assert_eq!(listing.problems, []);
         listing.items
     }

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use workspace::WorkspaceId;
 
-use crate::{Error, SendMode, ThreadId};
+use crate::{Error, ProfileId, SendMode, ThreadId};
 
 /// The view of the threads that pages read.
 const THREADS: &str = "threads";
@@ -38,6 +38,11 @@ pub(crate) struct Meta {
     pub(crate) options: Option<Value>,
     /// The messages that wait until Claude finishes.
     pub(crate) queue: Vec<Waiting>,
+    /// The profile that it was made under. `None` in what an older version has written, as the next one.
+    pub(crate) profile: Option<ProfileId>,
+    /// The folder of Claude Code that has the conversation. By it the thread is found after its profile was
+    /// renamed or is gone.
+    pub(crate) config_dir: Option<PathBuf>,
 }
 
 /// A message of the queue.
@@ -73,12 +78,13 @@ impl From<Stored> for Waiting {
 }
 
 impl Meta {
-    /// Nothing is worth a record.
+    /// Nothing is worth a record. That of a conversation says where it is, one that was not begun is nowhere.
     fn is_empty(&self) -> bool {
         !self.unread
             && self.draft.is_empty()
             && self.options.is_none()
             && self.queue.is_empty()
+            && (self.config_dir.is_none() || self.created.is_some())
     }
 }
 
@@ -91,7 +97,8 @@ impl Table {
     pub(crate) fn metas(&self) -> Result<Vec<Meta>, Error> {
         Ok(self.0.read(|it| {
             it.prepare(
-                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue
+                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue, profile,
+                     config_dir
                  FROM thread_meta ORDER BY conversation",
             )?
             .query_map([], meta)?
@@ -119,13 +126,15 @@ impl Table {
             }
             it.execute(
                 "INSERT INTO thread_meta
-                     (conversation, workspace, cwd, unread, draft, created, options, queue)
-                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8)
+                     (conversation, workspace, cwd, unread, draft, created, options, queue, profile,
+                      config_dir)
+                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (conversation) DO UPDATE SET
                      workspace = excluded.workspace, cwd = excluded.cwd,
                      unread = excluded.unread, draft = excluded.draft,
                      created = excluded.created, options = excluded.options,
-                     queue = excluded.queue",
+                     queue = excluded.queue, profile = excluded.profile,
+                     config_dir = excluded.config_dir",
                 params![
                     id,
                     meta.workspace.as_ref().map(WorkspaceId::as_str),
@@ -135,6 +144,8 @@ impl Table {
                     meta.created.and_then(milliseconds),
                     meta.options.as_ref().map(Value::to_string),
                     queue,
+                    meta.profile.as_ref().map(ProfileId::as_str),
+                    meta.config_dir.as_ref().map(|it| it.to_string_lossy()),
                 ],
             )?;
             Ok::<_, Error>(before != in_view(it, id)?)
@@ -183,6 +194,8 @@ fn meta(row: &Row) -> rusqlite::Result<Meta> {
             .map(|it| SystemTime::UNIX_EPOCH + Duration::from_millis(it)),
         options: options.map(|it| from_json(6, &it)).transpose()?,
         queue: from_json(7, &queue)?,
+        profile: row.get::<_, Option<String>>(8)?.map(ProfileId::new),
+        config_dir: row.get::<_, Option<String>>(9)?.map(PathBuf::from),
     })
 }
 

@@ -807,7 +807,6 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
     assert_eq!(test.count_label("Pages", cx), 1);
     assert_eq!(test.count_label("Workflows", cx), 0);
     let hidden = [
-        "profile-switcher",
         "toggle-bottom",
         "thread-tabs",
         "new-thread",
@@ -1034,7 +1033,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
         keys: paths::Directory::keymap_path().unwrap(),
     };
     let (written, keys) = (files.settings.clone(), files.keys.clone());
-    fs::write(&written, "[editor]\ntab-width = 8\n").unwrap();
+    fs::write(&written, "[editor]\ntab_width = 8\n").unwrap();
     let world = LocalParts::new(open_store());
     world.workspaces().add(&cwd).unwrap();
     let world = Arc::new(world);
@@ -1061,7 +1060,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
             .is_some_and(|it| it.document.ready().is_some())
     })
     .await;
-    test.write("[files]\nleft-out = [\"*.log\"]\n", cx);
+    test.write("[files]\nleft_out = [\"*.log\"]\n", cx);
     test.press("cmd-s", cx);
     test.wait_until(cx, |it, cx| it.settings(cx).files.left_out == ["*.log"])
         .await;
@@ -1086,7 +1085,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     assert!(
         fs::read_to_string(&written)
             .unwrap()
-            .contains("tab-width = 8")
+            .contains("tab_width = 8")
     );
     test.capture.expect_errors(&[]);
 }

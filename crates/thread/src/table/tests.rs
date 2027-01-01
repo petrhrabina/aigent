@@ -54,6 +54,8 @@ fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> Meta {
                 mode: SendMode::AfterTurn,
             },
         ],
+        profile: Some(ProfileId::new("Ultra")),
+        config_dir: Some("/opt/claude".into()),
     }
 }
 
@@ -95,6 +97,9 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
     table.set(&first).unwrap();
     assert_eq!(known()[0], first);
     first.queue.clear();
+    table.set(&first).unwrap();
+    assert_eq!(known()[0], first, "its conversation is in that folder");
+    first.config_dir = None;
     for _ in 0..2 {
         table.set(&first).unwrap();
         assert_eq!(known().len(), 1);

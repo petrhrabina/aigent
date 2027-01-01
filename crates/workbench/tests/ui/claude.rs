@@ -877,7 +877,7 @@ fn written_in(folder: &Path) -> String {
 
 const PRESETS: &str = "\
 [claude]
-default-preset = \"Daily\"
+default_preset = \"Daily\"
 
 [[claude.presets]]
 name = \"Daily\"
@@ -1265,9 +1265,8 @@ fn the_edits_of_a_stored_thread_are_there_after_a_restart(cx: &mut TestAppContex
         .with_claude(settings())
         .unwrap();
     let workspace = parts.workspaces().add(&world.cwd).unwrap();
-    let main = thread::ProfileId::new("main");
     let talks = parts.conversations().unwrap();
-    let threads = talks.threads(&workspace.id, &main).unwrap();
+    let threads = talks.threads(&workspace.id).unwrap();
     assert_eq!(threads.items.len(), 1);
     let detail = talks.read(&ThreadId::new(uuid(1))).unwrap();
     let ItemContent::TurnEnd(end) = &detail.items.last().unwrap().content else {

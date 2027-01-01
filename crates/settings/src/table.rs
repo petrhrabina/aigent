@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::model::{DEFAULTS, PALETTE};
-use crate::{Color, presets};
+use crate::{Color, presets, profiles};
 
 /// The number without its fraction, if that is nothing.
 #[expect(
@@ -19,7 +19,7 @@ pub(crate) fn whole(number: f64) -> Option<i64> {
 /// One setting.
 #[derive(Debug, PartialEq)]
 pub struct Setting {
-    /// The section and the name in it, `editor.font-size`.
+    /// The section and the name in it, `editor.font_size`.
     pub key: &'static str,
     /// What it is called in the window.
     pub title: &'static str,
@@ -71,6 +71,8 @@ pub enum Kind {
     Presets,
     /// The name of one of the presets, empty is none.
     Preset,
+    /// The profiles of Claude. They are written by hand too.
+    Profiles,
     /// So many colours.
     Colors {
         /// Not one more nor less.
@@ -99,7 +101,7 @@ const FONT_SIZE: Kind = Kind::Number {
 };
 
 /// All of them in the order of the window.
-pub const SETTINGS: [Setting; 43] = [
+pub const SETTINGS: [Setting; 44] = [
     setting(
         "window.theme",
         "Theme",
@@ -111,25 +113,25 @@ pub const SETTINGS: [Setting; 43] = [
         ]),
     ),
     setting(
-        "window.dark-theme",
+        "window.dark_theme",
         "Dark theme",
         "Your own ones are in ~/.aigent/themes.",
         Kind::Theme { is_dark: true },
     ),
     setting(
-        "window.light-theme",
+        "window.light_theme",
         "Light theme",
         "Your own ones are in ~/.aigent/themes.",
         Kind::Theme { is_dark: false },
     ),
     setting(
-        "window.font-family",
+        "window.font_family",
         "Font",
         "Of all but code. Empty is that of the system.",
         Kind::Font,
     ),
     setting(
-        "window.font-size",
+        "window.font_size",
         "Font size",
         "The other sizes in the window go with it.",
         Kind::Number {
@@ -149,19 +151,19 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "editor.font-family",
+        "editor.font_family",
         "Font",
         "Of code in the whole window.",
         Kind::Font,
     ),
     setting(
-        "editor.font-size",
+        "editor.font_size",
         "Font size",
         "Of code in the whole window.",
         FONT_SIZE,
     ),
     setting(
-        "editor.line-height",
+        "editor.line_height",
         "Line height",
         "Times the size of the font.",
         Kind::Number {
@@ -171,7 +173,7 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "editor.tab-width",
+        "editor.tab_width",
         "Tab width",
         "Of the character of a tab. What the key Tab writes is seen from the file.",
         Kind::Whole {
@@ -187,43 +189,43 @@ pub const SETTINGS: [Setting; 43] = [
         Kind::Switch,
     ),
     setting(
-        "editor.show-whitespace",
+        "editor.show_whitespace",
         "Show whitespace",
         "Marks in the place of spaces and tabs.",
         Kind::Switch,
     ),
     setting(
-        "editor.indent-guides",
+        "editor.indent_guides",
         "Indent guides",
         "Lines that join what is indented the same.",
         Kind::Switch,
     ),
     setting(
-        "editor.line-numbers",
+        "editor.line_numbers",
         "Line numbers",
         "Next to the text.",
         Kind::Switch,
     ),
     setting(
-        "editor.scroll-beyond-last-line",
+        "editor.scroll_beyond_last_line",
         "Scroll beyond the last line",
         "The end of a file can be in the middle of the window.",
         Kind::Switch,
     ),
     setting(
-        "editor.close-brackets",
+        "editor.close_brackets",
         "Close brackets",
         "A bracket or a quote is written with its other half.",
         Kind::Switch,
     ),
     setting(
-        "editor.format-on-save",
+        "editor.format_on_save",
         "Format on save",
         "By the language server, when it can do it.",
         Kind::Switch,
     ),
     setting(
-        "editor.autosave-delay",
+        "editor.autosave_delay",
         "Autosave after",
         "Milliseconds after the last letter, 0 is never. It does not format, and it never writes over \
          what another program has written.",
@@ -234,13 +236,13 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "terminal.font-family",
+        "terminal.font_family",
         "Font",
         "Empty is that of the editor.",
         Kind::Font,
     ),
     setting(
-        "terminal.font-size",
+        "terminal.font_size",
         "Font size",
         "0 is that of the editor.",
         Kind::Number {
@@ -250,7 +252,7 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "terminal.line-height",
+        "terminal.line_height",
         "Line height",
         "Times the height of the font. With more than 1 the lines of frames do not join.",
         Kind::Number {
@@ -270,19 +272,19 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "terminal.cursor-blink",
+        "terminal.cursor_blink",
         "Blinking cursor",
         "A program can say otherwise.",
         Kind::Switch,
     ),
     setting(
-        "terminal.hide-mouse-while-typing",
+        "terminal.hide_mouse_while_typing",
         "Hide the mouse while typing",
         "It is back once it moves.",
         Kind::Switch,
     ),
     setting(
-        "terminal.click-moves-cursor",
+        "terminal.click_moves_cursor",
         "Click moves the cursor",
         "A click into the command that you write takes the cursor there. It needs a shell that is integrated with the terminal.",
         Kind::Switch,
@@ -298,7 +300,7 @@ pub const SETTINGS: [Setting; 43] = [
         },
     ),
     setting(
-        "terminal.notify-after-seconds",
+        "terminal.notify_after_seconds",
         "Notify after",
         "A command or a task that ran at least so many seconds sends a notification of macOS when you \
          are elsewhere, 0 never. A command needs a shell that is integrated with the terminal.",
@@ -321,37 +323,37 @@ pub const SETTINGS: [Setting; 43] = [
         Kind::Color,
     ),
     setting(
-        "terminal.bold-color",
+        "terminal.bold_color",
         "Bold text",
         "Of one that has no colour of its own.",
         Kind::Color,
     ),
     setting(
-        "terminal.cursor-color",
+        "terminal.cursor_color",
         "Cursor",
         "The colour of the cursor.",
         Kind::Color,
     ),
     setting(
-        "terminal.cursor-text",
+        "terminal.cursor_text",
         "Text under the cursor",
         "The colour of the character under the cursor.",
         Kind::Color,
     ),
     setting(
-        "terminal.selection-foreground",
+        "terminal.selection_foreground",
         "Selected text",
         "The colour of a selected text.",
         Kind::Color,
     ),
     setting(
-        "terminal.selection-background",
+        "terminal.selection_background",
         "Behind a selected text",
         "What is behind a selected text.",
         Kind::Color,
     ),
     setting(
-        "terminal.split-color",
+        "terminal.split_color",
         "Line between splits",
         "The colour of the line between two terminals.",
         Kind::Color,
@@ -369,13 +371,13 @@ pub const SETTINGS: [Setting; 43] = [
         Kind::Text,
     ),
     setting(
-        "terminal.shell-arguments",
+        "terminal.shell_arguments",
         "Arguments of the shell",
         "Between spaces. They are for the shell above, your login shell has its own.",
         Kind::List,
     ),
     setting(
-        "files.left-out",
+        "files.left_out",
         "Left out",
         "What the tree, the list of files and the search do not have, as in .gitignore, between spaces.",
         Kind::List,
@@ -388,10 +390,18 @@ pub const SETTINGS: [Setting; 43] = [
         Kind::Text,
     ),
     setting(
-        "claude.default-preset",
+        "claude.default_preset",
         "Preset of new threads",
         "What a new thread starts with. Empty is the last model and effort, and the mode that asks.",
         Kind::Preset,
+    ),
+    setting(
+        "claude.profiles",
+        "Profiles",
+        "Folders of Claude Code, each with its account and its conversations, and the presets that are \
+         offered there. A new thread is made under one of them, workflows run under the first one. \
+         Without them there is only the usual folder, ~/.claude or that of CLAUDE_CONFIG_DIR.",
+        Kind::Profiles,
     ),
     setting(
         "claude.presets",
@@ -414,6 +424,19 @@ impl Setting {
     /// The one with this key.
     pub fn find(key: &str) -> Option<&'static Self> {
         SETTINGS.iter().find(|it| it.key == key)
+    }
+
+    /// The one that is called so in a file, and whether that is its older form, with `-` in place of `_`.
+    pub(crate) fn in_file(
+        section: &str,
+        name: &str,
+    ) -> Option<(&'static Self, bool)> {
+        SETTINGS.iter().find_map(|it| {
+            let (of, own) = it.path();
+            let is_old = own != name;
+            let is_it = of == section && (!is_old || own.replace('_', "-") == name);
+            is_it.then_some((it, is_old))
+        })
     }
 
     /// The section and the name in it.
@@ -493,6 +516,7 @@ impl Setting {
                 )
             }
             Kind::Presets => return presets::check(value),
+            Kind::Profiles => return profiles::check(value),
             Kind::Text | Kind::Font | Kind::Theme { .. } | Kind::Preset => {
                 (value.is_string(), "a text in quotes".to_string())
             }
@@ -581,7 +605,10 @@ mod tests {
                 Kind::Switch => "boolean",
                 Kind::Number { .. } => "number",
                 Kind::Whole { .. } => "integer",
-                Kind::List | Kind::Colors { .. } | Kind::Presets => "array",
+                Kind::List
+                | Kind::Colors { .. }
+                | Kind::Presets
+                | Kind::Profiles => "array",
                 _ => "string",
             };
             assert_eq!(described["type"], kind, "{}", setting.key);
@@ -613,6 +640,14 @@ mod tests {
                     assert_eq!(keys, presets::KEYS.into_iter().collect());
                     let modes = &preset["properties"]["mode"]["enum"];
                     assert_eq!(*modes, json!(crate::PRESET_MODES));
+                }
+                Kind::Profiles => {
+                    let profile = &described["items"];
+                    assert_eq!(profile["required"], json!(["name", "config_dir"]));
+                    assert_eq!(profile["additionalProperties"], false);
+                    let keys = profile["properties"].as_object().unwrap().keys();
+                    let keys: BTreeSet<_> = keys.map(String::as_str).collect();
+                    assert_eq!(keys, profiles::KEYS.into_iter().collect());
                 }
                 _ => {}
             }

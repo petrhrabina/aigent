@@ -25,7 +25,7 @@ const NEW_SETTINGS: &str = "\
 # settings (cmd-,) writes it so too. A change is seen at once.
 #
 # [editor]
-# font-size = 14
+# font_size = 14
 ";
 
 const NEW_KEYS: &str = "\
@@ -264,7 +264,7 @@ mod tests {
         let world = world("[editor]\nwrap = true\n");
         assert!(world.files.now().settings.editor.wrap);
         let path = world.folder.path().join("settings.toml");
-        fs::write(&path, "[editor]\ntab-width = 2\n").unwrap();
+        fs::write(&path, "[editor]\ntab_width = 2\n").unwrap();
         world.wait_for(|it| it.settings.editor.tab_width == 2);
         assert!(!world.files.now().settings.editor.wrap);
 
@@ -285,10 +285,10 @@ mod tests {
         let world = world("# mine\n[editor]\nwrap = true # yes\n");
         let set =
             |key: &str, value: Option<Value>| world.files.set(key, value.as_ref());
-        set("editor.tab-width", Some(json!(2))).unwrap();
+        set("editor.tab_width", Some(json!(2))).unwrap();
         assert_eq!(
             world.text(),
-            "# mine\n[editor]\nwrap = true # yes\ntab-width = 2\n"
+            "# mine\n[editor]\nwrap = true # yes\ntab_width = 2\n"
         );
         // It holds at once, without the watch.
         assert_eq!(world.files.now().settings.editor.tab_width, 2);

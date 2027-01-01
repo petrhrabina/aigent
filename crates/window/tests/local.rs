@@ -141,8 +141,7 @@ impl Test {
     }
 
     fn threads(&self) -> Vec<Thread> {
-        let profile = ProfileId::new("main");
-        let listing = self.talks().threads(&self.workspace.id, &profile).unwrap();
+        let listing = self.talks().threads(&self.workspace.id).unwrap();
         listing.items
     }
 

@@ -21,6 +21,9 @@ use crate::{Data, FakeWorld, documents, world};
 /// The name of a thread nobody has written anything to yet.
 const NEW_THREAD: &str = "New thread";
 
+/// The id of the profile without settings.
+const USUAL: &str = "main";
+
 impl FakeWorld {
     /// Gives a thread any items and a state, and says that it has changed. So a test can stream an
     /// answer in its own steps.
@@ -41,6 +44,13 @@ impl FakeWorld {
         // Also when only the items are others.
         self.threads_changed.send(&News::Changed(thread.clone()));
         Ok(())
+    }
+
+    /// Another program deletes the conversation, and nobody tells of it.
+    pub fn lose_thread(&self, thread: &ThreadId) {
+        let mut data = self.data();
+        data.threads.retain(|(_, it)| it.id != *thread);
+        data.chats.remove(thread);
     }
 
     /// Changes the threads, lets them go on and tells of those that are another now.
@@ -180,14 +190,36 @@ impl Data {
 }
 
 impl FakeWorld {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
+    /// The profiles of the settings, or the usual one.
+    fn known_profiles(&self) -> Vec<Profile> {
+        let now = self.preferences.now();
+        let written = now.settings.claude.profiles.iter().map(|it| Profile {
+            id: ProfileId::new(it.name.as_str()),
+            name: it.name.clone(),
+        });
+        let mut profiles: Vec<_> = written.collect();
+        if profiles.is_empty() {
+            profiles.push(Profile {
+                id: ProfileId::new(USUAL),
+                name: "~/.claude".to_string(),
+            });
+        }
+        profiles
+    }
+
+    /// The threads of a profile that is gone are of the first one, as if all were over the same folder.
+    pub(crate) fn follow_profiles(&self) {
+        let profiles = self.known_profiles();
+        for (_, thread) in &mut self.data().threads {
+            if profiles.iter().all(|it| it.id != thread.profile) {
+                thread.profile = profiles[0].id.clone();
+            }
+        }
+    }
+
     pub(crate) fn add_thread(
         &self,
         workspace: &WorkspaceId,
-        profile: &str,
         cwd: &str,
         title: &str,
         status: ThreadStatus,
@@ -199,7 +231,7 @@ impl FakeWorld {
         let mut data = self.data();
         let thread = Thread {
             id: ThreadId::new(data.new_id("thread")),
-            profile: ProfileId::new(profile),
+            profile: ProfileId::new(USUAL),
             title: title.to_string(),
             cwd: cwd.into(),
             status,
@@ -230,13 +262,13 @@ impl Conversations for FakeWorld {
     }
 
     fn profiles(&self) -> Result<Vec<Profile>, Error> {
-        Ok(self.answer().profiles.clone())
+        drop(self.answer());
+        Ok(self.known_profiles())
     }
 
     fn threads(
         &self,
         workspace: &WorkspaceId,
-        profile: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error> {
         let (mut data, _) = self.threads_now();
         let workspace = &data.known_workspace(workspace)?.owner().clone();
@@ -259,9 +291,7 @@ impl Conversations for FakeWorld {
         let mut threads: Vec<_> = data
             .threads
             .iter()
-            .filter(|(owner, thread)| {
-                owner == workspace && thread.profile == *profile
-            })
+            .filter(|(owner, _)| owner == workspace)
             .map(|(_, thread)| thread.clone())
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.modified));
@@ -298,6 +328,9 @@ impl Conversations for FakeWorld {
         profile: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
+        if self.known_profiles().iter().all(|it| it.id != *profile) {
+            return Err(Error::NoProfile(profile.clone()));
+        }
         let mut data = self.answer();
         let workspace = data.known_workspace(workspace)?.clone();
         let owner = workspace.owner();

@@ -122,6 +122,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("presets-thread", 0, |state, cx| state.create_thread(cx)),
     // `show_page_of_settings` opens the page of this one.
     ("presets-settings", 0, |state, cx| state.open_settings(cx)),
+    // `main` opens the menu of this one.
+    ("profiles-menu", 0, |state, cx| state.create_thread(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
     ("settings", 0, |state, cx| state.open_settings(cx)),
     // `show_page_of_settings` opens the page of these.
@@ -614,7 +616,17 @@ fn click_label(
 
 const PRESETS: &str = r#"
 [claude]
-default-preset = "Daily"
+default_preset = "Daily"
+
+[[claude.profiles]]
+name       = "Ultra"
+config_dir = "~/.claude"
+
+[[claude.profiles]]
+name           = "Work"
+config_dir     = "~/.claude-work"
+default_preset = "Plan"
+presets        = ["Plan", "Quick questions"]
 
 [[claude.presets]]
 name   = "Daily"
@@ -1282,7 +1294,7 @@ fn main() {
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
             );
         }
-        if name.starts_with("presets") {
+        if name.starts_with("presets") || name == "profiles-menu" {
             world.write_settings(PRESETS);
             cx.run_until_parked();
         }
@@ -1336,6 +1348,14 @@ fn main() {
         if name == "project-menu" {
             let project = "Mermaid diagrams in the chat";
             click_label(&mut cx, window, project, MouseButton::Right);
+        }
+        if name == "profiles-menu" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.click("new-thread", cx);
+            })
+            .expect("the window is still open");
         }
         if name == "worktree-menu" {
             cx.run_until_parked();

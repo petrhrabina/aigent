@@ -387,6 +387,10 @@ mod tests {
             read(&path, "SELECT count(*) FROM workspace WHERE main = cwd"),
             3
         );
+        // Nobody knows the profile of a thread from before.
+        let unknown = "SELECT count(*) FROM thread_meta
+                       WHERE profile IS NULL AND config_dir IS NULL";
+        assert_eq!(read(&path, unknown), 4);
     }
 
     #[test]
@@ -458,13 +462,15 @@ mod tests {
         let path = folder.path().join("aigent.db");
         let connection = Connection::open(&path).unwrap();
         connection.execute_batch(NOTES).unwrap();
-        connection.pragma_update(None, "user_version", 9).unwrap();
+        connection
+            .pragma_update(None, "user_version", 1000)
+            .unwrap();
         connection.close().unwrap();
         let before = fs::read(&path).unwrap();
 
         let error = fails(&path, STEPS);
         let cause = &loadable::causes(&error)[0];
-        assert!(cause.contains("version 9"), "{cause}");
+        assert!(cause.contains("version 1000"), "{cause}");
         assert!(cause.contains("newer Aigent"), "{cause}");
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);

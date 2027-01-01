@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Color, Preset, plain};
+use crate::{Color, Preset, Profile, plain};
 
 /// The font of the system, by the name that the kit has for it.
 const SYSTEM_FONT: &str = ".SystemUIFont";
@@ -18,7 +18,6 @@ const SMALLEST_FONT: f64 = 4.;
 
 /// All settings, by the sections of the file. What each does is in [`crate::SETTINGS`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct Settings {
     /// `[window]`
     pub window: WindowSettings,
@@ -36,7 +35,6 @@ pub struct Settings {
 
 /// The look of the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct WindowSettings {
     /// Which of the two themes is on.
     pub theme: ThemeChoice,
@@ -64,7 +62,6 @@ pub enum ThemeChoice {
 
 /// How a file is shown and written.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is a switch of the user, any of them goes with any other"
@@ -96,7 +93,6 @@ pub struct EditorSettings {
 
 /// The terminals.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct TerminalSettings {
     font_family: String,
     font_size: f64,
@@ -140,7 +136,6 @@ pub struct TerminalSettings {
 
 /// The lists of files and the search.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct FileSettings {
     /// Patterns as in `.gitignore`.
     pub left_out: Vec<String>,
@@ -148,12 +143,13 @@ pub struct FileSettings {
 
 /// Claude Code.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct ClaudeSettings {
     /// Empty is the one that is found.
     pub program: String,
     /// The name of the one that new threads start with, empty is none.
     pub default_preset: String,
+    /// Those of the user in their order. While there are none, threads are of the usual folder of Claude Code.
+    pub profiles: Vec<Profile>,
     /// Those of the user in their order, the default ones while there are none of theirs.
     pub presets: Vec<Preset>,
 }
@@ -164,6 +160,34 @@ impl ClaudeSettings {
     pub fn preset_of_new(&self) -> Option<&Preset> {
         let name = self.default_preset.trim();
         self.presets.iter().find(|it| it.name == name)
+    }
+
+    /// Those that are offered to a thread of the profile with this name. Without such a profile it is all of
+    /// them.
+    #[must_use]
+    pub fn presets_of(&self, profile: &str) -> Vec<Preset> {
+        let offered = self.profile(profile).and_then(|it| it.presets.as_ref());
+        let presets = self.presets.iter();
+        let presets = presets
+            .filter(|it| offered.is_none_or(|offered| offered.contains(&it.name)));
+        presets.cloned().collect()
+    }
+
+    /// What a new thread of the profile with this name starts with.
+    #[must_use]
+    pub fn preset_of_new_in(&self, profile: &str) -> Option<&Preset> {
+        let profile = self.profile(profile);
+        let own = profile.and_then(|it| it.default_preset.as_ref());
+        let name = own.unwrap_or(&self.default_preset).trim();
+        let offered = profile.and_then(|it| it.presets.as_ref());
+        let is_offered =
+            offered.is_none_or(|offered| offered.iter().any(|it| it == name));
+        let mut presets = self.presets.iter().filter(|_| is_offered);
+        presets.find(|it| it.name == name)
+    }
+
+    fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|it| it.name == name)
     }
 
     /// Forgets the preset of new threads when it is not there. It is a mistake only of somebody who has
@@ -183,11 +207,10 @@ impl ClaudeSettings {
 }
 
 /// The setting that names one of the others.
-pub(crate) const DEFAULT_PRESET: &str = "claude.default-preset";
+pub(crate) const DEFAULT_PRESET: &str = "claude.default_preset";
 
 /// The plugins, which start the language servers.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub struct PluginSettings {
     /// Of the repository that they are installed from. Empty installs nothing.
     pub folder: String,
@@ -332,13 +355,13 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.window_font(), (SYSTEM_FONT, 16.));
         assert_eq!(settings.terminal_font(), ("Fira Code", 13.));
-        let settings = set(settings, "terminal.font-family", json!(""));
-        let settings = set(settings, "terminal.font-size", json!(0));
+        let settings = set(settings, "terminal.font_family", json!(""));
+        let settings = set(settings, "terminal.font_size", json!(0));
         assert_eq!(settings.terminal_font(), settings.editor_font());
-        let settings = set(settings, "editor.font-family", json!("Monaco"));
-        let settings = set(settings, "editor.font-size", json!(20));
+        let settings = set(settings, "editor.font_family", json!("Monaco"));
+        let settings = set(settings, "editor.font_size", json!(20));
         assert_eq!(settings.terminal_font(), ("Monaco", 20.));
-        let settings = set(settings, "terminal.font-size", json!(10));
+        let settings = set(settings, "terminal.font_size", json!(10));
         let settings = set(settings, "window.zoom", json!(1.5));
         assert_eq!(settings.terminal_font(), ("Monaco", 15.));
         assert_eq!(settings.editor_font().1, 30.);

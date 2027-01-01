@@ -17,19 +17,19 @@
             "system"
           ]
         },
-        "dark-theme": {
+        "dark_theme": {
           "description": "Your own ones are in ~/.aigent/themes.",
           "type": "string"
         },
-        "light-theme": {
+        "light_theme": {
           "description": "Your own ones are in ~/.aigent/themes.",
           "type": "string"
         },
-        "font-family": {
+        "font_family": {
           "description": "Of all but code. Empty is that of the system.",
           "type": "string"
         },
-        "font-size": {
+        "font_size": {
           "description": "The other sizes in the window go with it.",
           "type": "number",
           "minimum": 8,
@@ -47,23 +47,23 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "font-family": {
+        "font_family": {
           "description": "Of code in the whole window.",
           "type": "string"
         },
-        "font-size": {
+        "font_size": {
           "description": "Of code in the whole window.",
           "type": "number",
           "minimum": 6,
           "maximum": 72
         },
-        "line-height": {
+        "line_height": {
           "description": "Times the size of the font.",
           "type": "number",
           "minimum": 1,
           "maximum": 3
         },
-        "tab-width": {
+        "tab_width": {
           "description": "Of the character of a tab. What the key Tab writes is seen from the file.",
           "type": "integer",
           "minimum": 1,
@@ -73,31 +73,31 @@
           "description": "They go on below in place of beyond the edge.",
           "type": "boolean"
         },
-        "show-whitespace": {
+        "show_whitespace": {
           "description": "Marks in the place of spaces and tabs.",
           "type": "boolean"
         },
-        "indent-guides": {
+        "indent_guides": {
           "description": "Lines that join what is indented the same.",
           "type": "boolean"
         },
-        "line-numbers": {
+        "line_numbers": {
           "description": "Next to the text.",
           "type": "boolean"
         },
-        "scroll-beyond-last-line": {
+        "scroll_beyond_last_line": {
           "description": "The end of a file can be in the middle of the window.",
           "type": "boolean"
         },
-        "close-brackets": {
+        "close_brackets": {
           "description": "A bracket or a quote is written with its other half.",
           "type": "boolean"
         },
-        "format-on-save": {
+        "format_on_save": {
           "description": "By the language server, when it can do it.",
           "type": "boolean"
         },
-        "autosave-delay": {
+        "autosave_delay": {
           "description": "Milliseconds after the last letter, 0 is never. It does not format, and it never writes over what another program has written.",
           "type": "integer",
           "minimum": 0,
@@ -109,17 +109,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "font-family": {
+        "font_family": {
           "description": "Empty is that of the editor.",
           "type": "string"
         },
-        "font-size": {
+        "font_size": {
           "description": "0 is that of the editor.",
           "type": "number",
           "minimum": 0,
           "maximum": 72
         },
-        "line-height": {
+        "line_height": {
           "description": "Times the height of the font. With more than 1 the lines of frames do not join.",
           "type": "number",
           "minimum": 1,
@@ -131,15 +131,15 @@
           "minimum": 0,
           "maximum": 64
         },
-        "cursor-blink": {
+        "cursor_blink": {
           "description": "A program can say otherwise.",
           "type": "boolean"
         },
-        "hide-mouse-while-typing": {
+        "hide_mouse_while_typing": {
           "description": "It is back once it moves.",
           "type": "boolean"
         },
-        "click-moves-cursor": {
+        "click_moves_cursor": {
           "description": "A click into the command that you write takes the cursor there. It needs a shell that is integrated with the terminal.",
           "type": "boolean"
         },
@@ -149,7 +149,7 @@
           "minimum": 0,
           "maximum": 1000000
         },
-        "notify-after-seconds": {
+        "notify_after_seconds": {
           "description": "A command or a task that ran at least so many seconds sends a notification of macOS when you are elsewhere, 0 never. A command needs a shell that is integrated with the terminal.",
           "type": "integer",
           "minimum": 0,
@@ -165,32 +165,32 @@
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "bold-color": {
+        "bold_color": {
           "description": "Of one that has no colour of its own.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "cursor-color": {
+        "cursor_color": {
           "description": "The colour of the cursor.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "cursor-text": {
+        "cursor_text": {
           "description": "The colour of the character under the cursor.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "selection-foreground": {
+        "selection_foreground": {
           "description": "The colour of a selected text.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "selection-background": {
+        "selection_background": {
           "description": "What is behind a selected text.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
-        "split-color": {
+        "split_color": {
           "description": "The colour of the line between two terminals.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
@@ -209,7 +209,7 @@
           "description": "The program of new terminals. Empty is your login shell.",
           "type": "string"
         },
-        "shell-arguments": {
+        "shell_arguments": {
           "description": "Between spaces. They are for the shell above, your login shell has its own.",
           "type": "array",
           "items": {
@@ -222,7 +222,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "left-out": {
+        "left_out": {
           "description": "What the tree, the list of files and the search do not have, as in .gitignore, between spaces.",
           "type": "array",
           "items": {
@@ -239,9 +239,44 @@
           "description": "The full path of the program. Empty is the one that is found. It holds from the next start of Aigent when Claude runs already.",
           "type": "string"
         },
-        "default-preset": {
+        "default_preset": {
           "description": "What a new thread starts with. Empty is the last model and effort, and the mode that asks.",
           "type": "string"
+        },
+        "profiles": {
+          "description": "Folders of Claude Code, each with its account and its conversations, and the presets that are offered there. A new thread is made under one of them, workflows run under the first one. Without them there is only the usual folder, ~/.claude or that of CLAUDE_CONFIG_DIR.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "config_dir"
+            ],
+            "properties": {
+              "name": {
+                "description": "What is in the menu of a new thread, each profile has another.",
+                "type": "string",
+                "minLength": 1
+              },
+              "config_dir": {
+                "description": "The whole path of the folder of Claude Code, or one that begins with ~/.",
+                "type": "string",
+                "minLength": 1
+              },
+              "default_preset": {
+                "description": "What a new thread of the profile starts with. Without it that of [claude] holds, empty is none.",
+                "type": "string"
+              },
+              "presets": {
+                "description": "The names of the presets that are offered in the profile. Without them it is all of them.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         },
         "presets": {
           "description": "Named choices of model, effort and mode, and a text for the system prompt. Each is a button below the message. Those that you write in settings.toml take the place of the default ones.",

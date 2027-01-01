@@ -33,6 +33,17 @@ impl Home {
         settings: ClaudeSettings,
         folders: Option<Folders>,
     ) -> Self {
+        Self::open_over(path, environment, settings, None, folders)
+    }
+
+    /// The same over a file of the user with the settings.
+    pub fn open_over(
+        path: &Path,
+        environment: Environment,
+        settings: ClaudeSettings,
+        chosen: Option<Arc<dyn settings::Files>>,
+        folders: Option<Folders>,
+    ) -> Self {
         let database = Database::open(path).unwrap();
         let records = Records::new(database.clone());
         let pages =
@@ -47,7 +58,7 @@ impl Home {
         );
         let talks = LocalConversations::open(Setup {
             settings,
-            chosen: None,
+            chosen,
             environment,
             database: database.clone(),
             worktrees: worktrees.clone(),

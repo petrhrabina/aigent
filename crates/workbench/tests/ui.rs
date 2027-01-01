@@ -872,7 +872,6 @@ fn the_icons_of_the_rail_switch_and_hide_the_panel(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Some(Panel::Search));
     // No place has been asked for.
     assert_eq!(test.count("References", cx), 0);
-    assert_eq!(test.count("profile-switcher", cx), 1);
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }

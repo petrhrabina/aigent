@@ -17,8 +17,8 @@ use workspace::{Workspace, WorkspaceId};
 
 use crate::{
     Attention, ChatOption, ClaudeState, Conversations, Decision, Error, News,
-    Preset, Profile, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus,
-    attention, begins_anew, home,
+    Preset, Profile, ProfileId, SendMode, Thread, ThreadDetail, ThreadId,
+    ThreadStatus, attention, begins_anew, home,
 };
 
 /// The changes of a conversation are gathered for this long, so a streamed answer is drawn 33 times a second
@@ -92,6 +92,17 @@ struct Open {
     is_stale: bool,
 }
 
+/// Why the lists of the workspaces out of sight are read.
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    /// The user wants to go there.
+    Asked,
+    /// Nobody has read them yet.
+    Unknown,
+    /// There are other profiles now.
+    Changed,
+}
+
 /// A reading of a list that runs.
 struct Reading {
     /// Another reading of the same list takes the place of this one.
@@ -100,12 +111,11 @@ struct Reading {
     heard: Vec<Thread>,
 }
 
-/// The threads of the workspaces under one profile. One of them is in sight.
+/// The threads of the workspaces, of all profiles. One of the workspaces is in sight.
 pub struct Threads {
     conversations: Arc<dyn Conversations>,
     profiles: Loadable<Vec<Profile>, Error>,
     reading_profiles: Option<Task<()>>,
-    profile: Option<Profile>,
     /// The one in sight.
     workspace: Option<Workspace>,
     /// All of them, as [`Self::know`] was told.
@@ -128,8 +138,8 @@ pub struct Threads {
     /// The last conversation that was open in each workspace out of sight, so that it is here at once after a
     /// return.
     left: HashMap<WorkspaceId, ThreadDetail>,
-    /// What a new thread starts with.
-    preset: Option<Preset>,
+    /// What the settings say of the profiles and the presets.
+    settings: settings::ClaudeSettings,
     /// Those whose Claude starts.
     starting: HashMap<ThreadId, Task<()>>,
     /// The messages that are being written and wait for their pause.
@@ -157,7 +167,6 @@ impl Threads {
             conversations,
             profiles: Loadable::Loading,
             reading_profiles: None,
-            profile: None,
             workspace: None,
             workspaces: Vec::new(),
             repositories: HashMap::new(),
@@ -169,7 +178,7 @@ impl Threads {
             looking_elsewhere: None,
             open: Open::default(),
             left: HashMap::new(),
-            preset: None,
+            settings: settings::Settings::default().claude,
             starting: HashMap::new(),
             drafts: HashMap::new(),
         };
@@ -199,16 +208,18 @@ impl Threads {
         self.list().items().iter().find(|it| it.id == *id)
     }
 
-    /// The accounts of Claude Code.
+    /// Those that a thread can be made under, by the order of the user.
     #[must_use]
     pub fn profiles(&self) -> &Loadable<Vec<Profile>, Error> {
         &self.profiles
     }
 
-    /// The one whose threads are here.
+    /// What the user calls the profile of the thread, `None` when there is no other one to tell it from.
     #[must_use]
-    pub fn profile(&self) -> Option<&Profile> {
-        self.profile.as_ref()
+    pub fn profile_of<'a>(&self, thread: &'a Thread) -> Option<&'a str> {
+        let profiles = self.profiles.items();
+        let is_only = matches!(profiles, [only] if only.id == thread.profile);
+        (!profiles.is_empty() && !is_only).then(|| thread.profile.as_str())
     }
 
     /// The threads of the other workspaces, of those whose list was read. See [`Self::look_elsewhere`].
@@ -363,18 +374,6 @@ impl Threads {
         }
     }
 
-    /// Shows the threads of another account.
-    pub fn select(&mut self, profile: Profile, cx: &mut Context<Self>) {
-        note("select profile", &profile.id);
-        self.profile = Some(profile);
-        self.repositories.clear();
-        self.lists.clear();
-        self.readings.clear();
-        self.left.clear();
-        self.looking_elsewhere = None;
-        self.begin_anew(cx);
-    }
-
     fn begin_anew(&mut self, cx: &mut Context<Self>) {
         self.listing = None;
         self.open(None, cx);
@@ -446,9 +445,6 @@ impl Threads {
     /// Puts the thread into the list of the repository, in place of what was known of it. A list that was not
     /// read stays so, as one with a single thread would pass for a whole one. Says whether a list has changed.
     fn put(&mut self, owner: &WorkspaceId, thread: &Thread) -> bool {
-        if self.profile.as_ref().map(|it| &it.id) != Some(&thread.profile) {
-            return false;
-        }
         if let Some(reading) = self.readings.get_mut(owner) {
             reading.heard.retain(|it| it.id != thread.id);
             reading.heard.push(thread.clone());
@@ -501,11 +497,6 @@ impl Threads {
                     cx.emit(Event::Failed { what, error });
                 }
                 this.profiles = read.into();
-                if this.profile.is_none() {
-                    this.profile = this.profiles.items().first().cloned();
-                    this.read_list(cx);
-                    this.look_around(cx);
-                }
                 cx.notify();
             });
         }));
@@ -548,21 +539,18 @@ impl Threads {
 
     /// Reads the list again. The old one stays in sight meanwhile, unless it has failed.
     pub fn read_list(&mut self, cx: &mut Context<Self>) {
-        let profile = self.profile.as_ref().map(|it| it.id.clone());
-        let owner = self.workspace.as_ref().map(|it| it.owner().clone());
-        let (Some(owner), Some(profile)) = (owner, profile) else {
+        let Some(workspace) = &self.workspace else {
             return;
         };
+        let owner = workspace.owner().clone();
         if self.list().error().is_some() {
             self.repositories.remove(&owner);
             self.divide(&owner);
         }
         let number = self.begin_reading(&owner);
-        let params = format!("{owner}, profile {profile}");
-        let asked = owner.clone();
-        let reading = self.ask(false, "threads", params, cx, move |it| {
-            it.threads(&asked, &profile)
-        });
+        let (params, asked) = (owner.to_string(), owner.clone());
+        let reading =
+            self.ask(false, "threads", params, cx, move |it| it.threads(&asked));
         self.listing = Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             update(&this, cx, |this, cx| {
@@ -590,7 +578,7 @@ impl Threads {
     pub fn look_elsewhere(&mut self, cx: &mut Context<Self>) {
         let others = self.other_repositories();
         let others = others.map(|it| it.id.clone()).collect();
-        self.looking_elsewhere = Some(Self::read_others(others, true, cx));
+        self.looking_elsewhere = Some(Self::read_others(others, Why::Asked, cx));
     }
 
     /// Forgets the lists of repositories that are gone, and reads those of the others that nobody has read yet.
@@ -608,29 +596,28 @@ impl Threads {
             .other_repositories()
             .filter(|it| !it.missing && !self.repositories.contains_key(&it.id));
         let unknown = unknown.map(|it| it.id.clone()).collect();
-        self.looking_around = Some(Self::read_others(unknown, false, cx));
+        self.looking_around = Some(Self::read_others(unknown, Why::Unknown, cx));
     }
 
     /// Reads the lists one after another. Of a failure the user gets to know only when they have asked.
     fn read_others(
         repositories: Vec<WorkspaceId>,
-        is_asked: bool,
+        why: Why,
         cx: &Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
             for owner in repositories {
                 let mut begun = None;
                 update(&this, cx, |this, cx| {
-                    let Some(profile) = &this.profile else { return };
                     let shown = this.workspace.as_ref().map(Workspace::owner);
                     // Another reading can have brought it meanwhile.
                     if shown == Some(&owner)
-                        || !is_asked && this.repositories.contains_key(&owner)
+                        || why == Why::Unknown
+                            && this.repositories.contains_key(&owner)
                     {
                         return;
                     }
-                    let (asked, profile) = (owner.clone(), profile.id.clone());
-                    let params = format!("{asked}, profile {profile}");
+                    let (params, asked) = (owner.to_string(), owner.clone());
                     let number = this.begin_reading(&owner);
                     // A failure is a part of the answer, as it is not always a problem.
                     let reading = this.ask(
@@ -638,7 +625,7 @@ impl Threads {
                         "threads_elsewhere",
                         params,
                         cx,
-                        move |it| Ok(it.threads(&asked, &profile)),
+                        move |it| Ok(it.threads(&asked)),
                     );
                     begun = Some((number, reading));
                 });
@@ -647,7 +634,7 @@ impl Threads {
                 };
                 let Ok(read) = reading.await else { continue };
                 update(&this, cx, |this, cx| {
-                    this.take_other(&owner, number, read, is_asked, cx);
+                    this.take_other(&owner, number, read, why == Why::Asked, cx);
                 });
             }
         })
@@ -799,24 +786,35 @@ impl Threads {
 
     // Threads
 
-    /// What each thread that is made from now on starts with, `None` is as the last one was.
-    pub fn set_preset(&mut self, preset: Option<Preset>) {
-        self.preset = preset;
+    /// What each thread that is made from now on starts with. With other profiles the lists are read again, those
+    /// that are in sight stay meanwhile.
+    pub fn set_settings(
+        &mut self,
+        settings: &settings::ClaudeSettings,
+        cx: &mut Context<Self>,
+    ) {
+        let before = std::mem::replace(&mut self.settings, settings.clone());
+        if before.profiles != self.settings.profiles {
+            self.read_profiles(cx);
+            self.read_list(cx);
+            let others = self.other_repositories().filter(|it| !it.missing);
+            let others = others.map(|it| it.id.clone()).collect();
+            self.looking_around = Some(Self::read_others(others, Why::Changed, cx));
+        }
     }
 
-    /// How the log calls it, its text is private.
-    fn preset_name(&self) -> String {
-        let name = self.preset.as_ref().map(|it| it.name.as_str());
-        name.map_or_default(|it| format!(", preset {it}"))
-    }
-
-    /// Makes a thread in the folder of the workspace. It is told of by [`Event::Made`].
-    pub fn add(&mut self, cx: &mut Context<Self>) {
+    /// Makes a thread in the folder of the workspace, under the first profile when it is not said under which. It
+    /// is told of by [`Event::Made`].
+    pub fn add(&mut self, profile: Option<&ProfileId>, cx: &mut Context<Self>) {
         note("create thread", "");
-        let made = self.place().map(|(workspace, profile)| {
-            let params =
-                format!("{workspace}, profile {profile}{}", self.preset_name());
-            let preset = self.preset.clone();
+        let made = self.place(profile).map(|(workspace, profile)| {
+            let preset = self.settings.preset_of_new_in(profile.as_str()).cloned();
+            // Its text is private, the log has only the name.
+            let name = preset.as_ref().map(|it| format!(", preset {}", it.name));
+            let params = format!(
+                "{workspace}, profile {profile}{}",
+                name.unwrap_or_default()
+            );
             let call = move |it: &dyn Conversations| {
                 it.add(&workspace, &profile, preset.as_ref())
             };
@@ -825,9 +823,15 @@ impl Threads {
         self.make("The thread was not created", "create_thread", made, cx);
     }
 
-    /// Where a new thread belongs.
-    fn place(&self) -> Option<(WorkspaceId, crate::ProfileId)> {
-        let profile = self.profile.as_ref()?.id.clone();
+    /// Where a new thread belongs. A profile that is gone gives way to the first one.
+    fn place(
+        &self,
+        profile: Option<&ProfileId>,
+    ) -> Option<(WorkspaceId, ProfileId)> {
+        let mut profiles = self.profiles.items().iter().map(|it| &it.id);
+        let first = profiles.clone().next()?;
+        let wanted = profiles.find(|it| Some(*it) == profile);
+        let profile = wanted.unwrap_or(first).clone();
         Some((self.workspace.as_ref()?.id.clone(), profile))
     }
 
@@ -949,8 +953,11 @@ impl Threads {
         let size = text.len();
         note("send message", format!("{thread}, {mode:?}, {size} bytes"));
         if begins_anew(&text) {
+            let detail = self.open.detail.ready();
+            let same = detail.filter(|it| it.thread.id == thread);
+            let profile = same.map(|it| it.thread.profile.clone());
             self.keep_draft(thread, String::new(), cx);
-            self.add(cx);
+            self.add(profile.as_ref(), cx);
             return Task::ready(Ok(()));
         }
         // What was kept of it is no longer a draft.

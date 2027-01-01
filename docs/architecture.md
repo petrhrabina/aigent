@@ -19,7 +19,7 @@ přístup k datům i živý stav. Vzorem je Zed, jeho kód se ale nekopíruje, j
 | Draft | `workflow::Draft`: workflow otevřené v editoru, žije jako jeho záložka (`TabKind::Workflow`) |
 | View | co ukazuje záložka stránky (`window::View`): přehled, projekt, stránka dokumentace, workflow, problémy, nastavení |
 | Root | worktree nebo hlavní složka, nad kterou pracují nástroje. Následuje otevřený thread, záložka souboru má vlastní `cwd` |
-| Preset | pojmenovaná volba modelu, úsilí a režimu Clauda. Účet je `thread::Profile` |
+| Preset | pojmenovaná volba modelu, úsilí a režimu Clauda. Profil je složka Claude Code a její presety, v threadech `thread::Profile` |
 
 ## Jedna část
 

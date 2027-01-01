@@ -293,17 +293,30 @@ fn an_open_file_with_a_server_rests(cx: &mut TestAppContext) {
     test.press("end", cx);
     test.pass_a_while(cx);
     test.expect_rest(cx);
-    let before = test.draws.get();
-    cx.update_window(test.window, |_, window, cx| window.input("m", cx))
-        .unwrap();
-    for _ in 0..10 {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.run_until_parked();
+    let drawn = |cx: &mut TestAppContext| {
+        let before = test.draws.get();
+        cx.update_window(test.window, |_, window, cx| window.input("m", cx))
+            .unwrap();
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        test.draws.get() - before
+    };
+    // The kit colours the file with the letter only when it has read it in 2 ms of real time. On a busy computer
+    // it can be late, and then the colours are one more draw. So another letter can show that it is not more.
+    let mut seen = Vec::new();
+    while seen.len() < 10 && !seen.last().is_some_and(|it| (1..=9).contains(it)) {
+        if !seen.is_empty() {
+            test.press("backspace", cx);
+            test.pass_a_while(cx);
+            test.expect_rest(cx);
+        }
+        seen.push(drawn(cx));
     }
-    let drawn = test.draws.get() - before;
     assert!(
-        (1..=9).contains(&drawn),
-        "one letter was drawn {drawn} times"
+        seen.last().is_some_and(|it| (1..=9).contains(it)),
+        "one letter was drawn so many times: {seen:?}"
     );
     test.expect_rest(cx);
     test.capture.expect_errors(&[]);

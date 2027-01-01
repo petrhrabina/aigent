@@ -6,13 +6,14 @@ use gpui_kit::component::{
     ActiveTheme, Icon, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Rems,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, div,
-    rems,
+    Anchor, AnyElement, App, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Rems, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window, div, rems,
 };
 use loadable::Loadable;
 use thread::{Thread, ThreadStatus, attention};
@@ -94,19 +95,57 @@ impl Workbench {
             .child(self.thread_strip.draw("thread-tabs", "Threads", tabs, cx))
             .children(failed)
             .children(others)
-            .child(
-                Button::new("new-thread")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Plus)
-                    .tooltip("New thread")
-                    .mx_1()
-                    .flex_shrink_0()
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(NewThread), cx);
-                    }),
-            )
+            .child(new_thread(&self.state, cx))
     }
+}
+
+/// With more profiles the user says under which one the thread is to be.
+fn new_thread(state: &Entity<WindowState>, cx: &App) -> AnyElement {
+    let threads = state.read(cx).threads().map(|it| it.read(cx));
+    let profiles = threads.map_or(&[][..], |it| it.profiles().items());
+    let has_more = profiles.len() > 1;
+    let button = Button::new("new-thread")
+        .ghost()
+        .xsmall()
+        .icon(IconName::Plus)
+        .mx_1()
+        .flex_shrink_0()
+        .tooltip(if has_more {
+            "New thread of a profile"
+        } else {
+            "New thread"
+        });
+    if !has_more {
+        return button
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(NewThread), cx);
+            })
+            .into_any_element();
+    }
+    let (state, profiles) = (state.clone(), profiles.to_vec());
+    button
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let menu = menu.scrollable(true);
+            profiles
+                .iter()
+                .enumerate()
+                .fold(menu, |menu, (at, profile)| {
+                    let (state, id) = (state.clone(), profile.id.clone());
+                    let item = PopupMenuItem::new(profile.name.clone());
+                    // The key makes one of the first profile.
+                    let item = if at == 0 {
+                        item.action(Box::new(NewThread))
+                    } else {
+                        item
+                    };
+                    menu.item(item.on_click(move |_, _, cx| {
+                        state.update(cx, |state, cx| {
+                            state.create_thread_of(&id, cx);
+                        });
+                    }))
+                })
+        })
+        .into_any_element()
 }
 
 fn thread_tab(
@@ -119,9 +158,15 @@ fn thread_tab(
     let can_archive =
         !matches!(thread.status, ThreadStatus::Working | ThreadStatus::Waiting);
     let title = SharedString::from(thread.title.clone());
+    let threads = state.read(cx).threads().map(|it| it.read(cx));
+    let profile = threads.and_then(|it| it.profile_of(thread));
+    let tip = profile.map_or_else(
+        || title.clone(),
+        |profile| format!("{title} – {profile}").into(),
+    );
     let look = Look {
         id: format!("thread-tab-{}", thread.id).into(),
-        name: title.clone(),
+        name: title,
         icon: None,
         trouble: None,
         attention: attention([thread]),
@@ -153,7 +198,7 @@ fn thread_tab(
                     }),
             )
         })
-        .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(move |_, _, cx| {
             opening.update(cx, |state, cx| state.toggle_thread(opened.clone(), cx));
         })
