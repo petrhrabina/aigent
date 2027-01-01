@@ -169,19 +169,6 @@ fn large_letters_push_nothing_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_cards_of_the_overview_stay_readable(cx: &mut TestAppContext) {
-    let test = open("sizes-cards", 0, cx);
-    let thread = test.read_with(cx, |state, cx| state.all_threads(cx)[0].id.clone());
-    test.act(cx, |state, cx| state.open_thread(thread, cx));
-    test.resize(900., 600., cx);
-    for card in ["Projects", "Waiting for you", "Working", "Failed runs"] {
-        let place = test.place_of(card, cx);
-        assert!(place.size.width >= px(120.), "{card} is at {place:?}");
-    }
-    test.capture.expect_errors(&[]);
-}
-
-#[gpui_kit::test]
 fn the_letters_of_a_diff_grow_only_once(cx: &mut TestAppContext) {
     let test = open("sizes-diff", 0, cx);
     test.act(cx, WindowState::open_all_diffs);

@@ -8,7 +8,8 @@ use std::error::Error;
 use thread::ThreadStatus;
 use thread_view::thread_icon;
 use window::{View, WindowState};
-use workflow::{Run, State};
+use workflow::Run;
+use workflow_view::run_icon;
 use worktree::Worktree;
 
 use gpui_kit::prelude::FluentBuilder;
@@ -146,20 +147,13 @@ pub(crate) fn run_item(
     state: &Entity<WindowState>,
     cx: &App,
 ) -> SidebarMenuItem {
-    let theme = cx.theme();
-    let color = match run.state {
-        State::Running | State::Waiting => theme.info,
-        State::Done => theme.success,
-        State::Failed => theme.danger,
-        State::Cancelled => theme.warning,
-    };
     let id = run.id.clone();
     let is_open = matches!(state.read(cx).view, View::Workflow(_))
         && state.read(cx).open_run_id(cx) == Some(&id);
     let ago = ui::ago(run.started);
     let item = SidebarMenuItem::new(run.workflow.name.clone())
         .id(SharedString::from(id.to_string()))
-        .icon(Icon::new(assets::IconName::Workflow).text_color(color))
+        .icon(run_icon(run.state, cx))
         .suffix(move |_, cx| {
             div()
                 .text_xs()

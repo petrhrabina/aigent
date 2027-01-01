@@ -7318,13 +7318,11 @@ version = "0.4.6"
 dependencies = [
  "gpui-kit",
  "loadable",
- "project",
  "project_view",
- "thread",
  "thread_view",
  "ui",
  "window",
- "workflow",
+ "workflow_view",
  "workspace",
 ]
 
@@ -9640,6 +9638,7 @@ dependencies = [
  "ui",
  "window",
  "workflow",
+ "workflow_view",
  "workspace",
  "worktree",
 ]

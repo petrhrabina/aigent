@@ -88,6 +88,10 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         })
         .detach();
     }),
+    // `main` writes a message and opens the menu.
+    ("thread-ways-to-send", 0, |state, cx| {
+        open_thread(state, ThreadStatus::Working, cx);
+    }),
     ("thread-idle", 0, |state, cx| {
         open_thread(state, ThreadStatus::Idle, cx);
     }),
@@ -1301,6 +1305,16 @@ fn main() {
                     state.close_terminal(id, cx);
                 });
             });
+        }
+        if name == "thread-ways-to-send" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.input("And add a header", cx);
+                window.draw(cx).clear(cx);
+                window.click("ways-to-send", cx);
+            })
+            .expect("the window is still open");
         }
         if let Some(items) = items_of(name) {
             give_items(&mut cx, window, &state, &world, items);
