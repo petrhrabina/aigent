@@ -11,7 +11,7 @@ use workflow::{
 };
 use worktree::WorktreeId;
 
-use crate::support::{World, end_of, shape, text, wait};
+use crate::support::{World, end_of, shape, start, text, wait};
 
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -26,10 +26,9 @@ fn agent(says: &str) -> Value {
     }] })
 }
 
-fn new_run(world: &World, workflow: &WorkflowId) -> NewRun {
+fn new_run(workflow: &WorkflowId) -> NewRun {
     NewRun {
         workflow: workflow.clone(),
-        project: world.project(),
         worktree: None,
         input: None,
         max_cost_usd: 1.0,
@@ -54,7 +53,7 @@ fn a_workflow_is_saved_run_and_archived() {
     let world = world();
     let engine = world.open();
     let mut news = engine.changed();
-    let workspace = &world.owner.workspace;
+    let workspace = &world.workspace;
     let bricks = engine.bricks();
     let bricks: Vec<_> = bricks
         .iter()
@@ -64,10 +63,15 @@ fn a_workflow_is_saved_run_and_archived() {
 
     let mut definition = agent(r#"json {"title":"Crash"}"#);
     definition["steps"][0]["output"] = json!("nothing");
-    let problem = engine.check(&world.owner, &definition).unwrap().remove(0);
+    let problem = engine
+        .check(&world.workspace, &definition)
+        .unwrap()
+        .remove(0);
     let told = "The step ticket: output: there is no schema nothing";
     assert_eq!(problem.to_string(), told);
-    let refused = engine.save(&world.owner, None, &definition).unwrap_err();
+    let refused = engine
+        .save(&world.workspace, None, &definition)
+        .unwrap_err();
     assert!(matches!(refused, Error::CannotRun(_)), "{refused}");
     assert!(refused.to_string().contains(told), "{refused}");
 
@@ -90,12 +94,12 @@ fn a_workflow_is_saved_run_and_archived() {
 
     let in_worktree = NewRun {
         worktree: Some(WorktreeId::new("w")),
-        ..new_run(&world, &id)
+        ..new_run(&id)
     };
     let error = engine.start(&in_worktree).unwrap_err();
     let is_unknown = matches!(error, Error::Worktree(worktree::Error::Unknown(_)));
     assert!(is_unknown, "{error}");
-    let run = world.start(&engine, &id);
+    let run = start(&engine, &id);
     let ended = end_of(&engine, &run);
     assert_eq!((ended.state, ended.failure()), (State::Done, None));
     assert_eq!(ended.steps[0].output, Some(json!({ "title": "Crash" })));
@@ -125,12 +129,12 @@ fn a_workflow_is_saved_run_and_archived() {
 fn the_end_of_the_application_ends_its_runs() {
     let world = world();
     let engine = world.open();
-    let run = world.start(&engine, &world.save(&engine, &agent("hold on")));
+    let run = start(&engine, &world.save(&engine, &agent("hold on")));
     wait(&engine, &run, |it| it.steps[0].state == State::Running);
     let busy = engine.busy();
     assert_eq!((busy.len(), busy[0].name.as_str()), (1, "Research"));
     let known = (&busy[0].run, &busy[0].workspace);
-    assert_eq!(known, (&run, &world.owner.workspace));
+    assert_eq!(known, (&run, &world.workspace));
     engine.end();
     assert_eq!(engine.busy(), []);
     let ended = engine.run(&run).unwrap();
@@ -144,7 +148,7 @@ fn the_end_of_the_application_ends_its_runs() {
 fn the_detail_of_an_agent_is_read_from_what_was_said() {
     let world = world();
     let engine = world.open();
-    let run = world.start(
+    let run = start(
         &engine,
         &world.save(&engine, &agent(r#"json {"title":"Crash"}"#)),
     );
@@ -216,6 +220,6 @@ fn the_detail_of_an_agent_is_read_from_what_was_said() {
     };
     assert_eq!(read.steps[0].calls[0].tokens, spent);
     // The list does not read files.
-    let listed = engine.runs(&world.owner.workspace).unwrap().items.remove(0);
+    let listed = engine.runs(&world.workspace).unwrap().items.remove(0);
     assert_eq!(listed.steps[0].calls[0].tools, [] as [ToolCall; 0]);
 }

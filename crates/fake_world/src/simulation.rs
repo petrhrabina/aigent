@@ -8,10 +8,9 @@ pub(crate) mod written;
 use std::sync::Arc;
 use std::time::Duration;
 
-use project::ProjectId;
 use serde_json::Value;
 use workflow::Definition;
-use workflow::{Call, State, StepRun, Workflow};
+use workflow::{Call, State, StepRun, Workflow, WorkflowId};
 
 use script::{Script, StepScript};
 
@@ -42,20 +41,22 @@ impl Simulation {
         })
     }
 
-    /// A workflow that somebody has saved.
-    pub fn of(
-        id: &str,
-        project: Option<ProjectId>,
-        written: &Value,
-        definition: &Definition,
-    ) -> Self {
-        let script = written::script_of(id, definition);
+    pub(crate) fn with_id(self, id: String) -> Self {
         let workflow = Workflow {
-            project,
-            ..script.workflow()
+            id: WorkflowId::new(id),
+            ..self.workflow.as_ref().clone()
         };
         Self {
             workflow: Arc::new(workflow),
+            ..self
+        }
+    }
+
+    /// A workflow that somebody has saved.
+    pub fn of(id: &str, written: &Value, definition: &Definition) -> Self {
+        let script = written::script_of(id, definition);
+        Self {
+            workflow: Arc::new(script.workflow()),
             definition: Arc::new(written.clone()),
             script,
         }

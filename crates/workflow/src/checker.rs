@@ -1,6 +1,5 @@
 //! The check of workflows without an engine, for a world where none of them really runs.
 
-use record::Owner;
 use serde_json::Value;
 use workspace::WorkspaceId;
 
@@ -9,7 +8,7 @@ use crate::{
     brick::{Brick, Bricks, Plan, Work, Wrong},
     check::{check, joints},
     definition::Definition,
-    fetch,
+    fetch, given,
 };
 
 /// A brick that can only be written down.
@@ -33,7 +32,7 @@ impl Brick for OnPaper {
 }
 
 /// Knows the bricks of the engine and says the same as it, but for the pages that an agent reads: here
-/// each of them is taken for a right one.
+/// each of them with a right name is there.
 pub struct Checker {
     bricks: Bricks,
 }
@@ -70,12 +69,17 @@ impl Checker {
         schema: impl Fn(&str) -> Option<Value>,
     ) -> Result<Definition, Vec<Problem>> {
         // It matters only to pages.
-        let owner = Owner {
-            workspace: WorkspaceId::new(""),
-            project: None,
-        };
-        let checked = check(definition, &owner, &self.bricks, schema);
+        let workspace = WorkspaceId::new("");
+        let checked = check(definition, &workspace, &self.bricks, schema);
         checked.map(|it| it.definition)
+    }
+
+    /// The names of the pages in the input of a run by its schema, with the default ones put in.
+    #[must_use]
+    pub fn pages(schema: &Value, input: &mut Value) -> Vec<String> {
+        given::fill(schema, input);
+        let pages = given::pages_in(schema, input).into_iter();
+        pages.map(|(_, name)| name).collect()
     }
 
     /// From which others each step can take its input.

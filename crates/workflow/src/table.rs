@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use db::{Changed, Database};
 use project::ProjectId;
-use record::Owner;
 use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use workspace::WorkspaceId;
 use worktree::WorktreeId;
@@ -23,7 +23,7 @@ const RUNS: &str = "runs";
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct WorkflowRow {
     pub(crate) id: WorkflowId,
-    pub(crate) owner: Owner,
+    pub(crate) workspace: WorkspaceId,
     pub(crate) name: String,
     pub(crate) definition: Value,
 }
@@ -34,7 +34,8 @@ pub(crate) struct RunRow {
     /// It can be gone since, or have another definition.
     pub(crate) workflow: WorkflowId,
     pub(crate) workspace: WorkspaceId,
-    pub(crate) project: ProjectId,
+    /// Only old runs have one.
+    pub(crate) project: Option<ProjectId>,
     pub(crate) worktree: Option<WorktreeId>,
     pub(crate) name: String,
     /// The workflow as it was when the run began.
@@ -60,8 +61,7 @@ pub(crate) struct StepRow {
     pub(crate) error: Option<String>,
 }
 
-const WORKFLOW: &str =
-    "SELECT id, workspace, project, name, definition FROM workflow";
+const WORKFLOW: &str = "SELECT id, workspace, name, definition FROM workflow";
 const RUN: &str =
     "SELECT id, workflow, workspace, project, worktree, name, definition,
                        input, state, started, ended, archived FROM run";
@@ -76,27 +76,26 @@ impl Table {
         let row = workflow.clone();
         self.0.write(move |it| {
             let changed = it.execute(
-                "INSERT INTO workflow (id, workspace, project, name, definition)
-                 SELECT ?1, id, ?3, ?4, ?5 FROM workspace WHERE id = ?2
-                 ON CONFLICT (id) DO UPDATE SET project = excluded.project,
+                "INSERT INTO workflow (id, workspace, name, definition)
+                 SELECT ?1, id, ?3, ?4 FROM workspace WHERE id = ?2
+                 ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name, definition = excluded.definition
                  WHERE workspace = excluded.workspace",
                 params![
                     row.id.as_str(),
-                    row.owner.workspace.as_str(),
-                    row.owner.project.as_ref().map(ProjectId::as_str),
+                    row.workspace.as_str(),
                     row.name,
                     row.definition.to_string(),
                 ],
             )?;
             if changed == 0 {
-                return Err(Error::NoWorkspace(row.owner.workspace));
+                return Err(Error::NoWorkspace(row.workspace));
             }
             Ok(())
         })
     }
 
-    /// Those of the workspace and of its projects, by their names.
+    /// Those of the workspace, by their names.
     pub(crate) fn workflows(
         &self,
         workspace: &WorkspaceId,
@@ -131,20 +130,25 @@ impl Table {
         })
     }
 
-    /// Adds a run that begins, with all its steps.
-    pub(crate) fn add_run(&self, run: &RunRow) -> Result<(), Error> {
+    /// Adds a run that begins, with all its steps and the pages that it is given.
+    pub(crate) fn add_run(
+        &self,
+        run: &RunRow,
+        pages: &BTreeMap<String, String>,
+    ) -> Result<(), Error> {
         let row = run.clone();
+        let pages = (!pages.is_empty()).then(|| json!(pages).to_string());
         self.0.write(move |it| {
             let count = it.execute(
                 "INSERT INTO run (id, workflow, workspace, project, worktree, name, definition,
-                                  input, state, started, ended, archived)
-                 SELECT ?1, ?2, id, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+                                  input, state, started, ended, archived, pages)
+                 SELECT ?1, ?2, id, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13
                  FROM workspace WHERE id = ?3",
                 params![
                     row.id.as_str(),
                     row.workflow.as_str(),
                     row.workspace.as_str(),
-                    row.project.as_str(),
+                    row.project.as_ref().map(ProjectId::as_str),
                     row.worktree.as_ref().map(WorktreeId::as_str),
                     row.name,
                     row.definition.to_string(),
@@ -153,6 +157,7 @@ impl Table {
                     milliseconds(row.started),
                     row.ended.map(milliseconds),
                     row.is_archived,
+                    pages,
                 ],
             )?;
             if count == 0 {
@@ -271,7 +276,7 @@ impl Table {
         })?)
     }
 
-    /// The runs of all projects, the newest first, the archived ones too. Their steps have no outputs,
+    /// The runs of the workspace, the newest first, the archived ones too. Their steps have no outputs,
     /// those can be large and only [`Table::run`] reads them.
     pub(crate) fn runs(
         &self,
@@ -391,12 +396,9 @@ fn steps_sql(output: &str) -> String {
 fn workflow(row: &Row) -> rusqlite::Result<WorkflowRow> {
     Ok(WorkflowRow {
         id: WorkflowId::new(row.get::<_, String>(0)?),
-        owner: Owner {
-            workspace: WorkspaceId::new(row.get::<_, String>(1)?),
-            project: row.get::<_, Option<String>>(2)?.map(ProjectId::new),
-        },
-        name: row.get(3)?,
-        definition: json(4, &row.get::<_, String>(4)?)?,
+        workspace: WorkspaceId::new(row.get::<_, String>(1)?),
+        name: row.get(2)?,
+        definition: json_at(3, &row.get::<_, String>(3)?)?,
     })
 }
 
@@ -405,10 +407,10 @@ fn run(row: &Row) -> rusqlite::Result<RunRow> {
         id: RunId::new(row.get::<_, String>(0)?),
         workflow: WorkflowId::new(row.get::<_, String>(1)?),
         workspace: WorkspaceId::new(row.get::<_, String>(2)?),
-        project: ProjectId::new(row.get::<_, String>(3)?),
+        project: row.get::<_, Option<String>>(3)?.map(ProjectId::new),
         worktree: row.get::<_, Option<String>>(4)?.map(WorktreeId::new),
         name: row.get(5)?,
-        definition: json(6, &row.get::<_, String>(6)?)?,
+        definition: json_at(6, &row.get::<_, String>(6)?)?,
         input: optional_json(row, 7)?,
         state: state(row, 8)?,
         started: time(row.get(9)?),
@@ -455,10 +457,10 @@ fn state(row: &Row, column: usize) -> rusqlite::Result<State> {
 
 fn optional_json(row: &Row, column: usize) -> rusqlite::Result<Option<Value>> {
     let text: Option<String> = row.get(column)?;
-    text.map(|text| json(column, &text)).transpose()
+    text.map(|text| json_at(column, &text)).transpose()
 }
 
-fn json(column: usize, text: &str) -> rusqlite::Result<Value> {
+fn json_at(column: usize, text: &str) -> rusqlite::Result<Value> {
     serde_json::from_str(text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error.into())
     })

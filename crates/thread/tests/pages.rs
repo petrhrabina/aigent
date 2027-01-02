@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use worktree::{New, Store as _, Worktree};
+use worktree::{New, Store as _};
 
 use ::thread::{
     ClaudeSettings, Conversations as _, ProfileId, SendMode, ThreadId, ThreadStatus,
@@ -169,14 +169,18 @@ impl Test {
         self.home.projects.add(&main, name, "").unwrap().id
     }
 
-    fn worktree(&self, project: ProjectId) -> Worktree {
+    /// A worktree that is open as a workspace.
+    fn open_worktree(&self) -> WorkspaceId {
+        let main = self.home.workspaces.find(&self.workspace).unwrap().cwd;
         let new = New {
-            project,
+            main: main.clone(),
             branch: "cakes".into(),
             from: None,
             folder: None,
         };
-        self.home.worktrees.add(&new).unwrap()
+        let cwd = self.home.worktrees.add(&new).unwrap().cwd;
+        let open = self.home.workspaces.add_worktree(&cwd, &main);
+        open.unwrap().id
     }
 
     /// Asks again only after it was said that the list is another.
@@ -191,6 +195,15 @@ impl Test {
 }
 
 impl Test {
+    /// A thread in the window.
+    fn new_thread(&self, workspace: &WorkspaceId) -> ThreadId {
+        let talks = &self.home.talks;
+        let profile = ProfileId::new("main");
+        let thread = talks.add(workspace, &profile, None).unwrap().id;
+        talks.watch(Some(&thread));
+        thread
+    }
+
     /// What Claude says to a message, which is a command of the stand-in.
     fn ask(&self, thread: &ThreadId, message: &str) -> String {
         self.home
@@ -215,8 +228,8 @@ impl Test {
     }
 }
 
-#[test]
-fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread() {
+/// Opens the window over a repository, with the stand-in for Claude.
+fn open_with_claude(world: &World) -> Test {
     for variable in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"] {
         #[expect(
             unsafe_code,
@@ -228,8 +241,6 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
             std::env::set_var(variable, "/dev/null");
         };
     }
-    let world = World::with_prices();
-    world.write("pages/long.mdx", &"A line of a long page.\n\n".repeat(3000));
     let main = world.root.join("app");
     let mut options = git2::RepositoryInitOptions::new();
     options.initial_head("main");
@@ -243,17 +254,17 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
 
     let claude = StandIn::new(world.root.join("bin"));
     let settings = claude.settings(&world.root.join("claude"));
-    let test = world.open(settings);
+    world.open(settings)
+}
+
+#[test]
+fn claude_reads_the_pages_of_the_workspace_by_tools() {
+    let world = World::with_prices();
+    world.write("pages/long.mdx", &"A line of a long page.\n\n".repeat(3000));
+    let test = open_with_claude(&world);
     test.write_price(None, "Apple");
     test.wait_for_titles(&test.scope(), &["long", "Prices"]);
-    let profile = ProfileId::new("main");
-    let thread = test
-        .home
-        .talks
-        .add(&test.workspace, &profile, None)
-        .unwrap()
-        .id;
-    test.home.talks.watch(Some(&thread));
+    let thread = test.new_thread(&test.workspace);
 
     // Exactly these need no permission.
     assert_eq!(
@@ -284,7 +295,7 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
         test.ask(&thread, r#"tool read_page {"page":"projects/prices.mdx"}"#);
     assert_eq!(
         nowhere,
-        "The page projects/prices.mdx does not exist (error)"
+        "projects/prices.mdx names no project, as projects/<project>/<page>.mdx does, list_pages says which there are (error)"
     );
     let long = test.ask(&thread, r#"tool read_page {"page":"long.mdx"}"#);
     assert!(long.contains("This is not all"), "{}", long.len());
@@ -295,35 +306,59 @@ fn claude_reads_pages_by_tools_for_the_workspace_and_the_project_of_its_thread()
     );
     let nothing = test.ask(&thread, r#"tool search_pages {"query":"pear"}"#);
     assert_eq!(nothing, "No page has these words.");
+}
 
-    // The same conversation, moved to a project.
-    let project = test.project("Shop");
-    let scope = Scope::Project(project.clone());
-    test.write_price(Some(&project), "Cake");
-    test.wait_for_titles(&scope, &["Prices"]);
-    test.home.talks.move_to(&thread, Some(&project)).unwrap();
+#[test]
+fn claude_reads_the_pages_of_all_projects_that_are_not_put_away() {
+    let world = World::with_prices();
+    let test = open_with_claude(&world);
+    test.write_price(None, "Apple");
+    test.wait_for_titles(&test.scope(), &["Prices"]);
+    let thread = test.new_thread(&test.workspace);
+
+    let (shop, office) = (test.project("Shop"), test.project("Back/front Ž"));
+    let old = test.project("Old");
+    for (project, name) in [(&shop, "Cake"), (&office, "Chair"), (&old, "Radio")] {
+        test.write_price(Some(project), name);
+        test.wait_for_titles(&Scope::Project(project.clone()), &["Prices"]);
+    }
+    test.home.projects.set_archived(&old, true).unwrap();
     let list = test.ask(&thread, "tool list_pages {}");
+    assert!(list.starts_with("# Workspace\n\n- `prices.mdx`"), "{list}");
+    for of_project in [
+        "# Project Shop\n\n- `projects/Shop/prices.mdx` Prices",
+        "# Project Back/front Ž\n\n- `projects/Back%2Ffront Ž/prices.mdx` Prices",
+    ] {
+        assert!(list.contains(of_project), "{list}");
+    }
+    assert!(!list.contains("Old"), "{list}");
+    let read = |page: &str| {
+        let input = json!({ "page": page });
+        test.ask(&thread, &format!("tool read_page {input}"))
+    };
+    for (page, own, other) in [
+        ("projects/Shop/prices.mdx", "Cake", "Chair"),
+        ("projects/Back%2Ffront Ž/prices.mdx", "Chair", "Cake"),
+    ] {
+        let page = read(page);
+        assert!(page.contains(own) && !page.contains(other), "{page}");
+        assert!(!page.contains("Apple"), "{page}");
+    }
+    let archived = read("projects/Old/prices.mdx");
+    assert!(archived.contains("no project Old"), "{archived}");
+    let search = |query: &str| {
+        let input = json!({ "query": query });
+        test.ask(&thread, &format!("tool search_pages {input}"))
+    };
+    let found = search("chair");
     assert!(
-        list.ends_with("# Project Shop\n\n- `projects/prices.mdx` Prices"),
-        "{list}"
+        found.starts_with("- `projects/Back%2Ffront Ž/prices.mdx` Prices\n"),
+        "{found}"
     );
-    let read = r#"tool read_page {"page":"projects/prices.mdx"}"#;
-    let page = test.ask(&thread, read);
-    assert!(page.contains("Cake") && !page.contains("Apple"), "{page}");
+    assert_eq!(search("radio"), "No page has these words.");
 
-    // In a worktree the project is that of the worktree.
-    let worktree = test.worktree(project).id;
-    let inner = test
-        .home
-        .talks
-        .of_worktree(&test.workspace, &worktree, &profile, None)
-        .unwrap();
-    test.home.talks.watch(Some(&inner.id));
-    let list = test.ask(&inner.id, "tool list_pages {}");
-    assert!(list.contains("# Project Shop"), "{list}");
-    let main = test.home.workspaces.find(&test.workspace).unwrap().cwd;
-    let worktrees = &test.home.worktrees;
-    worktrees.assign(&main, &worktree, None).unwrap();
-    let list = test.ask(&inner.id, "tool list_pages {}");
-    assert!(!list.contains("Project"), "{list}");
+    // A thread in a worktree has the same ones.
+    let worktree = test.open_worktree();
+    let inner = test.new_thread(&worktree);
+    assert_eq!(test.ask(&inner, "tool list_pages {}"), list);
 }

@@ -1,8 +1,11 @@
 //! The conversations of the Claude Code of the person.
 
 use std::cmp::Reverse;
-use std::path::Path;
+use std::collections::HashSet;
+use std::panic::resume_unwind;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::{self, ScopedJoinHandle};
 use std::time::{Duration, SystemTime};
 
 use claude_agent::{Claude, Page};
@@ -12,27 +15,27 @@ use futures::future::join_all;
 use git::Patch;
 use loadable::Listing;
 use page::LocalPages;
-use parking_lot::Mutex;
 use process::Environment;
-use project::ProjectId;
 use serde_json::json;
 use transcript::FileEdit;
 use uuid::Uuid;
 use workspace::WorkspaceId;
-use worktree::{WorktreeId, repository};
+use worktree::repository;
 
+use crate::accounts::{Account, Known, profile_over};
 use crate::choices::sdk_mode;
 use crate::claude::within;
 use crate::presets::choices_of;
 use crate::shared::{
-    CALL, READING, Shared, changed, not_changed, offered, option_name,
+    CALL, OnDisk, READING, Shared, account_of, changed, gone_or, not_changed,
+    offered, option_name, store_title,
 };
 use crate::table::Meta;
 use crate::talk::{NEW_THREAD, Talk};
 use crate::{
     ChatOption, ChatOptions, ClaudeSettings, Conversations, Decision, Error, News,
     Preset, Profile, ProfileId, SendMode, Thread, ThreadDetail, ThreadId,
-    begins_anew, checked_title, main_thread,
+    begins_anew, checked_title,
 };
 
 /// How long Claude may take to stop. Then it is closed, a stop has to work always.
@@ -54,14 +57,11 @@ pub struct Setup {
     pub pages: Option<Arc<LocalPages>>,
 }
 
-/// Conversations of Claude Code on this computer. One Claude serves all of them. It starts with the first
-/// use, and ends with this.
+/// Conversations of Claude Code on this computer. One Claude serves all those of one folder of Claude Code. It
+/// starts with the first use, and ends with this.
 pub struct LocalConversations {
     shared: Arc<Shared>,
     workspaces: workspace::LocalStore,
-    projects: project::LocalStore,
-    /// Held while the main thread of a worktree is looked for and made.
-    making: Mutex<()>,
 }
 
 impl LocalConversations {
@@ -71,36 +71,31 @@ impl LocalConversations {
     ///
     /// Fails when the system does not give a thread that closes idle sessions.
     pub fn open(setup: Setup) -> Result<Self, Error> {
-        let (workspaces, projects) = (
-            workspace::LocalStore::new(setup.database.clone()),
-            project::LocalStore::new(setup.database.clone()),
-        );
+        let workspaces = workspace::LocalStore::new(setup.database.clone());
         Ok(Self {
             shared: Shared::start(setup)?,
             workspaces,
-            projects,
-            making: Mutex::default(),
         })
     }
 
-    /// Gives the same Claude to who is no thread. That call waits for its start.
+    /// Gives the Claude of the first profile to who is no thread. That call waits for its start.
     pub fn claude(
         &self,
     ) -> impl Fn() -> Result<Claude, Error> + Send + Sync + use<> {
         let shared = self.shared.clone();
         move || {
-            let claude = shared.account.claude();
+            let claude = shared.accounts.first().claude();
             claude.map_err(|it| it.told("Claude cannot be asked"))
         }
     }
 
-    /// The threads of the workspace over the folder `cwd`, also those of the other worktrees of its
+    /// The threads of the repository over the main folder `cwd`, also those of the other worktrees of its
     /// repository, and of those that are gone, the last used first.
     fn list(
         &self,
         workspace: &WorkspaceId,
         cwd: &Path,
-    ) -> Result<Vec<Thread>, Error> {
+    ) -> Result<Listing<Thread, Error>, Error> {
         let known = self.shared.worktrees.folders(cwd)?;
         // Claude Code itself looks only to the worktrees that git has now.
         let now = repository::list(cwd).unwrap_or_else(|error| {
@@ -112,30 +107,60 @@ impl LocalConversations {
         let gone = known.iter().filter(|it| !is_now(&it.cwd));
         let mut folders = vec![cwd.to_path_buf()];
         folders.extend(gone.map(|it| it.cwd.clone()));
-        let stored = self.shared.account.call(READING, move |claude| {
-            let lists = folders.iter().map(|folder| {
-                let conversations = claude.conversations(folder.clone());
-                async move { conversations.list(Page::default()).await }
-            });
-            let lists = join_all(lists);
-            async move {
-                let lists = lists.await.into_iter();
-                let lists = lists.collect::<claude_agent::Result<Vec<_>>>()?;
-                Ok(lists.into_iter().flatten().collect::<Vec<_>>())
-            }
-        });
-        let stored = stored.map_err(|it| it.told("The threads cannot be loaded"))?;
         let metas = self.shared.table.metas()?;
-        self.shared
-            .take_over(workspace, cwd, &stored, metas, &known);
-        self.shared.keep_folders(workspace, cwd, &known);
-        let talks = self.shared.talks_of(workspace);
+        let is_here = |it: &Meta| {
+            it.cwd == cwd
+                || it.workspace.as_ref() == Some(workspace)
+                || known.iter().any(|folder| folder.cwd == it.cwd)
+        };
+        let profiles = self.shared.accounts.known();
+        let accounts = self.accounts_of(
+            workspace,
+            &profiles,
+            metas.iter().filter(|it| is_here(it)),
+        );
+        let (on_disk, problems) = read_all(&accounts, &folders, &profiles)?;
+        let shared = &self.shared;
+        shared.take_over(workspace, cwd, &on_disk, metas, is_here, &profiles);
+        shared.keep_folders(workspace, cwd, &known, &now);
+        let talks = shared.talks_of(workspace);
         let mut threads: Vec<_> = talks
             .iter()
             .map(|it| it.state.lock().thread.clone())
             .collect();
         threads.sort_by_key(|it| Reverse(it.modified));
-        Ok(threads)
+        // That of an account without a profile was needed only for this.
+        shared.wake_keeper();
+        Ok(Listing {
+            items: threads,
+            problems,
+        })
+    }
+
+    /// Where the threads of the repository can be: the accounts of the profiles, and those without one that some
+    /// thread is known to be of.
+    fn accounts_of<'a>(
+        &self,
+        workspace: &WorkspaceId,
+        profiles: &[Known],
+        metas: impl Iterator<Item = &'a Meta>,
+    ) -> Vec<Arc<Account>> {
+        let of_profiles = profiles.iter().map(|it| it.folder.clone());
+        let talks = self.shared.talks_of(workspace);
+        let of_talks = talks.iter().map(|it| account_of(it).folder.clone());
+        let of_metas = metas.filter_map(|it| it.config_dir.clone());
+        let mut folders: Vec<_> = of_profiles.collect();
+        for folder in of_talks.chain(of_metas) {
+            if !folders.contains(&folder) && folder.is_dir() {
+                folders.push(folder);
+            }
+        }
+        let accounts = folders.iter().map(|it| self.shared.accounts.over(it));
+        let mut accounts: Vec<Arc<Account>> = accounts.collect();
+        // More profiles can be over one.
+        let mut seen = HashSet::new();
+        accounts.retain(|it| seen.insert(it.folder.clone()));
+        accounts
     }
 
     /// A new thread in the folder. One that nobody has written anything to is given again, so that they
@@ -144,15 +169,18 @@ impl LocalConversations {
         &self,
         workspace: &WorkspaceId,
         cwd: &Path,
+        profile: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
-        let options = self.options_of_new(preset)?;
+        let account = self.shared.accounts.of(profile)?;
+        let options = options_of_new(&account, preset)?;
         for talk in self.shared.talks_of(workspace) {
             let (is_free, is_same) = {
                 let state = talk.state.lock();
                 let is_free = state.is_blank()
-                    && !state.is_placed
                     && !state.thread.archived
+                    && state.thread.profile == *profile
+                    && state.account.folder == account.folder
                     && state.thread.cwd == cwd;
                 (is_free, state.made_with.as_ref() == preset)
             };
@@ -184,27 +212,14 @@ impl LocalConversations {
             title: NEW_THREAD.to_string(),
             created: now,
             modified: now,
-            ..Shared::blank(id, cwd)
+            ..Shared::blank(id, cwd, profile.clone())
         };
-        let talk = self.shared.add(workspace, thread.clone(), true);
+        let talk = self.shared.add(workspace, thread.clone(), account, true);
         let mut state = talk.state.lock();
+        state.made_under = Some(profile.clone());
         state.options = options;
         state.made_with = preset.cloned();
         Ok(thread)
-    }
-
-    /// What the preset does not name is as without it. What Claude does not offer is told when it starts.
-    fn options_of_new(&self, preset: Option<&Preset>) -> Result<ChatOptions, Error> {
-        let choices = self.shared.choices.lock().clone();
-        let mut options = choices.for_new();
-        let Some(preset) = preset else {
-            return Ok(options);
-        };
-        for option in choices_of(preset) {
-            options = changed(options, &option, &choices.models)?;
-        }
-        options.system.clone_from(&preset.system);
-        Ok(options)
     }
 
     /// Chooses one thing. [`Talk::opening`] has to be held: a Claude that is just starting was told of the
@@ -215,7 +230,8 @@ impl LocalConversations {
         option: &ChatOption,
         is_checked: bool,
     ) -> Result<(), Error> {
-        let models = self.shared.choices.lock().models.clone();
+        let account = account_of(talk);
+        let models = account.choices().models;
         let (session, before) = {
             let state = talk.state.lock();
             (state.session.clone(), state.options.clone())
@@ -255,12 +271,96 @@ impl LocalConversations {
         self.shared
             .change(talk, |state| state.choose(options.clone(), is_mode));
         if !is_mode {
-            self.shared.know(|known| {
+            account.know(|known| {
                 (known.model, known.effort) = (options.model, options.effort);
             });
         }
         Ok(())
     }
+}
+
+/// What the preset does not name is as without it. What Claude does not offer is told when it starts.
+fn options_of_new(
+    account: &Account,
+    preset: Option<&Preset>,
+) -> Result<ChatOptions, Error> {
+    let choices = account.choices();
+    let mut options = choices.for_new();
+    let Some(preset) = preset else {
+        return Ok(options);
+    };
+    for option in choices_of(preset) {
+        options = changed(options, &option, &choices.models)?;
+    }
+    options.system.clone_from(&preset.system);
+    Ok(options)
+}
+
+/// Reads the conversations of these folders from all the accounts at once. It fails only when none of them can be
+/// read.
+fn read_all(
+    accounts: &[Arc<Account>],
+    folders: &[PathBuf],
+    profiles: &[Known],
+) -> Result<(OnDisk, Vec<Error>), Error> {
+    let stored = |account: &Account| {
+        account.call(READING, |claude| {
+            let lists = folders.iter().map(|folder| {
+                let conversations = claude.conversations(folder.clone());
+                async move { conversations.list(Page::default()).await }
+            });
+            let lists = join_all(lists);
+            async move {
+                let lists = lists.await.into_iter();
+                let lists = lists.collect::<claude_agent::Result<Vec<_>>>()?;
+                Ok(lists.into_iter().flatten().collect::<Vec<_>>())
+            }
+        })
+    };
+    let read: Vec<_> = match accounts {
+        [account] => vec![stored(account)],
+        accounts => thread::scope(|scope| {
+            let stored = &stored;
+            let readings: Vec<_> = accounts
+                .iter()
+                .map(|account| scope.spawn(move || stored(account)))
+                .collect();
+            let read = readings.into_iter().map(ScopedJoinHandle::join);
+            read.map(|it| it.unwrap_or_else(|panic| resume_unwind(panic)))
+                .collect()
+        }),
+    };
+    let (mut on_disk, mut problems) = (OnDisk::default(), Vec::new());
+    for (account, stored) in accounts.iter().zip(read) {
+        match stored {
+            Ok(stored) => {
+                on_disk.read.insert(account.folder.clone());
+                for conversation in stored {
+                    let copies = on_disk
+                        .conversations
+                        .entry(conversation.session_id.clone())
+                        .or_default();
+                    copies.push((account.clone(), conversation));
+                }
+            }
+            Err(fault) => {
+                let profile = profile_over(profiles, None, &account.folder);
+                let what = if accounts.len() > 1 {
+                    format!("The threads of the profile {profile} cannot be loaded")
+                } else {
+                    "The threads cannot be loaded".to_string()
+                };
+                problems.push(fault.told(&what));
+            }
+        }
+    }
+    if on_disk.read.is_empty()
+        && let Some(error) = problems.first()
+    {
+        return Err(error.clone());
+    }
+    on_disk.is_whole = problems.is_empty();
+    Ok((on_disk, problems))
 }
 
 impl Conversations for LocalConversations {
@@ -269,47 +369,28 @@ impl Conversations for LocalConversations {
     }
 
     fn profiles(&self) -> Result<Vec<Profile>, Error> {
-        Ok(vec![self.shared.account.profile()])
+        let known = self.shared.accounts.known().into_iter();
+        // The settings can have changed, so that some account has no profile any more.
+        self.shared.wake_keeper();
+        Ok(known.map(|it| it.profile).collect())
     }
 
     fn threads(
         &self,
         workspace: &WorkspaceId,
-        _: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error> {
-        let cwd = self.workspaces.find(workspace)?.cwd;
-        Ok(self.list(workspace, &cwd)?.into())
+        let of = self.workspaces.find(workspace)?;
+        self.list(of.owner(), &of.main)
     }
 
     fn add(
         &self,
         workspace: &WorkspaceId,
-        _: &ProfileId,
+        profile: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
-        let cwd = self.workspaces.find(workspace)?.cwd;
-        self.make(workspace, &cwd, preset)
-    }
-
-    fn of_worktree(
-        &self,
-        workspace: &WorkspaceId,
-        id: &WorktreeId,
-        _: &ProfileId,
-        preset: Option<&Preset>,
-    ) -> Result<Thread, Error> {
-        let row = self.workspaces.find(workspace)?;
-        let worktree = self.shared.worktrees.find(&row.cwd, id)?;
-        // Two clicks are to make one thread.
-        let _one = self.making.lock();
-        let known = self.list(&row.id, &row.cwd)?;
-        if let Some(thread) = main_thread(&worktree, &known) {
-            return Ok(thread.clone());
-        }
-        if worktree.missing {
-            return Err(Error::NoWorktreeFolder);
-        }
-        self.make(&row.id, &worktree.cwd, preset)
+        let of = self.workspaces.find(workspace)?;
+        self.make(of.owner(), &of.cwd, profile, preset)
     }
 
     fn patch(
@@ -324,7 +405,7 @@ impl Conversations for LocalConversations {
     fn read(&self, id: &ThreadId) -> Result<ThreadDetail, Error> {
         let talk = self.shared.talk(id)?;
         self.shared.read(&talk)?;
-        let models = self.shared.choices.lock().models.clone();
+        let models = account_of(&talk).choices().models;
         Ok(talk.state.lock().detail(models))
     }
 
@@ -332,7 +413,7 @@ impl Conversations for LocalConversations {
         let title = checked_title(title)?.to_string();
         let talk = self.shared.talk(id)?;
         if !talk.state.lock().is_new {
-            self.shared.store_title(id, &title)?;
+            store_title(&talk, &title)?;
         }
         self.shared.change(&talk, |state| {
             state.title_to_give = state.is_new.then(|| title.clone());
@@ -352,7 +433,7 @@ impl Conversations for LocalConversations {
         }
         if !is_new {
             let conversation = id.to_string();
-            let done = self.shared.account.call(CALL, move |claude| {
+            let done = account_of(&talk).call(CALL, move |claude| {
                 let (conversations, id) =
                     (claude.conversations(None), conversation.clone());
                 async move {
@@ -363,9 +444,7 @@ impl Conversations for LocalConversations {
                     }
                 }
             });
-            done.map_err(|it| {
-                self.shared.gone_or(id, it, "The archive was not changed")
-            })?;
+            done.map_err(|it| gone_or(&talk, it, "The archive was not changed"))?;
         }
         let session = self.shared.change(&talk, |state| {
             state.thread.archived = is_archived;
@@ -376,36 +455,6 @@ impl Conversations for LocalConversations {
         if is_blank && is_archived {
             self.shared.talks.lock().remove(id);
         }
-        Ok(())
-    }
-
-    fn move_to(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let talk = self.shared.talk(id)?;
-        if let Some(project) = project {
-            let workspace = talk.state.lock().workspace.clone();
-            let main = self.projects.find(project)?.main;
-            if self.workspaces.find(&workspace)?.cwd != main {
-                return Err(Error::Elsewhere);
-            }
-        }
-        {
-            // The user is to know when it is not kept.
-            let _saving = talk.saving.lock();
-            let meta = Meta {
-                project: project.cloned(),
-                is_placed: true,
-                ..talk.state.lock().meta()
-            };
-            self.shared.table.set(&meta)?;
-        }
-        self.shared.change(&talk, |state| {
-            state.is_placed = true;
-            state.thread.project = project.cloned();
-        });
         Ok(())
     }
 

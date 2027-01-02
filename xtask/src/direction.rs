@@ -29,8 +29,6 @@ enum Step {
     World,
     /// The drawing of one part: `*_view`.
     View,
-    /// The drawing of a part that has rows of others in it: `project_view`.
-    Page,
     /// Put together from views: `sidebar`, `overview`.
     Panel,
     /// The shell of the window: `workbench`.
@@ -45,7 +43,6 @@ impl Step {
             "ui" => Self::Look,
             "window" => Self::State,
             "fake_world" => Self::World,
-            "project_view" => Self::Page,
             "sidebar" | "overview" => Self::Panel,
             "workbench" => Self::Shell,
             "app" => Self::App,
@@ -154,21 +151,21 @@ mod tests {
     }
 
     #[test]
-    fn the_state_of_the_window_joins_the_parts_and_a_page_has_rows_of_others() {
+    fn the_state_of_the_window_joins_the_parts_and_a_panel_has_rows_of_others() {
         let faults = faults_in(&[
             ("git", &["window"]),
             ("ui", &["window"]),
             ("window", &["git"]),
             ("fake_world", &["git", "window"]),
-            ("thread_view", &["window", "ui", "project_view"]),
-            ("project_view", &["thread_view", "window"]),
-            ("overview", &["project_view", "thread_view"]),
+            ("thread_view", &["window", "ui", "overview"]),
+            ("workflow_view", &["window"]),
+            ("overview", &["workflow_view", "thread_view"]),
         ]);
         assert_eq!(
             faults,
             [
                 "crate-direction git window",
-                "crate-direction thread_view project_view",
+                "crate-direction thread_view overview",
                 "crate-direction ui window",
             ]
         );

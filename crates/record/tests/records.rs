@@ -369,7 +369,7 @@ fn who_listens_hears_of_each_change_that_a_page_can_see() {
     assert_eq!(news(), [change(&["price_list"], None)]);
 
     world.workspaces().rename(&shop.workspace, "Shop").unwrap();
-    world.workspaces().move_to(&shop.workspace, 0).unwrap();
+    world.workspaces().shift(&shop.workspace, true).unwrap();
     assert_eq!(news(), vec![change(&["workspaces"], None); 2]);
     world.workspaces().remove(&shop.workspace).unwrap();
     let all = change(

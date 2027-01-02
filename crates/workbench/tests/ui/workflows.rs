@@ -9,7 +9,6 @@ use std::thread;
 
 use diagnostics::capture_all_threads;
 use gpui_kit::{ElementId, SharedString, size};
-use record::Owner;
 use serde_json::{Value, json};
 use window::LocalParts;
 use window::Notice;
@@ -377,11 +376,7 @@ fn what_the_form_does_not_know_survives_a_save(cx: &mut TestAppContext) {
     // A name in the body that no input has is a problem, so it is another text.
     let mut definition = definition;
     definition["steps"][0]["settings"]["body"]["deep"][2]["a"] = json!("{b}");
-    let owner = Owner {
-        workspace,
-        project: None,
-    };
-    let id = test.world.save(&owner, None, &definition).unwrap();
+    let id = test.world.save(&workspace, None, &definition).unwrap();
     test.act(cx, |state, cx| state.edit_workflow(id.clone(), cx));
     test.click(("step", 0usize), cx);
     test.fill("settings/seconds", "20", cx);
@@ -561,4 +556,126 @@ fn a_run_that_goes_on_is_asked_about_before_the_end(cx: &mut TestAppContext) {
     assert!(told.borrow().contains(&"Statics is done".to_string()));
     test.act(cx, |state, cx| assert!(state.close_window(cx)));
     test.capture.expect_errors(&[]);
+}
+
+impl<B: 'static> Test<B> {
+    /// Looks for a page in the field and takes it.
+    fn choose_page(
+        &self,
+        field: &str,
+        words: &str,
+        page: &str,
+        cx: &mut TestAppContext,
+    ) {
+        self.click(id(field), cx);
+        self.write(words, cx);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        self.draw(cx);
+        assert_eq!(self.count_label(page, cx), 1, "{page}");
+        self.click_label(page, cx);
+    }
+}
+
+const REVIEW: &str = r#"json {"title":"Review","findings":[]}"#;
+
+/// A workflow that takes a page, as somebody has saved it.
+pub fn review() -> Value {
+    json!({ "name": "Code review", "input": "asked", "steps": [{
+        "id": "review", "brick": "agent", "from": ["run"], "input": "asked",
+        "output": "findings", "settings": { "instructions": REVIEW, "model": "haiku" }
+    }] })
+}
+
+#[gpui_kit::test]
+fn a_page_is_chosen_before_the_start(cx: &mut TestAppContext) {
+    let test = open("workflow-page", 0, cx);
+    test.enlarge(cx);
+    let workspace =
+        test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone());
+    let workflow = test.world.save(&workspace, None, &review()).unwrap();
+    test.act(cx, |state, cx| {
+        let workflows = state.workflows().unwrap().clone();
+        workflows.update(cx, |it, cx| it.show(Some(workspace.clone()), cx));
+    });
+    test.act(cx, |state, cx| state.ask_to_start(workflow.clone(), cx));
+    test.click("confirm-start", cx);
+    assert_eq!(test.count("start-error", cx), 1);
+
+    test.choose_page("start/page", "acp findings", "Remove ACP: Findings", cx);
+    // It can go away before the start.
+    let scope = test.read_with(cx, |state, cx| {
+        let mut projects = state.projects(cx).items().iter();
+        let project = projects.find(|it| it.name == "Remove ACP").unwrap();
+        page::Scope::Project(project.id.clone())
+    });
+    let broken = "<List query=\"select * from nowhere\"/>";
+    test.world
+        .write_template(&scope, "findings.mdx", Some(broken))
+        .unwrap();
+    test.click("confirm-start", cx);
+    let why = "The run cannot be given projects/Remove ACP/findings.mdx: no such table: nowhere";
+    assert_eq!(test.count_label(why, cx), 1);
+    assert_eq!(test.look_at_workflows(cx, Workflows::busy).len(), 0);
+    test.world
+        .write_template(&scope, "findings.mdx", Some("All is well"))
+        .unwrap();
+    test.draw(cx);
+    test.click("confirm-start", cx);
+    test.checked(cx);
+    assert_eq!(test.count("confirm-start", cx), 0);
+    let input =
+        test.look_at_workflows(cx, |it| it.open_run().unwrap().input.clone());
+    let expected = json!({ "page": "projects/Remove ACP/findings.mdx" });
+    assert_eq!(input, Some(expected));
+    test.capture.expect_errors(&[]);
+}
+
+/// A workflow from when a run had a project.
+#[gpui_kit::test]
+fn the_page_of_a_context_has_to_name_its_project(cx: &mut TestAppContext) {
+    let test = open("workflow-context", 0, cx);
+    test.enlarge(cx);
+    let workspace =
+        test.read(cx, |state| state.workspace.as_ref().unwrap().id.clone());
+    let mut definition = review();
+    definition["steps"][0]["settings"]["context"] =
+        json!([{ "page": "projects/Remove ACP/task.mdx" }]);
+    let workflow = test.world.save(&workspace, None, &definition).unwrap();
+    test.act(cx, |state, cx| state.edit_workflow(workflow.clone(), cx));
+    test.act(cx, |state, cx| {
+        let (number, draft) = state.active_draft(cx).unwrap();
+        let (key, step) = draft.steps().next().unwrap();
+        let mut settings = step["settings"].clone();
+        settings["context"][0]["page"] = json!("projects/findings.mdx");
+        let change = workflow::Change::SetStep(key, "settings", Some(settings));
+        let workflows = state.workflows().unwrap().clone();
+        workflows.update(cx, |it, cx| it.write(number, change, cx));
+    });
+    test.click(("step", 0usize), cx);
+    test.checked(cx);
+    let at_field = "settings/context/0/page!";
+    assert_eq!(test.count(id(at_field), cx), 1);
+    assert_eq!(
+        test.count_label("projects/findings.mdx", cx),
+        0,
+        "only its text"
+    );
+    test.click("save-workflow", cx);
+    assert!(test.is_unsaved(cx));
+    assert_eq!(test.world.definition(&workflow).unwrap(), definition);
+
+    test.choose_page(
+        "settings/context/0/page",
+        "remove findings",
+        "Remove ACP: Findings",
+        cx,
+    );
+    test.checked(cx);
+    assert_eq!(test.count(id(at_field), cx), 0);
+    // The button is under what the window has told of the first try.
+    test.press("cmd-s", cx);
+    assert!(!test.is_unsaved(cx));
+    definition["steps"][0]["settings"]["context"][0]["page"] =
+        json!("projects/Remove ACP/findings.mdx");
+    assert_eq!(test.world.definition(&workflow).unwrap(), definition);
 }

@@ -43,7 +43,6 @@ document_view
 diff_view
 thread_view
 workflow_view
-project_view
 page_view
 git_view
 search_view

@@ -1,4 +1,4 @@
-//! The example of `docs/workflows.md` is right.
+//! The examples of `docs/workflows.md` are right.
 
 use serde_json::Value;
 use workflow::Engine as _;
@@ -18,14 +18,18 @@ fn code_after(words: &str) -> &'static str {
 }
 
 #[test]
-fn the_example_can_run() {
-    let schemas = ["issue_ref", "issue", "findings"].map(|name| {
+fn the_examples_can_run() {
+    let names = ["issue_ref", "issue", "findings", "review_request"];
+    let schemas = names.map(|name| {
         let schema = code_after(&format!("Schéma `{name}.json`"));
         (name, serde_json::from_str(schema).unwrap())
     });
     let world = World::new(&schemas);
     world.page("rules", code_after("Šablona `rules.mdx`"));
     let engine = world.open();
-    let definition: Value = serde_json::from_str(code_after("## Příklad")).unwrap();
-    assert_eq!(engine.check(&world.owner, &definition).unwrap(), []);
+    for example in ["## Příklad\n", "## Příklad se stránkou projektu\n"] {
+        let definition: Value = serde_json::from_str(code_after(example)).unwrap();
+        assert_eq!(engine.check(&world.workspace, &definition).unwrap(), []);
+        world.save(&engine, &definition);
+    }
 }

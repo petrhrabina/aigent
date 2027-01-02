@@ -8,7 +8,7 @@ use std::time::Duration;
 use lsp::Severity;
 use page::Scope;
 use project::ProjectId;
-use thread::{Profile, ProfileId, ThreadStatus};
+use thread::ThreadStatus;
 use workspace::{Workspace, WorkspaceId};
 
 use crate::FakeWorld;
@@ -54,12 +54,6 @@ const ARCHIVED: [&str; 25] = [
 ];
 
 pub fn fill(world: &FakeWorld) {
-    for (id, name) in [("main", ".claude"), ("ftmo", ".claude-ftmo")] {
-        world.add_profile(Profile {
-            id: ProfileId::new(id),
-            name: name.to_string(),
-        });
-    }
     world.plugins().fill();
     aigent(world);
     builders(world);
@@ -84,6 +78,8 @@ fn workspace(
         name: name.to_string(),
         label: format!("~/code/{path}"),
         cwd: cwd.clone().into(),
+        main: cwd.clone().into(),
+        repository: None,
         missing: false,
     };
     world.set_files(&workspace.cwd, files);
@@ -105,73 +101,52 @@ fn real_pages(files: &Files, pages: &[(&str, &str)]) -> Vec<MockPage> {
 fn aigent_threads(
     world: &FakeWorld,
     aigent: &WorkspaceId,
-    rewrite: &ProjectId,
     [main, acp_cwd, mermaid_cwd]: [&str; 3],
 ) {
-    for (profile, cwd, link, title, status, age) in [
+    for (cwd, title, status, age) in [
         (
-            "main",
             acp_cwd,
-            None,
             "Find what still needs the crate acp",
             ThreadStatus::Waiting,
             2 * MINUTE,
         ),
         (
-            "main",
             mermaid_cwd,
-            None,
             "Vykreslování Mermaid diagramů v chatu",
             ThreadStatus::Working,
             MINUTE,
         ),
         (
-            "main",
             main,
-            None,
             "Obnovení session v projektu aigent",
             ThreadStatus::Failed,
             5 * HOUR,
         ),
         (
-            "main",
             main,
-            Some(rewrite),
             "Compare GPUI with Floem",
             ThreadStatus::Idle,
             8 * HOUR,
         ),
         (
-            "main",
             main,
-            None,
             "Dokument mdx-render.md", // spellchecker:disable-line
             ThreadStatus::Idle,
             20 * HOUR,
         ),
         (
-            "main",
             main,
-            None,
             "Thread with a locked archive",
             ThreadStatus::Idle,
             26 * HOUR,
         ),
-        (
-            "ftmo",
-            main,
-            None,
-            "Ověření session na PC",
-            ThreadStatus::Idle,
-            30 * HOUR,
-        ),
     ] {
-        world.add_thread(aigent, profile, cwd, link, title, status, age, false);
+        world.add_thread(aigent, cwd, title, status, age, false);
     }
     for (title, number) in ARCHIVED.into_iter().zip(1..) {
         let age = HOUR * (40 + number);
         let status = ThreadStatus::Idle;
-        world.add_thread(aigent, "main", main, None, title, status, age, true);
+        world.add_thread(aigent, main, title, status, age, true);
     }
 }
 
@@ -230,7 +205,7 @@ fn aigent(world: &FakeWorld) {
             "Draw the diagrams of an answer with the crate `mermaid`.",
         )],
     );
-    let rewrite = project(
+    project(
         world,
         &aigent,
         "Rewrite to GPUI",
@@ -246,12 +221,12 @@ fn aigent(world: &FakeWorld) {
     );
     world.archive_project_of_world(&macos);
 
-    let acp_cwd = world.add_worktree_of_world(&acp, "remove-acp", false);
-    let mermaid_cwd = world.add_worktree_of_world(&mermaid, "mermaid-chat", false);
-    world.add_worktree_of_world(&mermaid, "mermaid-first-try", true);
+    let acp_cwd = world.add_worktree_of_world(&main, "remove-acp", false);
+    let mermaid_cwd = world.add_worktree_of_world(&main, "mermaid-chat", false);
+    world.add_worktree_of_world(&main, "mermaid-first-try", true);
 
     let main = main.as_str();
-    aigent_threads(world, &aigent, &rewrite, [main, &acp_cwd, &mermaid_cwd]);
+    aigent_threads(world, &aigent, [main, &acp_cwd, &mermaid_cwd]);
 
     aigent_code(world, [main, &acp_cwd, &mermaid_cwd]);
 
@@ -405,47 +380,42 @@ fn builders(world: &FakeWorld) {
     let now = BUILDERS.known(page);
     let committed = before(now, &[edit]);
     world.add_change(Path::new(&main), page, Some(committed), Some(now));
-    let raycast = world.add_worktree_of_world(&interface, "less-raycast", false);
-    let mintlify = world.add_worktree_of_world(&interface, "remove-mintlify", false);
+    let raycast = world.add_worktree_of_world(&main, "less-raycast", false);
+    let mintlify = world.add_worktree_of_world(&main, "remove-mintlify", false);
     let main = main.as_str();
-    for (cwd, link, title, status, age) in [
+    for (cwd, title, status, age) in [
         (
             raycast.as_str(),
-            None,
             "Remove the workflows from Raycast",
             ThreadStatus::Idle,
             4 * HOUR,
         ),
         (
             &mintlify,
-            None,
             "Odebrání Mintlify a přechod na .aigent",
             ThreadStatus::Working,
             3 * MINUTE,
         ),
         (
             main,
-            Some(&interface),
             "Rozdělaná práce a přehled",
             ThreadStatus::Idle,
             50 * HOUR,
         ),
         (
             main,
-            None,
             "Errory v error.ts a modularita",
             ThreadStatus::Idle,
             9 * HOUR,
         ),
         (
             main,
-            None,
             "Složka builders/service v projektu ade",
             ThreadStatus::Idle,
             12 * HOUR,
         ),
     ] {
-        world.add_thread(&builders, "main", cwd, link, title, status, age, false);
+        world.add_thread(&builders, cwd, title, status, age, false);
     }
     // One of the threads is damaged, the others have to be shown all the same.
     world.damage_thread(&builders, "7c1f2a90.jsonl");
@@ -487,7 +457,7 @@ fn zed_fork(world: &FakeWorld) {
         &ZED_FORK,
         pages,
     );
-    let panel = project(
+    project(
         world,
         &fork,
         "Agent panel",
@@ -497,13 +467,13 @@ fn zed_fork(world: &FakeWorld) {
             "A conversation is easy to read while it runs.",
         )],
     );
-    let cwd = world.add_worktree_of_world(&panel, "commit-messages", false);
+    let cwd = world.add_worktree_of_world(&main, "commit-messages", false);
     for (cwd, title, age) in [
         (&cwd, "Generování commit messages přes Haiku", 7 * HOUR),
         (&main, "Merge the upstream", 31 * HOUR),
     ] {
         let status = ThreadStatus::Idle;
-        world.add_thread(&fork, "main", cwd, None, title, status, age, false);
+        world.add_thread(&fork, cwd, title, status, age, false);
     }
 }
 
@@ -512,7 +482,7 @@ fn gpui(world: &FakeWorld) {
     let pages = real_pages(&GPUI, &[("About the PoC", "CLAUDE.md")]);
     let (gpui, main) =
         workspace(world, ("ade/gpui", "main"), &["context"], &GPUI, pages);
-    let window = project(
+    project(
         world,
         &gpui,
         "Window of Aigent",
@@ -520,13 +490,23 @@ fn gpui(world: &FakeWorld) {
         vec![],
     );
     let (title, status) = ("Seznámení s projektem", ThreadStatus::Idle);
-    world.add_thread(&gpui, "main", &main, None, title, status, HOUR, false);
+    world.add_thread(&gpui, &main, title, status, HOUR, false);
 
-    // Made by Claude, nobody has put it in the project.
-    let cwd = world.add_worktree_of_world(&window, "chat-scroll", false);
-    world.take_from_project(&cwd);
+    // Made by Claude, and the user has it open.
+    let worktree = world.put_worktree(Path::new(&main), "chat-scroll", false);
     let title = "Scrolling of a long conversation";
-    world.add_thread(&gpui, "main", &cwd, None, title, status, 2 * HOUR, false);
+    let cwd = worktree.cwd.to_string_lossy();
+    world.add_thread(&gpui, &cwd, title, status, 2 * HOUR, false);
+    let open = Workspace {
+        id: WorkspaceId::new("chat-scroll"),
+        name: worktree.name,
+        label: "~/code/ade/gpui/.claude/worktrees/chat-scroll".to_string(),
+        cwd: worktree.cwd,
+        main: main.into(),
+        repository: Some(gpui),
+        missing: false,
+    };
+    world.add_workspace_of_world(open, &[]);
 }
 
 fn project(

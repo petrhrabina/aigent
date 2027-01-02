@@ -58,6 +58,7 @@ use thread::{Conversations, ThreadId, Threads};
 use workspace::Workspaces;
 use worktree::Worktrees;
 
+pub use actions::ShowProject;
 pub use data::{
     Answer, Data, Desk, EditorTab, FilePlace, Location, Panel, PanelSizes, Question,
     Reveal, RunningProgram, TabKind, ThrowAway, View, WindowPlace,
@@ -172,10 +173,13 @@ pub struct WindowState {
     preferences: Entity<Preferences>,
     /// The folders that were told of last.
     told_folders: Vec<PathBuf>,
+    /// The folder of the worktree that is being opened, and the thread that the user wants to see there.
+    opening: Option<(PathBuf, Option<ThreadId>)>,
 }
 
 impl EventEmitter<Notice> for WindowState {}
 impl EventEmitter<CloseWindow> for WindowState {}
+impl EventEmitter<ShowProject> for WindowState {}
 impl EventEmitter<StartAsked> for WindowState {}
 
 /// From outside the data can only be read, the methods of `WindowState` alone change them.
@@ -254,11 +258,8 @@ impl WindowState {
             cx.new(|cx| Documents::new(it, servers, cx))
         });
         Self::join(documents.as_ref(), Self::follow_documents, cx);
-        let symbols = cx.new(|_| Symbols::default());
-        cx.observe(&symbols, |this, _, cx| this.changed(cx))
-            .detach();
-        let places = cx.new(|_| Places::default());
-        cx.observe(&places, |this, _, cx| this.changed(cx)).detach();
+        let symbols = Self::redrawn_by::<Symbols>(cx);
+        let places = Self::redrawn_by::<Places>(cx);
 
         let mut state = Self {
             data: Data::restored(&layout),
@@ -292,13 +293,21 @@ impl WindowState {
             saving_layout: None,
             preferences,
             told_folders: Vec::new(),
+            opening: None,
         };
         state.use_autosave(cx);
-        state.use_preset(cx);
+        state.use_profiles(cx);
         if state.terminals.is_none() {
             state.data.is_bottom_open = false;
         }
         state
+    }
+
+    /// Makes a part that only draws the window anew when it changes.
+    fn redrawn_by<T: Default + 'static>(cx: &mut Context<Self>) -> Entity<T> {
+        let part = cx.new(|_| T::default());
+        cx.observe(&part, |this, _, cx| this.changed(cx)).detach();
+        part
     }
 
     /// Hears of a part, when the window has it.
@@ -336,28 +345,25 @@ impl WindowState {
 
     /// Whether there is something to show in the panel.
     #[must_use]
-    pub fn offers_panel(&self, panel: Panel) -> bool {
+    pub fn offers_panel(&self, panel: Panel, cx: &App) -> bool {
         match panel {
             Panel::Changes => self.offers_changes(),
             Panel::Search => self.offers_search(),
             Panel::FileExplorer => self.offers_explorer(),
-            Panel::Pages | Panel::ProjectPages => self.offers_pages(),
+            Panel::Pages => self.offers_pages(),
             Panel::Workflows => self.offers_workflows(),
-            Panel::Project => self.data.workspace.is_some(),
-            Panel::Places => self.offers_servers(),
-            Panel::Main => true,
+            Panel::Places => self.places.read(cx).is_listed(),
         }
     }
 
-    /// The panel that is in the sidebar. The selected one need not be offered, such as after a
-    /// switch to a workspace whose folder is gone.
+    /// The panel that is in sight. `None` when the user has hidden it, and when the selected one is not
+    /// offered, such as without a workspace.
     #[must_use]
-    pub fn shown_panel(&self) -> Panel {
-        if self.offers_panel(self.data.panel) {
-            self.data.panel
-        } else {
-            Panel::Main
-        }
+    pub fn shown_panel(&self, cx: &App) -> Option<Panel> {
+        let panel = self.data.panel;
+        let is_shown =
+            !self.data.is_sidebar_collapsed && self.offers_panel(panel, cx);
+        is_shown.then_some(panel)
     }
 
     /// The journal of problems, for the page that shows them.

@@ -19,7 +19,7 @@ use conversations::{Said, Stored, uuid};
 use home::Home;
 use process::Environment;
 use serde_json::json;
-use thread::{ClaudeSettings, Conversations as _, ProfileId, ThreadId};
+use thread::{ClaudeSettings, Conversations as _, ThreadId};
 use workspace::Store as _;
 
 const CONVERSATIONS: usize = 500;
@@ -79,9 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = root.join("aigent.db");
     let home = Home::open(&path, Environment::inherited(), settings, None);
     let workspace = home.workspaces.add(&cwd)?.id;
-    let profile = ProfileId::new("main");
     for what in ["The first list, with the start", "The second list"] {
-        let list = timed(what, || home.talks.threads(&workspace, &profile))?;
+        let list = timed(what, || home.talks.threads(&workspace))?;
         println!("  {} threads", list.items.len());
     }
     for id in &big {

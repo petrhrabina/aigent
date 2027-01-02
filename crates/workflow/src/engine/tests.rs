@@ -1,6 +1,6 @@
 //! How the engine goes through the steps, with bricks that do what the test wants.
 
-use std::{sync::mpsc, time::Instant};
+use std::{collections::BTreeMap, sync::mpsc, time::Instant};
 
 use serde_json::json;
 use tempfile::TempDir;
@@ -60,7 +60,7 @@ impl Brick for Act {
 struct Test {
     folder: TempDir,
     database: Database,
-    owner: Owner,
+    workspace: WorkspaceId,
     engine: LocalEngine,
     waiting: mpsc::Receiver<mpsc::Sender<()>>,
 }
@@ -79,7 +79,6 @@ fn engine_over(
         records: Records::new(database.clone()),
         worktrees: worktree::LocalStore::new(
             database.clone(),
-            project::LocalStore::new(database.clone()),
             workspace::LocalStore::new(database.clone()),
             fs::Watches::new().unwrap(),
             environment,
@@ -92,7 +91,14 @@ fn engine_over(
         claude: Arc::new(|| Err("No test asks Claude".to_string())),
         variables: Box::new(|_| None),
     };
-    let engine = LocalEngine::with_bricks(vec![Box::new(act)], setup);
+    let pages = Pages {
+        records: setup.records.clone(),
+        folder: setup.folders.pages.clone(),
+        workspaces: workspace::LocalStore::new(database.clone()),
+        projects: project::LocalStore::new(database.clone()),
+    };
+    let pages = Arc::new(pages);
+    let engine = LocalEngine::with_bricks(vec![Box::new(act)], pages, setup);
     (engine.unwrap(), waiting)
 }
 
@@ -109,10 +115,7 @@ impl Test {
             .unwrap();
         let (engine, waiting) = engine_over(folder.path(), &database);
         Self {
-            owner: Owner {
-                workspace: row.id,
-                project: None,
-            },
+            workspace: row.id,
             folder,
             database,
             engine,
@@ -130,14 +133,20 @@ impl Test {
             })
             .collect();
         let definition = json!({ "name": "Test", "steps": steps });
-        self.engine.keep(None, &self.owner, &definition).unwrap()
+        self.engine
+            .keep(None, &self.workspace, &definition)
+            .unwrap()
     }
 
-    fn start(&self, workflow: &WorkflowId, project: &str) -> Result<RunId, Error> {
+    /// `folder` is that of a worktree, without it the run is in the main one.
+    fn start(
+        &self,
+        workflow: &WorkflowId,
+        folder: Option<&str>,
+    ) -> Result<RunId, Error> {
         let new = NewRun {
             workflow: workflow.clone(),
-            project: ProjectId::new(project),
-            worktree: None,
+            worktree: folder.map(worktree::WorktreeId::new),
             input: None,
             max_cost_usd: 0.0,
         };
@@ -181,7 +190,7 @@ fn only_so_many_steps_run_at_once() {
         ("e", "wait", &[]),
         ("f", "give", &["a", "b", "c", "d", "e"]),
     ]);
-    let run = test.start(&workflow, "p").unwrap();
+    let run = test.start(&workflow, None).unwrap();
     let first: Vec<_> = (0..4).map(|_| test.next_waiting()).collect();
     let of_state = |state: State| {
         let row = test.row(&run);
@@ -215,7 +224,7 @@ fn after_a_failure_what_runs_ends_and_nothing_else_begins() {
             ("after_a", "give", &["a"]),
             ("after_b", "give", &["b"]),
         ]);
-        let run = test.start(&workflow, "p").unwrap();
+        let run = test.start(&workflow, None).unwrap();
         let go = test.next_waiting();
         let started = Instant::now();
         while test.row(&run).steps[1].state != State::Failed {
@@ -242,33 +251,33 @@ fn after_a_failure_what_runs_ends_and_nothing_else_begins() {
 }
 
 #[test]
-fn a_workflow_runs_once_at_a_time_in_a_project() {
+fn a_workflow_runs_once_at_a_time_in_a_folder() {
     let test = Test::new();
     let workflow = test.save(&[("a", "wait", &[])]);
-    let run = test.start(&workflow, "p").unwrap();
+    let run = test.start(&workflow, None).unwrap();
     let go = test.next_waiting();
-    let error = test.start(&workflow, "p").unwrap_err();
+    let error = test.start(&workflow, None).unwrap_err();
     assert!(matches!(error, Error::Running), "{error}");
-    let other = test.start(&workflow, "q").unwrap();
+    let other = test.start(&workflow, Some("/other")).unwrap();
     let go_other = test.next_waiting();
     // A change of the workflow does not reach the runs.
     let changed = json!({ "name": "New", "steps": [{ "id": "z", "brick": "act",
         "settings": "give", "output": "any" }] });
     test.engine
-        .keep(Some(&workflow), &test.owner, &changed)
+        .keep(Some(&workflow), &test.workspace, &changed)
         .unwrap();
     go.send(()).unwrap();
     assert_eq!(test.end_of(&run).steps[0].step, "a");
-    let again = test.start(&workflow, "p").unwrap();
+    let again = test.start(&workflow, None).unwrap();
     assert_eq!(test.end_of(&again).steps[0].step, "z");
 
-    test.engine.stop_all(&test.owner.workspace);
+    test.engine.stop_all(&test.workspace);
     assert_eq!(test.end_of(&other).state, State::Cancelled);
     // It has heard of the stop first.
     drop(go_other);
 
     let missing = WorkflowId::new("nothing");
-    let error = test.start(&missing, "p").unwrap_err();
+    let error = test.start(&missing, None).unwrap_err();
     assert!(matches!(error, Error::NoWorkflow(_)), "{error}");
     let error = test.engine.ask_to_stop(&RunId::new("nothing")).unwrap_err();
     assert!(matches!(error, Error::NoRun(_)), "{error}");
@@ -278,7 +287,7 @@ fn a_workflow_runs_once_at_a_time_in_a_project() {
 fn another_engine_leaves_a_run_that_goes_on() {
     let test = Test::new();
     let workflow = test.save(&[("a", "wait", &[])]);
-    let run = test.start(&workflow, "p").unwrap();
+    let run = test.start(&workflow, None).unwrap();
     let go = test.next_waiting();
     // Another Aigent over the same home folder starts.
     drop(engine_over(test.folder.path(), &test.database));
@@ -292,7 +301,7 @@ fn what_was_said_long_ago_is_deleted_and_the_run_stays() {
     let test = Test::new();
     let workflow = test.save(&[("a", "give", &[])]);
     let runs = [10, 40].map(|days| {
-        let run = test.start(&workflow, "p").unwrap();
+        let run = test.start(&workflow, None).unwrap();
         test.end_of(&run);
         let ended = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
         test.engine
@@ -320,7 +329,7 @@ fn what_was_said_long_ago_is_deleted_and_the_run_stays() {
 fn a_run_of_a_process_that_was_killed_is_over_and_does_not_go_on() {
     let test = Test::new();
     let workflow = test.save(&[("a", "give", &[])]);
-    let run = test.start(&workflow, "p").unwrap();
+    let run = test.start(&workflow, None).unwrap();
     let ended = test.end_of(&run);
     let killed = RunRow {
         id: RunId::new("0d6a5b0e-6f0c-4b53-9c3e-6a4e1a0f7a11"),
@@ -333,7 +342,11 @@ fn a_run_of_a_process_that_was_killed_is_over_and_does_not_go_on() {
         }],
         ..ended
     };
-    test.engine.shared.table.add_run(&killed).unwrap();
+    test.engine
+        .shared
+        .table
+        .add_run(&killed, &BTreeMap::new())
+        .unwrap();
     let (engine, waiting) = engine_over(test.folder.path(), &test.database);
     let row = test.row(&killed.id);
     assert_eq!(

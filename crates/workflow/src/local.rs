@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use loadable::Listing;
-use record::{Owner, SchemaInfo};
+use record::SchemaInfo;
 use serde_json::Value;
 use transcript::{ItemContent, Reader};
 use workspace::WorkspaceId;
@@ -38,28 +38,17 @@ impl Tenant for LocalEngine {
 }
 
 impl LocalEngine {
-    /// The folder for a run in the project: its worktree, or the main one of the workspace.
+    /// The folder for a run: the worktree, or the main one of the workspace.
     fn folder_of(
         &self,
         workspace: &WorkspaceId,
         new: &NewRun,
     ) -> Result<PathBuf, Error> {
         let main = self.workspaces.find(workspace)?.cwd;
-        let project = self.projects.find(&new.project)?;
-        if project.main != main {
-            return Err(Error::OfAnotherWorkspace);
-        }
-        if project.archived {
-            return Err(Error::Archived);
-        }
         let Some(id) = &new.worktree else {
             return Ok(main);
         };
-        let found = self.worktrees.find(&main, id)?;
-        if found.project != Some(project.id) {
-            return Err(Error::WorktreeOfAnother);
-        }
-        Ok(found.cwd)
+        Ok(self.worktrees.find(&main, id)?.cwd)
     }
 }
 
@@ -87,7 +76,6 @@ impl Engine for LocalEngine {
             match read(&row.name, &row.definition) {
                 Ok(it) => {
                     let mut workflow = words::workflow(row.id, &it);
-                    workflow.project = row.owner.project;
                     let input = workflow.input.as_ref().map(|it| &it.name);
                     let known = schemas.iter().find(|it| Some(&it.name) == input);
                     // Without its schema the check says so, and the run does not begin.
@@ -106,10 +94,13 @@ impl Engine for LocalEngine {
 
     fn check(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         definition: &Value,
     ) -> Result<Vec<Problem>, Error> {
-        Ok(self.checked(definition, owner)?.err().unwrap_or_default())
+        Ok(self
+            .checked(definition, workspace)?
+            .err()
+            .unwrap_or_default())
     }
 
     fn joints(&self, definition: &Value) -> Vec<Joint> {
@@ -118,11 +109,11 @@ impl Engine for LocalEngine {
 
     fn save(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         workflow: Option<&WorkflowId>,
         definition: &Value,
     ) -> Result<WorkflowId, Error> {
-        self.keep(workflow, owner, definition)
+        self.keep(workflow, workspace, definition)
     }
 
     fn remove(&self, workflow: &WorkflowId) -> Result<(), Error> {
@@ -131,12 +122,12 @@ impl Engine for LocalEngine {
 
     fn try_step(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         step: &Value,
         input: Option<&Value>,
     ) -> Result<Trial, Error> {
-        let cwd = self.workspaces.find(&owner.workspace)?.cwd;
-        self.carry_out(step, owner, &cwd, input.cloned())
+        let cwd = self.workspaces.find(workspace)?.cwd;
+        self.carry_out(step, workspace, &cwd, input.cloned())
     }
 
     fn runs(&self, workspace: &WorkspaceId) -> Result<Listing<Run, Error>, Error> {
@@ -180,7 +171,7 @@ impl Engine for LocalEngine {
 
     fn start(&self, new: &NewRun) -> Result<RunId, Error> {
         let workflow = self.shared.table.workflow(&new.workflow)?;
-        let cwd = self.folder_of(&workflow.owner.workspace, new)?;
+        let cwd = self.folder_of(&workflow.workspace, new)?;
         self.begin(new, cwd)
     }
 

@@ -48,7 +48,7 @@ impl Test {
     }
 }
 
-const PRESETS: &str = "[claude]\ndefault-preset = \"Plan\"\n\
+const PRESETS: &str = "[claude]\ndefault_preset = \"Plan\"\n\
     [[claude.presets]]\nname = \"Plan\"\nmodel = \"haiku\"\nmode = \"plan\"\n\
     [[claude.presets]]\nname = \"Edit\"\nmode = \"acceptEdits\"\n";
 
@@ -77,7 +77,7 @@ fn the_default_presets_are_there_until_the_user_writes_others(
     test.run(OpenSettings, cx);
     test.click_label("Claude Code", cx);
     assert_eq!(test.count("reset", cx), 0, "there is nothing to go back to");
-    test.write_settings("claude.default-preset = \"Plan\"\n", cx);
+    test.write_settings("claude.default_preset = \"Plan\"\n", cx);
     test.click("reset", cx);
     test.wait_for_write(cx);
     assert_eq!(test.world.settings_file(), "", "it is Auto again");
@@ -86,6 +86,95 @@ fn the_default_presets_are_there_until_the_user_writes_others(
     test.write_settings("claude.presets = []\n", cx);
     assert_eq!(test.mistakes("settings.toml", cx), [] as [&str; 0]);
     assert_eq!(menus(cx), [1; 3]);
+    test.capture.expect_errors(&[]);
+}
+
+const PROFILES: &str = "[claude]\ndefault_preset = \"Plan\"\n\
+    [[claude.profiles]]\nname = \"Ultra\"\nconfig_dir = \"~/.claude\"\n\
+    [[claude.profiles]]\nname = \"Work\"\nconfig_dir = \"~/.claude-work\"\n\
+    default_preset = \"Auto\"\npresets = [\"Auto\"]\n";
+
+/// With one profile the plus makes a thread at once, with more it asks under which one.
+#[gpui_kit::test]
+fn a_thread_is_made_under_the_profile_of_the_menu(cx: &mut TestAppContext) {
+    let test = open("settings-profiles", 0, cx);
+    let shown = |cx: &TestAppContext| {
+        test.read_with(cx, |state, cx| {
+            let thread = state.find_thread(state.shown_thread()?, cx)?;
+            Some((thread.id.clone(), thread.profile.to_string()))
+        })
+    };
+    let presets = |cx: &mut TestAppContext| {
+        ["preset-Auto", "preset-Plan"].map(|it| test.count(it, cx))
+    };
+    test.click("new-thread", cx);
+    let (first, profile) = shown(cx).unwrap();
+    assert_eq!((profile.as_str(), presets(cx)), ("main", [1, 1]));
+    test.write("not sent", cx);
+
+    // The new ones are offered at once, and the thread in sight goes on.
+    test.write_settings(PROFILES, cx);
+    assert_eq!(test.mistakes("settings.toml", cx), [] as [&str; 0]);
+    assert_eq!(shown(cx).unwrap(), (first.clone(), "Ultra".into()));
+    // One workspace out of sight cannot be read, and nobody has asked for it.
+    assert_eq!(test.count_label("Not complete: threads", cx), 0);
+    test.click("new-thread", cx);
+    assert_eq!(shown(cx).unwrap().0, first, "the menu is open");
+    test.click_label("Work", cx);
+    let (second, profile) = shown(cx).unwrap();
+    assert_ne!(second, first);
+    assert_eq!((profile.as_str(), presets(cx)), ("Work", [1, 0]));
+    assert_eq!(test.count_label("Auto · Opus · Medium", cx), 1);
+    test.write("not sent", cx);
+
+    // The key and the palette take the first one.
+    test.press("cmd-n", cx);
+    let (third, profile) = shown(cx).unwrap();
+    assert_ne!(third, second);
+    assert_eq!((profile.as_str(), presets(cx)), ("Ultra", [1, 1]));
+    assert_eq!(test.count_label("Plan · Fable · Extra high", cx), 1);
+    test.click("new-thread", cx);
+    test.click_label("Ultra", cx);
+    assert_eq!(shown(cx).unwrap().1, "Ultra");
+
+    // The page shows them.
+    test.run(OpenSettings, cx);
+    test.click_label("Claude Code", cx);
+    assert_eq!(test.count("profiles", cx), 1);
+    assert_eq!(test.count("open-profiles", cx), 1);
+
+    // A mistake in one leaves the other, which is then the only one.
+    let wrong = PROFILES.replace("\"Auto\"]", "\"Nobody\"]");
+    test.write_settings(&wrong, cx);
+    let mistakes = test.mistakes("settings.toml", cx);
+    assert!(
+        mistakes[0].starts_with("line 10: claude.profiles:"),
+        "{mistakes:?}"
+    );
+    test.click("new-thread", cx);
+    assert_eq!(shown(cx).unwrap().1, "Ultra");
+    test.capture.expect_errors(&[]);
+}
+
+/// The file of somebody who has used the names with `-`.
+#[gpui_kit::test]
+fn a_change_in_the_window_leaves_an_old_file_as_it_is_but_for_the_key(
+    cx: &mut TestAppContext,
+) {
+    let test = open("settings-old", 0, cx);
+    let old = PRESETS.replace("default_preset", "default-preset");
+    test.write_settings(&old, cx);
+    assert_eq!(test.mistakes("settings.toml", cx), [] as [&str; 0]);
+    test.click("new-thread", cx);
+    assert_eq!(test.count_label("Plan · Haiku", cx), 1);
+    test.act(cx, |state, cx| {
+        state.preferences().clone().update(cx, |it, cx| {
+            it.set("claude.default_preset", Some(json!("Edit")), cx);
+        });
+    });
+    test.wait_for_write(cx);
+    let written = test.world.settings_file();
+    assert_eq!(written, PRESETS.replacen("Plan", "Edit", 1));
     test.capture.expect_errors(&[]);
 }
 
@@ -112,24 +201,15 @@ fn a_new_thread_has_the_default_preset_of_now(cx: &mut TestAppContext) {
     test.write("/clear", cx);
     test.press("enter", cx);
     assert_eq!(options(cx), planned);
-    // And so does a worktree without one.
-    let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
+    // And so does the first one in a worktree.
     test.act(cx, |state, cx| {
-        let new = worktree::New {
-            project,
-            branch: "second-try".into(),
-            from: None,
-            folder: None,
-        };
-        state.add_worktree(new, cx).detach();
+        state
+            .add_worktree("second-try".into(), None, None, cx)
+            .detach();
     });
-    let worktree = test.read_with(cx, |state, cx| {
-        let mut all = state.worktrees(cx).items().iter();
-        all.find(|it| it.name == "second-try").unwrap().id.clone()
-    });
-    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    test.click("new-thread", cx);
     assert_eq!(options(cx), planned);
+    test.click(test.workspace_tab("aigent", cx), cx);
     test.act(cx, |state, cx| state.open_thread(older, cx));
     assert_eq!(options(cx), before);
 
@@ -141,7 +221,7 @@ fn a_new_thread_has_the_default_preset_of_now(cx: &mut TestAppContext) {
     let set = |name: &str, cx: &mut TestAppContext| {
         test.act(cx, |state, cx| {
             state.preferences().clone().update(cx, |it, cx| {
-                it.set("claude.default-preset", Some(json!(name)), cx);
+                it.set("claude.default_preset", Some(json!(name)), cx);
             });
         });
         test.wait_for_write(cx);
@@ -170,8 +250,8 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
     let before = height(cx);
     assert_eq!(tab_width(cx), 4);
     test.write_settings(
-        "[window]\ntheme = \"light\"\nfont-size = 18\n\
-         [editor]\nfont-size = 26\ntab-width = 8\nwrap = true\n",
+        "[window]\ntheme = \"light\"\nfont_size = 18\n\
+         [editor]\nfont_size = 26\ntab_width = 8\nwrap = true\n",
         cx,
     );
     test.expect_rest(cx);
@@ -196,7 +276,7 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
     });
     // A line of it is wrong: the file is told and the last value of that line stays.
     test.write_settings(
-        "[window]\nfont-size = \"big\"\n[editor]\ntab-width = 2\n",
+        "[window]\nfont_size = \"big\"\n[editor]\ntab_width = 2\n",
         cx,
     );
     assert_eq!(tab_width(cx), 2);
@@ -206,13 +286,13 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
     assert_eq!(*told.borrow(), ["There is a mistake in settings.toml"]);
 
     // It is no TOML: all stays as it was, and a change in the window does not write over it.
-    let broken = "[editor\ntab-width = 3\n";
+    let broken = "[editor\ntab_width = 3\n";
     test.write_settings(broken, cx);
     assert_eq!(tab_width(cx), 2);
     test.act(cx, |it, cx| {
         it.preferences()
             .clone()
-            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(6)), cx));
+            .update(cx, |it, cx| it.set("editor.tab_width", Some(json!(6)), cx));
     });
     test.wait_for_write(cx);
     assert_eq!(test.world.settings_file(), broken);
@@ -230,7 +310,7 @@ fn a_change_of_the_file_is_seen_in_the_open_window(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     let test = open("settings-window", 0, cx);
-    test.write_settings("# mine\n[editor]\ntab-width = 8 # wide\nfuture = 1\n", cx);
+    test.write_settings("# mine\n[editor]\ntab_width = 8 # wide\nfuture = 1\n", cx);
     test.press("cmd-,", cx);
     assert_eq!(test.read(cx, |it| it.view.clone()), View::Settings);
     assert_eq!(test.count_label("Theme: Dark", cx), 1);
@@ -241,7 +321,7 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     test.act(cx, |it, cx| {
         it.preferences()
             .clone()
-            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(2)), cx));
+            .update(cx, |it, cx| it.set("editor.tab_width", Some(json!(2)), cx));
     });
     // It holds at once and is written a while later.
     assert!(test.look(cx, |it, cx| it.settings(cx).editor.wrap));
@@ -250,7 +330,7 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     let content = test.world.settings_file();
     assert!(content.contains("# mine\n[editor]\n"), "{content}");
     assert!(
-        content.contains("tab-width = 2 # wide\nfuture = 1\n"),
+        content.contains("tab_width = 2 # wide\nfuture = 1\n"),
         "{content}"
     );
     assert!(content.contains("wrap = true"), "{content}");
@@ -266,7 +346,7 @@ fn the_window_writes_only_what_is_changed(cx: &mut TestAppContext) {
     test.act(cx, |it, cx| {
         it.preferences()
             .clone()
-            .update(cx, |it, cx| it.set("editor.tab-width", Some(json!(0)), cx));
+            .update(cx, |it, cx| it.set("editor.tab_width", Some(json!(0)), cx));
     });
     assert_eq!(test.look(cx, |it, cx| it.settings(cx).editor.tab_width), 2);
     test.capture.expect_errors(&[]);
@@ -345,11 +425,11 @@ fn a_theme_is_seen_in_the_palette_before_it_is_chosen(cx: &mut TestAppContext) {
     let content = test.world.settings_file();
     assert!(content.contains("theme = \"light\""), "{content}");
     assert!(
-        !content.contains("light-theme"),
+        !content.contains("light_theme"),
         "it is the default one: {content}"
     );
 
-    test.write_settings("[window]\ndark-theme = \"Gone\"\n", cx);
+    test.write_settings("[window]\ndark_theme = \"Gone\"\n", cx);
     assert_eq!(
         test.mistakes("the themes", cx),
         ["there is no dark theme \"Gone\""]
@@ -391,7 +471,7 @@ fn a_text_is_saved_by_itself_after_a_pause(cx: &mut TestAppContext) {
     assert_eq!(on_disk(), TEXT, "it is off by default");
 
     // Also a file that is open and has a change already.
-    test.write_settings("[editor]\nautosave-delay = 2000\n", cx);
+    test.write_settings("[editor]\nautosave_delay = 2000\n", cx);
     cx.executor().advance_clock(Duration::from_millis(1500));
     test.write("y", cx);
     cx.executor().advance_clock(Duration::from_millis(1500));

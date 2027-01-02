@@ -4,7 +4,7 @@
 #
 #   sh .githooks/scripts/as-claude.sh gh pr create --body-file plan.md
 #   sh .githooks/scripts/as-claude.sh git commit --file message.txt
-#   sh .githooks/scripts/as-claude.sh git push origin next
+#   sh .githooks/scripts/as-claude.sh git push origin my-branch
 #
 # The key of the application is in the keychain, encoded in base64 as the item `aigent-claude`. What the
 # application may do is in its settings on GitHub: https://github.com/settings/apps/aigent-claude/permissions

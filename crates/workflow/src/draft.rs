@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use gpui_kit::Task;
 use loadable::Loadable;
-use project::ProjectId;
 use serde_json::{Map, Value, json};
 use workspace::WorkspaceId;
 
@@ -40,8 +39,6 @@ pub enum Change {
 pub struct Draft {
     /// `None` until a new one is saved.
     pub workflow: Option<WorkflowId>,
-    /// The only project it runs over.
-    pub project: Option<ProjectId>,
     pub(crate) workspace: WorkspaceId,
     /// As it is written now, once it is read.
     pub definition: Loadable<Value, Error>,
@@ -91,14 +88,9 @@ impl Drafts {
 }
 
 impl Draft {
-    pub(crate) fn new(
-        workspace: WorkspaceId,
-        workflow: Option<WorkflowId>,
-        project: Option<ProjectId>,
-    ) -> Self {
+    pub(crate) fn new(workspace: WorkspaceId, workflow: Option<WorkflowId>) -> Self {
         Self {
             workflow,
-            project,
             workspace,
             definition: Loadable::Loading,
             saved: Value::Null,
@@ -385,7 +377,7 @@ mod tests {
     use super::*;
 
     fn draft() -> Draft {
-        let mut draft = Draft::new(WorkspaceId::new("a"), None, None);
+        let mut draft = Draft::new(WorkspaceId::new("a"), None);
         draft.begin(json!({ "name": "Test", "nobody": ["knows", 1], "steps": [
             { "id": "a", "brick": "fetch", "settings": { "url": "u", "odd": { "x": null } } },
             { "id": "b", "brick": "agent", "from": ["run", "a"], "strange": 5 },

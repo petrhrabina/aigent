@@ -11,14 +11,15 @@ Složky uvnitř `pages/` i `pages/projects/` jsou složky i ve stromu stránek. 
 
 ## V okně
 
-- Stránky workspace jsou v panelu Pages, stránky projektu v panelu Pages uvnitř projektu. Stránka projektu navíc vypíše, jaké stránky dostane Claude.
+- Panel Pages je jeden strom: stránky workspace a pod nimi projekty, každý jako složka se svými stránkami. Archivované projekty ukáže tlačítko u nadpisu Projects.
+- Worktrees mají stránky společné s repozitářem.
 - Řadí se podle `order`, bez něj až za ostatními podle jména. Složka je tam, kde její první stránka.
 - **Změna šablony, schématu i záznamu se ukáže sama.** Otevřená stránka drží místo i to, co je v ní rozbalené. Co závisí na čase (`date('now')`), se samo nezmění.
 - Co je špatně se schématem, řekne oznámení, jednou. Chyba v šabloně je na její stránce.
 
 ## Výchozí stránky
 
-Do prázdné `pages/` přidá Aigent při prvním startu dvě: `workspace.mdx`, přehled projektů a nepřečtených threads, a `decisions.mdx`, ukázku nad schématem `schema/decision.json`. Ukázka se nabídne s prvním záznamem. Soubor, který už existuje, Aigent nepřepíše, a smazané stránky nevrátí.
+Do prázdné `pages/` přidá Aigent při prvním startu dvě: `workspace.mdx`, přehled projektů a nepřečtených threads, a `decisions.mdx`, ukázku nad schématem `schema/decision.json`. Do prázdné `pages/projects/` přidá `project.mdx` se jménem a popisem projektu. Ukázka se nabídne s prvním záznamem. Soubor, který už existuje, Aigent nepřepíše, a smazané stránky nevrátí.
 
 ## Příklad
 
@@ -75,15 +76,15 @@ Celkem **2** položek.
 
 ## Nástroje pro Clauda
 
-Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude zavolá, pro workspace a projekt threadu. Thread ve worktree patří k projektu toho worktree. Jen čtou, takže se na ně Claude neptá.
+Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude zavolá, pro repozitář threadu a všechny jeho nearchivované projekty. Jen čtou, takže se na ně Claude neptá.
 
 | Nástroj | Co vrátí |
 | --- | --- |
-| `list_pages` | jména a titulky stránek workspace a projektu, nejvýš 200 od každého |
+| `list_pages` | jména a titulky stránek workspace, nejvýš 200, a všech projektů, dohromady také nejvýš 200 |
 | `read_page` | stránku jako Markdown, s `section` jen jednu část, s `from_line` od daného řádku |
 | `search_pages` | stránky, které mají v titulku nebo textu všechna slova, nejvýš 20, a u každé 3 řádky |
 
-- Stránky projektu mají před jménem `projects/`, stejně jako na disku.
+- Stránka projektu se jmenuje `projects/<projekt>/<stránka>.mdx`, třeba `projects/Invoice export/project.mdx`. Ve jméně projektu se `/` píše `%2F` a `%` píše `%25`. Stejná jména mají stránky ve [workflows](workflows.md#stránka-jako-vstup).
 - Jedna odpověď má nejvýš 30 tisíc znaků. Na konci zkrácené stojí, kolik toho zbývá a jak číst dál.
 
 ## Schéma
@@ -123,10 +124,11 @@ Každý thread má tři nástroje. Stránku vyhodnotí ve chvíli, kdy je Claude
 | `threads` | `id`, `workspace`, `project`, `cwd`, `unread` |
 | `runs` | `id`, `workflow`, `workspace`, `project`, `name`, `state`, `started`, `ended`, `cost_usd` |
 
-- `threads` zná jen threads, u kterých si Aigent něco pamatuje: nepřečtené, rozepsanou zprávu, volby nebo frontu. Jména nemá, ta drží Claude Code.
-- `project` v `threads` je projekt, do kterého thread zařadil uživatel. Thread ve worktree patří k projektu své složky a tady ho nemá.
+- `threads` zná jen threads, u kterých si Aigent něco pamatuje: ty, které v něm něco dělaly, a nepřečtené, rozepsané nebo s volbami. Jména nemá, ta drží Claude Code.
+- `project` v `threads` mají jen threads, které do projektu zařadil uživatel ve starší verzi.
+- `workspaces` jsou repozitáře, worktree v nich není. Threads z worktree jsou u repozitáře a poznají se podle `cwd`.
 - `projects` má i archivované projekty.
-- `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`.
+- `runs` jsou běhy [workflows](workflows.md). `state` je `running`, `done`, `failed` nebo `cancelled`. `started` a `ended` jsou časy v UTC, místní udělá `datetime(started, 'localtime')`. `project` mají jen běhy z doby, kdy běh ještě projekt měl.
 - Ano a ne je v SQL `1` a `0`. Seznam a objekt je text v JSON, projde ho `json_each`.
 - **Vzhled hodnot dělá SQL:** `printf('%,.2f', price)`, `date(day)`, `strftime('%d.%m.%Y', day)`, `iif(active, 'ano', 'ne')`. Sloupec, ve kterém jsou jen čísla, je zarovnaný doprava.
 

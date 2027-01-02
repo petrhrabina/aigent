@@ -3,10 +3,10 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use diagnostics::CALL;
-use gpui_kit::{App, Context, Entity};
-use loadable::Loadable;
-use page::{Content, ContextPage, Page, Pages, Scope};
+use diagnostics::{CALL, Call};
+use gpui_kit::{App, AppContext as _, Context, Entity, Task};
+use loadable::{Listing, Loadable};
+use page::{Content, NamedPage, Names, PROJECTS, Page, Pages, Scope};
 use serde_json::{Value, json};
 
 use crate::data::View;
@@ -14,9 +14,6 @@ use crate::{NoticeLevel, WindowState};
 
 /// The end of the names of pages.
 const PAGE: &str = ".mdx";
-
-/// The folder of the pages of projects, next to those of workspaces.
-const PROJECTS: &str = "projects";
 
 /// Where a link in a page leads.
 #[derive(Debug, PartialEq)]
@@ -69,9 +66,6 @@ impl WindowState {
                 let title = "The pages are not complete";
                 Self::show(NoticeLevel::Warning, title, problem.to_string(), cx);
             }
-            page::Event::Incomplete(problem) => {
-                this.report_once("context of agents", problem, cx);
-            }
             page::Event::Failed { what, error } => this.report(what, error, cx),
         })
         .detach();
@@ -83,10 +77,11 @@ impl WindowState {
         self.pages.as_ref()
     }
 
-    /// Whether there is a workspace whose pages can be seen.
+    /// Whether there is a workspace whose pages and projects can be seen. The projects are there also when the
+    /// window cannot show pages.
     #[must_use]
     pub fn offers_pages(&self) -> bool {
-        self.pages.is_some() && self.data.workspace.is_some()
+        self.data.workspace.is_some()
     }
 
     /// The contents of the open page, `None` when none is open.
@@ -98,28 +93,61 @@ impl WindowState {
         self.pages.as_ref()?.read(cx).content()
     }
 
-    /// The pages that an agent working on the project gets.
+    /// The page that is in the center, `None` while something else is.
     #[must_use]
-    pub fn context<'a>(
-        &self,
-        cx: &'a App,
-    ) -> Option<&'a Loadable<Vec<ContextPage>, page::Error>> {
-        Some(self.pages.as_ref()?.read(cx).context())
+    pub fn page_in_sight(&self) -> Option<(&Scope, &str)> {
+        match &self.data.view {
+            View::Page { scope, id, .. } if self.data.tab.is_none() => {
+                Some((scope, id))
+            }
+            _ => None,
+        }
     }
 
     /// The pages follow what is in the window.
     pub(crate) fn show_pages(&self, cx: &mut Context<Self>) {
         let Some(pages) = &self.pages else { return };
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
-        let project = self.data.project.clone();
+        let workspace = self.data.workspace.as_ref().map(|it| it.owner().clone());
         let open = match &self.data.view {
             View::Page { scope, id, .. } => Some((scope.clone(), id.clone())),
             _ => None,
         };
         pages.update(cx, |pages, cx| {
-            pages.show(workspace, project, cx);
+            pages.show(workspace);
             pages.open(open, cx);
         });
+    }
+
+    /// Who the pages that can be chosen are of, and the version of their list. While it is the same, the last
+    /// answer of [`Self::list_pages`] holds. `None` when the window cannot show any.
+    #[must_use]
+    pub fn pages_to_choose(&self, cx: &App) -> Option<(usize, Names)> {
+        let workspace = self.data.workspace.as_ref()?.owner().clone();
+        let version = self.pages.as_ref()?.read(cx).version();
+        let projects = self.projects(cx).items().iter().filter(|it| !it.archived);
+        let projects = projects
+            .map(|it| (it.id.clone(), it.name.clone()))
+            .collect();
+        let names = Names {
+            workspace,
+            projects,
+        };
+        Some((version, names))
+    }
+
+    /// All pages of the workspace and of its projects, to choose one by its name. A project that cannot be read
+    /// is in the problems.
+    #[must_use]
+    pub fn list_pages(
+        &self,
+        cx: &App,
+    ) -> Option<Task<Result<Listing<NamedPage, page::Error>, page::Error>>> {
+        let (_, names) = self.pages_to_choose(cx)?;
+        let source = self.pages.as_ref()?.read(cx).source();
+        Some(cx.background_spawn(async move {
+            Call::new("page", "list_pages", names.workspace.as_str())
+                .observe(|| names.pages(source.as_ref()))
+        }))
     }
 
     /// For the journal.
@@ -131,7 +159,6 @@ impl WindowState {
         json!({
             "version": pages.version(),
             "open": pages.content().map(Loadable::status),
-            "context": pages.context().status(),
         })
     }
 
@@ -170,7 +197,8 @@ impl WindowState {
                 let inner = path
                     .strip_prefix(PROJECTS)
                     .and_then(|it| it.strip_prefix('/'));
-                let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+                let workspace =
+                    self.data.workspace.as_ref().map(|it| it.owner().clone());
                 let (scope, id) = match (inner, scope, workspace) {
                     (Some(id), scope @ Scope::Project(_), _) => {
                         (scope, id.to_string())

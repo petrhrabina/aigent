@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::ThreadId;
+use crate::{ProfileId, ThreadId};
 
 /// Why something with a thread was not done.
 #[derive(Clone, Debug, thiserror::Error)]
@@ -15,6 +15,9 @@ pub enum Error {
     /// Somebody has deleted the conversation, such as Claude Code after a month.
     #[error("The conversation is no longer on the disk. Start a new thread")]
     Gone,
+    /// The settings have another profiles now.
+    #[error("The profile {0} is not in the settings any more")]
+    NoProfile(ProfileId),
     /// The title is empty.
     #[error("A thread needs a name")]
     NoName,
@@ -56,17 +59,11 @@ pub enum Error {
         /// Its words.
         reason: String,
     },
-    /// The project is of another workspace.
-    #[error("The project is in another workspace than the thread")]
-    Elsewhere,
     /// Claude needs its folder.
     #[error("The folder {} is not on the disk, Claude has nowhere to work", .0.display())]
     NoFolder(PathBuf),
-    /// There is no thread of the worktree and none can be made.
-    #[error("The folder of the worktree is missing and it has no thread")]
-    NoWorktreeFolder,
     /// A thread is made in the workspace in sight.
-    #[error("Choose a workspace and a profile first")]
+    #[error("Choose a workspace first")]
     NothingSelected,
     /// The program was not found.
     #[error(
@@ -81,9 +78,6 @@ pub enum Error {
         /// The words of Claude.
         source: Arc<dyn std::error::Error + Send + Sync>,
     },
-    /// Git does not say what worktrees there are.
-    #[error("The worktrees are not known")]
-    NoWorktrees(#[source] Arc<io::Error>),
     /// The system gives no more threads.
     #[error("{what}")]
     NoThread {
@@ -95,7 +89,7 @@ pub enum Error {
     /// The window has ended meanwhile.
     #[error("The change was interrupted")]
     Interrupted,
-    /// Of the project the thread is moved to.
+    /// The projects cannot be read, whose pages Claude reads too.
     #[error(transparent)]
     Project(#[from] project::Error),
     /// Of the worktree the thread is in.
@@ -128,7 +122,6 @@ impl diagnostics::Failure for Error {
             Self::Unknown(_)
             | Self::Gone
             | Self::Claude { .. }
-            | Self::NoWorktrees(_)
             | Self::NoThread { .. }
             | Self::Interrupted
             | Self::Database(_) => false,

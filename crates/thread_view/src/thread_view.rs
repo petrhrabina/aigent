@@ -19,22 +19,20 @@ use loadable::Loadable;
 use std::collections::HashMap;
 
 use gpui_kit::component::{
-    Icon, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, TextareaState},
-    menu::{DropdownMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext, AsyncWindowContext, Context, Empty, Entity,
+    AnyElement, App, AppContext, AsyncWindowContext, Context, Empty, Entity,
     Focusable, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     Styled, Task, WeakEntity, Window, assets, div,
 };
 use thread::{
-    Event, Place, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads,
-    place,
+    Event, SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, Threads,
 };
 use ui::{Field, failed, loading, message, open_form};
 use window::WindowState;
@@ -339,7 +337,7 @@ impl ThreadView {
         }
     }
 
-    /// Where the thread runs and what can be done with it. Is drawn in the header of the panel.
+    /// What can be done with the thread. Is drawn in the header of the panel.
     pub fn actions(&self, cx: &App) -> AnyElement {
         let state = self.state.read(cx);
         let Some(thread) = self
@@ -349,75 +347,11 @@ impl ThreadView {
         else {
             return Empty.into_any_element();
         };
-        if let Some(worktree) = state.worktree_of(&thread.id, cx) {
-            // The main thread belongs to its worktree as long as that exists.
-            return h_flex()
-                .gap_1()
-                .child(Icon::new(assets::IconName::GitBranch).small())
-                .child(message(worktree.branch.clone(), cx))
-                .into_any_element();
-        }
-
-        let place = place(thread, state.worktrees(cx).items());
-        let current = place.project().cloned();
-        let targets: Vec<_> = std::iter::once((None, "No project".to_string()))
-            .chain(
-                state
-                    .projects(cx)
-                    .items()
-                    .iter()
-                    .filter(|project| !project.archived)
-                    .map(|project| (Some(project.id.clone()), project.name.clone())),
-            )
-            .collect();
-        let label = current
-            .as_ref()
-            .and_then(|project| state.find_project(project, cx))
-            .map_or_else(|| "Move to project".to_string(), |it| it.name.clone());
-        // A thread in a worktree belongs where it runs and cannot be moved.
-        let can_move =
-            !matches!(place, Place::Worktree(..)) && state.workspace.is_some();
         let is_archived = thread.archived;
-        let (move_state, archive_state) = (self.state.clone(), self.state.clone());
-        let (moved, archived) = (thread.id.clone(), thread.id.clone());
+        let (archive_state, archived) = (self.state.clone(), thread.id.clone());
 
         h_flex()
             .gap_1()
-            .when(can_move, |this| {
-                this.child(
-                    Button::new("move-thread")
-                        .small()
-                        .ghost()
-                        .label(label)
-                        .tooltip("Project of the thread")
-                        .dropdown_caret(true)
-                        .dropdown_menu_with_anchor(
-                            Anchor::TopRight,
-                            move |menu, _, _| {
-                                targets.iter().fold(menu, |menu, (id, name)| {
-                                    let (state, thread, id) = (
-                                        move_state.clone(),
-                                        moved.clone(),
-                                        id.clone(),
-                                    );
-                                    menu.item(
-                                        PopupMenuItem::new(name.clone())
-                                            .checked(id == current)
-                                            .on_click(move |_, _, cx| {
-                                                change(&state, cx, |it, cx| {
-                                                    it.move_to(
-                                                        thread.clone(),
-                                                        id.clone(),
-                                                        cx,
-                                                    );
-                                                });
-                                            }),
-                                    )
-                                })
-                            },
-                        ),
-                )
-            })
             .child(self.rename_button(thread))
             .child(
                 Button::new("archive-thread")

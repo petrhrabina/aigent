@@ -8,7 +8,6 @@ use futures::StreamExt;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext, Context, EventEmitter, Task};
 use loadable::{Listing, Loadable};
-use project::ProjectId;
 use record::SchemaInfo;
 use workspace::WorkspaceId;
 
@@ -134,7 +133,7 @@ impl Workflows {
 
     // What there is
 
-    /// The workflows of the workspace and of its projects.
+    /// The workflows of the workspace.
     #[must_use]
     pub fn list(&self) -> &Loadable<Vec<Arc<Workflow>>, Error> {
         &self.list
@@ -170,11 +169,10 @@ impl Workflows {
         self.runs.items().iter().find(|it| it.id == *id)
     }
 
-    /// The runs of the project.
-    #[must_use]
-    pub fn runs_of(&self, project: &ProjectId) -> Vec<&Run> {
+    /// The runs of the workflow, the newest first.
+    pub fn runs_of(&self, workflow: &WorkflowId) -> impl Iterator<Item = &Run> {
         let runs = self.runs.items().iter();
-        runs.filter(|run| run.project == *project).collect()
+        runs.filter(move |run| run.workflow.id == *workflow)
     }
 
     /// One that goes on.
@@ -429,8 +427,8 @@ impl Workflows {
         cx: &mut Context<Self>,
     ) -> Task<Result<RunId, Error>> {
         let params = format!(
-            "{} over {}, worktree {:?}, for {} USD at most",
-            new.workflow, new.project, new.worktree, new.max_cost_usd
+            "{} in the worktree {:?}, for {} USD at most",
+            new.workflow, new.worktree, new.max_cost_usd
         );
         note("start run", &params);
         self.change(

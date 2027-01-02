@@ -1,14 +1,14 @@
 //! The list in the database of the application.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::{env, io};
 
 use db::{Changed, Database};
 use events::Sender;
 use futures::channel::mpsc::UnboundedReceiver;
 
-use crate::table::{self, Row};
+use crate::table;
 use crate::{Error, Store, Workspace, WorkspaceId, checked_name, folder_name};
 
 /// The view of the list that pages read.
@@ -37,9 +37,9 @@ impl LocalStore {
     ///
     /// [`Error::Unknown`] when there is none, [`Error::Database`] when the list cannot be read.
     pub fn find(&self, id: &WorkspaceId) -> Result<Workspace, Error> {
-        let mut rows = self.database.read(table::list)?.into_iter();
-        let row = rows.find(|row| row.id == *id);
-        row.map(workspace).ok_or_else(|| Error::Unknown(id.clone()))
+        let mut all = self.list()?.into_iter();
+        let found = all.find(|it| it.id == *id);
+        found.ok_or_else(|| Error::Unknown(id.clone()))
     }
 
     /// Adds a workspace over `cwd`, which need not be on the disk. Two paths to one folder, such as by a
@@ -50,14 +50,24 @@ impl LocalStore {
     /// [`Error::Known`] when the folder is a workspace already, [`Error::Path`] when its path cannot be
     /// kept.
     pub fn add_as(&self, name: &str, cwd: &Path) -> Result<Workspace, Error> {
+        self.insert(name, cwd, None)
+    }
+
+    fn insert(
+        &self,
+        name: &str,
+        cwd: &Path,
+        main: Option<&Path>,
+    ) -> Result<Workspace, Error> {
         let (name, cwd) = (name.to_string(), cwd.to_path_buf());
-        let (row, views) = self.database.write(move |it| {
-            let row = table::add(it, name, &cwd)?;
-            Ok::<_, Error>((row, db::views(it)?))
+        let main = main.map(Path::to_path_buf);
+        let (added, views) = self.database.write(move |it| {
+            let added = table::add(it, &name, &cwd, main.as_deref())?;
+            Ok::<_, Error>((added, db::views(it)?))
         })?;
         // What an earlier workspace over the folder had is here again.
         self.tell(&Changed::everywhere(views));
-        Ok(workspace(row))
+        Ok(added)
     }
 
     fn tell(&self, views: &Changed) {
@@ -72,26 +82,17 @@ impl Store for LocalStore {
     }
 
     fn list(&self) -> Result<Vec<Workspace>, Error> {
-        let rows = self.database.read(table::list)?;
-        Ok(rows.into_iter().map(workspace).collect())
+        Ok(self.database.read(table::list)?)
     }
 
     fn add(&self, folder: &Path) -> Result<Workspace, Error> {
-        // A link and the folder it leads to are one workspace.
-        let cwd = fs::canonicalize(folder).map_err(|source| {
-            let folder = folder.to_path_buf();
-            match source.kind() {
-                io::ErrorKind::NotFound => Error::Missing(folder),
-                _ => Error::Folder {
-                    folder,
-                    source: Arc::new(source),
-                },
-            }
-        })?;
-        if !cwd.is_dir() {
-            return Err(Error::NotFolder(folder.to_path_buf()));
-        }
+        let cwd = folder_of(folder)?;
         self.add_as(&folder_name(&cwd), &cwd)
+    }
+
+    fn add_worktree(&self, folder: &Path, main: &Path) -> Result<Workspace, Error> {
+        let (cwd, main) = (folder_of(folder)?, folder_of(main)?);
+        self.insert(&folder_name(&cwd), &cwd, Some(&main))
     }
 
     fn rename(&self, id: &WorkspaceId, name: &str) -> Result<(), Error> {
@@ -102,61 +103,40 @@ impl Store for LocalStore {
         Ok(())
     }
 
-    fn remove(&self, id: &WorkspaceId) -> Result<Workspace, Error> {
+    fn remove(&self, id: &WorkspaceId) -> Result<Vec<Workspace>, Error> {
         let id = id.clone();
-        let (row, views) = self.database.write(move |it| {
-            let row = table::remove(it, &id)?;
-            Ok::<_, Error>((row, db::views(it)?))
+        let (removed, views) = self.database.write(move |it| {
+            let removed = table::remove(it, &id)?;
+            Ok::<_, Error>((removed, db::views(it)?))
         })?;
         // All that was of it is of nobody now.
         self.tell(&Changed::everywhere(views));
-        Ok(workspace(row))
+        Ok(removed)
     }
 
-    fn move_to(&self, id: &WorkspaceId, to: usize) -> Result<(), Error> {
+    fn shift(&self, id: &WorkspaceId, is_up: bool) -> Result<(), Error> {
         let id = id.clone();
-        self.database.write(move |it| table::move_to(it, &id, to))?;
+        self.database
+            .write(move |it| table::shift(it, &id, is_up))?;
         self.tell(&Changed::everywhere([VIEW.to_string()]));
         Ok(())
     }
 }
 
-/// The workspace by its record, with what only the disk knows.
-fn workspace(row: Row) -> Workspace {
-    Workspace {
-        id: row.id,
-        name: row.name,
-        label: short_path(&row.cwd, env::home_dir().as_deref()),
-        missing: !row.cwd.is_dir(),
-        cwd: row.cwd,
-    }
-}
-
-/// The path with `~` in place of the folder of the user.
-fn short_path(path: &Path, home: Option<&Path>) -> String {
-    let inside = home.and_then(|home| path.strip_prefix(home).ok());
-    match inside {
-        Some(inside) if inside.as_os_str().is_empty() => "~".to_string(),
-        Some(inside) => format!("~/{}", inside.display()),
-        None => path.display().to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_path_inside_the_folder_of_the_user_is_short() {
-        let home = Path::new("/Users/me");
-        for (path, short) in [
-            ("/Users/me/code/app", "~/code/app"),
-            ("/Users/me", "~"),
-            ("/Users/meadow/app", "/Users/meadow/app"),
-            ("/opt/app", "/opt/app"),
-        ] {
-            assert_eq!(short_path(Path::new(path), Some(home)), short);
+/// The folder by the path that is kept. A link and the folder it leads to are one workspace.
+fn folder_of(folder: &Path) -> Result<PathBuf, Error> {
+    let cwd = fs::canonicalize(folder).map_err(|source| {
+        let folder = folder.to_path_buf();
+        match source.kind() {
+            io::ErrorKind::NotFound => Error::Missing(folder),
+            _ => Error::Folder {
+                folder,
+                source: Arc::new(source),
+            },
         }
-        assert_eq!(short_path(home, None), "/Users/me");
+    })?;
+    if !cwd.is_dir() {
+        return Err(Error::NotFolder(folder.to_path_buf()));
     }
+    Ok(cwd)
 }

@@ -374,13 +374,7 @@ impl Palette {
                 threads.filter(|it| it.archived == is_archived).collect();
             threads.sort_by_key(|it| std::cmp::Reverse(it.modified));
             let threads = threads.into_iter().filter_map(|thread| {
-                let project = state.project_of(thread, cx);
-                let label = match project {
-                    Some(project) => {
-                        format!("{}  ·  {}", thread.title, project.name)
-                    }
-                    None => thread.title.clone(),
-                };
+                let label = thread.title.clone();
                 let id = thread.id.clone();
                 words.are_in(&label).then(|| {
                     item(
@@ -421,7 +415,7 @@ impl Palette {
             item(
                 project.name.clone(),
                 Icon::new(IconName::Layers),
-                move |state, cx| state.open_project(id.clone(), cx),
+                move |state, cx| state.show_project(id.clone(), cx),
             )
         });
         self.group("Projects", projects.collect::<Vec<_>>());

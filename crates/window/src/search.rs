@@ -60,8 +60,7 @@ impl WindowState {
 
     /// Tells the search whether its panel is in sight. Is called after each change of the state.
     pub(crate) fn follow_search_panel(&mut self, cx: &mut Context<Self>) {
-        let is_seen =
-            !self.data.is_sidebar_collapsed && self.shown_panel() == Panel::Search;
+        let is_seen = self.shown_panel(cx) == Some(Panel::Search);
         if let Some(search) = &self.search {
             let contents = search.contents.clone();
             contents.update(cx, |it, cx| it.set_seen(is_seen, cx));

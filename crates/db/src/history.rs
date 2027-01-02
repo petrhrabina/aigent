@@ -173,6 +173,117 @@ pub(crate) const STEPS: &[&str] = &["
         UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
         UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
     END;
+", "
+    -- The main folder of the repository, which is a workspace too. It is `cwd` itself but in a worktree. Who
+    -- does not say it adds a main folder. A worktree goes out of the list with its repository.
+    ALTER TABLE workspace ADD COLUMN main TEXT REFERENCES workspace (cwd) ON DELETE CASCADE;
+    UPDATE workspace SET main = cwd;
+    CREATE TRIGGER workspace_main AFTER INSERT ON workspace WHEN NEW.main IS NULL BEGIN
+        UPDATE workspace SET main = NEW.cwd WHERE id = NEW.id;
+    END;
+
+    -- Pages, records, workflows and runs are of the repository. What waits for a worktree, from when its folder
+    -- was a workspace by itself, waits on.
+    DROP TRIGGER workspace_comes;
+    CREATE TRIGGER workspace_comes AFTER INSERT ON workspace
+        WHEN coalesce(NEW.main, NEW.cwd) = NEW.cwd
+    BEGIN
+        UPDATE record   SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+    END;
+    CREATE TRIGGER record_of_worktree BEFORE INSERT ON record
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a record is of the repository and not of its worktree');
+    END;
+    CREATE TRIGGER workflow_of_worktree BEFORE INSERT ON workflow
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a workflow is of the repository and not of its worktree');
+    END;
+    CREATE TRIGGER run_of_worktree BEFORE INSERT ON run
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a run is of the repository and not of its worktree');
+    END;
+
+    -- For a template a workspace is still a repository, and the position is still without gaps.
+    DROP VIEW workspaces;
+    CREATE VIEW workspaces (id, name, cwd, position) AS
+        SELECT id, name, cwd,
+            (SELECT count(*) FROM workspace AS other
+             WHERE other.main = other.cwd AND other.position < workspace.position)
+        FROM workspace WHERE main = cwd;
+    DROP VIEW projects;
+    CREATE VIEW projects (id, workspace, name, description, archived) AS
+        SELECT project.id, workspace.id, project.name, project.description, project.archived
+        FROM project JOIN workspace ON workspace.cwd = project.cwd
+        WHERE workspace.main = workspace.cwd;
+", "
+    -- The profile of Claude Code that the thread was made under, and the folder of Claude Code with its
+    -- conversation. NULL in a row from before, then the conversation is looked for in all folders.
+    ALTER TABLE thread_meta ADD COLUMN profile TEXT;
+    ALTER TABLE thread_meta ADD COLUMN config_dir TEXT;
+", "
+    -- A run is of the workspace and has no project, only those from before have one. `project` of a workflow has
+    -- no reader any more. Only a new table can lose a NOT NULL. What names the old one goes before it, or SQLite
+    -- does not let the new one take its name.
+    DROP VIEW runs;
+    DROP TRIGGER workspace_goes;
+    DROP TRIGGER workspace_comes;
+    CREATE TABLE new_run (
+        id         TEXT PRIMARY KEY NOT NULL,
+        workflow   TEXT NOT NULL,
+        workspace  TEXT REFERENCES workspace ON DELETE SET NULL,
+        cwd        TEXT,
+        project    TEXT,
+        -- Its folder, NULL is the main one.
+        worktree   TEXT,
+        name       TEXT NOT NULL,
+        definition TEXT NOT NULL CHECK (json_valid(definition)),
+        input      TEXT CHECK (json_valid(input)),
+        state      TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'cancelled')),
+        -- Times are in milliseconds since 1970.
+        started    INTEGER NOT NULL,
+        ended      INTEGER,
+        archived   INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        -- The pages that the input names, by their names and in Markdown as they were at the start.
+        pages      TEXT CHECK (json_valid(pages))
+    ) STRICT;
+    -- Runs of the same time are in the order of their rowid.
+    INSERT INTO new_run (rowid, id, workflow, workspace, cwd, project, worktree, name, definition, input, state,
+                         started, ended, archived)
+        SELECT rowid, id, workflow, workspace, cwd, project, worktree, name, definition, input, state,
+               started, ended, archived
+        FROM run;
+    -- The keys are off in a step, so the steps of the runs stay.
+    DROP TABLE run;
+    ALTER TABLE new_run RENAME TO run;
+    CREATE INDEX run_owner ON run (workspace, started);
+
+    CREATE VIEW runs (id, workflow, workspace, project, name, state, started, ended, cost_usd) AS
+        SELECT id, workflow, workspace, project, name, state,
+            datetime(started / 1000, 'unixepoch'), datetime(ended / 1000, 'unixepoch'),
+            (SELECT total(cost_usd) FROM run_step WHERE run_step.run = run.id)
+        FROM run WHERE workspace IS NOT NULL;
+    CREATE TRIGGER workspace_goes BEFORE DELETE ON workspace BEGIN
+        UPDATE record   SET cwd = OLD.cwd WHERE workspace = OLD.id;
+        UPDATE workflow SET cwd = OLD.cwd WHERE workspace = OLD.id;
+        UPDATE run      SET cwd = OLD.cwd WHERE workspace = OLD.id;
+    END;
+    CREATE TRIGGER workspace_comes AFTER INSERT ON workspace
+        WHEN coalesce(NEW.main, NEW.cwd) = NEW.cwd
+    BEGIN
+        UPDATE record   SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE workflow SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+        UPDATE run      SET workspace = NEW.id, cwd = NULL WHERE workspace IS NULL AND cwd = NEW.cwd;
+    END;
+    CREATE TRIGGER run_of_worktree BEFORE INSERT ON run
+        WHEN (SELECT main <> cwd FROM workspace WHERE id = NEW.workspace)
+    BEGIN
+        SELECT RAISE(ABORT, 'a run is of the repository and not of its worktree');
+    END;
 "];
 
 /// Takes the steps that the database does not have yet, each in a transaction of its own. The

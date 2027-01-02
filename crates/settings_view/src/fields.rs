@@ -232,6 +232,7 @@ impl Fields {
                 SettingItem::new(setting.title, choices(names, default))
             }
             Kind::Presets => return presets::item(setting, state, cx),
+            Kind::Profiles => return presets::profiles(setting, state, cx),
             Kind::Theme { is_dark } => {
                 let names = ui::theme_names(is_dark, cx).into_iter();
                 let names = names.map(|name| (name.clone(), name));

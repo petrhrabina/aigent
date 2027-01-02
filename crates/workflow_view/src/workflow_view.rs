@@ -7,6 +7,7 @@ mod form;
 mod graph;
 mod menu;
 mod observatory;
+mod page_choice;
 mod parts;
 mod start;
 mod state;
@@ -17,7 +18,7 @@ mod tools;
 use std::collections::HashSet;
 
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Sizable, StyledExt, WindowExt,
+    ActiveTheme, Sizable, StyledExt, WindowExt,
     alert::Alert,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
@@ -37,12 +38,12 @@ use workflow::{Run, RunId, State, Workflow, WorkflowId, Workflows};
 
 use agent_detail::AgentDetail;
 use graph::{Graph, graph};
-use start::project_choice;
 use state::change;
 
 pub use editor::WorkflowEditor;
 pub use start::open_start;
-pub use status::{run_icon, run_status};
+pub use status::run_icon;
+use status::run_status;
 
 pub struct WorkflowView {
     state: Entity<WindowState>,
@@ -211,7 +212,7 @@ impl WorkflowView {
         ]
     }
 
-    /// Stop while the run goes on, or else Start, and Archive for one that has ended.
+    /// Stop while the run goes on or Archive once it has ended, and Start when it does not run in this folder.
     fn actions(
         &self,
         workflow: &Workflow,
@@ -220,20 +221,22 @@ impl WorkflowView {
         cx: &Context<Self>,
     ) -> Vec<Button> {
         let state = self.state.clone();
-        if let Some(run) = run.filter(|run| run.state == State::Running) {
-            let id = run.id.clone();
-            return vec![
-                Button::new("stop-run")
-                    .small()
-                    .danger()
-                    .label("Stop")
-                    .tooltip("Stop the run. What it has cost is paid, it cannot go on later")
-                    .on_click(move |_, _, cx| {
-                        change(&state, cx, |it, cx| it.stop(id.clone(), cx));
-                    }),
-            ];
-        }
-        let archive = run.filter(|run| !run.archived).map(|run| {
+        let is_running = |run: &&Run| run.state == State::Running;
+        let stop = run.filter(is_running).map(|run| {
+            let (state, id) = (state.clone(), run.id.clone());
+            Button::new("stop-run")
+                .small()
+                .danger()
+                .label("Stop")
+                .tooltip(
+                    "Stop the run. What it has cost is paid, it cannot go on later",
+                )
+                .on_click(move |_, _, cx| {
+                    change(&state, cx, |it, cx| it.stop(id.clone(), cx));
+                })
+        });
+        let has_ended = |run: &&Run| !run.archived && !is_running(run);
+        let archive = run.filter(has_ended).map(|run| {
             let (state, id) = (state.clone(), run.id.clone());
             Button::new("archive-run")
                 .small()
@@ -243,21 +246,22 @@ impl WorkflowView {
                     change(&state, cx, |it, cx| it.archive(id.clone(), cx));
                 })
         });
-        let has_project = state.read(cx).run_project.is_some();
         let id = workflow.id.clone();
-        let start = is_known.then(|| {
+        let window = state.read(cx);
+        let mut runs = window.runs_of(&workflow.id, cx).into_iter();
+        let runs_here = runs.any(|it| is_running(&it) && window.is_run_here(it));
+        let start = (is_known && !runs_here).then(|| {
             Button::new("start-run")
                 .small()
                 .primary()
                 .icon(assets::IconName::Play)
                 .label("Start…")
-                .disabled(!has_project)
                 .tooltip("Say with what it starts, and see what it can cost")
                 .on_click(move |_, _, cx| {
                     state.update(cx, |state, cx| state.ask_to_start(id.clone(), cx));
                 })
         });
-        archive.into_iter().chain(start).collect()
+        stop.into_iter().chain(archive).chain(start).collect()
     }
 
     /// The state of the whole run, the finished steps, the time, the price, and at the end the
@@ -330,7 +334,7 @@ impl WorkflowView {
         )
     }
 
-    /// The runs of this workflow over the selected project, the archived ones too.
+    /// The runs of this workflow in all folders, the archived ones too.
     fn history(
         &self,
         workflow: &Workflow,
@@ -338,11 +342,7 @@ impl WorkflowView {
     ) -> Option<AnyElement> {
         let state = self.state.read(cx);
         let open = state.workflows()?.read(cx).open_id();
-        let runs: Vec<_> = state
-            .runs_of(state.run_project.as_ref()?, cx)
-            .into_iter()
-            .filter(|run| run.workflow.id == workflow.id)
-            .collect();
+        let runs = state.runs_of(&workflow.id, cx);
         if runs.is_empty() {
             return None;
         }
@@ -356,6 +356,7 @@ impl WorkflowView {
                 .when(is_open, |this| this.border_color(cx.theme().primary))
                 .child(run_status(run))
                 .child(div().flex_1())
+                .children(state.place_of_run(run, cx).map(|it| message(it, cx)))
                 .when(run.archived, |this| this.child(message("Archived", cx)))
                 .child(message(ago(run.started), cx))
                 .on_click(move |_, _, cx| {
@@ -400,8 +401,6 @@ impl Render for WorkflowView {
                 Loadable::Ready(_) => message("The workflow does not exist.", cx),
             });
         };
-        let has_no_project =
-            state.run_project.is_none() && state.projects(cx).ready().is_some();
         let (view, count) = (cx.entity(), workflow.steps.len());
         let steps = graph(
             Graph {
@@ -422,7 +421,6 @@ impl Render for WorkflowView {
         );
         let is_known = known.is_some();
         let named = known.as_ref().unwrap_or(&workflow);
-        let only = named.project.as_ref();
         let whole_failed = workflows.whole().error().filter(|_| run.is_some());
 
         page.child(
@@ -430,18 +428,6 @@ impl Render for WorkflowView {
                 .w_full()
                 .gap_4()
                 .child(self.header(named, run, is_known, cx))
-                .child(h_flex().child(project_choice(
-                    "run-project",
-                    &self.state,
-                    only,
-                    cx,
-                )))
-                .when(has_no_project, |this| {
-                    this.child(message(
-                        "A workflow runs over a project. Create one in the sidebar first.",
-                        cx,
-                    ))
-                })
                 .children(
                     workflows
                         .runs()
@@ -450,8 +436,7 @@ impl Render for WorkflowView {
                 )
                 .children(run.map(|run| Self::summary(run, cx)))
                 .children(
-                    whole_failed
-                        .map(|error| failed("retry-run", error, retry())),
+                    whole_failed.map(|error| failed("retry-run", error, retry())),
                 )
                 .child(steps)
                 .children(run.and_then(|run| self.data(run, cx)))

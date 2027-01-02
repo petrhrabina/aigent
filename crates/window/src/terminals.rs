@@ -180,9 +180,23 @@ impl WindowState {
             Leaving::Terminal(id) => vec![*id],
             Leaving::Window => terminals.all().iter().map(|it| it.id).collect(),
             Leaving::RemovedWorkspace(id) => {
-                terminals.of(id).map(|it| it.id).collect()
+                let gone = self.workspaces(cx).items().iter();
+                let gone = gone.filter(|it| it.id == *id || it.owner() == id);
+                gone.flat_map(|it| terminals.of(&it.id))
+                    .map(|it| it.id)
+                    .collect()
             }
-            Leaving::RemovedWorktree(it) => terminals.inside(&it.worktree.cwd, cx),
+            Leaving::RemovedWorktree(it) => {
+                let mut closed = terminals.inside(&it.workspace.cwd, cx);
+                // The shell can be elsewhere by now.
+                let own = terminals.of(&it.workspace.id).map(|it| it.id);
+                for terminal in own {
+                    if !closed.contains(&terminal) {
+                        closed.push(terminal);
+                    }
+                }
+                closed
+            }
             Leaving::Tab(_) => Vec::new(),
         }
     }

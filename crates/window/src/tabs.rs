@@ -2,14 +2,11 @@
 //! terminals and tasks in `terminals`.
 
 use document::Documents;
-use std::path::Path;
-
 use gpui_kit::Context;
-use worktree::WorktreeId;
 
 use crate::WindowState;
 use crate::data::{
-    EditorTab, FilePlace, Leaving, Location, Panel, Reveal, TabKind, TabOf, View,
+    EditorTab, FilePlace, Leaving, Location, Reveal, TabKind, TabOf, View,
 };
 
 /// How many places the history keeps.
@@ -19,58 +16,11 @@ const HISTORY_LIMIT: usize = 50;
 const RECENT_LIMIT: usize = 50;
 
 impl WindowState {
-    // The folder the tools work over
-
-    /// `None` is the main folder of the workspace.
-    pub fn select_root(&mut self, root: Option<WorktreeId>, cx: &mut Context<Self>) {
-        self.note("select root", format!("{root:?}"));
-        self.data.wanted_root = None;
-        self.set_root(root, cx);
-        self.changed(cx);
-    }
-
-    /// The tools follow Claude: the open thread switches the folder to its own.
-    pub(crate) fn follow(&mut self, cwd: &Path, cx: &mut Context<Self>) {
-        // Until the worktrees are known, nobody can say whether it is one.
-        let is_known = self.worktrees(cx).ready().is_some();
-        self.data.wanted_root = (!is_known).then(|| cwd.to_path_buf());
-        if !is_known {
-            return;
-        }
-        let mut worktrees = self.worktrees(cx).items().iter();
-        let worktree = worktrees.find(|it| it.cwd == cwd && !it.missing);
-        let root = worktree.map(|it| it.id.clone());
-        self.set_root(root, cx);
-    }
-
-    /// Is called with a new list of worktrees. The tools go to the one that waited for it, and leave one
-    /// that is gone.
-    pub(crate) fn keep_root(&mut self, cx: &mut Context<Self>) {
-        if self.worktrees(cx).ready().is_some()
-            && let Some(wanted) = self.data.wanted_root.take()
-        {
-            return self.follow(&wanted, cx);
-        }
-        let Some(root) = self.data.root.clone() else {
-            return;
-        };
-        // A list that cannot be read has none either, and the tools have to be somewhere.
-        let is_there = self.find_worktree(&root, cx).is_some_and(|it| !it.missing);
-        if !is_there {
-            tracing::debug!(
-                root = root.as_str(),
-                "the worktree of the tools is gone"
-            );
-            self.set_root(None, cx);
-        }
-    }
-
     /// Tells the parts over which folders the window works, when they are others: those of the workspace in
     /// sight, as a tab can be of another folder than the tools work over. What serves the rest can end.
     pub(crate) fn tell_folders(&mut self, cx: &mut Context<Self>) {
-        let main = self.data.workspace.as_ref().map(|it| it.cwd.clone());
         let of_tabs = self.data.tabs.iter().map(|it| it.cwd.clone());
-        let all = main.into_iter().chain(self.data.cwd()).chain(of_tabs);
+        let all = self.data.cwd().into_iter().chain(of_tabs);
         let mut folders = Vec::new();
         for folder in all {
             if !folders.contains(&folder) {
@@ -88,23 +38,6 @@ impl WindowState {
                 documents.update(cx, |it, cx| it.return_to_servers(folder, cx));
             }
         }
-    }
-
-    pub(crate) fn set_root(
-        &mut self,
-        root: Option<WorktreeId>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.data.root == root {
-            return;
-        }
-        let worktree = root.as_ref().and_then(|it| self.find_worktree(it, cx));
-        self.data.root_cwd = worktree.map(|it| it.cwd.clone());
-        self.data.root = root;
-        self.show_changes(cx);
-        self.show_tasks(cx);
-        self.show_files(cx);
-        self.search_elsewhere(cx);
     }
 
     /// Closes the files of all workspaces. Nobody is asked here any more, see [`Leaving`].
@@ -315,7 +248,6 @@ impl WindowState {
     /// Keeps the place the user has just left. Is called after each change of the state.
     pub(crate) fn remember_location(&mut self) {
         let now = Location {
-            project: self.data.project.clone(),
             view: self.data.view.clone(),
             file: None,
         };
@@ -360,16 +292,8 @@ impl WindowState {
 
     fn travel(&mut self, location: Location, cx: &mut Context<Self>) {
         // A jump within the code leaves the page as it is, so there is nothing to keep out.
-        self.is_travelling = location.project != self.data.location.project
-            || location.view != self.data.location.view;
-        self.data.project = location.project;
+        self.is_travelling = location.view != self.data.location.view;
         self.set_view(location.view);
-        // The menu of a project belongs to it, the tools (Explorer, search) stay open.
-        self.data.panel = match (&self.data.project, self.data.panel) {
-            (Some(_), Panel::Main) => Panel::Project,
-            (None, Panel::Project | Panel::ProjectPages) => Panel::Main,
-            (_, panel) => panel,
-        };
         self.changed(cx);
         if let Some(FilePlace { tab, line, column }) = location.file {
             self.show_file(tab, Some(Reveal::Place(line, column)), cx);
@@ -380,11 +304,8 @@ impl WindowState {
                 self.show_workflow(workflow, cx);
                 self.changed(cx);
             }
-            View::Overview
-            | View::Page { .. }
-            | View::Project
-            | View::Problems
-            | View::Settings => {}
+            View::Overview | View::Page { .. } | View::Problems | View::Settings => {
+            }
         }
     }
 

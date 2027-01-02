@@ -121,7 +121,13 @@ enum Act {
     Run(String),
     Write(String),
     /// In the dialog of the system.
-    ChooseFolder(Option<&'static str>),
+    ChooseFolder(Option<PathBuf>),
+    /// Another program deletes the worktree over the folder, or makes one with this branch there.
+    DeleteWorktree(PathBuf),
+    MakeWorktree {
+        main: PathBuf,
+        branch: &'static str,
+    },
     /// Another program writes the file, `None` removes it.
     Change {
         cwd: PathBuf,
@@ -184,6 +190,12 @@ impl fmt::Debug for Act {
             Self::Run(action) => write!(f, "runs {action}"),
             Self::Write(text) => write!(f, "writes {text:?}"),
             Self::ChooseFolder(folder) => write!(f, "chooses the folder {folder:?}"),
+            Self::DeleteWorktree(cwd) => {
+                write!(f, "another program deletes the worktree {}", cwd.display())
+            }
+            Self::MakeWorktree { main, branch } => {
+                write!(f, "another program makes {branch} in {}", main.display())
+            }
             Self::Change { path, text, .. } => {
                 write!(f, "another program writes {text:?} to {path}")
             }
@@ -229,7 +241,7 @@ fn possible(
         .map(|(_, act)| act.clone())
         .chain(
             cx.did_prompt_for_paths()
-                .then_some([None, Some("/code/shop"), Some("/code/mill")])
+                .then(|| folders(test, cx))
                 .into_iter()
                 .flatten()
                 .map(Act::ChooseFolder),
@@ -288,6 +300,7 @@ fn possible(
         ("key", 10, keys()),
         ("text", 10, texts.to_vec()),
         ("change", 5, changes(test, cx)),
+        ("worktree", 4, worktrees(test, cx)),
         ("size", 2, sizes.to_vec()),
         ("zoom", 1, [0.5, 1., 1.5, 3.].map(Act::Zoom).to_vec()),
     ]
@@ -382,9 +395,13 @@ fn changes(test: &Test, cx: &TestAppContext) -> Vec<Act> {
     let settings = [
         "",
         "[window]\ntheme = \"light\"\n",
-        "[editor]\nformat-on-save = true\nautosave-delay = 1000\n",
+        "[editor]\nformat_on_save = true\nautosave_delay = 1000\n",
+        "[editor]\ntab-width = 2\n",
+        "[[claude.profiles]]\nname = \"Ultra\"\nconfig_dir = \"~/.claude\"\n\
+         [[claude.profiles]]\nname = \"Work\"\nconfig_dir = \"~/.claude-work\"\n\
+         presets = [\"Plan\"]\n",
         "[editor\n",
-        "[window]\nfont-size = \"big\"\n",
+        "[window]\nfont_size = \"big\"\n",
     ];
     let settings = settings.map(Act::WriteSettings);
     let files: Vec<_> = test.read(cx, |state| {
@@ -402,6 +419,30 @@ fn changes(test: &Test, cx: &TestAppContext) -> Vec<Act> {
         })
     });
     files.chain(settings).collect()
+}
+
+/// What the user can choose in the dialog of the system: nothing, any folder, and one that is a worktree.
+fn folders(test: &Test, cx: &TestAppContext) -> Vec<Option<PathBuf>> {
+    let worktrees = test.look(cx, |state, cx| {
+        let all = state.worktrees(cx).items().iter().take(2);
+        all.map(|it| Some(it.cwd.clone())).collect::<Vec<_>>()
+    });
+    let plain = ["/code/shop", "/code/mill"].map(|it| Some(it.into()));
+    [None].into_iter().chain(plain).chain(worktrees).collect()
+}
+
+/// What another program can do to the worktrees of the repository in sight.
+fn worktrees(test: &Test, cx: &TestAppContext) -> Vec<Act> {
+    test.look(cx, |state, cx| {
+        let all = state.worktrees(cx).items().iter();
+        let deleted = all.map(|it| Act::DeleteWorktree(it.cwd.clone()));
+        let main = state.workspace.as_ref().map(|it| it.main.clone());
+        let made = main.map(|main| Act::MakeWorktree {
+            main,
+            branch: "by-claude",
+        });
+        deleted.chain(made).collect()
+    })
 }
 
 /// The step as an act that can be done now.
@@ -477,11 +518,33 @@ fn perform(act: &Act, test: &Test, cx: &mut TestAppContext) {
             }
         }
         Act::ChooseFolder(folder) => {
-            let folder = folder.map(|it| vec![PathBuf::from(it)]);
+            let folder = folder.clone().map(|it| vec![it]);
             cx.simulate_path_prompt_response(|_| folder);
         }
         Act::Change { cwd, path, text } => {
             test.world.write_file(cwd, path, text.as_deref());
+        }
+        Act::DeleteWorktree(cwd) => {
+            let main = test.read(cx, |it| it.workspace.clone().unwrap().main);
+            let store: &dyn worktree::Store = test.world.as_ref();
+            let id = worktree::WorktreeId::new(cwd.to_string_lossy());
+            // git refuses it where something works, and then it stays.
+            if let Ok(loss) = store.loss(&main, &id) {
+                store.remove(&main, &id, &loss, false).unwrap();
+            }
+        }
+        Act::MakeWorktree { main, branch } => {
+            let new = worktree::New {
+                main: main.clone(),
+                branch: (*branch).to_string(),
+                from: None,
+                folder: None,
+            };
+            let store: &dyn worktree::Store = test.world.as_ref();
+            // The second one is refused.
+            if let Err(error) = store.add(&new) {
+                assert!(diagnostics::Failure::is_refusal(&error), "{error}");
+            }
         }
         Act::WriteSettings(all) => test.world.write_settings(all),
         Act::Resize(width, height) => test.resize(*width, *height, cx),
@@ -534,6 +597,12 @@ fn unsaved(test: &Test, cx: &TestAppContext) -> Vec<FileId> {
 /// application starts again over the same world.
 fn go(workspace: usize, steps: &[Step], done: &RefCell<Vec<Act>>) {
     let world = Arc::new(FakeWorld::new(Duration::ZERO));
+    // One that asks for a page before its start and has another in the context.
+    let mut review = super::workflows::review();
+    review["steps"][0]["settings"]["context"] =
+        serde_json::json!([{ "page": "projects/Remove ACP/task.mdx" }]);
+    let aigent = workspace::WorkspaceId::new("aigent");
+    workflow::Engine::save(world.as_ref(), &aigent, None, &review).unwrap();
     let mut left = steps;
     let mut is_first = true;
     while is_first || !left.is_empty() {
@@ -546,8 +615,7 @@ fn go(workspace: usize, steps: &[Step], done: &RefCell<Vec<Act>>) {
             });
         }
         is_first = false;
-        cx.update_window(test.window, |_, window, _| window.activate_window())
-            .unwrap();
+        test.activate(cx);
         left = go_until_closed(&test, left, done, cx);
     }
 }
@@ -583,6 +651,7 @@ fn go_until_closed<'a>(
             return &steps[index + 1..];
         }
         test.draw(cx);
+        assert_eq!(test.count("rail", cx), 1, "the rail is always in sight");
         expect_no_other_error(test);
     }
     let_work_end(test, cx);
@@ -628,7 +697,7 @@ mod properties {
         };
         // In parts, as a failure shrinks first by whole parts of the outer list. It can shrink to one step.
         let part = prop::collection::vec(step(), 1..=10);
-        let walk = (0..5_usize, prop::collection::vec(part, 1..=16));
+        let walk = (0..6_usize, prop::collection::vec(part, 1..=16));
         let (walks, steps) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         // The acts of the last walk that has failed, which is the shortest one.
         let failed = RefCell::new(Vec::new());

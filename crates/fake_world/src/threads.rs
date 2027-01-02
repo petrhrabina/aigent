@@ -8,21 +8,21 @@ use std::time::{Duration, SystemTime};
 use futures::channel::mpsc::UnboundedReceiver;
 use git::Patch;
 use loadable::Listing;
-use project::ProjectId;
 use thread::{
     ChatOption, Conversations, Decision, Error, News, Preset, Profile, ProfileId,
     SendMode, Thread, ThreadDetail, ThreadId, ThreadStatus, checked_title,
-    main_thread,
 };
 use transcript::{FileEdit, Item};
 use workspace::{Workspace, WorkspaceId};
-use worktree::WorktreeId;
 
 use crate::chat::{Chat, Clock};
 use crate::{Data, FakeWorld, documents, world};
 
 /// The name of a thread nobody has written anything to yet.
 const NEW_THREAD: &str = "New thread";
+
+/// The id of the profile without settings.
+const USUAL: &str = "main";
 
 impl FakeWorld {
     /// Gives a thread any items and a state, and says that it has changed. So a test can stream an
@@ -44,6 +44,13 @@ impl FakeWorld {
         // Also when only the items are others.
         self.threads_changed.send(&News::Changed(thread.clone()));
         Ok(())
+    }
+
+    /// Another program deletes the conversation, and nobody tells of it.
+    pub fn lose_thread(&self, thread: &ThreadId) {
+        let mut data = self.data();
+        data.threads.retain(|(_, it)| it.id != *thread);
+        data.chats.remove(thread);
     }
 
     /// Changes the threads, lets them go on and tells of those that are another now.
@@ -114,18 +121,6 @@ impl Data {
         found.ok_or_else(|| workspace::Error::Unknown(id.clone()).into())
     }
 
-    /// By the folder, as it need not be in a project.
-    fn workspace_of_worktree(&self, id: &WorktreeId) -> Result<WorkspaceId, Error> {
-        let mut worktrees = self.worktrees.iter();
-        let cwd = &worktrees
-            .find(|it| it.id == *id)
-            .ok_or_else(|| worktree::Error::Unknown(id.clone()))?
-            .cwd;
-        let mut workspaces = self.workspaces.iter().map(|(it, _)| it);
-        let of = workspaces.find(|it| cwd.starts_with(&it.cwd));
-        Ok(of.ok_or(Error::NoWorktreeFolder)?.id.clone())
-    }
-
     fn thread_mut(
         &mut self,
         id: &ThreadId,
@@ -181,7 +176,6 @@ impl Data {
             profile: profile.clone(),
             title: NEW_THREAD.to_string(),
             cwd: cwd.to_path_buf(),
-            project: None,
             status: ThreadStatus::Idle,
             created: SystemTime::now(),
             modified: SystemTime::now(),
@@ -196,16 +190,37 @@ impl Data {
 }
 
 impl FakeWorld {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is another thing, a struct for them would be made only to be taken apart"
-    )]
+    /// The profiles of the settings, or the usual one.
+    fn known_profiles(&self) -> Vec<Profile> {
+        let now = self.preferences.now();
+        let written = now.settings.claude.profiles.iter().map(|it| Profile {
+            id: ProfileId::new(it.name.as_str()),
+            name: it.name.clone(),
+        });
+        let mut profiles: Vec<_> = written.collect();
+        if profiles.is_empty() {
+            profiles.push(Profile {
+                id: ProfileId::new(USUAL),
+                name: "~/.claude".to_string(),
+            });
+        }
+        profiles
+    }
+
+    /// The threads of a profile that is gone are of the first one, as if all were over the same folder.
+    pub(crate) fn follow_profiles(&self) {
+        let profiles = self.known_profiles();
+        for (_, thread) in &mut self.data().threads {
+            if profiles.iter().all(|it| it.id != thread.profile) {
+                thread.profile = profiles[0].id.clone();
+            }
+        }
+    }
+
     pub(crate) fn add_thread(
         &self,
         workspace: &WorkspaceId,
-        profile: &str,
         cwd: &str,
-        project: Option<&ProjectId>,
         title: &str,
         status: ThreadStatus,
         age: Duration,
@@ -216,10 +231,9 @@ impl FakeWorld {
         let mut data = self.data();
         let thread = Thread {
             id: ThreadId::new(data.new_id("thread")),
-            profile: ProfileId::new(profile),
+            profile: ProfileId::new(USUAL),
             title: title.to_string(),
             cwd: cwd.into(),
-            project: project.cloned(),
             status,
             created: modified,
             modified,
@@ -248,16 +262,16 @@ impl Conversations for FakeWorld {
     }
 
     fn profiles(&self) -> Result<Vec<Profile>, Error> {
-        Ok(self.answer().profiles.clone())
+        drop(self.answer());
+        Ok(self.known_profiles())
     }
 
     fn threads(
         &self,
         workspace: &WorkspaceId,
-        profile: &ProfileId,
     ) -> Result<Listing<Thread, Error>, Error> {
         let (mut data, _) = self.threads_now();
-        data.known_workspace(workspace)?;
+        let workspace = &data.known_workspace(workspace)?.owner().clone();
         if let Some(left) = data.failing_threads.get_mut(workspace)
             && *left > 0
         {
@@ -277,9 +291,7 @@ impl Conversations for FakeWorld {
         let mut threads: Vec<_> = data
             .threads
             .iter()
-            .filter(|(owner, thread)| {
-                owner == workspace && thread.profile == *profile
-            })
+            .filter(|(owner, _)| owner == workspace)
             .map(|(_, thread)| thread.clone())
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.modified));
@@ -316,35 +328,13 @@ impl Conversations for FakeWorld {
         profile: &ProfileId,
         preset: Option<&Preset>,
     ) -> Result<Thread, Error> {
+        if self.known_profiles().iter().all(|it| it.id != *profile) {
+            return Err(Error::NoProfile(profile.clone()));
+        }
         let mut data = self.answer();
-        let cwd = data.known_workspace(workspace)?.cwd.clone();
-        Ok(data.new_thread(workspace, profile, &cwd, preset))
-    }
-
-    fn of_worktree(
-        &self,
-        _: &WorkspaceId,
-        id: &WorktreeId,
-        profile: &ProfileId,
-        preset: Option<&Preset>,
-    ) -> Result<Thread, Error> {
-        let (mut data, _) = self.threads_now();
-        let worktree = data
-            .worktrees
-            .iter()
-            .find(|worktree| worktree.id == *id)
-            .cloned()
-            .ok_or_else(|| worktree::Error::Unknown(id.clone()))?;
-        let threads = data.threads.iter().map(|(_, thread)| thread);
-        let of_profile = threads.filter(|thread| thread.profile == *profile);
-        if let Some(thread) = main_thread(&worktree, of_profile) {
-            return Ok(thread.clone());
-        }
-        if worktree.missing {
-            return Err(Error::NoWorktreeFolder);
-        }
-        let workspace = data.workspace_of_worktree(id)?;
-        Ok(data.new_thread(&workspace, profile, &worktree.cwd, preset))
+        let workspace = data.known_workspace(workspace)?.clone();
+        let owner = workspace.owner();
+        Ok(data.new_thread(owner, profile, &workspace.cwd, preset))
     }
 
     fn retitle(&self, id: &ThreadId, title: &str) -> Result<(), Error> {
@@ -371,27 +361,6 @@ impl Conversations for FakeWorld {
             ));
         }
         thread.archived = is_archived;
-        Ok(())
-    }
-
-    fn move_to(
-        &self,
-        id: &ThreadId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let mut data = self.answer();
-        if let Some(project) = project {
-            let known = data.projects.iter().find(|it| it.id == *project);
-            let main = known
-                .ok_or_else(|| project::Error::Unknown(project.clone()))?
-                .main
-                .clone();
-            let workspace = data.thread_mut(id)?.0.clone();
-            if data.known_workspace(&workspace)?.cwd != main {
-                return Err(Error::Elsewhere);
-            }
-        }
-        data.thread_mut(id)?.1.project = project.cloned();
         Ok(())
     }
 

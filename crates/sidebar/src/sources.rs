@@ -10,15 +10,52 @@ use explorer::{Explorer, Files};
 use gpui_kit::App;
 use loadable::Listing;
 use page::{Page, Scope};
+use project::ProjectId;
 use search::Searcher;
+use workspace::WorkspaceId;
 
 use crate::tree_panel::{Error, Node, NodeIcon, TreeSource};
 
+/// The pages of a workspace and of its projects as one tree. The pages of the workspace have their own ids.
+/// Those of a project are in the folder [`folder_of`], and no path of a page begins as that does.
 pub struct PageSource {
     /// `None` when the window cannot show them.
     pub source: Option<Arc<dyn page::Source>>,
-    /// `None` until a workspace or a project is selected.
-    pub scope: Option<Scope>,
+    /// `None` until a workspace is selected.
+    pub workspace: Option<WorkspaceId>,
+    /// The projects that are in the tree, with their names.
+    pub projects: Vec<(ProjectId, String)>,
+}
+
+/// The folder of the project in the tree.
+pub fn folder_of(project: &ProjectId) -> String {
+    format!("/{project}")
+}
+
+/// The project whose folder it is.
+pub(crate) fn project_of(folder: &str) -> Option<ProjectId> {
+    let project = folder.strip_prefix('/')?;
+    (!project.contains('/')).then(|| ProjectId::new(project))
+}
+
+/// The row of a page.
+pub(crate) fn row_of(scope: &Scope, page: &str) -> String {
+    match scope {
+        Scope::Workspace(_) => page.to_string(),
+        Scope::Project(project) => format!("{}/{page}", folder_of(project)),
+    }
+}
+
+/// Whose page or folder the row is, and its id there.
+pub(crate) fn page_of<'a>(
+    workspace: &WorkspaceId,
+    row: &'a str,
+) -> (Scope, &'a str) {
+    let Some(inner) = row.strip_prefix('/') else {
+        return (Scope::Workspace(workspace.clone()), row);
+    };
+    let (project, page) = inner.split_once('/').unwrap_or((inner, ""));
+    (Scope::Project(ProjectId::new(project)), page)
 }
 
 impl PageSource {
@@ -26,25 +63,61 @@ impl PageSource {
         &self,
         operation: &'static str,
         params: &str,
-        read: impl FnOnce(&dyn page::Source, &Scope) -> Result<Vec<Page>, page::Error>,
-    ) -> Result<Listing<Node, Error>, Error> {
-        let (Some(source), Some(scope)) = (&self.source, &self.scope) else {
-            return Ok(Listing::default());
+        scope: &Scope,
+        read: impl FnOnce(&dyn page::Source) -> Result<Vec<Page>, page::Error>,
+    ) -> Result<Vec<Page>, Error> {
+        let Some(source) = &self.source else {
+            return Ok(Vec::new());
         };
         let pages = Call::new("page", operation, &format!("{scope:?} {params}"))
-            .observe(|| read(source.as_ref(), scope))?;
-        let nodes = pages.into_iter().map(page_node).collect::<Vec<_>>();
-        Ok(nodes.into())
+            .observe(|| read(source.as_ref()))?;
+        Ok(pages)
     }
 }
 
 impl TreeSource for PageSource {
     fn read_folder(&self, folder: &str) -> Result<Listing<Node, Error>, Error> {
-        self.read("pages", folder, |it, scope| it.folder(scope, folder))
+        let Some(workspace) = &self.workspace else {
+            return Ok(Listing::default());
+        };
+        let (scope, inner) = page_of(workspace, folder);
+        let pages =
+            self.read("pages", inner, &scope, |it| it.folder(&scope, inner))?;
+        let nodes = pages.into_iter().map(|it| page_node(&scope, it, None));
+        Ok(nodes.collect::<Vec<_>>().into())
     }
 
+    /// The pages of a project are found by its name too. One project that cannot be read does not hide the
+    /// pages of the others.
     fn search(&self, query: &str) -> Result<Listing<Node, Error>, Error> {
-        self.read("search_pages", query, |it, scope| it.search(scope, query))
+        let Some(workspace) = &self.workspace else {
+            return Ok(Listing::default());
+        };
+        let scope = Scope::Workspace(workspace.clone());
+        let operation = "search_pages";
+        let pages =
+            self.read(operation, query, &scope, |it| it.search(&scope, query))?;
+        let nodes = pages.into_iter().map(|it| page_node(&scope, it, None));
+        let mut found = Listing::from(nodes.collect::<Vec<_>>());
+
+        let query = query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        for (project, name) in &self.projects {
+            let scope = Scope::Project(project.clone());
+            let pages = self.read(operation, "", &scope, |it| it.search(&scope, ""));
+            match pages {
+                Ok(pages) => {
+                    let pages = pages.into_iter().filter(|it| {
+                        let text = format!("{} {name}", it.title).to_lowercase();
+                        words.iter().all(|word| text.contains(word))
+                    });
+                    let nodes = pages.map(|it| page_node(&scope, it, Some(name)));
+                    found.items.extend(nodes);
+                }
+                Err(error) => found.problems.push(error),
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -97,6 +170,7 @@ impl TreeSource for FileExplorerSource {
         Ok(nodes(read, |file| Node {
             id: file.path,
             title: file.name,
+            from: None,
             icon: NodeIcon::OfFile,
             is_folder: file.is_folder,
         }))
@@ -145,9 +219,10 @@ fn nodes<T, E: Into<Error>>(
     }
 }
 
-fn page_node(page: Page) -> Node {
+fn page_node(scope: &Scope, page: Page, project: Option<&String>) -> Node {
     Node {
-        id: page.id,
+        id: row_of(scope, &page.id),
+        from: project.cloned(),
         // A folder has the arrow there.
         icon: if page.is_folder {
             NodeIcon::OfFile
@@ -168,6 +243,7 @@ fn found_file(path: &str) -> Node {
     Node {
         id: path.to_string(),
         title,
+        from: None,
         icon: NodeIcon::OfFile,
         is_folder: false,
     }

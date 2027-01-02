@@ -30,7 +30,7 @@ const SIZE_LIMIT: usize = 16 * 1024 * 1024;
 /// such as the drafts of messages, no query can read.
 const OPEN_COLUMNS: [(&str, &[&str]); 6] = [
     ("record", &["kind", "workspace", "project", "key", "data"]),
-    ("workspace", &["id", "name", "cwd", "position"]),
+    ("workspace", &["id", "name", "cwd", "main", "position"]),
     ("project", &["id", "cwd", "name", "description", "archived"]),
     (
         "thread_meta",

@@ -275,7 +275,7 @@ fn the_keys_come_back_to_the_terminal_after_a_dialog(cx: &mut TestAppContext) {
     for way in ["cancel-form", "close", "escape"] {
         let state = test.state.clone();
         cx.update_window(test.window, |_, window, cx| {
-            project_view::new_project(state, window, cx);
+            sidebar::new_project(state, window, cx);
         })
         .unwrap();
         test.draw(cx);
@@ -874,7 +874,7 @@ fn a_long_command_tells_of_its_end_where_the_user_is_not(cx: &mut TestAppContext
     assert_eq!(sent(cx), all, "the panel is hidden");
 
     test.world
-        .write_settings("[terminal]\nnotify-after-seconds = 0\n");
+        .write_settings("[terminal]\nnotify_after_seconds = 0\n");
     test.draw(cx);
     test.run_marked(1, 0, 600, cx);
     assert_eq!(sent(cx), all, "they are turned off");
@@ -896,7 +896,7 @@ fn a_long_task_and_a_program_that_asks_send_a_notification(cx: &mut TestAppConte
 
     // What a program asks for is up to it, whatever is set for the others.
     test.world
-        .write_settings("[terminal]\nnotify-after-seconds = 0\n");
+        .write_settings("[terminal]\nnotify_after_seconds = 0\n");
     test.shell(0).print("\x1b]9;it is ready\x07");
     test.draw(cx);
     test.shell(0).print("\x1b]777;notify;Claude;needs you\x07");
@@ -988,8 +988,8 @@ fn a_change_of_the_settings_is_seen_in_an_open_terminal(cx: &mut TestAppContext)
     );
     let size = test.shell(0).size();
     test.world.write_settings(
-        "[terminal]\nbackground = \"#102030\"\ncursor-blink = true\nfont-size = 26\n\
-         hide-mouse-while-typing = false\ncursor-color = \"red\"\n",
+        "[terminal]\nbackground = \"#102030\"\ncursor_blink = true\nfont_size = 26\n\
+         hide_mouse_while_typing = false\ncursor_color = \"red\"\n",
     );
     test.draw(cx);
     assert_eq!(look(cx), (rgb("#102030"), true));
@@ -1004,7 +1004,7 @@ fn a_change_of_the_settings_is_seen_in_an_open_terminal(cx: &mut TestAppContext)
     });
     assert_eq!(
         mistakes,
-        ["line 6: terminal.cursor-color has to be a colour as \"#292C33\""]
+        ["line 6: terminal.cursor_color has to be a colour as \"#292C33\""]
     );
     test.capture.expect_errors(&[]);
 }

@@ -17,5 +17,7 @@ mod docs;
 mod fetch;
 #[path = "workflow/local.rs"]
 mod local;
+#[path = "workflow/pages.rs"]
+mod pages;
 #[path = "workflow/support.rs"]
 mod support;

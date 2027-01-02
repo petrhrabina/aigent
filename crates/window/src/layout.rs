@@ -1,6 +1,5 @@
 //! What of the window is the same after the next start: its place, the sizes of its panels, which of
-//! them are open, the last workspace, and of each one the worktree of the tools, the thread and the
-//! terminals.
+//! them are open, the last workspace, and of each one the thread and the terminals.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -86,17 +85,17 @@ impl Data {
         let mut left = self.left.clone();
         left.extend(self.desks().filter_map(|desk| {
             let id = desk.workspace.as_ref()?.id.to_string();
-            let (thread, root) = (desk.last_thread.clone(), desk.root_folder());
-            Some((id, Left { thread, root }))
+            let thread = desk.last_thread.clone();
+            Some((id, Left { thread }))
         }));
-        // Most have neither.
+        // Most have none.
         left.retain(|_, it| *it != Left::default());
         Layout {
             place: self.place.clone(),
             workspace: self.last_workspace.clone(),
             left,
             left_last: Left::default(),
-            // Neither a project is open after a start nor a list of places.
+            // There is no list of places after a start.
             panel: self.panel.of_new(),
             is_sidebar_collapsed: self.is_sidebar_collapsed,
             is_bottom_open: self.is_bottom_open,

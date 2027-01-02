@@ -10,7 +10,6 @@ use std::{
 
 use fs::{File, OpenOptions, TryLockError};
 use parking_lot::{Condvar, Mutex};
-use project::ProjectId;
 use record::Records;
 use workspace::WorkspaceId;
 use worktree::WorktreeId;
@@ -48,7 +47,6 @@ pub(crate) struct Shared {
 pub(crate) struct Live {
     pub(crate) workflow: WorkflowId,
     pub(crate) workspace: WorkspaceId,
-    pub(crate) project: ProjectId,
     pub(crate) worktree: Option<WorktreeId>,
     /// Of the workflow.
     pub(crate) name: String,

@@ -2,7 +2,7 @@
 //! does not know stay as they are.
 
 use serde_json::Value;
-use toml_edit::{Array, DocumentMut, Item, Table};
+use toml_edit::{Array, DocumentMut, ImDocument, Item, Table};
 
 use crate::table::whole;
 use crate::{Kind, Problem, Setting, syntax};
@@ -20,16 +20,17 @@ pub fn changed(
 ) -> Result<String, Problem> {
     let setting = Setting::find(key)
         .ok_or_else(|| Problem::whole(format!("there is no setting {key}")))?;
-    if setting.kind == Kind::Presets {
+    if matches!(setting.kind, Kind::Presets | Kind::Profiles) {
         let message = format!("{key} is changed only by hand");
         return Err(Problem::whole(message));
     }
     if let Some(value) = value {
         setting.check(value).map_err(Problem::whole)?;
     }
+    let (section, name) = setting.path();
+    let text = &renamed(text, section, name)?;
     let mut document: DocumentMut =
         text.parse().map_err(|error| syntax(text, &error))?;
-    let (section, name) = setting.path();
     match value.filter(|value| !setting.is_default(value)) {
         Some(value) => {
             put(&mut document, section, name, &setting.plain(value.clone()))?;
@@ -37,6 +38,28 @@ pub fn changed(
         None => take_out(&mut document, section, name),
     }
     Ok(document.to_string())
+}
+
+/// The text in which the setting has its new name in place of the older one with `-`. When it has both, only the
+/// new one stays. It is done in the text itself, so that nothing else changes whatever form the section has.
+fn renamed(text: &str, section: &str, name: &str) -> Result<String, Problem> {
+    let old = name.replace('_', "-");
+    let document = ImDocument::parse(text).map_err(|error| syntax(text, &error))?;
+    let table = document.get(section).and_then(Item::as_table_like);
+    let Some(table) = table.filter(|it| old != name && it.contains_key(&old)) else {
+        return Ok(text.to_string());
+    };
+    if table.contains_key(name) {
+        let mut document = document.into_mut();
+        take_out(&mut document, section, &old);
+        return Ok(document.to_string());
+    }
+    let mut text = text.to_string();
+    // A key has its place in each text that was read.
+    if let Some(span) = table.key(&old).and_then(toml_edit::Key::span) {
+        text.replace_range(span, name);
+    }
+    Ok(text)
 }
 
 fn put(
@@ -164,12 +187,12 @@ mod tests {
 
     use super::*;
 
-    const FILE: &str = "# mine\n\n[editor] # code\n# large, for my eyes\nfont-size = 18 # px\n\
+    const FILE: &str = "# mine\n\n[editor] # code\n# large, for my eyes\nfont_size = 18 # px\n\
                         wrap = true\nof-a-later-version = [1, 2]\n\n[other]\nx = 1\n# the end\n";
 
     #[test]
     fn a_change_keeps_the_comments_and_what_is_not_known() {
-        let text = changed(FILE, "editor.font-size", Some(&json!(20.0))).unwrap();
+        let text = changed(FILE, "editor.font_size", Some(&json!(20.0))).unwrap();
         assert_eq!(text, FILE.replace("18", "20"));
         let text = changed(&text, "window.zoom", Some(&json!(1.2))).unwrap();
         assert!(text.contains("[window]\nzoom = 1.2\n"), "{text}");
@@ -185,14 +208,47 @@ mod tests {
             assert!(text.contains(kept), "{kept} in {text}");
         }
         let list = json!(["-l", "-i"]);
-        let text = changed("", "terminal.shell-arguments", Some(&list)).unwrap();
-        assert_eq!(text, "[terminal]\nshell-arguments = [\"-l\", \"-i\"]\n");
+        let text = changed("", "terminal.shell_arguments", Some(&list)).unwrap();
+        assert_eq!(text, "[terminal]\nshell_arguments = [\"-l\", \"-i\"]\n");
+    }
+
+    #[test]
+    fn the_new_name_comes_in_the_place_of_the_old_one() {
+        let changed =
+            |text: &str| changed(text, "editor.tab_width", Some(&json!(2))).unwrap();
+        for (old, new) in [
+            (
+                "# mine\n[editor] # code\n# why\ntab-width = 8 # wide\nfont-size = 9\n",
+                "# mine\n[editor] # code\n# why\ntab_width = 2 # wide\nfont-size = 9\n",
+            ),
+            (
+                "editor = { wrap = true, tab-width = 8 } # one line\n",
+                "editor = { wrap = true, tab_width = 2 } # one line\n",
+            ),
+            (
+                "editor.wrap = true\neditor.tab-width = 8 # dots\n\n[window]\nzoom = 2\n",
+                "editor.wrap = true\neditor.tab_width = 2 # dots\n\n[window]\nzoom = 2\n",
+            ),
+            (
+                "[editor]\n\"tab-width\"  = 8\n",
+                "[editor]\ntab_width  = 2\n",
+            ),
+            (
+                "[editor]\ntab-width = 8 # old\ntab_width = 4 # new\n",
+                "[editor]\ntab_width = 2 # new\n",
+            ),
+        ] {
+            assert_eq!(changed(old), new);
+        }
+        let back =
+            super::changed("[editor]\ntab-width = 8\n", "editor.tab_width", None);
+        assert_eq!(back.unwrap(), "");
     }
 
     #[test]
     fn only_what_is_different_is_written() {
-        let text = changed(FILE, "editor.font-size", Some(&json!(13.0))).unwrap();
-        assert!(!text.contains("font-size"), "{text}");
+        let text = changed(FILE, "editor.font_size", Some(&json!(13.0))).unwrap();
+        assert!(!text.contains("font_size"), "{text}");
         // The comment above it stays, now above the next one.
         assert!(text.contains("# large, for my eyes\nwrap = true"), "{text}");
         assert_eq!(changed("", "editor.wrap", Some(&json!(false))).unwrap(), "");
@@ -224,7 +280,7 @@ mod tests {
         let presets = "# mine\n[[claude.presets]]\nname = \"A\" # the first\n\n\
                        [[claude.presets]]\nname = \"B\"\n";
         let name = Some(json!("B"));
-        let text = changed(presets, "claude.default-preset", name.as_ref()).unwrap();
+        let text = changed(presets, "claude.default_preset", name.as_ref()).unwrap();
         assert!(
             text.contains(presets.trim_start_matches("# mine\n")),
             "{text}"
@@ -233,7 +289,7 @@ mod tests {
         assert_eq!(problems, []);
         assert_eq!(settings.claude.default_preset, "B");
         assert_eq!(settings.claude.presets.len(), 2);
-        let text = changed(&text, "claude.default-preset", None).unwrap();
+        let text = changed(&text, "claude.default_preset", None).unwrap();
         assert_eq!(crate::Settings::default().read(&text).1, []);
         assert!(text.contains("name = \"A\" # the first"), "{text}");
         assert!(changed(&text, "claude.presets", Some(&json!([]))).is_err());
@@ -250,12 +306,12 @@ mod tests {
         // A section on one line is one too.
         let text = changed(
             "editor = { wrap = true }\n",
-            "editor.tab-width",
+            "editor.tab_width",
             Some(&json!(2)),
         );
         let text = text.unwrap();
         assert!(
-            text.starts_with("editor = {") && text.contains("tab-width = 2"),
+            text.starts_with("editor = {") && text.contains("tab_width = 2"),
             "{text}"
         );
     }

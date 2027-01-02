@@ -2,8 +2,7 @@
 //! changed, kept and told. The text of a message is in no log.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,21 +13,22 @@ use claude_agent::{
 };
 use crossbeam_channel::Sender;
 use futures::executor::block_on_stream;
-use page::LocalPages;
+use page::{LocalPages, Names};
 use parking_lot::Mutex;
 use serde_json::json;
 use workspace::{LocalStore, WorkspaceId};
 use worktree::{Folder, Tenant, repository};
 
-use crate::choices::{self, Choices};
-use crate::claude::{Account, Fault, PROFILE, within};
-use crate::page_tools::{self, Reader};
+use crate::accounts::{Account, Accounts, Known, profile_over};
+use crate::choices;
+use crate::claude::{Fault, within};
+use crate::page_tools;
 use crate::queue::{Next, Queued, joined};
 use crate::table::{Meta, Table};
 use crate::talk::{self, NEW_THREAD, NOT_SENT, STOPPED, State, Talk};
 use crate::{
     ChatOption, ChatOptions, ClaudeState, Error, Mode, Model, News, ProfileId,
-    Setup, Thread, ThreadId, ThreadStatus,
+    Setup, Thread, ThreadId, ThreadStatus, closest,
 };
 
 /// How long a list and a stored conversation may take, also a big one on a busy computer.
@@ -41,7 +41,9 @@ const OPENING: Duration = Duration::from_secs(60);
 pub(crate) const CALL: Duration = Duration::from_secs(20);
 
 pub(crate) struct Shared {
-    pub(crate) account: Account,
+    pub(crate) accounts: Accounts,
+    /// How long the Claude of a thread that does nothing keeps running.
+    idle: Duration,
     pub(crate) table: Table,
     pub(crate) worktrees: worktree::LocalStore,
     pub(crate) events: events::Sender<News>,
@@ -50,11 +52,27 @@ pub(crate) struct Shared {
     pub(crate) talks: Mutex<HashMap<ThreadId, Arc<Talk>>>,
     /// The one in sight.
     pub(crate) watched: Mutex<Option<ThreadId>>,
-    pub(crate) choices: Mutex<Choices>,
     /// Wakes the keeper.
     keeper: Sender<()>,
     /// For the threads that must not keep it alive.
     this: Weak<Shared>,
+}
+
+/// The stored conversations of a repository.
+#[derive(Default)]
+pub(crate) struct OnDisk {
+    /// By their ids. One that more accounts have is there more times, by the order of the profiles.
+    pub(crate) conversations: HashMap<String, Vec<(Arc<Account>, Conversation)>>,
+    /// The folders of the accounts that were read.
+    pub(crate) read: HashSet<PathBuf>,
+    /// None that should have been read has failed.
+    pub(crate) is_whole: bool,
+}
+
+impl OnDisk {
+    fn has(&self, id: &ThreadId) -> bool {
+        self.conversations.contains_key(id.as_str())
+    }
 }
 
 /// The threads stay when their folder goes away, every Claude in it ends, whatever it does.
@@ -90,8 +108,13 @@ impl Shared {
     pub(crate) fn start(setup: Setup) -> Result<Arc<Self>, Error> {
         let (keeper, woken) = crossbeam_channel::unbounded();
         let shared = Arc::new_cyclic(|this| Self {
-            account: Account::new(setup.settings, setup.environment, setup.chosen),
-            choices: Mutex::new(Choices::load(&setup.database)),
+            idle: setup.settings.idle,
+            accounts: Accounts::new(
+                setup.settings,
+                setup.environment,
+                setup.chosen,
+                setup.database.clone(),
+            ),
             table: Table(setup.database),
             worktrees: setup.worktrees,
             events: events::Sender::default(),
@@ -154,7 +177,7 @@ impl Shared {
             let since = *state.quiet_since.get_or_insert(now);
             // It was only looked at, so there is nothing to come back to.
             let is_unused = state.session.is_some() && !state.is_used;
-            let end = since + self.account.settings.idle;
+            let end = since + self.idle;
             drop(state);
             if is_unused || end <= now {
                 let session = self.change(&talk, |state| {
@@ -170,7 +193,20 @@ impl Shared {
                 next = Some(next.map_or(end, |next: Instant| next.min(end)));
             }
         }
+        self.leave_accounts();
         next
+    }
+
+    /// Ends the Claude of those that have no profile any more and no thread that works.
+    fn leave_accounts(&self) {
+        let talks: Vec<_> = self.talks.lock().values().cloned().collect();
+        self.accounts.let_rest(|folder| {
+            talks.iter().any(|talk| {
+                let state = talk.state.lock();
+                let works = state.session.is_some() || state.has_work();
+                works && state.account.folder == folder
+            })
+        });
     }
 
     pub(crate) fn wake_keeper(&self) {
@@ -194,20 +230,21 @@ impl Shared {
         &self,
         workspace: &WorkspaceId,
         thread: Thread,
+        account: Arc<Account>,
         is_new: bool,
     ) -> Arc<Talk> {
-        let talk = Arc::new(Talk::new(workspace.clone(), thread, is_new));
+        let talk = Talk::new(workspace.clone(), thread, account, is_new);
+        let talk = Arc::new(talk);
         self.talks.lock().insert(talk.id.clone(), talk.clone());
         talk
     }
 
-    pub(crate) fn blank(id: ThreadId, cwd: &Path) -> Thread {
+    pub(crate) fn blank(id: ThreadId, cwd: &Path, profile: ProfileId) -> Thread {
         Thread {
             id,
-            profile: ProfileId::new(PROFILE),
+            profile,
             title: String::new(),
             cwd: cwd.to_path_buf(),
-            project: None,
             status: ThreadStatus::Idle,
             created: SystemTime::UNIX_EPOCH,
             modified: SystemTime::UNIX_EPOCH,
@@ -275,46 +312,96 @@ impl Shared {
         &self,
         workspace: &WorkspaceId,
         cwd: &Path,
-        stored: &[Conversation],
+        on_disk: &OnDisk,
         metas: Vec<Meta>,
-        folders: &[Folder],
+        is_here: impl Fn(&Meta) -> bool,
+        profiles: &[Known],
     ) {
         let mut metas: HashMap<_, _> = metas
             .into_iter()
             .map(|it| (it.thread.clone(), it))
             .collect();
-        let mut found = HashSet::new();
-        for conversation in stored {
-            let id = ThreadId::new(&conversation.session_id);
-            found.insert(id.clone());
+        for (id, copies) in &on_disk.conversations {
+            let id = ThreadId::new(id);
+            let over = |folder: &Path| {
+                copies.iter().find(|(account, _)| account.folder == folder)
+            };
+            // More accounts can share their conversations. The thread stays where it was made.
+            let Some(first) = copies.first() else {
+                continue;
+            };
             let known = self.talks.lock().get(&id).cloned();
             let talk = known.unwrap_or_else(|| {
-                let cwd = conversation.cwd.as_deref().unwrap_or(cwd);
-                let mut thread = Self::blank(id.clone(), cwd);
-                thread.title = NEW_THREAD.to_string();
                 let meta = metas.remove(&id);
+                let kept = meta.as_ref().and_then(|it| it.config_dir.as_deref());
+                let (account, conversation) = kept.and_then(over).unwrap_or(first);
+                let made_under = meta.as_ref().and_then(|it| it.profile.as_ref());
+                let profile = profile_over(profiles, made_under, &account.folder);
+                let cwd = conversation.cwd.as_deref().unwrap_or(cwd);
+                let mut thread = Self::blank(id, cwd, profile);
+                thread.title = NEW_THREAD.to_string();
                 thread.unread = meta.as_ref().is_some_and(|it| it.unread);
-                let talk = self.add(workspace, thread, false);
+                let talk = self.add(workspace, thread, account.clone(), false);
                 if let Some(meta) = meta {
                     restore(&mut talk.state.lock(), meta);
                 }
                 talk
             });
             let mut state = talk.state.lock();
+            let here = over(&state.account.folder);
+            if here.is_none() && state.session.is_none() {
+                state.account = first.0.clone();
+            }
             // What Claude does now is known sooner here than on the disk.
             if !state.is_busy() {
-                state.learn(conversation);
+                state.learn(&here.unwrap_or(first).1);
             }
         }
 
-        // What was written to a thread that has no conversation, never had one or lost it.
-        metas.retain(|id, it| {
-            let is_here = it.cwd == cwd
-                || it.workspace.as_ref() == Some(workspace)
-                || folders.iter().any(|folder| folder.cwd == it.cwd);
-            is_here && !found.contains(id) && !self.talks.lock().contains_key(id)
+        metas.retain(|_, it| is_here(it));
+        self.take_over_unfound(workspace, on_disk, metas, profiles);
+
+        // Those that somebody has deleted meanwhile, such as Claude Code after a month.
+        let mut talks = self.talks.lock();
+        talks.retain(|id, talk| {
+            let mut state = talk.state.lock();
+            if state.workspace != *workspace {
+                return true;
+            }
+            state.thread.profile = profile_over(
+                profiles,
+                state.made_under.as_ref().or(Some(&state.thread.profile)),
+                &state.account.folder,
+            );
+            state.is_new
+                || state.session.is_some()
+                || state.is_busy()
+                || on_disk.has(id)
+                || !on_disk.read.contains(&state.account.folder)
         });
+    }
+
+    /// What was written to a thread that has no conversation, never had one or lost it.
+    fn take_over_unfound(
+        &self,
+        workspace: &WorkspaceId,
+        on_disk: &OnDisk,
+        metas: HashMap<ThreadId, Meta>,
+        profiles: &[Known],
+    ) {
         for (id, meta) in metas {
+            if on_disk.has(&id) || self.talks.lock().contains_key(&id) {
+                continue;
+            }
+            let has_begun = meta.created.is_none();
+            let was_looked_for = match &meta.config_dir {
+                Some(folder) => on_disk.read.contains(folder),
+                None => on_disk.is_whole,
+            };
+            // The conversation can be there, only nobody can see it now.
+            if has_begun && !was_looked_for {
+                continue;
+            }
             if meta.draft.is_empty() && meta.queue.is_empty() {
                 if let Err(error) = self.table.remove(&id) {
                     tracing::warn!(
@@ -324,33 +411,22 @@ impl Shared {
                 }
                 continue;
             }
+            // Nothing holds it to a folder that has no profile any more.
+            let kept = meta.config_dir.as_deref();
+            let over = profiles.iter().find(|it| Some(&*it.folder) == kept);
+            let Some(over) = over.or_else(|| profiles.first()) else {
+                continue;
+            };
+            let account = self.accounts.over(&over.folder);
+            let profile =
+                profile_over(profiles, meta.profile.as_ref(), &over.folder);
             let time = meta.created.unwrap_or_else(SystemTime::now);
-            let mut thread = Self::blank(id, &meta.cwd);
+            let mut thread = Self::blank(id, &meta.cwd, profile);
             thread.title = NEW_THREAD.to_string();
             (thread.created, thread.modified) = (time, time);
-            let talk = self.add(workspace, thread, true);
+            let talk = self.add(workspace, thread, account, true);
             restore(&mut talk.state.lock(), meta);
         }
-
-        // A thread that the user has put nowhere is in the project of its folder, also of one that is
-        // gone.
-        for talk in self.talks_of(workspace) {
-            let mut state = talk.state.lock();
-            if !state.is_placed {
-                let of = folders.iter().find(|it| it.cwd == state.thread.cwd);
-                state.thread.project = of.and_then(|it| it.project.clone());
-            }
-        }
-
-        // Those that somebody has deleted meanwhile, such as Claude Code after a month.
-        self.talks.lock().retain(|id, talk| {
-            let state = talk.state.lock();
-            state.workspace != *workspace
-                || state.is_new
-                || state.session.is_some()
-                || state.is_busy()
-                || found.contains(id)
-        });
     }
 
     /// Remembers the worktrees that have a thread. After one is gone, nothing else leads to its threads.
@@ -359,11 +435,17 @@ impl Shared {
         workspace: &WorkspaceId,
         main: &Path,
         known: &[Folder],
+        now: &[repository::Found],
     ) {
         let talks = self.talks_of(workspace);
         let mut folders: HashSet<_> = talks
             .iter()
-            .map(|it| it.state.lock().thread.cwd.clone())
+            .map(|it| {
+                let cwd = it.state.lock().thread.cwd.clone();
+                // Claude can have gone to a folder inside of the worktree.
+                let of = closest(&cwd, now, |it| &it.path);
+                of.map_or(cwd, |it| it.path.clone())
+            })
             .collect();
         folders.remove(main);
         for row in known {
@@ -393,7 +475,7 @@ impl Shared {
             }
         }
         let id = talk.id.to_string();
-        let read = self.account.call(READING, move |claude| {
+        let read = account_of(talk).call(READING, move |claude| {
             let (conversations, id) = (claude.conversations(None), id.clone());
             async move {
                 let messages = conversations.messages(&id, Page::default()).await?;
@@ -401,9 +483,8 @@ impl Shared {
                 Ok((messages, agents))
             }
         });
-        let (messages, agents) = read.map_err(|it| {
-            self.gone_or(&talk.id, it, "The conversation cannot be read")
-        })?;
+        let (messages, agents) =
+            read.map_err(|it| gone_or(talk, it, "The conversation cannot be read"))?;
         let reader = transcript(&messages, agents);
         {
             let mut state = talk.state.lock();
@@ -447,7 +528,7 @@ impl Shared {
             return Err(Error::NoFolder(cwd));
         }
         // A new one that has ended soon need not be on the disk, though it was started already.
-        let stored = self.stored(&talk.id);
+        let stored = stored(talk);
         let stored = stored.map_err(|it| it.told("Claude cannot start"))?;
         if stored.is_none() && !is_new {
             return Err(Error::Gone);
@@ -484,21 +565,24 @@ impl Shared {
         }
         if let Some(pages) = &self.pages {
             let (shared, talk) = (self.this.clone(), Arc::downgrade(talk));
-            let reader = move || match (shared.upgrade(), talk.upgrade()) {
-                (Some(shared), Some(talk)) => shared.reader(&talk),
-                _ => Err(Error::Gone),
+            let names = move || match (shared.upgrade(), talk.upgrade()) {
+                (Some(shared), Some(talk)) => {
+                    let names = shared.names(&talk);
+                    names.map_err(|error| page_tools::in_words(&error))
+                }
+                _ => Err(Error::Gone.to_string()),
             };
-            options.tools = page_tools::tools(pages, reader);
+            options.tools = page_tools::tools(pages, names);
             options.allowed_tools = page_tools::names();
         }
-        let opened = self.account.call(OPENING, move |claude| {
+        let opened = account_of(talk).call(OPENING, move |claude| {
             let options = options.clone();
             async move { claude.open(options).await }
         });
         let (session, events, about) =
             opened.map_err(|it| it.told("Claude cannot start"))?;
         let session = Arc::new(session);
-        let (taken, mut notes) = self.learn_models(&about, &chosen);
+        let (taken, mut notes) = learn_models(&account_of(talk), &about, &chosen);
         if taken != chosen {
             unchoose(&session, &chosen, &taken)
                 .map_err(|it| it.told("Claude cannot start"))?;
@@ -544,90 +628,12 @@ impl Shared {
         Ok(())
     }
 
-    /// Whose pages the thread reads now: in a worktree those of its project, whatever the user has said of
-    /// the thread.
-    fn reader(&self, talk: &Talk) -> Result<Reader, Error> {
-        let (workspace, cwd, placed) = {
-            let state = talk.state.lock();
-            let placed = state.is_placed.then(|| state.thread.project.clone());
-            (state.workspace.clone(), state.thread.cwd.clone(), placed)
-        };
-        let main = LocalStore::new(self.table.0.clone()).find(&workspace)?;
-        let folders = self.worktrees.folders(&main.cwd)?;
-        let of_folder = folders.into_iter().find(|row| row.cwd == cwd);
-        let of_folder = of_folder.and_then(|row| row.project);
-        let project = match placed {
-            // Only a worktree that is still there goes before the word of the user.
-            Some(placed) => {
-                let now = repository::list(&main.cwd).map_err(|error| {
-                    Error::NoWorktrees(Arc::new(io::Error::other(error)))
-                })?;
-                if now.iter().any(|it| it.path == cwd) {
-                    of_folder
-                } else {
-                    placed
-                }
-            }
-            None => of_folder,
-        };
-        Ok(Reader { workspace, project })
-    }
-
-    /// Keeps what Claude Code has said it offers. Returns the options with what it takes of the chosen ones, and
-    /// what the user should know of the rest.
-    fn learn_models(
-        &self,
-        about: &About,
-        chosen: &ChatOptions,
-    ) -> (ChatOptions, Vec<String>) {
-        let known = self.choices.lock().models.clone();
-        let model = chosen.model.as_deref();
-        let (models, is_there) = choices::models_of(about, &known, model);
-        let (mut taken, mut notes) = (chosen.clone(), Vec::new());
-        taken.model = model
-            .filter(|_| is_there)
-            .map(|it| choices::listed_as(&models, it));
-        if let Some(name) = model.filter(|_| !is_there) {
-            let old = known.iter().find(|it| it.value == name);
-            let name = old.map_or(name, |it| &it.name);
-            let since = if old.is_some() { "no longer" } else { "not" };
-            notes.push(format!(
-                "The model {name} is {since} offered, Claude uses the default one"
-            ));
-        }
-        if let Err(Error::NotTaken { reason, .. }) = offered_effort(&taken, &models)
-        {
-            taken.effort = None;
-            notes.push(format!("Claude did not take the effort: {reason}"));
-        }
-        let is_new = !models.is_empty() && *known != models;
-        if is_new || taken != *chosen {
-            self.know(|known| {
-                if is_new {
-                    known.models = Arc::new(models);
-                }
-                if known.model == chosen.model {
-                    known.model.clone_from(&taken.model);
-                }
-                if known.effort == chosen.effort {
-                    known.effort.clone_from(&taken.effort);
-                }
-            });
-        }
-        (taken, notes)
-    }
-
-    /// Changes what is known of the choices, also for the next start.
-    pub(crate) fn know(&self, change: impl FnOnce(&mut Choices)) {
-        let mut choices = self.choices.lock();
-        change(&mut choices);
-        // Under the lock, so that the last write is the last state.
-        if let Err(error) = choices.save(&self.table.0) {
-            tracing::error!(
-                error = &error as &dyn std::error::Error,
-                "the choices for the next threads are not saved"
-            );
-        }
+    /// Whose pages the thread reads now: those of its repository and of its projects that are not put away.
+    fn names(&self, talk: &Talk) -> Result<Names, page::Error> {
+        let workspace = talk.state.lock().workspace.clone();
+        let database = &self.table.0;
+        let projects = project::LocalStore::new(database.clone());
+        Names::of(&LocalStore::new(database.clone()), &projects, &workspace)
     }
 
     /// Sends the messages of the queue whose time has come.
@@ -876,7 +882,7 @@ impl Shared {
 
     /// Claude Code names a conversation by itself, and only it knows how.
     fn refresh(&self, talk: &Talk) {
-        let stored = match self.stored(&talk.id) {
+        let stored = match stored(talk) {
             Ok(Some(stored)) => stored,
             Ok(None) => return,
             Err(error) => {
@@ -890,7 +896,7 @@ impl Shared {
         };
         let title = talk.state.lock().title_to_give.take();
         if let Some(title) = &title
-            && let Err(error) = self.store_title(&talk.id, title)
+            && let Err(error) = store_title(talk, title)
         {
             tracing::error!(
                 thread = talk.id.as_str(),
@@ -909,39 +915,82 @@ impl Shared {
             }
         });
     }
+}
 
-    fn stored(&self, id: &ThreadId) -> Result<Option<Conversation>, Fault> {
-        let id = id.to_string();
-        self.account.call(CALL, move |claude| {
-            let (conversations, id) = (claude.conversations(None), id.clone());
-            async move { conversations.get(&id).await }
-        })
+/// The account of the thread.
+pub(crate) fn account_of(talk: &Talk) -> Arc<Account> {
+    talk.state.lock().account.clone()
+}
+
+/// Keeps what Claude Code has said it offers. Returns the options with what it takes of the chosen ones, and
+/// what the user should know of the rest.
+fn learn_models(
+    account: &Account,
+    about: &About,
+    chosen: &ChatOptions,
+) -> (ChatOptions, Vec<String>) {
+    let known = account.choices().models;
+    let model = chosen.model.as_deref();
+    let (models, is_there) = choices::models_of(about, &known, model);
+    let (mut taken, mut notes) = (chosen.clone(), Vec::new());
+    taken.model = model
+        .filter(|_| is_there)
+        .map(|it| choices::listed_as(&models, it));
+    if let Some(name) = model.filter(|_| !is_there) {
+        let old = known.iter().find(|it| it.value == name);
+        let name = old.map_or(name, |it| &it.name);
+        let since = if old.is_some() { "no longer" } else { "not" };
+        notes.push(format!(
+            "The model {name} is {since} offered, Claude uses the default one"
+        ));
     }
-
-    pub(crate) fn store_title(
-        &self,
-        id: &ThreadId,
-        title: &str,
-    ) -> Result<(), Error> {
-        let (conversation, title) = (id.to_string(), title.to_string());
-        let done = self.account.call(CALL, move |claude| {
-            let conversations = claude.conversations(None);
-            let (id, title) = (conversation.clone(), title.clone());
-            async move { conversations.rename(&id, &title).await }
+    if let Err(Error::NotTaken { reason, .. }) = offered_effort(&taken, &models) {
+        taken.effort = None;
+        notes.push(format!("Claude did not take the effort: {reason}"));
+    }
+    let is_new = !models.is_empty() && *known != models;
+    if is_new || taken != *chosen {
+        account.know(|known| {
+            if is_new {
+                known.models = Arc::new(models);
+            }
+            if known.model == chosen.model {
+                known.model.clone_from(&taken.model);
+            }
+            if known.effort == chosen.effort {
+                known.effort.clone_from(&taken.effort);
+            }
         });
-        done.map_err(|it| self.gone_or(id, it, "The thread was not renamed"))
     }
+    (taken, notes)
+}
 
-    /// The error of a call over a stored conversation. Most often it fails because somebody has deleted
-    /// it, which the SDK says in many ways.
-    pub(crate) fn gone_or(&self, id: &ThreadId, fault: Fault, what: &str) -> Error {
-        let is_refused =
-            matches!(fault, Fault::Claude(claude_agent::Error::Refused(_)));
-        if is_refused && matches!(self.stored(id), Ok(None)) {
-            return Error::Gone;
-        }
-        fault.told(what)
+fn stored(talk: &Talk) -> Result<Option<Conversation>, Fault> {
+    let id = talk.id.to_string();
+    account_of(talk).call(CALL, move |claude| {
+        let (conversations, id) = (claude.conversations(None), id.clone());
+        async move { conversations.get(&id).await }
+    })
+}
+
+pub(crate) fn store_title(talk: &Talk, title: &str) -> Result<(), Error> {
+    let (conversation, title) = (talk.id.to_string(), title.to_string());
+    let done = account_of(talk).call(CALL, move |claude| {
+        let conversations = claude.conversations(None);
+        let (id, title) = (conversation.clone(), title.clone());
+        async move { conversations.rename(&id, &title).await }
+    });
+    done.map_err(|it| gone_or(talk, it, "The thread was not renamed"))
+}
+
+/// The error of a call over a stored conversation. Most often it fails because somebody has deleted
+/// it, which the SDK says in many ways.
+pub(crate) fn gone_or(talk: &Talk, fault: Fault, what: &str) -> Error {
+    let is_refused = matches!(fault, Fault::Claude(claude_agent::Error::Refused(_)));
+    if is_refused && matches!(stored(talk), Ok(None)) {
+        return Error::Gone;
     }
+    fault.told(what)
 }
 
 /// Tells a Claude that has just started to forget those of the `chosen` options that it does not offer.
@@ -1054,8 +1103,7 @@ pub(crate) fn not_changed(what: &'static str, fault: Fault) -> Error {
 
 /// What was kept of a thread between two runs.
 fn restore(state: &mut State, meta: Meta) {
-    state.is_placed = meta.is_placed;
-    state.thread.project = meta.project;
+    state.made_under = meta.profile;
     state.draft = meta.draft;
     state.options = meta.options.as_ref().map_or_default(choices::read);
     state.restore_queue(meta.queue);

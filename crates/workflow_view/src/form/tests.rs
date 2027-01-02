@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use super::{SchemaForm, Shape, description_of, label_of, shape_of};
+use super::{PageItem, SchemaForm, Shape, description_of, label_of, shape_of};
 
 struct Test {
     form: Entity<SchemaForm>,
@@ -272,4 +272,48 @@ fn a_field_says_its_limits_and_what_holds_without_it() {
     assert_eq!(label_of("max_cost_usd"), "Max cost USD");
     let tree = json!({ "type": "object", "properties": { "a": { "$ref": "#" } } });
     assert!(shape_of(&tree, &tree) == Shape::Fields);
+}
+
+fn named(name: &str, title: &str, project: Option<&str>) -> PageItem {
+    PageItem::from(page::NamedPage {
+        name: name.into(),
+        title: title.into(),
+        project: project.map(str::to_string),
+    })
+}
+
+/// Required, in a list and with a name, all are chosen from the same pages.
+#[gpui_kit::test]
+fn a_page_is_chosen_wherever_it_is(cx: &mut TestAppContext) {
+    let page = json!({ "type": "string", "format": "page" });
+    let mut schema = object(&json!({
+        "one": page, "other": page, "gone": page,
+        "more": { "type": "array", "items": page },
+        "deep": object(&json!({ "page": page }))
+    }));
+    schema["required"] = json!(["one"]);
+    let given = json!({ "gone": "old.mdx" });
+    let test = open(schema, Some(given.clone()), cx);
+    // Before the pages are read, and a page that is no more stays as it was written.
+    assert_eq!(test.value(cx), Some(given));
+    let pages = [
+        named("testing.mdx", "Testing", None),
+        named("projects/Shop/testing.mdx", "Testing", Some("Shop")),
+    ];
+    cx.update_window(test.window, |_, window, cx| {
+        test.form.update(cx, |form, cx| {
+            form.known.pages = pages.to_vec();
+            form.node.set_pages(&pages, window, cx);
+        });
+    })
+    .unwrap();
+    test.choose("form/one", "Testing", cx);
+    test.choose("form/other", "Shop: Testing", cx);
+    test.click("form/more+", cx);
+    test.choose("form/more/0", "Shop: Testing", cx);
+    test.choose("form/deep/page", "Testing", cx);
+    let expected = json!({ "one": "testing.mdx", "other": "projects/Shop/testing.mdx",
+        "gone": "old.mdx", "more": ["projects/Shop/testing.mdx"],
+        "deep": { "page": "testing.mdx" } });
+    assert_eq!(test.value(cx), Some(expected));
 }

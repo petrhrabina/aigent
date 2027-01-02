@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before each commit it formats the code, takes that into the commit, and runs the checks that build
-# nothing, see `task checks:commit`. Clippy and the tests run on GitHub after a push to `next`.
+# nothing, see `task checks:commit`. Clippy and the tests run on GitHub over the pull request.
 #
 # A merge into main is a commit too: `task repo:setup` makes `git merge` stop before it, so that
 # `git commit` comes here with the merged code.

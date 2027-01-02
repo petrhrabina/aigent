@@ -7318,7 +7318,6 @@ version = "0.4.6"
 dependencies = [
  "gpui-kit",
  "loadable",
- "project_view",
  "thread_view",
  "ui",
  "window",
@@ -7349,6 +7348,7 @@ dependencies = [
  "loadable",
  "markdown",
  "paths",
+ "percent-encoding",
  "project",
  "proptest",
  "record",
@@ -8026,22 +8026,6 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "tracing",
-]
-
-[[package]]
-name = "project_view"
-version = "0.4.6"
-dependencies = [
- "gpui-kit",
- "loadable",
- "page",
- "project",
- "thread",
- "thread_view",
- "ui",
- "window",
- "workflow_view",
- "worktree",
 ]
 
 [[package]]
@@ -9629,18 +9613,12 @@ dependencies = [
  "lsp_view",
  "page",
  "project",
- "project_view",
  "search",
  "search_view",
  "thiserror 1.0.69",
- "thread",
- "thread_view",
  "ui",
  "window",
- "workflow",
- "workflow_view",
  "workspace",
- "worktree",
 ]
 
 [[package]]
@@ -13082,7 +13060,6 @@ dependencies = [
  "plugin",
  "process",
  "project",
- "project_view",
  "proptest",
  "record",
  "search",
@@ -13148,7 +13125,7 @@ version = "0.4.6"
 dependencies = [
  "gpui-kit",
  "loadable",
- "project",
+ "page",
  "record",
  "serde_json",
  "tracing",
@@ -13191,7 +13168,6 @@ dependencies = [
  "loadable",
  "parking_lot",
  "process",
- "project",
  "rusqlite",
  "tempfile",
  "thiserror 1.0.69",

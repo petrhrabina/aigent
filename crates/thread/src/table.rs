@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use db::{Changed, Database};
-use project::ProjectId;
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -16,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use workspace::WorkspaceId;
 
-use crate::{Error, SendMode, ThreadId};
+use crate::{Error, ProfileId, SendMode, ThreadId};
 
 /// The view of the threads that pages read.
 const THREADS: &str = "threads";
@@ -30,10 +29,6 @@ pub(crate) struct Meta {
     pub(crate) workspace: Option<WorkspaceId>,
     /// The folder of the thread. A new workspace over it finds by it what was written there.
     pub(crate) cwd: PathBuf,
-    /// The project the user has put it in.
-    pub(crate) project: Option<ProjectId>,
-    /// The user has said where it belongs, so `project` holds also when it is `None`.
-    pub(crate) is_placed: bool,
     pub(crate) unread: bool,
     /// The message that is being written.
     pub(crate) draft: String,
@@ -43,6 +38,11 @@ pub(crate) struct Meta {
     pub(crate) options: Option<Value>,
     /// The messages that wait until Claude finishes.
     pub(crate) queue: Vec<Waiting>,
+    /// The profile that it was made under. `None` in what an older version has written, as the next one.
+    pub(crate) profile: Option<ProfileId>,
+    /// The folder of Claude Code that has the conversation. By it the thread is found after its profile was
+    /// renamed or is gone.
+    pub(crate) config_dir: Option<PathBuf>,
 }
 
 /// A message of the queue.
@@ -78,13 +78,13 @@ impl From<Stored> for Waiting {
 }
 
 impl Meta {
-    /// Nothing is worth a record.
+    /// Nothing is worth a record. That of a conversation says where it is, one that was not begun is nowhere.
     fn is_empty(&self) -> bool {
-        !self.is_placed
-            && !self.unread
+        !self.unread
             && self.draft.is_empty()
             && self.options.is_none()
             && self.queue.is_empty()
+            && (self.config_dir.is_none() || self.created.is_some())
     }
 }
 
@@ -97,8 +97,8 @@ impl Table {
     pub(crate) fn metas(&self) -> Result<Vec<Meta>, Error> {
         Ok(self.0.read(|it| {
             it.prepare(
-                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue,
-                     project, placed
+                "SELECT conversation, workspace, cwd, unread, draft, created, options, queue, profile,
+                     config_dir
                  FROM thread_meta ORDER BY conversation",
             )?
             .query_map([], meta)?
@@ -113,22 +113,28 @@ impl Table {
         let has_changed = self.0.write(move |it| {
             let id = meta.thread.as_str();
             let before = in_view(it, id)?;
+            // An older version let the user put a thread in a project, and pages can read that. So such a
+            // row stays, and what it has of the project is never written.
             if meta.is_empty() {
-                it.execute("DELETE FROM thread_meta WHERE conversation = ?1", [id])?;
-                return Ok(before.is_some());
+                it.execute(
+                    "DELETE FROM thread_meta WHERE conversation = ?1 AND NOT placed",
+                    [id],
+                )?;
+                if in_view(it, id)?.is_none() {
+                    return Ok(before.is_some());
+                }
             }
             it.execute(
                 "INSERT INTO thread_meta
-                     (conversation, workspace, cwd, unread, draft, created, options, queue,
-                      project, placed)
-                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8,
-                     ?9, ?10)
+                     (conversation, workspace, cwd, unread, draft, created, options, queue, profile,
+                      config_dir)
+                 VALUES (?1, (SELECT id FROM workspace WHERE id = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT (conversation) DO UPDATE SET
                      workspace = excluded.workspace, cwd = excluded.cwd,
                      unread = excluded.unread, draft = excluded.draft,
                      created = excluded.created, options = excluded.options,
-                     queue = excluded.queue, project = excluded.project,
-                     placed = excluded.placed",
+                     queue = excluded.queue, profile = excluded.profile,
+                     config_dir = excluded.config_dir",
                 params![
                     id,
                     meta.workspace.as_ref().map(WorkspaceId::as_str),
@@ -138,8 +144,8 @@ impl Table {
                     meta.created.and_then(milliseconds),
                     meta.options.as_ref().map(Value::to_string),
                     queue,
-                    meta.project.as_ref().map(ProjectId::as_str),
-                    meta.is_placed,
+                    meta.profile.as_ref().map(ProfileId::as_str),
+                    meta.config_dir.as_ref().map(|it| it.to_string_lossy()),
                 ],
             )?;
             Ok::<_, Error>(before != in_view(it, id)?)
@@ -188,8 +194,8 @@ fn meta(row: &Row) -> rusqlite::Result<Meta> {
             .map(|it| SystemTime::UNIX_EPOCH + Duration::from_millis(it)),
         options: options.map(|it| from_json(6, &it)).transpose()?,
         queue: from_json(7, &queue)?,
-        project: row.get::<_, Option<String>>(8)?.map(ProjectId::new),
-        is_placed: row.get(9)?,
+        profile: row.get::<_, Option<String>>(8)?.map(ProfileId::new),
+        config_dir: row.get::<_, Option<String>>(9)?.map(PathBuf::from),
     })
 }
 

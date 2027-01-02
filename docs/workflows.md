@@ -9,8 +9,8 @@ Workflow jsou kroky, které jdou za sebou nebo vedle sebe a předávají si data
 3. **Add step** přidá krok a otevře jeho pole. Vyber, co krok bere a co dává. Z kroků, na které může čekat, jdou zaškrtnout jen ty, které se hodí, u ostatních je důvod.
 4. **Try it** u kroku `fetch` se opravdu zeptá serveru a ukáže odpověď po částech. **Take as** z části udělá vlastnost výstupu (`pick`). Vstup jde vzít z posledního běhu. Krok agenta stojí peníze, zkusí ho jen běh.
 5. **Save** (`cmd-s`) uloží jen workflow, které může proběhnout. Co je špatně, je napsané u svého pole.
-6. **Start…** se zeptá na vstup, projekt a worktree a řekne, kolik může běh nejvýš stát. Bez potvrzení v tomhle dialogu nic nezačne.
-7. **Stránka workflow** ukazuje graf, časy, ceny a nástroje agentů. Klik na krok v grafu ukáže jeho výstup nebo chybu.
+6. **Start…** se zeptá na vstup a řekne, ve které složce běh pracuje a kolik může nejvýš stát. Bez potvrzení v tomhle dialogu nic nezačne.
+7. **Stránka workflow** ukazuje graf, historii běhů ze všech složek, časy, ceny a nástroje agentů. Klik na krok v grafu ukáže jeho výstup nebo chybu.
 
 - Úprava, kopie a odebrání jsou na stránce workflow vpravo nahoře. Běhy odebraného workflow zůstanou.
 - Co formulář neumí, je v něm jako JSON. Nic z toho, co ve workflow bylo, se uložením neztratí.
@@ -108,6 +108,60 @@ Zadání říká, co má být jinak a jak se to pozná.
 </Section>
 ```
 
+## Příklad se stránkou projektu
+
+Code review, které ví, co má změna splnit. Stránku si uživatel vybere před spuštěním, třeba `About the project` projektu, na kterém pracuje. Běh pracuje ve složce záložky, takže ve worktree zkontroluje jeho změny.
+
+```json
+{
+  "name": "Code review",
+  "description": "Porovná změny ve složce se zadáním na stránce",
+  "input": "review_request",
+  "steps": [
+    {
+      "id": "review",
+      "brick": "agent",
+      "from": ["run"],
+      "input": "review_request",
+      "output": "findings",
+      "settings": {
+        "instructions": "Zjisti přes git, co se ve složce změnilo proti větvi main. Vypiš, co neodpovídá zadání na stránce.",
+        "context": [{ "page": "rules.mdx" }],
+        "model": "opus",
+        "folder": true,
+        "tools": ["Read", "Grep", "Glob", "Bash"],
+        "max_cost_usd": 2
+      },
+      "record": { "key": "title" }
+    }
+  ]
+}
+```
+
+Schéma `review_request.json`:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "page": { "type": "string", "format": "page", "description": "Zadání, podle kterého se kontroluje" },
+    "note": { "type": "string", "description": "Na co se hlavně podívat" }
+  },
+  "required": ["page"]
+}
+```
+
+## Stránka jako vstup
+
+Vlastnost `{ "type": "string", "format": "page" }` ve schématu vstupu běhu je stránka. Formulář před spuštěním nabídne stránky workspace i všech nearchivovaných projektů a umí v nich hledat.
+
+- **Hodnota je jméno stránky**, stejné jako ho vidí Claude v threadech: `testing.mdx`, nebo `projects/Invoice export/project.mdx`. Ve jméně projektu se `/` píše `%2F` a `%` píše `%25`.
+- **Agent dostane jméno i celý text** v Markdownu, pokud si tu vlastnost bere do svého vstupu. Krok `fetch` dostane jen jméno.
+- **Text se vezme jednou, na začátku běhu,** a uloží se s ním. Co se na stránce změní potom, běh neovlivní.
+- **Běh nezačne a nic nestojí,** když stránka chybí, je v ní chyba nebo mají stránky jednoho běhu dohromady přes 200 000 znaků. Zkrácená stránka by agenta mátla.
+- Nepovinná stránka může chybět. S `default` se použije ta, když uživatel nevybere jinou.
+- Stránka může být i v seznamu a uvnitř objektu. Uvnitř `anyOf`, `oneOf` a podobných být nemůže, a ve výstupu kroku také ne: takové workflow nejde uložit.
+
 ## Krok
 
 | Pole | Co říká |
@@ -130,7 +184,7 @@ Workflow, které nemůže proběhnout, nejde uložit. Chyba řekne krok a pole. 
 
 - **Povinná vlastnost vstupu** musí být povinná i ve výstupu právě jednoho kroku z `from` a mít stejný typ. Celé číslo smí tam, kde se čeká číslo. Nepovinná chybět může, ale když ji krok má, typ musí sedět také.
 - **Porovnává se** `type`, `properties`, `required`, `items`, `additionalProperties`, `enum` a `const`, i uvnitř objektů a seznamů a přes `$ref` uvnitř souboru.
-- **Neporovnávají se meze** jako `minimum`, `pattern` nebo `format`. Podle celého schématu se vstup zkontroluje, než krok začne, a výstup, když skončí.
+- **Neporovnávají se meze** jako `minimum`, `pattern` nebo `format`, kromě `"format": "page"`: stránku má jen vstup běhu, text z jiného kroku jí není. Podle celého schématu se vstup zkontroluje, než krok začne, a výstup, když skončí.
 - **Odmítne se, co není jasné:** `anyOf`, `oneOf`, `allOf`, `not`, `if`, `patternProperties`, `prefixItems` a další, schéma bez typu a `$ref`, který vede sám do sebe. Vadí jen ve vlastnosti, kterou vstup bere.
 
 ## Brick `agent`
@@ -142,14 +196,16 @@ Jeden dotaz na Clauda. Odpověď má tvar výstupu.
 | `instructions` | co má udělat. Vstup a stránky dostane pod nimi | povinné |
 | `model` | `haiku`, `sonnet`, `opus` nebo celé jméno | povinné |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max` | podle modelu |
-| `context` | stránky podle jména šablony, `section` je `id` sekce. Stránka projektu je `projects/jméno` | nic |
-| `folder` | pracuje ve složce projektu | `false` |
+| `context` | stránky podle jména, `section` je `id` sekce. Stránka projektu je `projects/<projekt>/<stránka>.mdx` | nic |
+| `folder` | pracuje ve složce, ze které se běh spustil | `false` |
 | `tools` | nástroje, které smí použít: `Read`, `Grep`, `Glob`, `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch` | žádné |
 | `max_cost_usd` | nejvyšší cena kroku | 1 |
 | `max_turns` | kolikrát se smí model zeptat | 30 |
 | `minutes` | nejdelší čas | 15 |
 
-- Nastavení počítače, `CLAUDE.md` ani MCP servery nečte. Na nic se neptá, co nemá dovolené, neudělá.
+- Stránky z `context` se čtou, když krok začíná, takže v nich je i to, co zapsaly kroky před ním. Chyba ve stránce krok zastaví dřív, než něco stojí.
+- Zápis `projects/<stránka>.mdx` bez projektu platil, dokud měl běh projekt. Takové workflow jde otevřít, ale ne uložit ani spustit, dokud se projekt nedoplní.
+- Nastavení počítače, `CLAUDE.md` ani MCP servery nečte, ani nástroje na čtení stránek nemá. Na nic se neptá, co nemá dovolené, neudělá.
 - `Edit` a `Write` mění soubory jen ve složce. `Bash` může všechno, co uživatel.
 - Cena je i u kroku, který selhal nebo ho někdo zastavil. Chybí jen, když ji Claude nestihl říct, třeba když spadl.
 - Claude Code hlídá cenu mezi dotazy, poslední dotaz ji tedy může o něco překročit.
@@ -172,8 +228,9 @@ Jeden dotaz na Clauda. Odpověď má tvar výstupu.
 
 ## Běh
 
+- **Workflow patří repozitáři a běh pracuje ve složce záložky,** ze které se spustí: v hlavní, nebo ve worktree. Projekt běh nemá a jeho záznamy jsou celého workspace.
 - **Po první chybě už žádný další krok nezačne.** Co běží, doběhne, a na běhu je vidět, který krok selhal a proč. Běh nejde navázat, další kroky by se platily zbytečně.
-- **Každý krok stojí nejvýš jednou.** Nic se neopakuje samo, takže nejvyšší cena běhu je součet `max_cost_usd` jeho agentů. Když workflow mezitím někdo zdražil nad cenu, se kterou jsi souhlasil, běh nezačne. Totéž workflow nejde ve stejném projektu pustit podruhé, dokud běží.
+- **Každý krok stojí nejvýš jednou.** Nic se neopakuje samo, takže nejvyšší cena běhu je součet `max_cost_usd` jeho agentů. Když workflow mezitím někdo zdražil nad cenu, se kterou jsi souhlasil, běh nezačne. Totéž workflow nejde ve stejné složce pustit podruhé, dokud běží. Ve dvou složkách může běžet zároveň.
 - **Zastavený běh** už nic nezačne a řekne, co stál do té chvíle.
 - **Když Aigent skončí, běh skončí s ním** a po startu je u něj napsáno proč. Sám nikdy nepokračuje.
 - Stav se ukládá po každém kroku. Přehled běhů si můžeš udělat jako [stránku](pages.md#dotazy) nad pohledem `runs`.

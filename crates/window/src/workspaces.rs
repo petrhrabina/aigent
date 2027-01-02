@@ -40,10 +40,8 @@ impl WindowState {
                 this.keep_workspace_selected(cx);
                 this.tell_workspaces(cx);
             }
-            Event::Added(workspace) => {
-                this.switch_to(workspace.clone(), cx);
-            }
-            Event::Removed(workspace) => this.on_removed(workspace.clone(), cx),
+            Event::Added(workspace) => this.on_added(workspace.clone(), cx),
+            Event::Removed(workspaces) => this.on_removed(workspaces, cx),
             Event::Failed { what, error } => this.report(what, error, cx),
         })
         .detach();
@@ -66,8 +64,7 @@ impl WindowState {
         is_up: bool,
         cx: &App,
     ) -> bool {
-        let workspaces = self.workspaces.read(cx);
-        workspaces.neighbour(workspace, is_up).is_some()
+        self.workspaces.read(cx).can_shift(workspace, is_up)
     }
 
     /// Reads the list again after a failure, and looks whether a folder that was missing is there.
@@ -102,6 +99,10 @@ impl WindowState {
     fn switch_to(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
         if self.is_leaving() {
             tracing::debug!("the workspace stays until a question has its answer");
+            return;
+        }
+        if self.is_deleted(&workspace, cx) {
+            tracing::debug!("the worktree is being deleted, nothing starts in it");
             return;
         }
         self.show_workspace(workspace, cx);
@@ -153,7 +154,12 @@ impl WindowState {
             None => self.data.last_workspace.as_deref(),
         };
         let found = workspaces.iter().find(|it| Some(it.id.as_str()) == wanted);
-        let next = found.or(workspaces.first()).cloned();
+        // From a worktree that is gone to its repository.
+        let of = shown.and_then(|it| {
+            let owner = it.owner();
+            workspaces.iter().find(|it| it.id == *owner)
+        });
+        let next = found.or(of).or(workspaces.first()).cloned();
         let is_same = |next: &Workspace| {
             shown.is_some_and(|it| it.id == next.id && it.missing == next.missing)
         };
@@ -258,9 +264,28 @@ impl WindowState {
         .detach();
     }
 
-    /// Adds the folder as a workspace and switches to it.
+    /// Adds the folder as a workspace and switches to it. git says whether it is a worktree, which comes with its
+    /// repository.
     pub fn add_workspace(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.workspaces.update(cx, |it, cx| it.add(folder, cx));
+        let asked = folder.clone();
+        let main = self.worktrees.update(cx, |it, cx| it.main_of(asked, cx));
+        cx.spawn(async move |this, cx| {
+            let main = main.await;
+            update(&this, cx, |this, cx| {
+                this.workspaces
+                    .update(cx, |it, cx| it.add(folder, main, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the workspace that the user has added or opened, and the thread that they wanted there.
+    fn on_added(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
+        let opening = self.opening.take_if(|(cwd, _)| *cwd == workspace.cwd);
+        match opening {
+            Some((_, Some(thread))) => self.open_thread_in(workspace, thread, cx),
+            _ => self.switch_to(workspace, cx),
+        }
     }
 
     /// Gives it another name, the folder stays.
@@ -274,8 +299,9 @@ impl WindowState {
             .update(cx, |it, cx| it.rename(workspace, name, cx))
     }
 
-    /// Takes the workspace out of the list. Its folder and its threads stay on the disk, so only unsaved
-    /// files, the threads where Claude works and the runs of workflows are asked about.
+    /// Takes the workspace out of the list, a repository with its worktrees. Folders and threads stay on the
+    /// disk, so only unsaved files, the programs in terminals, the threads where Claude works and the runs of
+    /// workflows are asked about. Claude in a worktree goes on, its threads are then at the repository.
     pub fn remove_workspace(
         &mut self,
         workspace: WorkspaceId,
@@ -295,28 +321,42 @@ impl WindowState {
             .update(cx, |it, cx| it.remove(workspace, cx));
     }
 
-    fn on_removed(&mut self, workspace: Workspace, cx: &mut Context<Self>) {
-        if let Some(terminals) = &self.terminals {
-            terminals.update(cx, |it, _| it.forget(&workspace.id));
+    /// The first one was removed, the others are its worktrees.
+    fn on_removed(&mut self, removed: &[Workspace], cx: &mut Context<Self>) {
+        for workspace in removed {
+            if let Some(terminals) = &self.terminals {
+                terminals.update(cx, |it, _| it.forget(&workspace.id));
+            }
         }
-        if let Some(workflows) = &self.workflows {
-            workflows.read(cx).forget(&workspace.id);
+        let Some(first) = removed.first().cloned() else {
+            return;
+        };
+        let is_repository = !first.is_worktree();
+        if is_repository && let Some(workflows) = &self.workflows {
+            workflows.read(cx).forget(&first.id);
         }
         let folders = self.folders.clone();
+        let cwds: Vec<_> = removed.iter().map(|it| it.cwd.clone()).collect();
         let threads = self.read_threads(cx).map(Threads::conversations);
         cx.background_spawn(async move {
-            if let Some(threads) = threads {
-                threads.forget(&workspace.id);
+            if is_repository && let Some(threads) = threads {
+                threads.forget(&first.id);
             }
-            folders.forget(&workspace.cwd);
+            for cwd in cwds {
+                folders.forget(&cwd);
+            }
         })
         .detach();
-        Self::show(
-            NoticeLevel::Success,
-            "The workspace was removed",
-            "Its folder and its threads stay on the disk as they were.".into(),
-            cx,
-        );
+        // One that was deleted says it by itself.
+        let is_there = removed.iter().any(|it| !it.missing);
+        if is_repository || is_there {
+            Self::show(
+                NoticeLevel::Success,
+                "The workspace was removed",
+                "Its folder and its threads stay on the disk as they were.".into(),
+                cx,
+            );
+        }
     }
 
     /// Moves the workspace by one place in the list, up or down. At the end of the list it stays.

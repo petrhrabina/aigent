@@ -6,12 +6,13 @@ use std::time::{Duration, SystemTime};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use loadable::Listing;
+use page::{Block, Names};
 use project::ProjectId;
-use record::{Owner, SchemaInfo};
+use record::SchemaInfo;
 use serde_json::Value;
 use workflow::{
-    BrickInfo, BusyRun, Engine, Error, Joint, NewRun, News, Problem, Run, RunId,
-    State, Trial, Workflow, WorkflowId,
+    BrickInfo, BusyRun, Checker, Engine, Error, Joint, NewRun, News, Problem, Run,
+    RunId, State, Trial, Workflow, WorkflowId,
 };
 use workspace::WorkspaceId;
 
@@ -58,7 +59,7 @@ impl FakeWorld {
             id: RunId::new(data.new_id("run")),
             simulation,
             workspace,
-            project: project.clone(),
+            project: Some(project.clone()),
             worktree,
             started,
             stopped_after,
@@ -112,9 +113,10 @@ impl FakeWorld {
     }
 }
 
+/// Only a repository has workflows, never its worktree.
 fn index_of(data: &Data, id: &WorkspaceId) -> Result<usize, Error> {
     let mut workspaces = data.workspaces.iter();
-    let index = workspaces.position(|(workspace, _)| workspace.id == *id);
+    let index = workspaces.position(|(it, _)| it.id == *id && !it.is_worktree());
     index.ok_or_else(|| Error::NoWorkspace(id.clone()))
 }
 
@@ -152,22 +154,36 @@ fn wrong_input(workflow: &Workflow, given: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Where the run would work, or why it cannot.
-fn check_place(data: &Data, new: &NewRun) -> Result<(), Error> {
+/// Why the run cannot work in the repository over `main`, or in its worktree.
+fn check_place(data: &Data, main: &Path, new: &NewRun) -> Result<(), Error> {
     let Some(id) = &new.worktree else {
         return Ok(());
     };
     let mut worktrees = data.worktrees.iter();
     let worktree = worktrees
-        .find(|it| it.id == *id)
+        .find(|it| it.id == *id && it.cwd.starts_with(main))
         .ok_or_else(|| worktree::Error::Unknown(id.clone()))?;
-    if worktree.project.as_ref() != Some(&new.project) {
-        return Err(Error::WorktreeOfAnother);
-    }
     if worktree.missing {
         return Err(Error::NoFolder(worktree.cwd.clone()));
     }
     Ok(())
+}
+
+impl FakeWorld {
+    /// Why the run cannot be given the page.
+    fn wrong_page(&self, names: &Names, name: &str) -> Option<String> {
+        let (scope, id) = match names.find(name) {
+            Ok(found) => found,
+            Err(error) => return Some(error.to_string()),
+        };
+        match self.pages.page(&scope, &id) {
+            Ok(page) => page.blocks.iter().find_map(|block| match block {
+                Block::Problem(problem) => Some(problem.message.clone()),
+                _ => None,
+            }),
+            Err(error) => Some(error.to_string()),
+        }
+    }
 }
 
 impl Engine for FakeWorld {
@@ -205,7 +221,11 @@ impl Engine for FakeWorld {
         found.ok_or_else(|| Error::NoWorkflow(id.clone()))
     }
 
-    fn check(&self, _: &Owner, definition: &Value) -> Result<Vec<Problem>, Error> {
+    fn check(
+        &self,
+        _: &WorkspaceId,
+        definition: &Value,
+    ) -> Result<Vec<Problem>, Error> {
         let checked = self.checker.check(definition, written::schema);
         Ok(checked.err().unwrap_or_default())
     }
@@ -216,19 +236,18 @@ impl Engine for FakeWorld {
 
     fn save(
         &self,
-        owner: &Owner,
+        workspace: &WorkspaceId,
         id: Option<&WorkflowId>,
         definition: &Value,
     ) -> Result<WorkflowId, Error> {
         let checked = self.checked(definition)?;
         let mut data = self.answer();
-        let index = index_of(&data, &owner.workspace)?;
+        let index = index_of(&data, workspace)?;
         let id = match id {
             Some(id) => id.clone(),
             None => WorkflowId::new(data.new_id("workflow")),
         };
-        let project = owner.project.clone();
-        let saved = Simulation::of(id.as_str(), project, definition, &checked);
+        let saved = Simulation::of(id.as_str(), definition, &checked);
         let simulations = &mut data.workspaces[index].1;
         match simulations.iter_mut().find(|it| it.workflow.id == id) {
             Some(known) => *known = saved,
@@ -247,7 +266,7 @@ impl Engine for FakeWorld {
     /// Asks nobody: the answer is always the same issue, and the output is a sample.
     fn try_step(
         &self,
-        _: &Owner,
+        _: &WorkspaceId,
         step: &Value,
         _: Option<&Value>,
     ) -> Result<Trial, Error> {
@@ -301,38 +320,46 @@ impl Engine for FakeWorld {
 
     fn start(&self, new: &NewRun) -> Result<RunId, Error> {
         let mut data = self.answer();
-        let project = data.projects.iter().find(|it| it.id == new.project);
-        let project = project
-            .ok_or_else(|| project::Error::Unknown(new.project.clone()))?
-            .clone();
-        if project.archived {
-            return Err(Error::Archived);
-        }
-        let main: &Path = &project.main;
         let mut workspaces = data.workspaces.iter();
-        let found = workspaces.find(|(it, _)| it.cwd == main);
-        let (workspace, simulations) = found.ok_or(Error::OfAnotherWorkspace)?;
-        let workspace = workspace.id.clone();
-        let mut simulations = simulations.iter();
-        let simulation = simulations
-            .find(|it| it.workflow.id == new.workflow)
-            .cloned()
-            .ok_or_else(|| Error::NoWorkflow(new.workflow.clone()))?;
+        let found = workspaces.find_map(|(workspace, simulations)| {
+            let mut simulations = simulations.iter();
+            let found = simulations.find(|it| it.workflow.id == new.workflow)?;
+            Some((workspace.clone(), found.clone()))
+        });
+        let (workspace, simulation) =
+            found.ok_or_else(|| Error::NoWorkflow(new.workflow.clone()))?;
         let workflow = &simulation.workflow;
-        let is_of_another = |it: &project::ProjectId| project.id != *it;
-        if workflow.project.as_ref().is_some_and(is_of_another) {
-            return Err(Error::OfAnotherProject);
-        }
-        if let Some(problem) = wrong_input(workflow, new.input.as_ref()) {
+        let mut input = new.input.clone();
+        let schema = workflow.input.as_ref().map(|it| &it.schema);
+        let pages = match (schema, &mut input) {
+            (Some(schema), Some(input)) => Checker::pages(schema, input),
+            _ => Vec::new(),
+        };
+        if let Some(problem) = wrong_input(workflow, input.as_ref()) {
             return Err(Error::WrongInput(problem));
         }
         let most = workflow.max_cost_usd();
         if most > new.max_cost_usd {
             return Err(Error::Dearer(most));
         }
-        check_place(&data, new)?;
+        check_place(&data, &workspace.cwd, new)?;
+        let projects = data.projects.iter();
+        let projects =
+            projects.filter(|it| it.main == workspace.cwd && !it.archived);
+        let names = Names {
+            workspace: workspace.id.clone(),
+            projects: projects
+                .map(|it| (it.id.clone(), it.name.clone()))
+                .collect(),
+        };
+        for name in &pages {
+            if let Some(why) = self.wrong_page(&names, name) {
+                let why = format!("The run cannot be given {name}: {why}");
+                return Err(Error::WrongPage(why));
+            }
+        }
         let is_running = data.runs.iter().any(|run| {
-            run.project == new.project
+            run.worktree == new.worktree
                 && run.simulation.workflow.id == new.workflow
                 && self.state(run) == State::Running
         });
@@ -344,13 +371,13 @@ impl Engine for FakeWorld {
         data.runs.push(RunRecord {
             id: id.clone(),
             simulation,
-            workspace,
-            project: project.id,
+            workspace: workspace.id,
+            project: None,
             worktree: new.worktree.clone(),
             started: self.now(),
             stopped_after: None,
             archived: false,
-            input: new.input.clone(),
+            input,
             is_end_told: false,
         });
         drop(data);

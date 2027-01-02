@@ -51,20 +51,6 @@ impl<T, E> Loadable<T, E> {
     }
 }
 
-impl<T: Clone, E: Clone> Loadable<Vec<T>, E> {
-    /// Only the items that meet the condition.
-    #[must_use]
-    pub fn filtered(&self, is_kept: impl Fn(&T) -> bool) -> Self {
-        match self {
-            Self::Loading => Self::Loading,
-            Self::Failed(error) => Self::Failed(error.clone()),
-            Self::Ready(items) => {
-                Self::Ready(items.iter().filter(|it| is_kept(it)).cloned().collect())
-            }
-        }
-    }
-}
-
 impl<T, E> Loadable<Vec<T>, E> {
     /// The loaded items, or nothing. A failure has to be shown on its own.
     pub fn items(&self) -> &[T] {
@@ -156,9 +142,8 @@ mod tests {
     #[test]
     fn what_is_not_loaded_has_no_items() {
         let numbers = Loadable::<_, &str>::Ready(vec![1, 2, 3]);
-        assert_eq!(numbers.filtered(|it| it % 2 == 1).items(), [1, 3]);
+        assert_eq!(numbers.items(), [1, 2, 3]);
         let failed = Loadable::<Vec<i32>, _>::Failed("no");
-        assert_eq!(failed.filtered(|_| true).error(), Some(&"no"));
         assert_eq!(failed.items(), [] as [i32; 0]);
     }
 }

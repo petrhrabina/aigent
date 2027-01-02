@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use record::Owner;
 use serde::Deserialize;
 use serde_json::Value;
+use workspace::WorkspaceId;
 
 use crate::{
     Joint, Problem,
     brick::{Bricks, Plan},
     definition::{Definition, RUN, StepDefinition},
+    given,
     shape::{Shape, gives, join},
 };
 
@@ -47,7 +48,7 @@ impl Checked {
 /// `schema` gives the JSON Schema of a name.
 pub(crate) fn check(
     definition: &Value,
-    owner: &Owner,
+    workspace: &WorkspaceId,
     bricks: &Bricks,
     schema: impl Fn(&str) -> Option<Value>,
 ) -> Result<Checked, Vec<Problem>> {
@@ -67,6 +68,7 @@ pub(crate) fn check(
     }
 
     let shapes = shapes(&definition, schema, &mut problems);
+    check_pages(&definition, &shapes, &mut problems);
     let mut ids = BTreeSet::new();
     for step in &definition.steps {
         let id = step.id.as_str();
@@ -84,7 +86,7 @@ pub(crate) fn check(
     }
     for step in &definition.steps {
         check_joint(&definition, step, &shapes, &mut problems);
-        check_brick(step, owner, bricks, &shapes, &mut problems);
+        check_brick(step, workspace, bricks, &shapes, &mut problems);
         check_record(step, &shapes, &mut problems);
     }
     let stuck = definition.sort();
@@ -148,6 +150,31 @@ fn shapes(
         }
     }
     shapes
+}
+
+/// Only the run is given pages, and only where each of them is found.
+fn check_pages(
+    definition: &Definition,
+    shapes: &BTreeMap<String, Shape>,
+    problems: &mut Problems,
+) {
+    let input = definition.input.as_ref().and_then(|it| shapes.get(it));
+    if let Some(shape) = input
+        && let Some(why) = given::unclear(&shape.value)
+    {
+        let why = format!("the schema {} cannot be used: {why}", shape.name);
+        problems.add(None, "input", why);
+    }
+    for step in &definition.steps {
+        let output = shapes.get(&step.output);
+        if output.is_some_and(|it| given::has_page(&it.value)) {
+            let why = format!(
+                "the schema {} has a page, which only the input of a run can have",
+                step.output
+            );
+            problems.add(Some(step), "output", why);
+        }
+    }
 }
 
 /// For each step, from which of the others, or from the run, it can take its input. Empty for a
@@ -268,7 +295,7 @@ fn check_joint(
 
 fn check_brick(
     step: &StepDefinition,
-    owner: &Owner,
+    workspace: &WorkspaceId,
     bricks: &Bricks,
     shapes: &BTreeMap<String, Shape>,
     problems: &mut Problems,
@@ -295,7 +322,7 @@ fn check_brick(
         settings: &step.settings,
         input: input.flatten(),
         output,
-        owner,
+        workspace,
     };
     for (place, reason) in brick.check(&plan) {
         let field = match place.as_str() {

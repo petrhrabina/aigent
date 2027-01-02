@@ -24,7 +24,7 @@ Jen to, co jde rychle a nic nepřekládá. Zbytek ověří CI po pushi.
 
 ## Na GitHubu
 
-CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každé PR do `main`. Běží na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`.
+CI (`.github/workflows/ci.yml`) testuje každé PR do `main`, i draft, a pak `main` po sloučení. Běží na Linuxu, protože je tam rychlejší a počítačů je víc. Co platí jen na macOS, ověří až testy na počítači autora: `task checks:full`, nebo jen `task test`.
 
 | Úloha CI | Co kontroluje |
 | --- | --- |
@@ -35,27 +35,23 @@ CI (`.github/workflows/ci.yml`) testuje každý push do `next` a `main` a každ�
 | Parts | testy ostatních crates a příklady v komentářích |
 | CI | všechno předchozí prošlo. Jediný check, který vyžaduje `main` |
 
-- **Push do `next`:** běží vždy jen jeden běh. Z těch, co čekají, nechá GitHub jen nejnovější, a když běh spadne, čekající zastaví.
+- **Push do větve PR:** novější commit zastaví běh nad starším.
 - **Když běh spadne:** `gh run view <id> --log-failed` vypíše proč. Lokálně pusť jen testy, které spadly: `task test -- <název>`.
 - **Co CI nedělá:** překlad crate `app`, který volá Objective-C, větve kódu jen pro macOS, dlouhé náhodné testy, meze rychlosti a testy protokolu a pokrytí `claude_agent`, to všechno je v `checks:full`. Pravidla `@ph/phcs` pro TypeScript jsou v registru, který je jen na počítači autora, a pouští se ručně.
-- **Cache** přeložených knihoven ukládá jen `main` a `next`. Ostatní větve čtou tu z `main`.
+- **Cache** přeložených knihoven ukládá jen `main`, větve ji čtou.
 - **Testy změněných crates** pustí ručně `task test:changed`.
-
-### Posun `main`
-
-`next` je trvalá pracovní větev, `main` poslední vyzkoušená verze. Uživatel `main` posune na `next`, když je CI zelené a
-aplikaci si vyzkoušel: `git push origin next:main`. Tlačítko na GitHubu k tomu neslouží, squash i rebase vytvoří commity
-znovu a větve se rozejdou.
 
 ### Pull request do `main`
 
-Spadlé PR opraví Claude a zelené se samo sloučí (squash).
+1. Práce začne větví z `main` a **draft** PR, jehož popis je plán. Draft se sám nesloučí a Claude na GitHubu ho neopravuje.
+2. Každá hotová část je commit a push, CI ji otestuje.
+3. Uživatel si větev vyzkouší (`task run`) a označí PR jako připravené (Ready for review).
+4. Od té chvíle spadlé PR opraví Claude a zelené se samo sloučí (squash).
 
 - **Sloučení** zapne `auto-merge.yml` u každého PR vlastníka nebo Clauda, které není draft.
 - **Opravu** dělá `claude-fix.yml`. Claude dostane plán, změnu a logy a jeho opravu ještě jednou ověří samo workflow. Co smí a nesmí, je v `.github/claude-fix.md`: test změní, jen když to plán chce.
 - **Kdy skončí:** po pěti opravách bez commitu autora, nebo když z plánu nepozná, co je správně. Pak se zeptá v komentáři.
 - **Co platí hned a co až z `main`:** `ci.yml` se bere z PR, `auto-merge.yml`, `claude-fix.yml` a zadání Clauda vždy z `main`.
-- **`next` se srovná sám:** `sync-next.yml` po každé změně `main` sloučí `main` do `next`. Při konfliktu spadne a sloučí se ručně.
 - **Identita:** všechno píše aplikace `aigent-claude` (`CI_APP_CLIENT_ID`, `CI_APP_KEY`). S `GITHUB_TOKEN` by se po pushi žádné CI nespustilo. Claude běží na předplatném (`CLAUDE_CODE_OAUTH_TOKEN`).
 
 ### Vlny mutants
@@ -71,7 +67,6 @@ flowchart LR
   A --> C[Claude píše testy]
   C --> R[PR do main]
   R --> M[CI a sloučení]
-  M --> S[main do next]
 ```
 
 - **Velikost:** aspoň 100 mutantů z jednoho crate, vždy celé soubory. Jinak `SIZE=300`.
@@ -165,7 +160,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 **Náhodný uživatel** je v `ui/chance.rs`: nad `fake_world` klikne na cokoli nakresleného, pustí nabízený příkaz, zmáčkne klávesu, píše, čeká, odpoví na otázku, změní velikost okna, a jiný program mu mění soubory. Po každém kroku okno kreslí, v deníku není jiná chyba než ty z `EXPECTED` a žádný neuložený text nezmizel bez otázky. Na konci je okno v klidu. Krok se vybírá z toho, co jde zrovna udělat (`possible`), nový druh kroku patří tam. Když projde méně, vypíše test nejkratší cestu slovy. V CI jdou 4 cesty, v `test:property` o tisícinu `CASES`: sto cest trvá asi 8 minut.
 
-**Dlouhé cesty** přes víc částí jsou v `ui/journeys.rs`: od prvního startu po commit, oprava chyby z terminálu, dva workspaces, worktree, hledání, nastavení, plugin, konec a nový start, a co selže. Všechno se dělá klikáním a psaním a běží nad stejnými částmi jako aplikace (`Computer`), jen bez gramatik ze sítě. Čeká se přes `until`. Pole, jehož text drží někdo jiný (nastavení), piš přes `write_as_the_system`: `write` kreslí dřív, než se o změně kdokoli dozví, a starý text by se vrátil.
+**Dlouhé cesty** přes víc částí jsou v `ui/journeys.rs`: od prvního startu po commit, oprava chyby z terminálu, dva workspaces, worktree, projekt, workflow nad stránkou projektu, hledání, nastavení, profily Clauda, plugin, konec a nový start, a co selže. Všechno se dělá klikáním a psaním a běží nad stejnými částmi jako aplikace (`Computer`), jen bez gramatik ze sítě. Čeká se přes `until`. Pole, jehož text drží někdo jiný (nastavení), piš přes `write_as_the_system`: `write` kreslí dřív, než se o změně kdokoli dozví, a starý text by se vrátil.
 
 **Změny v gitu** jsou v `ui/changes.rs`. Každý test tam běží dvakrát, nad `fake_world` a nad skutečným repozitářem, trait `World` říká, co je na nich jiné. Kdo ve skutečném repozitáři commituje, musí vypnout nastavení gitu uživatele (`World::start` pro `LocalParts`): `GIT_CONFIG_GLOBAL` platí jen pro program `git`, `git2` potřebuje i `set_search_path`. Koš je v testech složka `trash` v domovské složce, do skutečného se nic nedává.
 
@@ -173,7 +168,7 @@ Test otevře celé okno v paměti nad vymyšleným světem z `fake_world`, klik�
 
 **Jazyky a editor** jsou v `ui/real/languages.rs`: barvy, pravidla úprav, hledání, klávesy editoru a velké soubory.
 
-Skutečné části složené bez okna, tedy projekty, worktrees a threads nad opravdovým repozitářem, zkouší `crates/window/tests/local.rs`. Každá část sama má testy ve svém crate.
+Skutečné části složené bez okna, tedy worktrees, běhy a threads nad opravdovým repozitářem, zkouší `crates/window/tests/local.rs`. Každá část sama má testy ve svém crate.
 
 ### Threads s Claudem
 
@@ -181,7 +176,7 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 
 - **Clauda hraje `StandInClaude`** (`claude_agent/src/testing.ts`), sidecar i SDK jsou skutečné. První slovo zprávy říká, co udělá: `echo`, `write` (píše, dokud ho nikdo nezastaví), `use NÁSTROJ JSON` (ptá se na povolení), `ask [JSON…]` (zeptá se na všechno naráz, s čímkoli, co dotaz může mít, a odpoví rozhodnutími), `form` (formulář MCP serveru), `crash`. Co nabízí za modely, říká proměnná `STAND_IN_ABOUT`, model `refused` odmítne. Program a záznam jeho startů dělá `StandIn`, takže test pozná i to, že se Claude nespustil.
 - **Uložené rozhovory** zapíše `Conversations` ve formátu Claude Code. Náhrada sama nic neukládá, takže thread přežije restart jen s konceptem nebo frontou.
-- **Kam test patří:** pravidla threadů do `crates/thread/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, co je v databázi do `crates/thread/src/table/tests.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalParts::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
+- **Kam test patří:** pravidla threadů do `crates/thread/tests/threads.rs`, ovládání Clauda (volby, dotazy, fronta) do `threads/controls.rs`, profily do `threads/profiles.rs`, co je v databázi do `crates/thread/src/table/tests.rs`, cesta do okna do `crates/workbench/tests/ui/claude.rs`. `LocalParts::new` bez `with_claude` threads nenabízí, ostatní testy se tak Clauda netýkají.
 - **Skutečný Claude Code proti vymyšlenému API** je v `crates/thread/tests/claude_code.rs`: soubory rozhovorů, jména, archiv, povolení, pokračování, plán, volby, příkazy a zpráva poslaná hned. Claude Code musí být nainstalovaný, přihlášený ne.
 - **Rychlost** seznamu stovek rozhovorů a rozhovoru o desítkách MB změří `cargo run --profile fastdev -p thread --example thread_speed`.
 - **Rychlost** hledání (seznam souborů, první výsledek, konec, sto tisíc jmen) změří `cargo run --profile fastdev -p search --example search_speed [-- složka]`.
@@ -202,7 +197,8 @@ Nic z toho nestojí peníze a nic nečte ani nemění rozhovory uživatele: `CLA
 - **Kroky, kontrola a `fetch`** zkouší `crates/workflow/tests/workflow.rs` nad skutečnou databází. Clauda hraje `StandInClaude`: `json {…}` na prvním řádku instrukcí je výstup kroku, `hold on` čeká na zastavení. Server je v testu.
 - **Pořadí kroků, souběh a zámky** jsou v `crates/workflow/src/engine/tests.rs` s brickem, který poslouchá test.
 - **Nová chyba, kterou má říct kontrola**, je řádek tabulky v `tests/workflow/check.rs`, nové porovnání schémat v `shape.rs`.
-- **Příklad z [workflows.md](workflows.md)** je test, změna dokumentu mění i jeho.
+- **Příklady z [workflows.md](workflows.md)** jsou test, změna dokumentu mění i jeho.
+- **Stránky na vstupu běhu a v kontextu kroku** zkouší `tests/workflow/pages.rs`, kde ve schématu stránka být smí `src/given.rs`.
 - **Editor, start a běh v okně** zkouší `crates/workbench/tests/ui/workflows.rs`, složení workflow nad oběma světy. Nad skutečným se `StandInClaude`, serverem v testu a stránkou, na které se objeví záznam. Běh v `fake_world` posune `skip`, krok s `fail` v nastavení selže.
 - **Formulář ze schématu** a cestu zpátky na stejný JSON zkouší `crates/workflow_view/src/form/tests.rs`. Úprava rozepsaného workflow je v `crates/workflow/src/draft.rs`.
 - **Volání okna** zkouší `crates/workflow/tests/workflow/local.rs`, řádky v databázi `crates/workflow/src/table/tests.rs`. Běh ve worktree je v `crates/window/tests/local.rs`, složka a nástroje agenta se skutečným Claude Code v `claude_code.rs`.
@@ -222,6 +218,12 @@ Skutečné vydání zkusí ručně `cargo run -p grammars --example release -- <
 - **Co je nainstalované, vypnuté a odebrané**, i po restartu, zkouší `crates/plugin/tests/installed.rs` nad vymyšleným repozitářem (`plugin::test_support::Repository`), tedy i instalaci, aktualizaci a odmítnutý archiv.
 - **Život pluginu nad složkou** od prvního souboru po konec serverů zkouší `crates/plugin/tests/catalog.rs`.
 - **Stránku Plugins** zkouší `crates/workbench/tests/ui/settings.rs`.
+
+### Databáze
+
+- **Nový krok tabulek** patří na konec `STEPS` v `crates/db/src/history.rs`. Testy v `db.rs` převedou databázi ze staré verze a porovnají řádky všech tabulek.
+- **Skutečnou databázi** zkusí převést `cargo run --package db --example migrate -- ~/.aigent/aigent.db`. Pracuje s kopií v dočasné složce, původní soubor jen čte, a vypíše, kolik řádků která tabulka měla a má. Aigent přitom nesmí běžet.
+- Po převodu starší Aigent databázi neotevře. Kdo zkouší větev s novým krokem, ať si soubor napřed zkopíruje.
 
 ## Program v TypeScriptu
 

@@ -1,8 +1,8 @@
-//! The worktrees: folders with a branch of their own, where a project is worked on. They come and go, also
-//! by a terminal or by Claude.
+//! The worktrees: folders of a repository with a branch of their own. They come and go, also by a terminal or
+//! by Claude. One that is open is a workspace, see [`workspace::Workspace::is_worktree`].
 //!
-//! [`Worktrees`] has those of the workspace in sight. It asks [`Store`], which is [`LocalStore`] in the
-//! application: what worktrees there are knows git, in which project each one is knows the database.
+//! [`Worktrees`] has those of the repository in sight. It asks [`Store`], which is [`LocalStore`] in the
+//! application: what worktrees there are knows git, the folders of those that are gone knows the database.
 
 #![deny(missing_docs)]
 
@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use project::ProjectId;
 
 pub use error::Error;
 pub use local::{LocalStore, Tenant};
@@ -29,13 +28,11 @@ db::id! {
     WorktreeId
 }
 
-/// A place where a project is worked on.
+/// A folder with a branch of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Worktree {
     /// Its id.
     pub id: WorktreeId,
-    /// `None` for one that nobody has put in a project, as it was made in a terminal or by Claude.
-    pub project: Option<ProjectId>,
     /// That of its branch, or of its folder when it is on none.
     pub name: String,
     /// The id of the commit when it is on no branch.
@@ -51,8 +48,8 @@ pub struct Worktree {
 /// A worktree to be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct New {
-    /// The project it is for.
-    pub project: ProjectId,
+    /// The main folder of the repository.
+    pub main: PathBuf,
     /// The branch it is over. One that does not exist is made.
     pub branch: String,
     /// Where a new branch begins, `None` is the last commit of the main folder.
@@ -96,12 +93,11 @@ pub trait Store: Send + Sync {
     /// wait.
     fn watch(&self, main: Option<&Path>);
 
-    /// Those of all projects, and those in none. A folder in no repository has none.
+    /// Those of the repository but for the main folder. A folder in no repository has none.
     ///
     /// # Errors
     ///
-    /// [`Error::Git`] when git cannot list them, [`Error::Database`] when it is not known in what projects
-    /// they are.
+    /// [`Error::Git`] when git cannot list them.
     fn list(&self, main: &Path) -> Result<Vec<Worktree>, Error>;
 
     /// Makes a worktree with its folder. The hooks of the repository run and it takes as long as they
@@ -109,37 +105,31 @@ pub trait Store: Send + Sync {
     ///
     /// # Errors
     ///
-    /// [`Error::NoName`] without a branch, [`Error::Project`] when there is no such project,
-    /// [`Error::Place`] and [`Error::Folder`] when the folder cannot be there. [`Error::Git`] with what git
+    /// [`Error::NoName`] without a branch, [`Error::Place`] and [`Error::Folder`] when the folder cannot be there. [`Error::Git`] with what git
     /// and the hooks have said, such as that the place is taken or that `from` is no commit.
     fn add(&self, new: &New) -> Result<Worktree, Error>;
 
-    /// Puts the worktree and its threads in a project, `None` takes it out of its own.
+    /// The main folder of the repository that `folder` is a worktree of, as git says it. `None` for any other
+    /// folder.
     ///
     /// # Errors
     ///
-    /// [`Error::Unknown`] when there is no such worktree, [`Error::Project`] when there is no such
-    /// project, [`Error::Elsewhere`] when it is of another workspace.
-    fn assign(
-        &self,
-        main: &Path,
-        id: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error>;
+    /// [`Error::Git`] when git cannot read the repository.
+    fn main_of(&self, folder: &Path) -> Result<Option<PathBuf>, Error>;
 
     /// What would be lost with the worktree now.
     ///
     /// # Errors
     ///
     /// [`Error::Unknown`] when there is no such worktree. When it cannot be removed: [`Error::Used`] when
-    /// something works in it, [`Error::Workspace`] when a workspace is in its folder, and [`Error::Git`]
+    /// something works in it, [`Error::Workspace`] when another workspace than its own is in its folder, and [`Error::Git`]
     /// when it is locked or another worktree is in it.
     fn loss(&self, main: &Path, id: &WorktreeId) -> Result<Loss, Error>;
 
     /// Ends every Claude in the worktree and removes it with its folder, and the branch too when
     /// `with_branch`. `agreed` is what the user knows would be lost: when it is something else by now,
     /// nothing is removed. What was in the changed files is in the trash. The threads of a removed
-    /// worktree stay with the project.
+    /// worktree stay with the repository.
     ///
     /// # Errors
     ///

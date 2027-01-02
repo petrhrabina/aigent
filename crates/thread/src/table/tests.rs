@@ -38,8 +38,6 @@ fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> Meta {
         thread: ThreadId::new(thread),
         workspace: Some(workspace.clone()),
         cwd: cwd.into(),
-        project: None,
-        is_placed: false,
         unread: true,
         draft: "Fix the …\nžluťoučký 🦭".into(),
         created: Some(
@@ -56,6 +54,8 @@ fn meta(thread: &str, workspace: &WorkspaceId, cwd: &str) -> Meta {
                 mode: SendMode::AfterTurn,
             },
         ],
+        profile: Some(ProfileId::new("Ultra")),
+        config_dir: Some("/opt/claude".into()),
     }
 }
 
@@ -97,6 +97,9 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
     table.set(&first).unwrap();
     assert_eq!(known()[0], first);
     first.queue.clear();
+    table.set(&first).unwrap();
+    assert_eq!(known()[0], first, "its conversation is in that folder");
+    first.config_dir = None;
     for _ in 0..2 {
         table.set(&first).unwrap();
         assert_eq!(known().len(), 1);
@@ -108,28 +111,33 @@ fn what_is_known_of_a_thread_outlives_a_restart_and_its_workspace() {
 }
 
 #[test]
-fn a_thread_that_was_put_somewhere_has_a_record_also_without_a_project() {
+fn the_project_that_an_older_version_has_written_stays() {
     let (_folder, path) = place();
     let table = open(&path);
     let ids = add(&table, &["app"]);
-    let mut thread = Meta {
-        project: Some(ProjectId::new("invoices")),
-        is_placed: true,
-        unread: false,
-        draft: String::new(),
-        created: None,
-        options: None,
-        queue: Vec::new(),
-        ..meta("a", &ids[0], "/code/app")
+    let mut thread = meta("a", &ids[0], "/code/app");
+    table.set(&thread).unwrap();
+    let sql = "UPDATE thread_meta SET project = 'invoices', placed = 1";
+    let put = table.0.write(|it| Ok::<_, Error>(it.execute(sql, [])?));
+    assert_eq!(put.unwrap(), 1);
+    let project = || {
+        let sql = "SELECT project FROM threads WHERE id = 'a'";
+        let read = table
+            .0
+            .read(|it| it.query_row(sql, [], |it| it.get::<_, Option<String>>(0)));
+        read.unwrap()
     };
     table.set(&thread).unwrap();
-    assert_eq!(table.metas().unwrap(), [thread.clone()]);
-    thread.project = None;
+    assert_eq!(project(), Some("invoices".to_string()));
+    // Nothing else is known of it any more.
+    thread.unread = false;
+    thread.draft.clear();
+    thread.created = None;
+    thread.options = None;
+    thread.queue.clear();
     table.set(&thread).unwrap();
-    assert_eq!(table.metas().unwrap(), [thread.clone()]);
-    thread.is_placed = false;
-    table.set(&thread).unwrap();
-    assert_eq!(table.metas().unwrap(), []);
+    assert_eq!(table.metas().unwrap(), [thread]);
+    assert_eq!(project(), Some("invoices".to_string()));
 }
 
 #[test]

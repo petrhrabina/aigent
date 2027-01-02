@@ -81,6 +81,30 @@ pub fn list(folder: &Path) -> Result<Vec<Found>, Error> {
         .map_err(|error| Error::of("The worktrees cannot be read", &error))
 }
 
+/// The main folder of the repository that `folder` is a worktree of. `None` for any other folder, also for one
+/// inside of a worktree, and when the repository has no main folder.
+///
+/// # Errors
+///
+/// Fails when git cannot read the repository.
+pub(crate) fn main_of(folder: &Path) -> Result<Option<PathBuf>, Error> {
+    main_folder(folder)
+        .map_err(|error| Error::of("The repository cannot be read", &error))
+}
+
+fn main_folder(folder: &Path) -> Result<Option<PathBuf>> {
+    let Some(files) = WorkspaceRepository::find(folder)? else {
+        return Ok(None);
+    };
+    let is_root = without_links(&files.root) == without_links(folder);
+    if !is_root || !files.repo.is_worktree() {
+        return Ok(None);
+    }
+    let main = Repository::open(files.repo.commondir())?;
+    let main = main.workdir().filter(|it| it.is_dir());
+    Ok(main.map(without_links))
+}
+
 fn list_of(folder: &Path) -> Result<Vec<Found>> {
     let Some(files) = WorkspaceRepository::find(folder)? else {
         return Ok(Vec::new());

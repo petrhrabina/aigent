@@ -42,6 +42,8 @@ actions!(
         ToggleThreadPanel,
         NewThread,
         NewProject,
+        /// The form of a new worktree of the repository in sight.
+        NewWorktree,
         /// Saves the file of the selected tab.
         Save,
         SaveAll,
@@ -105,9 +107,14 @@ actions!(
     reason = "it is a table, one row for each command"
 )]
 pub(crate) fn commands() -> Vec<Command> {
-    let to_make: [Command; 2] = [
+    let to_make: [Command; 3] = [
         ("New Thread", IconName::Plus, Box::new(NewThread)),
         ("New Project", IconName::Layers, Box::new(NewProject)),
+        (
+            "New Worktree",
+            IconName::GitBranchPlus,
+            Box::new(NewWorktree),
+        ),
     ];
     let own: Vec<Command> = vec![
         (
@@ -331,7 +338,7 @@ pub(crate) fn is_offered(
     if is(&StopThread) {
         return state.working_thread(cx).is_some();
     }
-    let needed: [(bool, &[&dyn Action]); 10] = [
+    let needed: [(bool, &[&dyn Action]); 11] = [
         (state.offers_changes(), &[&ShowChanges]),
         (state.offers_explorer(), &[&ShowExplorer]),
         (state.offers_search(), &[&ShowSearch]),
@@ -342,6 +349,7 @@ pub(crate) fn is_offered(
             &[&NewThread, &OpenThreads, &ToggleThreadPanel],
         ),
         (state.workspace.is_some(), &[&NewProject]),
+        (state.offers_worktrees(cx), &[&NewWorktree]),
         (state.offers_pages(), &[&ShowPages]),
         (state.offers_workflows(), &[&ShowWorkflows]),
         (

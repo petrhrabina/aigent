@@ -1,6 +1,6 @@
 [package]
 name         = "worktree"
-description  = "The worktrees: folders with a branch of their own, where a project is worked on"
+description  = "The worktrees: folders with a branch of their own"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -25,7 +25,6 @@ gpui-kit    = { workspace = true }
 loadable    = { workspace = true }
 parking_lot = { workspace = true }
 process     = { workspace = true }
-project     = { workspace = true }
 rusqlite    = { workspace = true }
 thiserror   = { workspace = true }
 tracing     = { workspace = true }

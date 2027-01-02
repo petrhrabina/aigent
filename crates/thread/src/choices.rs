@@ -2,7 +2,8 @@
 //! how Claude Code names it.
 //!
 //! The models are those that Claude Code has told of the last time it started, so that they can be chosen
-//! before it runs. They and the last chosen model and effort are in the database under [`KEY`].
+//! before it runs. They and the last chosen model and effort are in the database under [`KEY`], those of another account than the usual
+//! one with its folder after it.
 
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use settings::SystemText;
 use crate::{ChatOptions, Error, Mode, Model};
 
 /// Of the state in the database.
-const KEY: &str = "claude";
+pub(crate) const KEY: &str = "claude";
 
 /// The modes with their names in Claude Code.
 const MODES: [(Mode, PermissionMode, &str); 6] = [
@@ -130,8 +131,8 @@ struct StoredModel {
 
 impl Choices {
     /// Without the last ones Claude tells of them again, so what cannot be read is only written down.
-    pub fn load(database: &Database) -> Self {
-        let stored = match database.state(KEY) {
+    pub fn load(database: &Database, key: &str) -> Self {
+        let stored = match database.state(key) {
             Ok(Some(value)) => {
                 serde_json::from_value(value).unwrap_or_else(|error| {
                     tracing::error!(%error, "the known models cannot be read");
@@ -162,7 +163,7 @@ impl Choices {
         }
     }
 
-    pub fn save(&self, database: &Database) -> Result<(), Error> {
+    pub fn save(&self, database: &Database, key: &str) -> Result<(), Error> {
         let models = self.models.iter().map(|it| StoredModel {
             value: it.value.clone(),
             resolved: it.resolved.clone(),
@@ -176,7 +177,7 @@ impl Choices {
             model: self.model.clone(),
             effort: self.effort.clone(),
         };
-        Ok(database.set_state(KEY, &json!(stored))?)
+        Ok(database.set_state(key, &json!(stored))?)
     }
 
     /// The options of a new thread.

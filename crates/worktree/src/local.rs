@@ -1,6 +1,5 @@
 //! The worktrees by git and the database.
 
-use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -11,8 +10,7 @@ use events::Sender;
 use fs::Watches;
 use futures::channel::mpsc::UnboundedReceiver;
 use process::Environment;
-use project::ProjectId;
-use workspace::Store as _;
+use workspace::{Store as _, Workspace};
 
 use crate::repository::{self, Found, Head};
 use crate::watch::Watch;
@@ -29,7 +27,7 @@ pub trait Tenant: Send + Sync {
     /// it can be.
     fn objection(&self, cwd: &Path) -> Option<String>;
 
-    /// Ends what works in `cwd`. Says whether something stays that belongs to the project by the folder.
+    /// Ends what works in `cwd`. Says whether something stays that is found by the folder.
     fn leave(&self, cwd: &Path) -> bool;
 }
 
@@ -37,7 +35,6 @@ pub trait Tenant: Send + Sync {
 #[derive(Clone)]
 pub struct LocalStore {
     database: Database,
-    projects: project::LocalStore,
     workspaces: workspace::LocalStore,
     environment: Environment,
     watch: Arc<Watch>,
@@ -51,7 +48,6 @@ impl LocalStore {
     #[must_use]
     pub fn new(
         database: Database,
-        projects: project::LocalStore,
         workspaces: workspace::LocalStore,
         watches: Watches,
         environment: Environment,
@@ -60,7 +56,6 @@ impl LocalStore {
         let watch = Arc::new(Watch::new(watches, changed.clone()));
         Self {
             database,
-            projects,
             workspaces,
             environment,
             watch,
@@ -141,7 +136,12 @@ impl LocalStore {
 
     fn loss_of(&self, main: &Path, cwd: &Path) -> Result<Loss, Error> {
         let mut workspaces = self.workspaces.list()?.into_iter();
-        if let Some(inner) = workspaces.find(|it| it.cwd.starts_with(cwd)) {
+        let is_inner = |it: &Workspace| {
+            // Its own tab goes with it.
+            let is_own = it.is_worktree() && it.cwd == cwd;
+            it.cwd.starts_with(cwd) && !is_own
+        };
+        if let Some(inner) = workspaces.find(is_inner) {
             return Err(Error::Workspace(inner.name));
         }
         Ok(loss(repository::loss(main, cwd)?))
@@ -166,14 +166,7 @@ impl Store for LocalStore {
         }
         self.watch.settle_for(main);
         let found = repository::list(main)?;
-        let folders = self.folders(main)?.into_iter();
-        let mut projects: HashMap<_, _> =
-            folders.map(|it| (it.cwd, it.project)).collect();
-        let worktrees = found.into_iter().map(|found| {
-            let project = projects.remove(&found.path).flatten();
-            worktree(found, project)
-        });
-        Ok(worktrees.collect())
+        Ok(found.into_iter().map(worktree).collect())
     }
 
     fn add(&self, new: &New) -> Result<Worktree, Error> {
@@ -181,24 +174,23 @@ impl Store for LocalStore {
         if branch.is_empty() {
             return Err(Error::NoName);
         }
-        let main = self.projects.find(&new.project)?.main;
-        let path = place_for(&main, new, branch)?;
+        let main = &new.main;
+        let path = place_for(main, new, branch)?;
 
         if new.folder.is_none() {
             // Else each file of it would be a new one of the main folder.
-            repository::ignore(&main, &main.join(PLACE))?;
+            repository::ignore(main, &main.join(PLACE))?;
         }
         // Before git makes it: the watch of the repository shows it while the hooks still run.
-        let known = self.folders(&main)?.into_iter();
-        let before = known.into_iter().find(|it| it.cwd == path);
+        let known = self.folders(main)?.into_iter();
+        let is_known = known.into_iter().any(|it| it.cwd == path);
         self.set(Folder {
             cwd: path.clone(),
             main: main.clone(),
-            project: Some(new.project.clone()),
         })?;
         let from = new.from.as_deref().map(str::trim);
         let made = repository::add(
-            &main,
+            main,
             repository::New {
                 branch,
                 from: from.filter(|from| !from.is_empty()),
@@ -207,35 +199,17 @@ impl Store for LocalStore {
             &self.environment,
         );
         if let Err(error) = made {
-            match before {
-                Some(folder) => self.set(folder)?,
-                None => self.forget(&path)?,
+            if !is_known {
+                self.forget(&path)?;
             }
             return Err(error.into());
         }
         // A hook can remove worktrees too.
-        self.find(&main, &id_of(&path))
+        self.find(main, &id_of(&path))
     }
 
-    fn assign(
-        &self,
-        main: &Path,
-        id: &WorktreeId,
-        project: Option<&ProjectId>,
-    ) -> Result<(), Error> {
-        let worktree = self.find(main, id)?;
-        if let Some(project) = project
-            && self.projects.find(project)?.main != main
-        {
-            return Err(Error::Elsewhere);
-        }
-        self.set(Folder {
-            cwd: worktree.cwd,
-            main: main.to_path_buf(),
-            project: project.cloned(),
-        })?;
-        self.changed.send(&main.to_path_buf());
-        Ok(())
+    fn main_of(&self, folder: &Path) -> Result<Option<PathBuf>, Error> {
+        Ok(repository::main_of(folder)?)
     }
 
     fn loss(&self, main: &Path, id: &WorktreeId) -> Result<Loss, Error> {
@@ -279,7 +253,7 @@ fn id_of(path: &Path) -> WorktreeId {
     WorktreeId::new(path.to_string_lossy())
 }
 
-fn worktree(found: Found, project: Option<ProjectId>) -> Worktree {
+fn worktree(found: Found) -> Worktree {
     let folder = found.path.file_name().unwrap_or(found.path.as_os_str());
     let folder = folder.to_string_lossy().into_owned();
     let (name, branch) = match found.head {
@@ -288,7 +262,6 @@ fn worktree(found: Found, project: Option<ProjectId>) -> Worktree {
     };
     Worktree {
         id: id_of(&found.path),
-        project,
         name,
         branch,
         missing: found.is_missing,

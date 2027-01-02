@@ -9,12 +9,12 @@ use terminal_view::{
 
 use crate::actions::{
     AddWorkspace, CloseTab, CloseWindow, GoBack, GoForward, HideAigent, HideOthers,
-    Minimize, NewProject, NewThread, NextTab, OpenCommands, OpenKeymapFile,
-    OpenPalette, OpenPlaces, OpenSettings, OpenTasks, OpenThemes, OpenThreads,
-    PreviousTab, Quit, Save, SaveAll, ShowAbout, ShowChanges, ShowExplorer,
-    ShowOthers, ShowPages, ShowProblems, ShowSearch, ShowWorkflows, ToggleBottom,
-    ToggleFullScreen, ToggleSidebar, ToggleThreadPanel, ZoomIn, ZoomOut, ZoomReset,
-    ZoomWindow,
+    Minimize, NewProject, NewThread, NewWorktree, NextTab, OpenCommands,
+    OpenKeymapFile, OpenPalette, OpenPlaces, OpenSettings, OpenTasks, OpenThemes,
+    OpenThreads, PreviousTab, Quit, Save, SaveAll, ShowAbout, ShowChanges,
+    ShowExplorer, ShowOthers, ShowPages, ShowProblems, ShowSearch, ShowWorkflows,
+    ToggleBottom, ToggleFullScreen, ToggleSidebar, ToggleThreadPanel, ZoomIn,
+    ZoomOut, ZoomReset, ZoomWindow,
 };
 use crate::editor::{GoToLine, GoToProjectSymbol, GoToSymbol};
 
@@ -46,6 +46,7 @@ pub(crate) fn set(cx: &App) {
         Menu::new("File").items([
             item("New Thread", Box::new(NewThread)),
             item("New Project…", Box::new(NewProject)),
+            item("New Worktree…", Box::new(NewWorktree)),
             item("Add Workspace…", Box::new(AddWorkspace)),
             line(),
             item("Go to File…", Box::new(OpenPalette)),

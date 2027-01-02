@@ -1,27 +1,25 @@
-//! The start of a run: with what, over what, and the most that it can cost. Every start in the window goes
+//! The start of a run: with what, where, and the most that it can cost. Every start in the window goes
 //! through it.
 
 use std::sync::Arc;
 
 use gpui_kit::component::{
-    ActiveTheme, Disableable, StyledExt, WindowExt,
+    ActiveTheme, StyledExt, WindowExt,
     button::{Button, ButtonVariants},
     h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Render, Role, StatefulInteractiveElement, Styled, Task,
     TestSupportExt, Window, div, rems,
 };
-use project::ProjectId;
 use ui::message;
 use window::{WindowState, update};
 use workflow::{Workflow, WorkflowId};
 
 use crate::editor::price;
 use crate::form::SchemaForm;
-use crate::menu::{Choice, choose};
 
 struct StartForm {
     state: Entity<WindowState>,
@@ -46,18 +44,24 @@ pub fn open_start(
     };
     let title = format!("Start {}", workflow.name);
     let form = cx.new(|cx| {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&state, window, |this: &mut StartForm, _, window, cx| {
+            this.follow_pages(window, cx);
+            cx.notify();
+        })
+        .detach();
         let input = workflow.input.as_ref();
         let input = input.map(|it| {
             cx.new(|cx| SchemaForm::new("start", &it.schema, None, window, cx))
         });
-        StartForm {
+        let form = StartForm {
             state,
             workflow,
             input,
             error: None,
             starting: None,
-        }
+        };
+        form.follow_pages(window, cx);
+        form
     });
     window.open_dialog(cx, move |dialog, window, _| {
         dialog
@@ -68,6 +72,12 @@ pub fn open_start(
 }
 
 impl StartForm {
+    fn follow_pages(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = &self.input {
+            input.update(cx, |it, cx| it.follow_pages(&self.state, window, cx));
+        }
+    }
+
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.starting.is_some() {
             return;
@@ -83,7 +93,7 @@ impl StartForm {
             .state
             .update(cx, |state, cx| state.start_run(id, input, most, cx));
         let Some(started) = started else {
-            tracing::warn!("a workflow cannot start without a project");
+            tracing::warn!("a workflow cannot start in a window without them");
             return;
         };
         self.starting = Some(cx.spawn_in(window, async move |this, cx| {
@@ -102,69 +112,6 @@ impl StartForm {
     }
 }
 
-/// The project and the worktree that a run works over.
-fn target(
-    state: &Entity<WindowState>,
-    only: Option<&ProjectId>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let data = state.read(cx);
-    let project = data.run_project.as_ref();
-    let worktree = data.run_worktree.as_ref();
-    let worktrees = project.into_iter().flat_map(|it| data.worktrees_of(it, cx));
-    let worktrees = worktrees.filter(|it| !it.missing);
-    let worktrees = worktrees.map(|it| (Some(it.id.clone()), it.name.clone()));
-    let worktrees: Vec<_> = [(None, "Main folder".to_string())]
-        .into_iter()
-        .chain(worktrees)
-        .collect();
-    let chosen = worktrees.iter().find(|(id, _)| id.as_ref() == worktree);
-    let chosen = chosen.unwrap_or(&worktrees[0]).1.clone();
-    let choices = worktrees.iter().map(|(id, name)| {
-        let (state, id) = (state.clone(), id.clone());
-        Choice::new(name, id.as_ref() == worktree, move |_, cx| {
-            state.update(cx, |state, cx| state.select_run_worktree(id.clone(), cx));
-        })
-    });
-    h_flex()
-        .gap_2()
-        .flex_wrap()
-        .child(project_choice("start-project", state, only, cx))
-        .child(choose(
-            "start-worktree",
-            chosen,
-            "Choose the folder that the run works in",
-            choices.collect(),
-        ))
-}
-
-/// The project of the next run, which is also that whose runs the page shows. `only` is that of a workflow
-/// that belongs to it.
-pub(crate) fn project_choice(
-    id: &'static str,
-    state: &Entity<WindowState>,
-    only: Option<&ProjectId>,
-    cx: &App,
-) -> AnyElement {
-    let data = state.read(cx);
-    let chosen = data.run_project.as_ref();
-    let label = chosen.and_then(|it| data.find_project(it, cx));
-    let label = label.map_or("No project".to_string(), |it| it.name.clone());
-    let projects = data
-        .projects(cx)
-        .items()
-        .iter()
-        .filter(|it| !it.archived && only.is_none_or(|only| *only == it.id));
-    let choices = projects.map(|project| {
-        let (state, id) = (state.clone(), project.id.clone());
-        Choice::new(&project.name, chosen == Some(&project.id), move |_, cx| {
-            state.update(cx, |state, cx| state.select_run_project(id.clone(), cx));
-        })
-    });
-    let tooltip = "Choose the project that the workflow runs over";
-    choose(id, label, tooltip, choices.collect()).into_any_element()
-}
-
 impl Render for StartForm {
     fn render(
         &mut self,
@@ -172,7 +119,9 @@ impl Render for StartForm {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let is_starting = self.starting.is_some();
-        let has_project = self.state.read(cx).run_project.is_some();
+        // The next run works there, see `WindowState::start_run`.
+        let workspace = self.state.read(cx).workspace.as_ref();
+        let folder = workspace.map(|it| it.cwd.display().to_string());
         let most = self.workflow.max_cost_usd();
         let agents = self.workflow.steps.iter().flat_map(|it| &it.agents);
         let costs = format!("{}.", price(most));
@@ -181,7 +130,9 @@ impl Render for StartForm {
         v_flex()
             .gap_4()
             .child(message(self.workflow.description.clone(), cx))
-            .child(target(&self.state, self.workflow.project.as_ref(), cx))
+            .children(folder.map(|folder| {
+                message(format!("It works in {folder}."), cx)
+            }))
             .children(self.input.clone())
             .child(
                 v_flex()
@@ -204,15 +155,11 @@ impl Render for StartForm {
                         ))
                     }),
             )
-            .when(!has_project, |this| {
-                this.child(message(
-                    "A workflow runs over a project. Create one in the sidebar first.",
-                    cx,
-                ))
-            })
             .children(self.error.clone().map(|error| {
                 div()
                     .id("start-error")
+                    .role(Role::Label)
+                    .aria_label(error.clone())
                     .test_support()
                     .text_sm()
                     .text_color(cx.theme().danger)
@@ -233,7 +180,6 @@ impl Render for StartForm {
                             .primary()
                             .label("Start")
                             .loading(is_starting)
-                            .disabled(!has_project)
                             .tooltip("Start the run and agree to its price")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.start(window, cx);

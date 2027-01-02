@@ -16,11 +16,11 @@ use crate::{Configuration, Error, File, Files, Settings};
 /// The pause after a change before it is written. A number that is being typed changes with each digit.
 const WRITE_DELAY: Duration = Duration::from_millis(400);
 
-const FORMAT_ON_SAVE: &str = "editor.format-on-save";
+const FORMAT_ON_SAVE: &str = "editor.format_on_save";
 const ZOOM: &str = "window.zoom";
 const THEME: &str = "window.theme";
-const DARK_THEME: &str = "window.dark-theme";
-const LIGHT_THEME: &str = "window.light-theme";
+const DARK_THEME: &str = "window.dark_theme";
+const LIGHT_THEME: &str = "window.light_theme";
 
 /// What the settings say. That they are others is a `notify` too.
 #[derive(Clone, Debug)]

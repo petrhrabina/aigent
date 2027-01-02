@@ -8,11 +8,17 @@ inputs:
     description: Whether the workspace is built, not only read
     default: 'true'
   cache:
-    description: Name of the cache with the built libraries, only a run on main or next writes it
+    description: Name of the cache with the built libraries, only a run on main writes it
     default: ${{ github.job }}
 runs:
   using: composite
   steps:
+    # The tests are many large programs and the linker ran out of the disk. Nothing here needs these two.
+    - run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+        df -h /
+      if: inputs.builds == 'true'
+      shell: bash
     # The version is in rust-toolchain.toml.
     - run: rustup toolchain install
       shell: bash
@@ -39,7 +45,7 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ inputs.cache }}
-        save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     # The rules for TypeScript are in a registry that is only on the computer of the author.
     - run: bun remove @ph/phcs && rm eslint.config.ts
       shell: bash

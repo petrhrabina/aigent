@@ -15,6 +15,16 @@ pub(crate) fn schemas() -> Vec<(&'static str, Value)> {
     let texts = || json!({ "type": "array", "items": text() });
     vec![
         (
+            "asked",
+            json!({ "type": "object",
+                "properties": {
+                    "page": { "type": "string", "format": "page",
+                        "description": "What the change is checked against" },
+                    "note": { "type": "string", "description": "What to look at the most" }
+                },
+                "required": ["page"] }),
+        ),
+        (
             "findings",
             json!({ "type": "object", "properties": { "title": text(), "findings": texts() },
                 "required": ["title", "findings"] }),

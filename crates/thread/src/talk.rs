@@ -15,6 +15,7 @@ use serde_json::Value;
 use transcript::{Item, ItemContent, ItemId, Outcome};
 use workspace::WorkspaceId;
 
+use crate::accounts::Account;
 use crate::choices::{mode_named, written};
 use crate::queue::{
     Hold, Moment, Next, Queue, Queued, SendMode, ends_with_question, joined,
@@ -23,7 +24,7 @@ use crate::request::Asked;
 use crate::table::{Meta, Waiting};
 use crate::{
     Chat, ChatOptions, ClaudeState, ContextUse, Decision, Error, Mode, Model,
-    Preset, SystemText, Thread, ThreadDetail, ThreadId, ThreadStatus,
+    Preset, ProfileId, SystemText, Thread, ThreadDetail, ThreadId, ThreadStatus,
 };
 
 /// The name of a thread nobody has written anything to yet.
@@ -65,8 +66,10 @@ pub(crate) struct Talk {
 pub(crate) struct State {
     pub workspace: WorkspaceId,
     pub thread: Thread,
-    /// The user has said in which project it is, or that it is in none.
-    pub is_placed: bool,
+    /// Where the conversation is, or will be.
+    pub account: Arc<Account>,
+    /// The profile that it was made under, also when there is no such one now. `None` when it is not known.
+    pub made_under: Option<ProfileId>,
     /// Claude Code has no conversation of it on the disk yet.
     pub is_new: bool,
     /// The name the user gave it before there was a conversation to name.
@@ -125,13 +128,19 @@ pub(crate) struct State {
 }
 
 impl Talk {
-    pub fn new(workspace: WorkspaceId, thread: Thread, is_new: bool) -> Self {
+    pub fn new(
+        workspace: WorkspaceId,
+        thread: Thread,
+        account: Arc<Account>,
+        is_new: bool,
+    ) -> Self {
         Self {
             id: thread.id.clone(),
             state: Mutex::new(State {
                 workspace,
                 thread,
-                is_placed: false,
+                account,
+                made_under: None,
                 is_new,
                 title_to_give: None,
                 draft: String::new(),
@@ -278,9 +287,6 @@ impl State {
             thread: self.thread.id.clone(),
             workspace: Some(self.workspace.clone()),
             cwd: self.thread.cwd.clone(),
-            // That of the folder is not the thread's own.
-            project: self.thread.project.clone().filter(|_| self.is_placed),
-            is_placed: self.is_placed,
             unread: self.thread.unread,
             draft: self.written(),
             created: self.is_new.then_some(self.thread.created),
@@ -294,6 +300,10 @@ impl State {
                     mode: it.mode,
                 })
                 .collect(),
+            // What is written first stays, the settings can be broken just now.
+            profile: Some(self.made_under.as_ref().unwrap_or(&self.thread.profile))
+                .cloned(),
+            config_dir: Some(self.account.folder.clone()),
         }
     }
 
@@ -876,14 +886,14 @@ mod tests {
             profile: ProfileId::new("main"),
             title: NEW_THREAD.into(),
             cwd: PathBuf::from("/app"),
-            project: None,
             status: ThreadStatus::Idle,
             created: now,
             modified: now,
             archived: false,
             unread: false,
         };
-        let talk = Talk::new(WorkspaceId::new("w"), thread, true);
+        let talk =
+            Talk::new(WorkspaceId::new("w"), thread, Account::nowhere(), true);
         let mut state = talk.state.into_inner();
         state.sent("m1".into(), "Fix it".into());
         for message in messages {

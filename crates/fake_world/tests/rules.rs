@@ -12,12 +12,10 @@ use diagnostics::Failure as _;
 use explorer::Files;
 use fake_world::FakeWorld;
 use page::{Block, Scope};
-use project::ProjectId;
 use project_rules::World;
-use record::Owner;
 use thread::{
-    Chat, ChatOption, Conversations, Decision, Mode, Place, ProfileId, RequestKind,
-    SendMode, ThreadDetail, ThreadId, ThreadStatus, place,
+    Chat, ChatOption, Conversations, Decision, Mode, ProfileId, RequestKind,
+    SendMode, ThreadDetail, ThreadId, ThreadStatus,
 };
 use transcript::{ItemContent, Outcome, ToolState};
 use workflow::{Engine, NewRun, News, State, WorkflowId};
@@ -41,16 +39,14 @@ fn workspace(id: &str) -> Workspace {
     all.find(|it| it.id.as_str() == id).unwrap()
 }
 
-fn talks(world: &FakeWorld) -> &dyn Conversations {
-    world
+/// Pages and workflows are theirs, never of a worktree.
+fn repositories(world: &FakeWorld) -> Vec<Workspace> {
+    let all = workspace::Store::list(world).unwrap().into_iter();
+    all.filter(|it| !it.is_worktree()).collect()
 }
 
-/// What is for all projects of the workspace.
-fn of(workspace: &WorkspaceId) -> Owner {
-    Owner {
-        workspace: workspace.clone(),
-        project: None,
-    }
+fn talks(world: &FakeWorld) -> &dyn Conversations {
+    world
 }
 
 fn rules_of<'a>(world: &'a FakeWorld, workspace: &'a Workspace) -> World<'a> {
@@ -58,14 +54,9 @@ fn rules_of<'a>(world: &'a FakeWorld, workspace: &'a Workspace) -> World<'a> {
         talks: world,
         projects: world,
         worktrees: world,
+        workspaces: world,
         workspace,
     }
-}
-
-fn project(world: &FakeWorld, of: &str, name: &str) -> ProjectId {
-    let projects = project::Store::list(world, &workspace(of).cwd).unwrap();
-    let project = projects.into_iter().find(|it| it.name == name);
-    project.unwrap().id
 }
 
 fn worktrees_of_aigent(world: &FakeWorld) -> Vec<Worktree> {
@@ -73,16 +64,10 @@ fn worktrees_of_aigent(world: &FakeWorld) -> Vec<Worktree> {
 }
 
 #[test]
-fn threads_are_in_all_places_and_survive_their_worktree() {
+fn threads_survive_their_worktree() {
     let world = world();
-    let main = ProfileId::new("main");
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     let worktrees = worktrees_of_aigent(&world);
-    let places: Vec<_> = threads.iter().map(|it| place(it, &worktrees)).collect();
-    assert!(places.iter().any(|it| matches!(it, Place::Workspace)));
-    assert!(places.iter().any(|it| matches!(it, Place::Project(_))));
-    assert!(places.iter().any(|it| matches!(it, Place::Worktree(..))));
-
     let worktree = worktrees[0].clone();
     let inside: Vec<_> = threads
         .iter()
@@ -95,14 +80,10 @@ fn threads_are_in_all_places_and_survive_their_worktree() {
     let removed =
         worktree::Store::remove(&world, &main_folder, &worktree.id, &loss, false);
     removed.unwrap();
-    let worktrees = worktrees_of_aigent(&world);
-    for thread in talks(&world).threads(&aigent(), &main).unwrap().items {
-        if inside.contains(&thread.id) {
-            assert_eq!(
-                place(&thread, &worktrees),
-                Place::Project(worktree.project.clone().unwrap())
-            );
-        }
+    assert!(!worktrees_of_aigent(&world).contains(&worktree));
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
+    for id in inside {
+        assert!(threads.iter().any(|it| it.id == id), "{id}");
     }
 }
 
@@ -144,17 +125,10 @@ fn projects_are_named_described_and_archived() {
 }
 
 #[test]
-fn a_worktree_has_one_main_thread_which_survives_it() {
+fn a_worktree_has_threads_of_its_own_which_survive_it() {
     let (world, workspace) = (world(), workspace(AIGENT));
     let rules = rules_of(&world, &workspace);
-    project_rules::a_worktree_has_one_main_thread_which_survives_it(rules);
-}
-
-#[test]
-fn a_new_thread_moves_only_inside_its_workspace() {
-    let (world, own, other) = (world(), workspace(AIGENT), workspace("builders"));
-    let rules = rules_of(&world, &own);
-    project_rules::a_new_thread_moves_only_inside_its_workspace(rules, &other);
+    project_rules::a_worktree_has_threads_of_its_own_which_survive_it(rules);
 }
 
 #[test]
@@ -176,20 +150,14 @@ fn nothing_goes_with_a_worktree_that_was_not_agreed_to() {
 }
 
 #[test]
-fn each_worktree_of_the_world_has_one_main_thread() {
+fn each_worktree_of_the_world_has_a_thread() {
     let world = world();
-    let main = ProfileId::new("main");
     let worktrees = worktrees_of_aigent(&world);
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     for worktree in &worktrees {
         let count = threads.iter().filter(|it| it.cwd == worktree.cwd).count();
         assert_eq!(count, usize::from(!worktree.missing), "{}", worktree.name);
     }
-    let missing = worktrees.iter().find(|it| it.missing).unwrap();
-    let error = talks(&world)
-        .of_worktree(&aigent(), &missing.id, &main, None)
-        .unwrap_err();
-    assert!(error.is_refusal(), "{error}");
 }
 
 #[test]
@@ -363,30 +331,12 @@ fn stopped_and_failed_answers_keep_the_queue() {
     assert!(state.queue.held.is_some());
 }
 
-#[test]
-fn agent_gets_pages_of_the_workspace_and_then_of_its_project() {
-    let world = world();
-    let acp = project(&world, AIGENT, "Remove ACP");
-    let context = page::Source::context(&world, &aigent(), &acp)
-        .unwrap()
-        .items;
-    let of_project: Vec<_> = context
-        .iter()
-        .map(|it| matches!(it.scope, Scope::Project(_)))
-        .collect();
-    assert!(of_project.is_sorted());
-    assert_eq!(of_project.iter().filter(|it| **it).count(), 2);
-    // Folders are walked through, but they are not in the context themselves.
-    assert!(context.iter().any(|it| it.page.id == "panels/projects.mdx"));
-    assert!(context.iter().all(|it| !it.page.is_folder));
-}
-
 /// The files of real projects were not written as templates.
 #[test]
 fn every_page_can_be_read_but_the_one_that_is_broken() {
     let world = world();
     let mut broken = Vec::new();
-    for workspace in workspace::Store::list(&world).unwrap() {
+    for workspace in repositories(&world) {
         let projects = project::Store::list(&world, &workspace.cwd).unwrap();
         let projects = projects.into_iter().map(|it| Scope::Project(it.id));
         for scope in projects.chain([Scope::Workspace(workspace.id)]) {
@@ -411,10 +361,8 @@ fn every_page_can_be_read_but_the_one_that_is_broken() {
 fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
     let world = world();
     let engine: &dyn Engine = &world;
-    let research = project(&world, AIGENT, "Rewrite to GPUI");
     let new = |workflow: &str| NewRun {
         workflow: WorkflowId::new(workflow),
-        project: research.clone(),
         worktree: None,
         input: None,
         max_cost_usd: 100.0,
@@ -460,21 +408,28 @@ fn a_workflow_runs_once_at_a_time_and_its_end_is_told_once() {
             .iter()
             .any(|it| it.id == run && it.archived)
     );
-    // A workflow of another workspace cannot be run.
-    assert!(engine.start(&new("release")).is_err());
+    // In another folder it can run at the same time, but only in one of its repository.
+    let worktrees = worktrees_of_aigent(&world);
+    let there = worktrees.iter().find(|it| !it.missing).unwrap();
+    let there = |workflow: &str| NewRun {
+        worktree: Some(there.id.clone()),
+        ..new(workflow)
+    };
+    engine.start(&there("context")).unwrap();
+    assert!(refused(&there("context")));
+    assert!(refused(&there("release")));
 }
 
 #[test]
 fn what_is_written_down_is_what_runs() {
     let world = world();
     let engine: &dyn Engine = &world;
-    let research = project(&world, AIGENT, "Rewrite to GPUI");
     // Those of the world can be written down too.
-    let workspaces = workspace::Store::list(&world).unwrap();
+    let workspaces = repositories(&world);
     for workspace in &workspaces {
         for workflow in engine.workflows(&workspace.id).unwrap().items {
             let known = engine.definition(&workflow.id).unwrap();
-            let problems = engine.check(&of(&workspace.id), &known);
+            let problems = engine.check(&workspace.id, &known);
             assert_eq!(problems.unwrap(), [], "{}", workflow.name);
         }
     }
@@ -487,13 +442,12 @@ fn what_is_written_down_is_what_runs() {
             step("one", &[], "https://a.example"), step("two", &["one"], url) ] })
     };
     let save = |id: Option<&WorkflowId>, url: &str| {
-        engine.save(&of(&aigent()), id, &definition(url))
+        engine.save(&aigent(), id, &definition(url))
     };
     assert!(save(None, "file:///a").unwrap_err().is_refusal());
     let id = save(None, "https://b.example").unwrap();
     let mut new = NewRun {
         workflow: id.clone(),
-        project: research,
         worktree: None,
         input: None,
         max_cost_usd: 0.0,
@@ -521,20 +475,19 @@ fn what_is_written_down_is_what_runs() {
 fn broken_things_say_why() {
     let world = world();
     let empty = WorkspaceId::new("phpilot");
-    let main = ProfileId::new("main");
     // When the window reads them by itself, and when the user comes.
     for _ in 0..2 {
-        let error = talks(&world).threads(&empty, &main).unwrap_err();
+        let error = talks(&world).threads(&empty).unwrap_err();
         assert_eq!(loadable::causes(&error).len(), 2);
     }
-    assert!(talks(&world).threads(&empty, &main).is_ok());
+    assert!(talks(&world).threads(&empty).is_ok());
     assert_eq!(
         Engine::workflows(&world, &empty).unwrap().items,
         [] as [std::sync::Arc<workflow::Workflow>; 0]
     );
 
     let builders = talks(&world)
-        .threads(&WorkspaceId::new("builders"), &main)
+        .threads(&WorkspaceId::new("builders"))
         .unwrap();
     assert_eq!(builders.problems.len(), 1);
     assert_ne!(builders.items, [] as [thread::Thread; 0]);
@@ -542,7 +495,7 @@ fn broken_things_say_why() {
     let scope = Scope::Workspace(aigent());
     assert!(page::Source::follow(&world, &scope, "release/rollback.mdx").is_err());
 
-    let threads = talks(&world).threads(&aigent(), &main).unwrap().items;
+    let threads = talks(&world).threads(&aigent()).unwrap().items;
     let locked = threads
         .iter()
         .find(|it| it.title.contains("locked"))

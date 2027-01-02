@@ -90,7 +90,7 @@ pub(super) fn commit_changes(cwd: &Path) {
 }
 
 /// The window over the folders, which are added as workspaces first.
-fn open_real(
+pub(super) fn open_real(
     name: &str,
     folders: &[&Path],
     cx: &mut TestAppContext,
@@ -171,8 +171,10 @@ impl Test<LocalParts> {
         })
         .await;
     }
+}
 
-    /// The names in the open tree of files, from the top.
+impl<B> Test<B> {
+    /// The names in the open tree, from the top.
     pub(super) fn tree(&self, cx: &mut TestAppContext) -> Vec<String> {
         cx.update_window(self.window, |_, window, _| {
             let rows = window.find_all_by_role(gpui_kit::Role::TreeItem);
@@ -771,38 +773,40 @@ fn only_what_is_offered_is_shown_and_other_keys_do_nothing(cx: &mut TestAppConte
         commands,
         [
             "New Project",
+            "New Worktree",
             "Show Overview",
             "Show Explorer",
             "Search in Files",
             "Show Changes",
+            "Show Pages",
             "Show Problems",
             "Toggle Sidebar",
             "Go to Workspace",
             "Add Workspace",
             "Rename Workspace",
             "Remove Workspace from the List",
-            "Go to File",
-            "Show Palette Modes",
         ]
     );
+    // The list shows only so many, the last ones are below them.
+    for below in ["Go to File", "Show Palette Modes"] {
+        assert_eq!(test.commands(below, cx), [below]);
+    }
 
     assert_eq!(test.count_label("Explorer", cx), 1);
     assert_eq!(test.count_label("Changes", cx), 1);
     for shown in [
-        "root",
+        "branch",
         "problems",
         "browse-files",
         "add-workspace",
         "open-palette",
-        "new-project",
     ] {
         assert_eq!(test.count(shown, cx), 1, "{shown}");
     }
-    for hidden in ["Pages", "Workflows"] {
-        assert_eq!(test.count_label(hidden, cx), 0, "{hidden}");
-    }
+    // There the projects are, with pages or without.
+    assert_eq!(test.count_label("Pages", cx), 1);
+    assert_eq!(test.count_label("Workflows", cx), 0);
     let hidden = [
-        "profile-switcher",
         "toggle-bottom",
         "thread-tabs",
         "new-thread",
@@ -860,7 +864,7 @@ fn a_workspace_whose_folder_is_gone_says_so_and_comes_back(cx: &mut TestAppConte
     assert_eq!(test.count_label("app, its folder is missing", cx), 1);
     // Nothing works over a folder that is not there, so nothing asks for it either.
     assert_eq!(test.count_label("Explorer", cx), 0);
-    for hidden in ["root", "thread-row", "browse-files"] {
+    for hidden in ["branch", "thread-row", "browse-files"] {
         assert_eq!(test.count(hidden, cx), 0, "{hidden}");
     }
     test.click("retry-folder", cx);
@@ -897,17 +901,23 @@ fn a_folder_that_is_a_workspace_is_refused_with_a_word(cx: &mut TestAppContext) 
 fn only_an_expanded_folder_is_read(cx: &mut TestAppContext) {
     let disk = Disk::new();
     let cwd = disk.folder("app", &["src/deep/a.rs", "target/deep/b.o", "c.md"]);
-    let test = open_real("real-lazy", &[&cwd], cx);
+    let other = disk.folder("other", &["d.md"]);
+    let test = open_real("real-lazy", &[&cwd, &other], cx);
+    test.activate(cx);
     let log = test.capture.diagnostics.run_file().to_path_buf();
     let read = || {
         let log = fs::read_to_string(&log).unwrap();
         log.matches("files is done").count()
     };
-    assert_eq!(read(), 0, "the panel is closed");
-    test.act(cx, |state, cx| state.open_panel(Panel::FileExplorer, cx));
     assert_eq!((test.tree(cx).len(), read()), (3, 1));
     test.click_label("src", cx);
     assert_eq!((test.tree(cx).len(), read()), (4, 2));
+    test.press("cmd-b", cx);
+    let other = test.workspaces(cx)[1].clone();
+    test.act(cx, |state, cx| state.select_workspace(other, cx));
+    assert_eq!(read(), 2, "the panel is hidden");
+    test.press("cmd-b", cx);
+    assert_eq!((test.tree(cx), read()), (vec!["d.md".into()], 3));
     test.capture.expect_errors(&[]);
 }
 
@@ -1023,7 +1033,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
         keys: paths::Directory::keymap_path().unwrap(),
     };
     let (written, keys) = (files.settings.clone(), files.keys.clone());
-    fs::write(&written, "[editor]\ntab-width = 8\n").unwrap();
+    fs::write(&written, "[editor]\ntab_width = 8\n").unwrap();
     let world = LocalParts::new(open_store());
     world.workspaces().add(&cwd).unwrap();
     let world = Arc::new(world);
@@ -1050,7 +1060,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
             .is_some_and(|it| it.document.ready().is_some())
     })
     .await;
-    test.write("[files]\nleft-out = [\"*.log\"]\n", cx);
+    test.write("[files]\nleft_out = [\"*.log\"]\n", cx);
     test.press("cmd-s", cx);
     test.wait_until(cx, |it, cx| it.settings(cx).files.left_out == ["*.log"])
         .await;
@@ -1075,7 +1085,7 @@ async fn the_files_of_settings_and_keys_are_followed_on_the_disk(
     assert!(
         fs::read_to_string(&written)
             .unwrap()
-            .contains("tab-width = 8")
+            .contains("tab_width = 8")
     );
     test.capture.expect_errors(&[]);
 }

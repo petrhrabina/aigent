@@ -19,23 +19,23 @@ výchozí hodnoty, a nechá v souboru komentáře i klíče, které nezná. V so
 ```toml
 [window]
 theme       = "system"        # dark, light, nebo podle systému
-light-theme = "Default Light"
-font-size   = 15
+light_theme = "Default Light"
+font_size   = 15
 
 [editor]
-font-family    = "JetBrains Mono"
-line-height    = 1.6
-format-on-save = true
-autosave-delay = 1000         # ms po posledním písmenu, 0 je nikdy
+font_family    = "JetBrains Mono"
+line_height    = 1.6
+format_on_save = true
+autosave_delay = 1000         # ms po posledním písmenu, 0 je nikdy
 
 [terminal]
 background      = "#1D1F21"
 scrollback      = 50000
 shell           = "/opt/homebrew/bin/fish"
-shell-arguments = ["-l"]
+shell_arguments = ["-l"]
 
 [files]
-left-out = [".git", ".DS_Store", "*.min.js", "/dist"]
+left_out = [".git", ".DS_Store", "*.min.js", "/dist"]
 
 [claude]
 program = "/opt/homebrew/bin/claude"
@@ -44,22 +44,50 @@ program = "/opt/homebrew/bin/claude"
 folder = "/Users/jana/code/aigent-plugins"
 ```
 
+- Klíče mají `_`. Starší zápis s `-` (`font-size`) se čte dál. Když je v souboru klíč v obou podobách, platí ta s `_` a okno
+  řekne řádek té druhé. Změna z okna přepíše starý klíč na nový na stejném místě.
 - Všechna nastavení s popisem jsou v okně a v [schématu](../extra/schemas/settings.json).
-- `font-family = ""` a `font-size = 0` v terminálu znamená písmo editoru. Když zvolené písmo terminálu není
+- `font_family = ""` a `font_size = 0` v terminálu znamená písmo editoru. Když zvolené písmo terminálu není
   nainstalované, má Menlo. Vlastnosti motivu, které mění písmo,
   neplatí, písmo je vždy z nastavení.
-- `tab-width` je šířka znaku tabulátoru. Odsazení mezerami se pozná ze souboru.
-- `left-out` má vzory jako `.gitignore`. Co jim odpovídá, není ve stromu, v seznamu souborů ani v hledání. Seznam
+- `tab_width` je šířka znaku tabulátoru. Odsazení mezerami se pozná ze souboru.
+- `left_out` má vzory jako `.gitignore`. Co jim odpovídá, není ve stromu, v seznamu souborů ani v hledání. Seznam
   nahrazuje výchozí, nepřidává se k němu.
 - Automatické uložení soubor neformátuje a neuloží ho, když ho mezitím změnil jiný program.
 - Barvy terminálu (`background`, `palette`, …) se píšou jako `"#292C33"` a nezávisí na motivu okna. `palette` jich
   má vždy 16: černá, červená, zelená, žlutá, modrá, purpurová, azurová a bílá, pak jejich světlé podoby. Soubory
   s nastavením aplikace Ghostty Aigent nečte.
-- Změna nastavení terminálu platí hned i v otevřených terminálech. `click-moves-cursor` a skok na příkaz
+- Změna nastavení terminálu platí hned i v otevřených terminálech. `click_moves_cursor` a skok na příkaz
   (`cmd-up`, `cmd-down`) potřebují zsh a nainstalovanou aplikaci Ghostty, z které se bere integrace.
-- `notify-after-seconds` je, po kolika sekundách běhu pošle konec příkazu nebo úlohy oznámení macOS, když uživatel není
+- `notify_after_seconds` je, po kolika sekundách běhu pošle konec příkazu nebo úlohy oznámení macOS, když uživatel není
   v tom terminálu. 0 je vypne. Příkaz potřebuje zsh a aplikaci Ghostty jako výše, oznámení posílá jen nainstalovaný Aigent.
 - `shell` platí pro nový terminál, `program` pro další spuštění Clauda.
+
+### Profily Clauda
+
+Profil je složka Claude Code (účet, jeho nastavení a rozhovory) a presety, které se v něm nabízejí. Když je profilů víc,
+nabídne je pluskové tlačítko u threads. Klávesa a paleta založí thread v prvním z nich a pod prvním běží i workflows.
+
+```toml
+[[claude.profiles]]
+name           = "Ultra"            # povinné, každý má jiné
+config_dir     = "~/.claude"        # povinné, celá cesta, nebo od ~/
+default_preset = "Auto"             # bez něj platí ten z [claude]
+presets        = ["Auto", "Plan"]   # bez něj všechny
+
+[[claude.profiles]]
+name       = "Work"
+config_dir = "~/.claude-work"
+```
+
+- Bez `[[claude.profiles]]` je jeden profil: složka z `CLAUDE_CONFIG_DIR`, jinak `~/.claude`.
+- Threads všech profilů jsou v jedné řadě. Když je profilů víc, řekne nápověda nad záložkou, ze kterého thread je.
+- Thread si pamatuje profil i jeho složku. Po přejmenování profilu patří dál ke stejné složce. Když profil ze souboru zmizí,
+  jeho threads, se kterými se v Aigentu pracovalo, zůstanou a místo profilu ukazují složku.
+- Dva profily mohou mít stejnou složku, třeba s jinými presety. Rozhovor, který vidí víc složek (odkaz na společné
+  `projects`), je v řadě jednou.
+- Chybný profil okno ohlásí i s řádkem a vynechá, ostatní platí. Když jsou chybné všechny, platí obvyklá složka.
+- Změna platí hned. Rozhovory, které právě běží, pokračují.
 
 ### Presety Clauda
 
@@ -71,7 +99,7 @@ Výchozí jsou dva: `Auto` (Opus, úsilí `medium`, režim `auto`), se kterým z
 
 ```toml
 [claude]
-default-preset = "Daily"      # s ním začínají nové threads, i ten worktree
+default_preset = "Daily"      # s ním začínají nové threads, i ten worktree
 
 [[claude.presets]]
 name   = "Daily"              # jediné povinné, každý má jiné
@@ -92,8 +120,8 @@ mode = "plan"
   Thread si svůj text drží i po restartu, také když se preset v souboru změní nebo zmizí. Text není v logu ani v deníku.
 - Režim `bypassPermissions` preset mít nesmí, Claude by se na nic neptal.
 - Chybný preset okno ohlásí i s řádkem a vynechá, ostatní platí.
-- Když vlastní presety nemají `Auto` a `default-preset` nenapíšeš, začínají nové threads bez presetu. Totéž udělá
-  `default-preset = ""`.
+- Když vlastní presety nemají `Auto` a `default_preset` nenapíšeš, začínají nové threads bez presetu. Totéž udělá
+  `default_preset = ""`.
 - Vlastní presety se čtou jen z `~/.aigent/settings.toml`. Soubor ve složce projektu se nečte, cizí repozitář tedy žádný
   nepřidá.
 - Změna souboru změní hned tlačítka, ne threads, které už jsou.

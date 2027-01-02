@@ -159,7 +159,7 @@ fn large_letters_push_nothing_out(cx: &mut TestAppContext) {
         test.expect_inside(test.workspace_tab("gpui", cx), strip, cx);
         let row = test.place_of("thread-row", cx);
         test.expect_inside("thread-row", test.whole(cx), cx);
-        for id in ["root", "thread-tabs", "new-thread"] {
+        for id in ["branch", "thread-tabs", "new-thread"] {
             test.expect_inside(id, row, cx);
         }
         let strip = test.place_of("thread-tabs", cx);

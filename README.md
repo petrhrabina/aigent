@@ -32,9 +32,10 @@ The same step by step, with the commands, is in the guide to [building from sour
 - Confirm a bug by a test that fails because of it, then repair the code. Name the test in the commit.
 - Do not hide errors: no `.ok()` and no `unwrap_or_default()` over a `Result` without a record of the error.
 - Copy no code from Zed and no scripts from the application Ghostty, they are under GPL.
-- Work in the branch `next`, pull before a push, and commit and push each finished part. The repository is public: nothing private.
-- Push to another branch only when the user asks. Only the user moves `main`.
-- With each push look whether the last CI run of `next` has failed. If so, repair it at once.
+- Work in a new branch from `main` with a draft pull request, its description is the plan. Nobody pushes to `main`. The repository is public: nothing private.
+- Commit and push each finished part. Nothing is rewritten in the branch: no rebase, no force push. `main` comes in by a merge.
+- With each push look whether the last CI run of the pull request has failed. If so, repair it at once.
+- Only the user marks the pull request as ready, after trying it out. It then merges into `main` by itself once CI passes.
 - Agents commit, push and use `gh` only by `.githooks/scripts/as-claude.sh`, and write a comment only when the user asks for it.
 - Never skip the git hooks.
 - Run locally only Clippy of the crates you change and chosen tests, one build at a time by `.githooks/scripts/one-build.sh`.
@@ -43,4 +44,3 @@ The same step by step, with the commands, is in the guide to [building from sour
 - Run `checks:full` only after a large piece of work, for a plan in its middle and at its end.
 - Work in the main folder, without a worktree. A plan from plan mode is written by one background agent, part after part.
 - That agent gets only the parts and files it needs and does not commit. The main session reviews, measures and commits.
-- When the user tries a change out, merge it only after they say it is as they want.

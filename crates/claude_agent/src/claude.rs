@@ -27,6 +27,8 @@ pub struct Settings {
     /// Added to the environment. Another account is another [`Claude`] with its own
     /// `CLAUDE_CONFIG_DIR`.
     pub env: Vec<(OsString, OsString)>,
+    /// Taken out of the environment.
+    pub unset: Vec<OsString>,
 }
 
 impl Claude {
@@ -102,6 +104,9 @@ fn prepare(settings: Settings) -> Result<(std::process::Command, PathBuf)> {
     let mut command = settings.environment.command(program::sidecar()?);
 
     command.envs(settings.env);
+    for name in settings.unset {
+        command.env_remove(name);
+    }
 
     Ok((command, claude_code))
 }

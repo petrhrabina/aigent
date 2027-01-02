@@ -1,24 +1,20 @@
-//! The tools by which Claude reads the pages. Each call reads them anew, for the workspace and the project
-//! that the thread is in at that time. They only read, so nobody is asked before them.
+//! The tools by which Claude reads the pages. Each call reads them anew, those of the workspace and of all its
+//! projects that are not put away at that time. They only read, so nobody is asked before them.
 
 use std::error::Error;
 use std::sync::Arc;
 
 use claude_agent::Tool;
-use page::{LocalPages, Page, Scope, Source as _};
-use project::ProjectId;
+use page::{LocalPages, Names, Page, Scope, Source as _};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use workspace::WorkspaceId;
-
-/// The pages of a project have this before their names, as on the disk.
-const OF_PROJECT: &str = "projects/";
 
 /// How many letters a tool answers with at most, about ten thousand tokens. Claude Code itself cuts an
 /// answer of 25 thousand.
 const LETTERS: usize = 30_000;
-/// How many pages are in a list, and how many in the answer to a search.
+/// How many pages of the workspace are in a list, and how many of all its projects together.
 const LISTED: usize = 200;
+/// How many pages are in the answer to a search.
 const FOUND: usize = 20;
 /// How many lines of a page that was found are in the answer, and how much of each.
 const FOUND_LINES: usize = 3;
@@ -28,18 +24,13 @@ const LIST: &str = "list_pages";
 const READ: &str = "read_page";
 const SEARCH: &str = "search_pages";
 
-/// For whom the pages are read.
-pub(crate) struct Reader {
-    pub workspace: WorkspaceId,
-    pub project: Option<ProjectId>,
-}
-
 #[derive(Deserialize, JsonSchema)]
 struct ListInput {}
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadInput {
-    /// The name of the page from `list_pages` or `search_pages`, such as `testing.mdx`.
+    /// The name of the page from `list_pages` or `search_pages`, such as `testing.mdx`, or
+    /// `projects/Invoice export/project.mdx` for a page of the project Invoice export.
     page: String,
     /// The heading of a section, to read only that one.
     section: Option<String>,
@@ -63,25 +54,28 @@ pub(crate) fn names() -> Vec<String> {
 
 pub(crate) fn tools(
     pages: &Arc<LocalPages>,
-    reader: impl Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
+    names: impl Fn() -> Result<Names, String> + Clone + Send + Sync + 'static,
 ) -> Vec<Tool> {
     vec![
         Tool::new(
             LIST,
-            "Lists the pages of documentation about this workspace, and about the project of this \
-             conversation if it has one. Pages are made of current data, so they are always up to date.",
-            answering(pages, &reader, list),
+            "Lists the pages of documentation about this workspace and about each of its projects. A page \
+             of a project is named `projects/<project>/<page>.mdx`; in the name of the project `/`, `%` and \
+             a few other characters are written as `%2F`, so use it as it is listed. Pages are made of \
+             current data, so they are always up to date.",
+            answering(pages, &names, list),
         ),
         Tool::new(
             READ,
-            "Reads one page of documentation as Markdown, or only one section of it.",
-            answering(pages, &reader, read),
+            "Reads one page of documentation of the workspace or of a project as Markdown, or only one \
+             section of it.",
+            answering(pages, &names, read),
         ),
         Tool::new(
             SEARCH,
             "Finds pages of documentation by words in their titles and text, with the lines that have \
-             them.",
-            answering(pages, &reader, search),
+             them. It searches the workspace and all its projects.",
+            answering(pages, &names, search),
         ),
     ]
 }
@@ -90,83 +84,119 @@ pub(crate) fn tools(
 /// nobody else has them.
 fn answering<Input: 'static, Whose>(
     pages: &Arc<LocalPages>,
-    reader: &Whose,
-    answer: fn(&LocalPages, &Reader, &Input) -> Result<String, String>,
+    names: &Whose,
+    answer: fn(&LocalPages, &Names, &Input) -> Result<String, String>,
 ) -> impl Fn(Input) -> Result<String, String> + use<Input, Whose>
 where
-    Whose: Fn() -> Result<Reader, crate::Error> + Clone + Send + Sync + 'static,
+    Whose: Fn() -> Result<Names, String> + Clone + Send + Sync + 'static,
 {
-    let (pages, reader) = (Arc::downgrade(pages), reader.clone());
+    let (pages, names) = (Arc::downgrade(pages), names.clone());
     move |input| {
         let pages = pages.upgrade().ok_or("Aigent is closing")?;
-        let reader = reader().map_err(|error| in_words(&error))?;
-        answer(&pages, &reader, &input)
+        answer(&pages, &names()?, &input)
     }
 }
 
 /// An error for Claude, which has no journal: with its causes.
-fn in_words(error: &dyn Error) -> String {
+pub(crate) fn in_words(error: &dyn Error) -> String {
     let parts = [error.to_string()]
         .into_iter()
         .chain(loadable::causes(error));
     parts.collect::<Vec<_>>().join(": ")
 }
 
-impl Reader {
-    /// The workspace first, with what is before the names of the pages.
-    fn scopes(&self) -> Vec<(Scope, &'static str)> {
-        let workspace = Scope::Workspace(self.workspace.clone());
-        let project = self.project.clone().map(Scope::Project);
-        let project = project.map(|it| (it, OF_PROJECT));
-        [(workspace, "")].into_iter().chain(project).collect()
+/// The projects with whose pages they are.
+fn projects(names: &Names) -> impl Iterator<Item = (&str, Scope)> {
+    let projects = names.projects.iter();
+    projects.map(|(id, name)| (name.as_str(), Scope::Project(id.clone())))
+}
+
+/// How many of each group are taken, `most` of all together. Each gets as much as the others, and what a small
+/// one does not need is for the rest.
+fn shares(counts: &[usize], most: usize) -> Vec<usize> {
+    let mut shares = vec![0; counts.len()];
+    let mut left = most;
+    loop {
+        let wanting = shares.iter().zip(counts).filter(|(it, count)| it < count);
+        let wanting = wanting.count();
+        if wanting == 0 || left == 0 {
+            return shares;
+        }
+        // The rest that is less than one for each is for the first ones.
+        let each = (left / wanting).max(1);
+        for (share, count) in shares.iter_mut().zip(counts) {
+            let more = each.min(count - *share).min(left);
+            *share += more;
+            left -= more;
+        }
     }
 }
 
-fn list(
-    pages: &LocalPages,
-    reader: &Reader,
-    _: &ListInput,
-) -> Result<String, String> {
-    let mut written = Vec::new();
-    for (scope, prefix) in reader.scopes() {
-        let title = match &scope {
-            Scope::Workspace(_) => "Workspace".to_string(),
-            Scope::Project(project) => {
-                let name = pages.project_name(project);
-                format!("Project {}", name.map_err(|error| in_words(&error))?)
+fn list(pages: &LocalPages, names: &Names, _: &ListInput) -> Result<String, String> {
+    let of_workspace = pages.search(&Scope::Workspace(names.workspace.clone()), "");
+    let of_workspace = of_workspace.map_err(|error| in_words(&error))?;
+    let mut written = vec!["# Workspace\n".to_string()];
+    write_list(&mut written, "", &of_workspace, LISTED);
+
+    let listed = |(name, scope): (&str, Scope)| {
+        // The others can be read all the same.
+        let listed = pages.search(&scope, "").map_err(|error| in_words(&error));
+        (name.to_string(), listed)
+    };
+    let projects: Vec<_> = projects(names).map(listed).collect();
+    let counts = projects.iter();
+    let counts: Vec<_> = counts
+        .map(|(_, listed)| listed.as_ref().map_or(0, Vec::len))
+        .collect();
+    let shares = shares(&counts, LISTED);
+    // Without this their headings alone could be longer than all else.
+    let hidden = projects.len().saturating_sub(LISTED);
+    for ((name, listed), share) in projects.iter().zip(shares).take(LISTED) {
+        written.push(format!("\n# Project {name}\n"));
+        match listed {
+            Ok(listed) => {
+                let prefix = Names::prefix_of(name);
+                write_list(&mut written, &prefix, listed, share);
             }
-        };
-        written.push(format!("# {title}\n"));
-        let listed = pages.search(&scope, "");
-        let listed = listed.map_err(|error| in_words(&error))?;
-        if listed.is_empty() {
-            written.push("_No pages_".to_string());
+            Err(why) => written.push(format!("_The pages cannot be read: {why}_")),
         }
-        let count = listed.len();
-        let line = |page: Page| format!("- `{prefix}{}` {}", page.id, page.title);
-        written.extend(listed.into_iter().take(LISTED).map(line));
-        if count > LISTED {
-            written.push(format!(
-                "\n_These are the first {LISTED} of {count} pages, {SEARCH} finds the others._"
-            ));
-        }
-        written.push(String::new());
+    }
+    if hidden > 0 {
+        written.push(format!(
+            "\n_There are {hidden} more projects, {SEARCH} finds their pages._"
+        ));
     }
     Ok(written.join("\n").trim_end().to_string())
 }
 
+/// The first `most` pages, and how many there are when that is not all.
+fn write_list(written: &mut Vec<String>, prefix: &str, pages: &[Page], most: usize) {
+    let count = pages.len();
+    if count == 0 {
+        written.push("_No pages_".to_string());
+    }
+    let line = |page: &Page| format!("- `{prefix}{}` {}", page.id, page.title);
+    written.extend(pages.iter().take(most).map(line));
+    if count > most {
+        written.push(format!(
+            "\n_These are the first {most} of {count} pages, {SEARCH} finds the others._"
+        ));
+    }
+}
+
 fn read(
     pages: &LocalPages,
-    reader: &Reader,
+    names: &Names,
     input: &ReadInput,
 ) -> Result<String, String> {
     let name = input.page.trim();
-    let of_project = reader.project.clone().zip(name.strip_prefix(OF_PROJECT));
-    let (scope, id) = match of_project {
-        Some((project, id)) => (Scope::Project(project), id),
-        None => (Scope::Workspace(reader.workspace.clone()), name),
-    };
-    let content = pages.page(&scope, id);
+    let (scope, id) = names.find(name).map_err(|error| match error {
+        page::Error::NoProject(_) | page::Error::WhichProject(_) => {
+            format!("{error}, {LIST} says which there are")
+        }
+        error => in_words(&error),
+    })?;
+    let content = pages.page(&scope, &id);
     let content = content.map_err(|error| in_words(&error))?;
     let mut text = page::markdown(&content);
     if content.blocks.is_empty() {
@@ -186,7 +216,7 @@ fn read(
 
 fn search(
     pages: &LocalPages,
-    reader: &Reader,
+    names: &Names,
     input: &SearchInput,
 ) -> Result<String, String> {
     let query = input.query.to_lowercase();
@@ -194,45 +224,77 @@ fn search(
     if words.is_empty() {
         return Err("The query has no words".to_string());
     }
-    let mut found = Vec::new();
-    let mut count = 0;
-    for (scope, prefix) in reader.scopes() {
-        let listed = pages.search(&scope, "");
-        for page in listed.map_err(|error| in_words(&error))? {
-            let text = match pages.page(&scope, &page.id) {
-                Ok(content) => page::markdown(&content),
-                // Another page can be the one that is looked for.
-                Err(error) => {
-                    tracing::debug!(%error, "a page was not searched");
-                    continue;
-                }
-            };
-            let lowercase = text.to_lowercase();
-            if !words.iter().all(|word| lowercase.contains(word)) {
-                continue;
-            }
-            count += 1;
-            if count > FOUND {
-                continue;
-            }
-            found.push(format!("- `{prefix}{}` {}", page.id, page.title));
-            let has_word = |line: &&str| {
-                let line = line.to_lowercase();
-                words.iter().any(|word| line.contains(word))
-            };
-            let lines = text.lines().skip(1).filter(has_word).take(FOUND_LINES);
-            found.extend(lines.map(|it| format!("  > {}", cut(it.trim()))));
+    let workspace = Scope::Workspace(names.workspace.clone());
+    let listed = pages.search(&workspace, "");
+    let listed = listed.map_err(|error| in_words(&error))?;
+    let of_workspace = found_in(pages, &workspace, "", listed, &words);
+    let of_project = |(name, scope): (&str, Scope)| match pages.search(&scope, "") {
+        Ok(listed) => {
+            let prefix = Names::prefix_of(name);
+            found_in(pages, &scope, &prefix, listed, &words)
         }
-    }
+        // Another project can have what is looked for.
+        Err(error) => {
+            tracing::debug!(%error, "the pages of a project were not searched");
+            Vec::new()
+        }
+    };
+    let of_projects: Vec<_> = projects(names).map(of_project).collect();
+
+    // Neither the workspace nor one large project pushes the others out.
+    let counts: Vec<_> = of_projects.iter().map(Vec::len).collect();
+    let all = [of_workspace.len(), counts.iter().sum()];
+    let count = all.iter().sum::<usize>();
+    let halves = shares(&all, FOUND);
+    let groups = [(of_workspace, halves[0])].into_iter();
+    let groups =
+        groups.chain(of_projects.into_iter().zip(shares(&counts, halves[1])));
+    let mut found: Vec<_> = groups
+        .flat_map(|(found, share)| found.into_iter().take(share))
+        .collect();
     if count == 0 {
         return Ok("No page has these words.".to_string());
     }
     if count > FOUND {
         found.push(format!(
-            "\n_These are the first {FOUND} of {count} pages, more words would find fewer._"
+            "\n_These are {FOUND} of {count} pages, more words would find fewer._"
         ));
     }
     Ok(found.join("\n"))
+}
+
+/// The pages that have all the words, each with the lines where some of them are.
+fn found_in(
+    pages: &LocalPages,
+    scope: &Scope,
+    prefix: &str,
+    listed: Vec<Page>,
+    words: &[&str],
+) -> Vec<String> {
+    let found = listed.into_iter().filter_map(|page| {
+        let text = match pages.page(scope, &page.id) {
+            Ok(content) => page::markdown(&content),
+            // Another page can be the one that is looked for.
+            Err(error) => {
+                tracing::debug!(%error, "a page was not searched");
+                return None;
+            }
+        };
+        let lowercase = text.to_lowercase();
+        if !words.iter().all(|word| lowercase.contains(word)) {
+            return None;
+        }
+        let has_word = |line: &&str| {
+            let line = line.to_lowercase();
+            words.iter().any(|word| line.contains(word))
+        };
+        let lines = text.lines().skip(1).filter(has_word).take(FOUND_LINES);
+        let lines = lines.map(|it| format!("  > {}", cut(it.trim())));
+        let name = format!("- `{prefix}{}` {}", page.id, page.title);
+        let all: Vec<_> = [name].into_iter().chain(lines).collect();
+        Some(all.join("\n"))
+    });
+    found.collect()
 }
 
 fn cut(line: &str) -> String {
@@ -378,6 +440,16 @@ mod tests {
         assert_eq!(part_of(&long, 2), "after");
         let longer = "x".repeat(LETTERS * 2);
         assert!(part_of(&longer, 1).chars().count() < LETTERS + 200);
+    }
+
+    #[test]
+    fn many_pages_of_one_leave_a_place_for_the_others() {
+        assert_eq!(shares(&[], 5), [] as [usize; 0]);
+        assert_eq!(shares(&[1, 2], 5), [1, 2]);
+        assert_eq!(shares(&[100, 1, 100], 11), [5, 1, 5]);
+        assert_eq!(shares(&[3, 3, 3], 2), [1, 1, 0]);
+        assert_eq!(shares(&[1, 500], 20), [1, 19]);
+        assert_eq!(shares(&[500, 500], 20), [10, 10]);
     }
 
     #[test]

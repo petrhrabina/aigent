@@ -18,6 +18,7 @@ use process::Environment;
 use serde_json::json;
 use terminal::Programs;
 use window::{LocalParts, Notice};
+use workflow::Engine as _;
 
 use super::changes::{name_the_user, without_git_settings};
 use super::claude::World;
@@ -316,6 +317,8 @@ fn from_the_first_start_to_the_first_commit(cx: &mut TestAppContext) {
         ],
     );
     let test = computer.start("journey-first", cx);
+    // There is nothing to put in a panel yet.
+    assert_eq!((test.count("rail", cx), test.count("panel", cx)), (1, 0));
     test.click("add-first-workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec![cwd.clone()]));
     test.until("the workspace", cx, |it, cx| {
@@ -351,8 +354,8 @@ fn from_the_first_start_to_the_first_commit(cx: &mut TestAppContext) {
     assert_eq!(head.message(), Ok("The first one\n"));
 
     // The field is empty for the next message.
-    test.press("cmd-shift-e", cx);
-    test.press("ctrl-shift-g", cx);
+    test.click("Explorer", cx);
+    test.click("Changes", cx);
     test.click_center_tab(1, cx);
     test.write("x", cx);
     test.press("cmd-s", cx);
@@ -558,20 +561,32 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     test.go_to_file("a.md", "a.md", cx);
     test.write("main ", cx);
 
-    test.press("cmd-shift-n", cx);
-    test.write("Prices", cx);
-    test.click("submit-form", cx);
-    test.click("add-worktree", cx);
+    // The branch of the folder says that it is a repository, and then the menu offers worktrees.
+    test.until("the repository", cx, |it, cx| {
+        it.look(cx, WindowState::offers_worktrees)
+    });
+    test.add_from_menu("New worktree…", cx);
     test.write("prices", cx);
     test.click("submit-form", cx);
-    test.until("the worktree", cx, |it, cx| {
-        it.look(cx, |state, cx| state.worktrees(cx).items().len() == 1)
-    });
+    let is_in = |name: &str, cx: &mut TestAppContext| {
+        test.until(name, cx, |it, cx| {
+            it.read(cx, |state| {
+                state.workspace.as_ref().is_some_and(|it| it.name == name)
+            })
+        });
+    };
+    is_in("prices", cx);
     let worktree = test.only_worktree(cx);
-    test.click(super::projects::id("worktree", &worktree.id), cx);
-    test.until("the thread", cx, |it, cx| {
-        it.look(cx, |state, cx| state.conversation(cx).is_some())
-    });
+    assert_eq!(worktree.cwd, cwd.join(".claude/worktrees/prices"));
+    // Claude and the terminal are in its folder.
+    test.press("cmd-n", cx);
+    test.send("echo hello", cx);
+    test.until_said("hello", cx);
+    assert_eq!(test.detail(cx).thread.cwd, worktree.cwd);
+    test.press("ctrl-shift-`", cx);
+    test.until_on_screen("ready>", cx);
+    test.type_line("basename $PWD", cx);
+    test.until_on_screen("\nprices", cx);
 
     // The same path in the worktree is another file, with a tab of its own.
     test.go_to_file("a.md", "a.md", cx);
@@ -587,17 +602,19 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     test.until("the change", cx, |it, cx| it.has("a.md", cx));
     test.commit("In the worktree", cx);
 
-    // The worktree goes with its tab, what is not saved in the main folder stays.
-    test.press("cmd-shift-p", cx);
-    test.press("cmd-a", cx);
-    test.choose(":Prices", "Prices", cx);
-    test.click(super::projects::id("remove", &worktree.id), cx);
+    // The worktree goes with its tab, and what is not saved in the main folder stays.
+    test.open_tab_menu("prices", cx);
+    test.click_label("Delete worktree…", cx);
     test.until("the question", cx, |it, cx| it.question(cx).is_some());
     test.click("remove-worktree", cx);
+    is_in("shop", cx);
     test.until("the end of the worktree", cx, |it, cx| {
         it.look(cx, |state, cx| state.worktrees(cx).items().is_empty())
     });
     assert!(!worktree.cwd.exists());
+    assert_eq!(test.workspaces(cx).len(), 1);
+    // Its thread is at the repository.
+    test.thread("echo hello", cx);
     assert_eq!(test.tabs(cx), ["a.md, not saved"]);
     test.click_center_tab(1, cx);
     assert_eq!(test.text(cx), "main price of all\n");
@@ -613,8 +630,128 @@ fn a_worktree_comes_and_goes_beside_unsaved_work(cx: &mut TestAppContext) {
     });
     test.expect_rest(cx);
     let committed = "Committed: The staged changes are in a new commit.";
-    let removed = "The worktree was removed: Its threads stay.";
+    let removed = "The worktree was deleted: Its threads stay.";
     assert_eq!(test.take_told(), [committed, removed]);
+    test.capture.expect_errors(&[]);
+}
+
+/// From its first page to what Claude reads of it.
+#[gpui_kit::test]
+fn a_project_is_made_described_and_put_away(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "a\n")]);
+    let test = computer.start("journey-project", cx);
+    test.add_workspace(&cwd, cx);
+    let until_page = |text: &str, cx: &mut TestAppContext| {
+        test.until(text, cx, |it, cx| {
+            it.look(cx, |state, cx| {
+                let page = state.page(cx).and_then(|it| it.ready());
+                page.is_some_and(|it| page::markdown(it).contains(text))
+            })
+        });
+    };
+    test.command("New Project", cx);
+    test.write("Returns", cx);
+    test.press("tab", cx);
+    test.write("Goods that came back", cx);
+    test.click("submit-form", cx);
+    until_page("## Returns\n\nGoods that came back", cx);
+    test.until_seen("About the project", cx);
+
+    // The open page follows what is written about the project.
+    test.right_click_label("Returns", cx);
+    test.click_label("Rename and describe…", cx);
+    test.press("cmd-a", cx);
+    test.write("In/out", cx);
+    test.click("submit-form", cx);
+    until_page("## In/out", cx);
+
+    test.press("cmd-n", cx);
+    test.send(
+        r#"tool read_page {"page":"projects/In%2Fout/project.mdx"}"#,
+        cx,
+    );
+    test.until_said("Goods that came back", cx);
+
+    test.right_click_label("In/out", cx);
+    test.click_label("Archive…", cx);
+    test.click("ok", cx);
+    test.until_seen("No projects", cx);
+    test.send("tool list_pages {}", cx);
+    test.until_said("# Workspace", cx);
+    let said = test.answers(cx).pop().unwrap();
+    assert!(!said.contains("In/out"), "{said}");
+    test.expect_rest(cx);
+    assert_eq!(test.take_told(), [""; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+/// A workflow checks the code against the page of a project, which is chosen before the start.
+#[gpui_kit::test]
+fn a_review_gets_the_page_of_a_project(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "a\n")]);
+    let schemas = paths::Directory::schema_directory().unwrap();
+    for (name, schema) in [
+        (
+            "asked",
+            json!({ "type": "object", "required": ["page"],
+                "properties": { "page": { "type": "string", "format": "page" } } }),
+        ),
+        (
+            "findings",
+            json!({ "type": "object", "required": ["title"],
+                "properties": { "title": { "type": "string" } } }),
+        ),
+    ] {
+        let path = schemas.join(format!("{name}.json"));
+        fs::write(path, schema.to_string()).unwrap();
+    }
+    let test = computer.start("journey-review", cx);
+    test.add_workspace(&cwd, cx);
+    test.command("New Project", cx);
+    test.write("Returns", cx);
+    test.press("tab", cx);
+    test.write("Goods that came back", cx);
+    test.click("submit-form", cx);
+    test.until_seen("About the project", cx);
+
+    let workspace = test.read(cx, |state| state.workspace.clone().unwrap().id);
+    let definition = json!({ "name": "Code review", "input": "asked", "steps": [{
+        "id": "review", "brick": "agent", "from": ["run"], "input": "asked",
+        "output": "findings", "record": {},
+        "settings": { "instructions": r#"json {"title":"All is well"}"#,
+            "model": "haiku", "folder": true, "tools": ["Read"] }
+    }] });
+    let engine = test.world.workflows().unwrap();
+    let workflow = engine.save(&workspace, None, &definition).unwrap();
+    test.act(cx, |state, cx| {
+        let workflows = state.workflows().unwrap().clone();
+        workflows.update(cx, |it, cx| it.show(Some(workspace.clone()), cx));
+    });
+    test.until("the workflow", cx, |it, cx| {
+        it.look(cx, |state, cx| state.find_workflow(&workflow, cx).is_some())
+    });
+    test.act(cx, |state, cx| state.ask_to_start(workflow.clone(), cx));
+    let field = SharedString::from("start/page");
+    test.click(field, cx);
+    test.write("returns", cx);
+    test.until_seen("Returns: About the project", cx);
+    test.click_label("Returns: About the project", cx);
+    test.click("confirm-start", cx);
+    test.until("the end of the run", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let run = state.shown_run(cx);
+            run.is_some_and(|it| it.state == workflow::State::Done)
+        })
+    });
+    let run = test.look(cx, |state, cx| state.shown_run(cx).unwrap().id.clone());
+    let run = engine.run(&run).unwrap();
+    let input = json!({ "page": "projects/Returns/project.mdx" });
+    assert_eq!(run.input, Some(input));
+    let prompt = run.steps[0].calls[0].prompt.as_deref().unwrap();
+    assert!(prompt.contains("Goods that came back"), "{prompt}");
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
@@ -680,6 +817,53 @@ fn the_settings_are_changed_broken_and_mended(cx: &mut TestAppContext) {
     test.until("the theme", cx, |_, cx| theme(cx) == "One Dark");
     test.press("cmd-0", cx);
     test.until("the size", cx, |_, cx| size(cx) == px(16.));
+    test.expect_rest(cx);
+    assert_eq!(test.take_told(), [""; 0]);
+    test.capture.expect_errors(&[]);
+}
+
+#[gpui_kit::test]
+fn a_second_profile_is_written_used_and_taken_out(cx: &mut TestAppContext) {
+    let computer = Computer::new();
+    let cwd = computer.repository("shop", &[("a.md", "one\n")]);
+    let test = computer.start("journey-profiles", cx);
+    test.add_workspace(&cwd, cx);
+    test.click("new-thread", cx);
+    test.send("echo first", cx);
+    test.until_said("first", cx);
+
+    let folder = |name: &str| computer.world.disk.folder(name, &[]);
+    let (ultra, work) = (folder("ultra"), folder("work"));
+    let profile = |name: &str, folder: &Path| {
+        let folder = folder.display();
+        format!("[[claude.profiles]]\nname = '{name}'\nconfig_dir = '{folder}'\n")
+    };
+    let (ultra, file) = (profile("Ultra", &ultra), Computer::settings().settings);
+    fs::write(&file, format!("{ultra}{}", profile("Work", &work))).unwrap();
+    test.until("the profiles", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let threads = state.threads().unwrap().read(cx);
+            threads.profiles().items().len() == 2
+        })
+    });
+    // The one that is open is of a folder without a profile now, and goes on.
+    test.click_label("Message", cx);
+    test.send("echo on", cx);
+    test.until_said("on", cx);
+    test.click("new-thread", cx);
+    test.click_label("Work", cx);
+    test.send("env CLAUDE_CONFIG_DIR", cx);
+    test.until_said(work.to_str().unwrap(), cx);
+
+    fs::write(&file, &ultra).unwrap();
+    test.until("one profile", cx, |it, cx| {
+        it.look(cx, |state, cx| {
+            let threads = state.threads().unwrap().read(cx);
+            threads.profiles().items().len() == 1
+        })
+    });
+    test.send("echo still here", cx);
+    test.until_said("still here", cx);
     test.expect_rest(cx);
     assert_eq!(test.take_told(), [""; 0]);
     test.capture.expect_errors(&[]);
@@ -921,9 +1105,9 @@ fn all_is_where_it_was_after_the_end(cx: &mut TestAppContext) {
     let test = computer.start_with(capture, cx);
     test.until_on_screen("ready>", cx);
     assert_eq!(test.terminals(cx).len(), 3);
-    test.read(cx, |state| {
+    test.read_with(cx, |state, cx| {
         assert_eq!(state.workspace.as_ref().unwrap().name, "shop");
-        assert_eq!(state.shown_panel(), Panel::Changes);
+        assert_eq!(state.shown_panel(cx), Some(Panel::Changes));
         assert!(state.is_bottom_open && state.is_thread_open);
     });
     test.until("the changes", cx, |it, cx| it.listed(cx).len() == 2);

@@ -321,8 +321,7 @@ fn only_what_is_followed_and_in_sight_glides(cx: &mut TestAppContext) {
     writing.frames(60, cx);
 
     // Another thread and back: the answer has grown meanwhile.
-    let other = test.read_with(cx, |state, cx| state.all_threads(cx)[1].id.clone());
-    test.act(cx, |state, cx| state.open_thread(other, cx));
+    test.act(cx, window::WindowState::create_thread);
     test.world
         .give_items(&writing.thread, writing.items(10), ThreadStatus::Working)
         .unwrap();

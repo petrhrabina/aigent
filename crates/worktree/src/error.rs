@@ -24,9 +24,6 @@ pub enum Error {
         /// Why.
         source: Arc<io::Error>,
     },
-    /// A worktree and its project are of one workspace.
-    #[error("The project is in another workspace than the worktree")]
-    Elsewhere,
     /// Something works in it. It says what, and what to do about it.
     #[error("{0}")]
     Used(String),
@@ -42,9 +39,6 @@ pub enum Error {
     /// git, a hook or a rule of the repository does not allow it, or it has gone wrong.
     #[error(transparent)]
     Git(#[from] git::Error),
-    /// The project is not known.
-    #[error(transparent)]
-    Project(#[from] project::Error),
     /// The workspaces are not known.
     #[error(transparent)]
     Workspaces(#[from] workspace::Error),
@@ -58,7 +52,6 @@ impl diagnostics::Failure for Error {
         match self {
             Self::Folder { .. } | Self::Interrupted | Self::Database(_) => false,
             Self::Git(error) => error.is_refusal(),
-            Self::Project(error) => error.is_refusal(),
             Self::Workspaces(error) => error.is_refusal(),
             _ => true,
         }

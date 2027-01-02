@@ -30,9 +30,9 @@ use fake_world::FakeWorld;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     Action, AnyWindowHandle, AppContext, Bounds, Context, ElementId, Entity,
-    HeadlessAppContext, InputEvent as _, MouseDownEvent, MouseUpEvent, Pixels,
-    Point, Size, TaskExt, WindowBounds, WindowOptions, init, open_window, platform,
-    px, size,
+    HeadlessAppContext, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Point, SharedString, Size, TaskExt, WindowBounds, WindowOptions, init,
+    open_window, platform, px, size,
 };
 use lsp::Relation;
 use page::{Page, Scope};
@@ -51,7 +51,9 @@ use transcript::Item;
 use window::LocalParts;
 use window::{Layout, Panel, Parts, WindowState};
 use workbench::Workbench;
-use workbench::actions::{OpenCommands, OpenPalette, OpenThemes, OpenThreads};
+use workbench::actions::{
+    NewProject, NewWorktree, OpenCommands, OpenPalette, OpenThemes, OpenThreads,
+};
 use workflow::{Engine as _, WorkflowId};
 
 type Prepare = fn(&mut WindowState, &mut Context<WindowState>);
@@ -61,19 +63,25 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("overview", 0, |_, _| {}),
     ("overview-failed-threads", 2, |_, _| {}),
     ("collapsed", 0, |state, cx| state.toggle_sidebar(cx)),
-    ("project", 0, |state, cx| open_project(state, 1, cx)),
-    // One that Claude has made and nobody has put in a project.
-    ("overview-worktrees", 4, |_, _| {}),
-    ("worktree-question", 0, |state, cx| {
-        open_project(state, 0, cx);
-        let worktree = state.worktrees(cx).items()[0].id.clone();
-        state.remove_worktree(&worktree, cx);
+    ("project", 0, |state, cx| {
+        open_project(state, 1, cx);
+        open_project_page(state, 1, "task.mdx", cx);
+    }),
+    // `main` opens these two.
+    ("project-menu", 0, |state, cx| open_project(state, 1, cx)),
+    ("project-form", 0, |state, cx| open_project(state, 1, cx)),
+    // With a thread of its own.
+    ("worktree", 5, |state, cx| {
+        open_thread(state, ThreadStatus::Idle, cx);
+    }),
+    // `main` opens these two.
+    ("worktree-menu", 0, |_, _| {}),
+    ("worktree-form", 4, |_, _| {}),
+    ("worktree-question", 5, |state, cx| {
+        let workspace = state.workspace.as_ref().map(|it| it.id.clone());
+        state.delete_worktree(&workspace.expect("the worktree is open"), cx);
     }),
     ("project-long", 1, |state, cx| open_project(state, 0, cx)),
-    ("project-pages", 1, |state, cx| {
-        open_project(state, 0, cx);
-        state.open_panel(Panel::ProjectPages, cx);
-    }),
     ("thread-waiting", 0, |state, cx| {
         open_thread(state, ThreadStatus::Waiting, cx);
     }),
@@ -114,6 +122,8 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("presets-thread", 0, |state, cx| state.create_thread(cx)),
     // `show_page_of_settings` opens the page of this one.
     ("presets-settings", 0, |state, cx| state.open_settings(cx)),
+    // `main` opens the menu of this one.
+    ("profiles-menu", 0, |state, cx| state.create_thread(cx)),
     ("pages", 0, |state, cx| state.open_panel(Panel::Pages, cx)),
     ("settings", 0, |state, cx| state.open_settings(cx)),
     // `show_page_of_settings` opens the page of these.
@@ -232,7 +242,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
         open_thread(state, ThreadStatus::Waiting, cx);
     }),
     ("thread-over-page-and-terminal", 0, |state, cx| {
-        open_project(state, 0, cx);
+        open_project_page(state, 0, "task.mdx", cx);
         open_thread(state, ThreadStatus::Failed, cx);
         state.toggle_bottom(cx);
     }),
@@ -280,6 +290,7 @@ const PAGES: &[(&str, usize, Prepare)] = &[
     ("workflow-editor-agent", 0, |_, _| {}),
     ("workflow-editor-fetch", 0, |_, _| {}),
     ("workflow-start", 0, |_, _| {}),
+    ("workflow-start-page", 0, |_, _| {}),
     ("workflow-running", 0, |_, _| {}),
     ("workflow-step", 0, |_, _| {}),
     ("workflow-question", 0, |_, _| {}),
@@ -322,10 +333,7 @@ fn show_workflow(
         cx.run_until_parked();
     };
     let workspace = cx.update(|cx| state.read(cx).workspace.clone());
-    let owner = Owner {
-        workspace: workspace.expect("a workspace is selected").id,
-        project: None,
-    };
+    let workspace = workspace.expect("a workspace is selected").id;
     let definition = json!({ "name": "Issue review", "input": "issue_ref",
         "description": "Finds what is not clear in an issue", "steps": [
         { "id": "issue", "brick": "fetch", "from": ["run"], "input": "issue_ref",
@@ -337,15 +345,16 @@ fn show_workflow(
         { "id": "analysis", "brick": "agent", "from": ["issue"], "input": "issue",
             "output": "findings", "record": { "key": "title" }, "settings": {
                 "instructions": "Find the places by which nobody could begin to work.",
-                "context": [{ "page": "rules.mdx", "section": "writing" }],
+                "context": [{ "page": "testing.mdx", "section": "writing" },
+                    { "page": "projects/Remove ACP/findings.mdx" }],
                 "model": "sonnet", "effort": "medium", "max_cost_usd": 0.5 } }
     ] });
     let id = world
-        .save(&owner, None, &definition)
+        .save(&workspace, None, &definition)
         .expect("the workflow is right");
     act(cx, &|state, cx| {
         let workflows = state.workflows().expect("the mock runs them").clone();
-        let workspace = owner.workspace.clone();
+        let workspace = workspace.clone();
         workflows.update(cx, |it, cx| it.show(Some(workspace), cx));
     });
     match name {
@@ -360,12 +369,29 @@ fn show_workflow(
         "workflow-start" => {
             act(cx, &|state, cx| state.ask_to_start(id.clone(), cx));
         }
+        "workflow-start-page" => {
+            let definition = json!({ "name": "Code review", "input": "asked",
+                "description": "Reads the changes and says what does not fit the page",
+                "steps": [{ "id": "review", "brick": "agent", "from": ["run"],
+                    "input": "asked", "output": "findings", "settings": {
+                        "instructions": "Find what is not as the page wants it.",
+                        "model": "opus", "folder": true, "tools": ["Read", "Bash"] } }] });
+            let id = world.save(&workspace, None, &definition);
+            let id = id.expect("the workflow is right");
+            act(cx, &|state, cx| {
+                let workflows =
+                    state.workflows().expect("the mock runs them").clone();
+                workflows.update(cx, |it, cx| it.show(Some(workspace.clone()), cx));
+            });
+            act(cx, &|state, cx| state.ask_to_start(id.clone(), cx));
+            click(cx, SharedString::from("start/page").into());
+        }
         _ => {
             act(cx, &|state, cx| {
                 state.open_workflow(id.clone(), cx);
                 let input = Some(json!({ "number": 5 }));
                 let run = state.start_run(id.clone(), input, 1.0, cx);
-                run.expect("a project is there").detach();
+                run.expect("the mock runs them").detach();
             });
             world.skip(Duration::from_secs(3));
             act(cx, &|_, _| {});
@@ -399,7 +425,23 @@ fn open_project(
     cx: &mut Context<WindowState>,
 ) {
     let project = state.projects(cx).items()[index].id.clone();
-    state.open_project(project, cx);
+    state.show_project(project, cx);
+}
+
+fn open_project_page(
+    state: &mut WindowState,
+    index: usize,
+    id: &str,
+    cx: &mut Context<WindowState>,
+) {
+    let project = state.projects(cx).items()[index].id.clone();
+    let page = Page {
+        id: id.into(),
+        title: id.trim_end_matches(".mdx").into(),
+        icon: None,
+        is_folder: false,
+    };
+    state.open_page(Scope::Project(project), page, cx);
 }
 
 fn open_thread(
@@ -559,22 +601,25 @@ fn give_items(
     }
 }
 
-/// Clicks on the page of the plugins in the settings.
-fn show_page_of_settings(
+/// Clicks on what has this label.
+fn click_label(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
-    page: &str,
+    label: &str,
+    button: MouseButton,
 ) {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.draw(cx).clear(cx);
-        let position = window.find_by_label(page).bounds().center();
+        let position = window.find_by_label(label).bounds().center();
         let down = MouseDownEvent {
+            button,
             position,
             click_count: 1,
             ..Default::default()
         };
         let up = MouseUpEvent {
+            button,
             position,
             click_count: 1,
             ..Default::default()
@@ -587,7 +632,17 @@ fn show_page_of_settings(
 
 const PRESETS: &str = r#"
 [claude]
-default-preset = "Daily"
+default_preset = "Daily"
+
+[[claude.profiles]]
+name       = "Ultra"
+config_dir = "~/.claude"
+
+[[claude.profiles]]
+name           = "Work"
+config_dir     = "~/.claude-work"
+default_preset = "Plan"
+presets        = ["Plan", "Quick questions"]
 
 [[claude.presets]]
 name   = "Daily"
@@ -687,19 +742,7 @@ const REAL: &[(&str, Folder, Prepare)] = &[
     }),
     ("real-page-project", Folder::Pages, |state, cx| {
         open_project(state, 0, cx);
-        state.open_panel(Panel::ProjectPages, cx);
-        let project = state.projects(cx).items()[0].id.clone();
-        let page = Page {
-            id: "summary.mdx".into(),
-            title: "Summary".into(),
-            icon: None,
-            is_folder: false,
-        };
-        state.open_page(Scope::Project(project), page, cx);
-    }),
-    // What an agent gets is on the page of the project.
-    ("real-project-context", Folder::Pages, |state, cx| {
-        open_project(state, 0, cx);
+        open_project_page(state, 0, "summary.mdx", cx);
     }),
     // Its shell is an editor over the whole screen, see `real_parts`.
     ("real-terminal-vim", Folder::There, |state, cx| {
@@ -1098,6 +1141,8 @@ fn palette_of(name: &str) -> Option<Box<dyn Action>> {
         "palette-commands" | "real-palette-commands" => Some(Box::new(OpenCommands)),
         "palette-threads" => Some(Box::new(OpenThreads)),
         "palette-themes" => Some(Box::new(OpenThemes)),
+        "worktree-form" => Some(Box::new(NewWorktree)),
+        "project-form" => Some(Box::new(NewProject)),
         _ => None,
     }
 }
@@ -1265,16 +1310,16 @@ fn main() {
                 "running 12 tests\ntest total ... FAILED\nerror: 1 of 12 tests failed",
             );
         }
-        if name.starts_with("presets") {
+        if name.starts_with("presets") || name == "profiles-menu" {
             world.write_settings(PRESETS);
             cx.run_until_parked();
         }
         cx.update(|cx| state.update(cx, prepare));
         if name == "presets-settings" {
-            show_page_of_settings(&mut cx, window, "Claude Code");
+            click_label(&mut cx, window, "Claude Code", MouseButton::Left);
         }
         if name.starts_with("plugins") {
-            show_page_of_settings(&mut cx, window, "Plugins");
+            click_label(&mut cx, window, "Plugins", MouseButton::Left);
         }
         if name == "workspace-tabs" {
             give_states(&mut cx, &state, &world);
@@ -1313,6 +1358,25 @@ fn main() {
                 window.input("And add a header", cx);
                 window.draw(cx).clear(cx);
                 window.click("ways-to-send", cx);
+            })
+            .expect("the window is still open");
+        }
+        if name == "project-menu" {
+            let project = "Mermaid diagrams in the chat";
+            click_label(&mut cx, window, project, MouseButton::Right);
+        }
+        if name == "profiles-menu" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.click("new-thread", cx);
+            })
+            .expect("the window is still open");
+        }
+        if name == "worktree-menu" {
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.click("add-workspace", cx);
             })
             .expect("the window is still open");
         }

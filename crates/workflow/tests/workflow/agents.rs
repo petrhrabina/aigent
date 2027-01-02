@@ -4,11 +4,12 @@ use std::{thread, time::Duration};
 
 use claude_agent::Message;
 use page::Template;
-use record::Owner;
 use serde_json::{Value, json};
 use workflow::{Engine as _, Error, LocalEngine, RunId, State};
 
-use crate::support::{World, conversation, end_of, shape, states, text, texts};
+use crate::support::{
+    World, conversation, end_of, shape, start, start_with, states, text, texts,
+};
 
 fn world() -> World {
     World::new(&[
@@ -134,7 +135,7 @@ fn agents_that_do_not_wait_for_each_other_run_together_until_a_stop() {
         after(agent("c", "hold on", "ticket"), "a", "ticket"),
     ] });
     let workflow = world.save(&engine, &definition);
-    let run = world.start(&engine, &workflow);
+    let run = start(&engine, &workflow);
     // Both are in the middle of their answers at once.
     wait_for_words(&engine, &run, "a");
     wait_for_words(&engine, &run, "b");
@@ -143,7 +144,7 @@ fn agents_that_do_not_wait_for_each_other_run_together_until_a_stop() {
         states(&row),
         [State::Running, State::Running, State::Waiting]
     );
-    let again = world.start_with(&engine, &workflow, None).unwrap_err();
+    let again = start_with(&engine, &workflow, None).unwrap_err();
     assert!(
         matches!(again, Error::Running),
         "it would be paid for twice"
@@ -171,7 +172,7 @@ fn a_run_that_the_end_of_the_application_interrupted_says_so() {
     let definition =
         json!({ "name": "Test", "steps": [agent("a", "hold on", "ticket")] });
     let workflow = world.save(&engine, &definition);
-    let run = world.start(&engine, &workflow);
+    let run = start(&engine, &workflow);
     wait_for_words(&engine, &run, "a");
     engine.end();
     let row = engine.run(&run).unwrap();
@@ -182,7 +183,7 @@ fn a_run_that_the_end_of_the_application_interrupted_says_so() {
     let error = row.steps[0].error.as_deref().unwrap();
     assert!(error.contains("Aigent has ended"), "{error}");
     assert!(row.steps[0].cost_usd() > 0.0);
-    let again = world.start_with(&engine, &workflow, None).unwrap_err();
+    let again = start_with(&engine, &workflow, None).unwrap_err();
     assert!(matches!(again, Error::Ending), "{again}");
 }
 
@@ -266,11 +267,7 @@ fn an_output_is_a_record_that_a_page_shows() {
            where ticket.workspace = :workspace"/>"#,
     );
     let markdown = || {
-        let owner = Owner {
-            project: None,
-            ..world.owner.clone()
-        };
-        let mut queries = world.records().queries(owner).unwrap();
+        let mut queries = world.records().queries(world.owner()).unwrap();
         page::markdown(&template.evaluate(&mut queries).0)
     };
     let mut step = agent("ticket", r#"json {"title":"Crash"}"#, "ticket");
@@ -281,7 +278,7 @@ fn an_output_is_a_record_that_a_page_shows() {
     assert_eq!(markdown(), expected);
     // The same key is the same record, there are only more runs of it.
     world.run(&engine, &json!([step]));
-    let mut queries = world.records().queries(world.owner.clone()).unwrap();
+    let mut queries = world.records().queries(world.owner()).unwrap();
     let count = queries.rows("select count(*) from ticket", 1).unwrap();
     assert_eq!(count.rows[0][0].to_string(), "1");
 }

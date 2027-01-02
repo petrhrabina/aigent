@@ -14,7 +14,6 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use db::{Changed, Database};
 use fs::{Depth, Watch};
 use futures::channel::mpsc::UnboundedReceiver;
-use project::ProjectId;
 use record::{Owner, Records};
 use workspace::Store as _;
 use workspace::WorkspaceId;
@@ -40,7 +39,6 @@ pub struct Folders {
 
 /// The pages of the person who runs the application.
 pub struct LocalPages {
-    projects: project::LocalStore,
     records: Records,
     /// The templates for each workspace, and those for each project.
     of_workspace: Library,
@@ -126,7 +124,6 @@ impl LocalPages {
             records: records.clone(),
             of_workspace: library(),
             of_project: library(),
-            projects,
             is_ready: Arc::default(),
             wakes: wakes.clone(),
             changed: events::Sender::default(),
@@ -166,15 +163,6 @@ impl LocalPages {
     /// Those of [`Source::follow`].
     pub fn page(&self, scope: &Scope, id: &str) -> Result<Content, Error> {
         self.library(scope).page(scope, id)
-    }
-
-    /// The name of a project, for who writes of its pages.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there is no such project or it cannot be read.
-    pub fn project_name(&self, project: &ProjectId) -> Result<String, Error> {
-        Ok(self.projects.find(project)?.name)
     }
 }
 
@@ -263,16 +251,19 @@ impl Keeper {
             let Some(pages) = self.pages.upgrade() else {
                 return;
             };
-            let added = defaults::add(
+            let folders = &self.folders;
+            let projects = folders.pages.join(&folders.of_projects);
+            let failed = defaults::add(
                 &self.database,
-                &self.folders.pages,
-                &self.folders.schemas,
+                &folders.pages,
+                &projects,
+                &folders.schemas,
             );
             let problems = &mut self.problems;
             Problems::replace(
                 &mut problems.of_defaults,
                 &mut problems.untold,
-                added.err().into_iter().collect(),
+                failed,
             );
             self.read_schemas(&pages);
             self.read_templates(&pages);

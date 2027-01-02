@@ -44,7 +44,7 @@ use search::Found;
 use serde_json::Value;
 use simulation::Simulation;
 use terminal::FakeShell;
-use thread::{Profile, Thread, ThreadId};
+use thread::{Thread, ThreadId};
 use window::{Folders, Layout, Parts, Store};
 use workflow::{Checker, News, RunId};
 use workspace::{Workspace, WorkspaceId};
@@ -70,7 +70,8 @@ struct RunRecord {
     id: RunId,
     simulation: Simulation,
     workspace: WorkspaceId,
-    project: ProjectId,
+    /// Only those from before have one.
+    project: Option<ProjectId>,
     worktree: Option<WorktreeId>,
     /// The time from the beginning of the world.
     started: Duration,
@@ -84,7 +85,6 @@ struct RunRecord {
 #[derive(Default)]
 struct Data {
     workspaces: Vec<(Workspace, Vec<Simulation>)>,
-    profiles: Vec<Profile>,
     projects: Vec<Project>,
     worktrees: Vec<Worktree>,
     threads: Vec<(WorkspaceId, Thread)>,
@@ -266,6 +266,7 @@ impl FakeWorld {
     /// Writes `settings.toml` as the user does in another program.
     pub fn write_settings(&self, text: &str) {
         if self.preferences.write(Some(text), None) {
+            self.follow_profiles();
             self.preferences_changed.send(&());
         }
     }
@@ -346,16 +347,27 @@ impl FakeWorld {
         workspace: Workspace,
         workflows: &[&str],
     ) {
-        let simulations = workflows
-            .iter()
-            .filter_map(|id| Simulation::find(id))
-            .collect();
-        self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());
-        self.data().workspaces.push((workspace, simulations));
-    }
-
-    fn add_profile(&self, profile: Profile) {
-        self.data().profiles.push(profile);
+        let simulations = workflows.iter().filter_map(|id| {
+            let found = Simulation::find(id)?;
+            let data = self.data();
+            let is_taken = data
+                .simulations()
+                .any(|it| it.workflow.id == found.workflow.id);
+            // No two workflows have the same id, also in two workspaces.
+            Some(if is_taken {
+                found.with_id(format!("{id}-{}", workspace.id))
+            } else {
+                found
+            })
+        });
+        let simulations = simulations.collect();
+        // A worktree has the pages of its repository.
+        if !workspace.is_worktree() {
+            self.set_pages(Scope::Workspace(workspace.id.clone()), Vec::new());
+        }
+        let mut data = self.data();
+        data.workspaces.push((workspace, simulations));
+        data.gather_workspaces();
     }
 
     fn set_pages(&self, scope: Scope, pages: Vec<MockPage>) {

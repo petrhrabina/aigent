@@ -77,10 +77,13 @@ impl Projects {
 
     // Reading
 
-    /// The window shows another workspace now, `None` is none.
+    /// The window shows another workspace now, `None` is none. A worktree has the same projects as its
+    /// repository, so the list stays until it is read again.
     pub fn show(&mut self, main: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.main != main {
+            self.list = Loadable::Loading;
+        }
         self.main = main;
-        self.list = Loadable::Loading;
         self.reading = None;
         self.read(cx);
         cx.notify();

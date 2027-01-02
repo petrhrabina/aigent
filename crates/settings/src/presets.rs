@@ -65,12 +65,12 @@ impl fmt::Debug for SystemText {
 }
 
 /// What is wrong, and at which key when it is about one.
-struct Wrong {
-    key: Option<String>,
-    message: String,
+pub(crate) struct Wrong {
+    pub(crate) key: Option<String>,
+    pub(crate) message: String,
 }
 
-/// A preset that is left out: the place of what is wrong, and what the user has to know.
+/// A preset or a profile that is left out: the place of what is wrong, and what the user has to know.
 pub(crate) type Mistake = (Option<Range<usize>>, String);
 
 /// Those that can be used, as plain values, and what is wrong with the others. An error is for what is no
@@ -90,8 +90,8 @@ pub(crate) fn read(item: &Item) -> Result<(Value, Vec<Mistake>), String> {
     Ok((Value::Array(presets), problems))
 }
 
-/// `[[claude.presets]]`, or the same as a list on one line.
-fn tables(item: &Item) -> Option<Vec<&dyn TableLike>> {
+/// `[[claude.presets]]` and the like, or the same as a list on one line.
+pub(crate) fn tables(item: &Item) -> Option<Vec<&dyn TableLike>> {
     if let Some(tables) = item.as_array_of_tables() {
         return Some(tables.iter().map(|it| it as &dyn TableLike).collect());
     }
@@ -101,7 +101,7 @@ fn tables(item: &Item) -> Option<Vec<&dyn TableLike>> {
 }
 
 /// The place of the first key, a table of either form does not say its own.
-fn span(table: &dyn TableLike) -> Option<Range<usize>> {
+pub(crate) fn span(table: &dyn TableLike) -> Option<Range<usize>> {
     let (key, _) = table.iter().next()?;
     table.key(key)?.span()
 }
@@ -179,7 +179,7 @@ mod tests {
         presets.map(|it| it.name.as_str()).collect()
     }
 
-    const TWO: &str = "[claude]\ndefault-preset = \"Daily\"\n\n\
+    const TWO: &str = "[claude]\ndefault_preset = \"Daily\"\n\n\
         [[claude.presets]]\nname = \"Daily\"\nmodel = \"opus\"\neffort = \"medium\"\n\
         mode = \"plan\"\nsystem = \"Be brief.\"\n\n\
         [[claude.presets]]\nname = \"Plan\"\nmode = \"plan\"\n";
@@ -197,7 +197,7 @@ mod tests {
         for (text, there) in [
             ("[[claude.presets]]\nname = \"Mine\"\n", &["Mine"][..]),
             ("claude.presets = []\n", &none[..]),
-            ("claude.default-preset = \"\"\n", &["Auto", "Plan"][..]),
+            ("claude.default_preset = \"\"\n", &["Auto", "Plan"][..]),
         ] {
             let (settings, problems) = read(text);
             assert_eq!(problems, [] as [&str; 0], "{text}");
@@ -207,15 +207,15 @@ mod tests {
 
         // The window puts it back to the default one, which is not among these.
         let (mine, _) = read("[[claude.presets]]\nname = \"Mine\"\n");
-        let back = mine.with("claude.default-preset", None).unwrap();
+        let back = mine.with("claude.default_preset", None).unwrap();
         assert_eq!(back.claude.default_preset, "");
         // To write it there is another thing, that is a mistake.
         let (_, problems) = read(
-            "[claude]\ndefault-preset = \"Auto\"\n[[claude.presets]]\nname = \"Mine\"\n",
+            "[claude]\ndefault_preset = \"Auto\"\n[[claude.presets]]\nname = \"Mine\"\n",
         );
         assert_eq!(
             problems,
-            ["line 2: claude.default-preset names no preset that can be used"]
+            ["line 2: claude.default_preset names no preset that can be used"]
         );
     }
 
@@ -289,12 +289,12 @@ mod tests {
         assert_eq!(settings.claude.default_preset, "");
         assert_eq!(
             problems,
-            ["line 2: claude.default-preset names no preset that can be used"]
+            ["line 2: claude.default_preset names no preset that can be used"]
         );
         let (settings, _) = read(TWO);
-        let wrong = settings.with("claude.default-preset", Some(&json!("None")));
+        let wrong = settings.with("claude.default_preset", Some(&json!("None")));
         assert!(wrong.is_err());
-        let plan = settings.with("claude.default-preset", Some(&json!("Plan")));
+        let plan = settings.with("claude.default_preset", Some(&json!("Plan")));
         assert_eq!(plan.unwrap().claude.preset_of_new().unwrap().name, "Plan");
     }
 

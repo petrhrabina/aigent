@@ -59,6 +59,7 @@ pub(crate) fn title_bar(
     cx: &App,
 ) -> impl IntoElement {
     let data = state.read(cx);
+    let has_panel = data.shown_panel(cx).is_some();
     let theme = cx.theme();
     let arrow = |id: &'static str,
                  icon: IconName,
@@ -75,7 +76,7 @@ pub(crate) fn title_bar(
         .ghost()
         .xsmall()
         .icon(IconName::PanelLeft)
-        .selected(!data.is_sidebar_collapsed)
+        .selected(has_panel)
         .tooltip("Sidebar")
         .on_click(|_, window, cx| {
             window.dispatch_action(Box::new(ToggleSidebar), cx);
@@ -114,8 +115,8 @@ pub(crate) fn title_bar(
                 .justify_between()
                 .pl(WINDOW_BUTTONS)
                 .pr_2()
-                .when(!data.is_sidebar_collapsed, |this| this.w(sidebar::WIDTH))
-                .when(data.is_sidebar_collapsed, gpui_kit::Styled::gap_3)
+                .when(has_panel, |this| this.w(sidebar::width(true)))
+                .when(!has_panel, gpui_kit::Styled::gap_3)
                 .bg(theme.sidebar)
                 .border_r_1()
                 .border_color(theme.sidebar_border)

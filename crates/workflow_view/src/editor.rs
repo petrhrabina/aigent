@@ -252,9 +252,10 @@ impl WorkflowEditor {
         let Some(fields) = fields.and_then(|it| it.steps.get_mut(&key)) else {
             return;
         };
-        fields
-            .settings
-            .update(cx, |form, cx| form.set_problems(problems, cx));
+        fields.settings.update(cx, |form, cx| {
+            form.set_problems(problems, cx);
+            form.follow_pages(&self.state, window, cx);
+        });
         let is_same = match (&fields.input, &input) {
             (Some((name, form)), Some((wanted, schema))) => {
                 name == wanted && form.read(cx).schema() == schema
@@ -269,6 +270,9 @@ impl WorkflowEditor {
                     cx.new(|cx| SchemaForm::new("input", &schema, None, window, cx));
                 (name, form)
             });
+        }
+        if let Some((_, form)) = &fields.input {
+            form.update(cx, |form, cx| form.follow_pages(&self.state, window, cx));
         }
         let known = fields.parts.as_ref().map(|(answer, _)| answer);
         if known != answer.as_ref() {
@@ -1253,7 +1257,6 @@ fn outline(draft: &Draft) -> Workflow {
         name: draft.name().to_string(),
         description: String::new(),
         result: String::new(),
-        project: None,
         input: None,
         steps: steps.collect(),
     }

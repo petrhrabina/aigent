@@ -1,15 +1,14 @@
-//! The worktrees of the workspace in sight, and what the user does with them.
+//! The worktrees of the repository in sight, and what the user does with them.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use diagnostics::{Call, SLOW, note};
+use diagnostics::{Call, note};
 use futures::StreamExt;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext, Context, EventEmitter, Task};
 use loadable::Loadable;
-use project::ProjectId;
 
 use crate::{Error, Loss, New, Store, Worktree, WorktreeId};
 
@@ -18,10 +17,19 @@ use crate::{Error, Loss, New, Store, Worktree, WorktreeId};
 pub enum Event {
     /// The list was read again.
     Listed,
-    /// A worktree has come, gone or moved to another project, so the threads can belong elsewhere.
+    /// A worktree has come or gone, so the threads can belong elsewhere.
     Changed,
+    /// The user has made one.
+    Added {
+        /// The main folder of its repository.
+        main: PathBuf,
+        /// The new one.
+        worktree: Worktree,
+    },
     /// The user has removed one.
     Removed {
+        /// Its folder.
+        cwd: PathBuf,
         /// Whether something was in its changed files. That is in the trash.
         had_files: bool,
     },
@@ -34,7 +42,7 @@ pub enum Event {
     },
 }
 
-/// The worktrees of one workspace.
+/// The worktrees of one repository.
 pub struct Worktrees {
     store: Arc<dyn Store>,
     main: Option<PathBuf>,
@@ -82,7 +90,7 @@ impl Worktrees {
 
     // What there is
 
-    /// Those of all projects, and those in none.
+    /// All of the repository but for its main folder.
     #[must_use]
     pub fn list(&self) -> &Loadable<Vec<Worktree>, Error> {
         &self.list
@@ -102,11 +110,14 @@ impl Worktrees {
 
     // Reading
 
-    /// The window shows another workspace now, `None` is none.
+    /// The window shows another workspace now, `None` is none. From one worktree of a repository to another the
+    /// list stays, and it is only read again.
     pub fn show(&mut self, main: Option<PathBuf>, cx: &mut Context<Self>) {
         self.store.watch(main.as_deref());
+        if self.main != main || self.list.ready().is_none() {
+            self.list = Loadable::Loading;
+        }
         self.main = main;
-        self.list = Loadable::Loading;
         self.reading = None;
         self.read(cx);
         cx.notify();
@@ -157,80 +168,82 @@ impl Worktrees {
         cx: &mut Context<Self>,
     ) -> Task<Result<(), Error>> {
         note("add worktree", format!("{new:?}"));
+        let main = new.main.clone();
         self.change(
             git::HOOKS,
             "The worktree was not added",
             "add_worktree",
             format!("{new:?}"),
-            move |store| store.add(&new).map(drop),
-            |this, _, cx| this.read(cx),
+            move |store| store.add(&new),
+            move |this, made, cx| {
+                if let Some(worktree) = made {
+                    cx.emit(Event::Added { main, worktree });
+                }
+                this.read(cx);
+            },
             cx,
         )
     }
 
-    /// Puts it in a project, `None` takes it out of its own. Its threads go with it.
-    pub fn assign(
-        &mut self,
-        id: WorktreeId,
-        project: Option<ProjectId>,
-        cx: &mut Context<Self>,
-    ) {
-        note("move worktree", format!("{id} to {project:?}"));
-        let Some(main) = self.main.clone() else {
-            return;
-        };
-        self.change(
-            SLOW,
-            "The worktree was not moved",
-            "assign_worktree",
-            format!("{id} to {project:?}"),
-            // The store says that it has changed.
-            move |store| store.assign(&main, &id, project.as_ref()),
-            |_, _, _| {},
-            cx,
-        )
-        .detach();
-    }
-
-    /// What would be lost with it now.
-    pub fn loss(
+    /// The main folder of the repository that the folder is a worktree of. What git cannot read is a folder
+    /// like any other.
+    pub fn main_of(
         &self,
-        id: WorktreeId,
+        folder: PathBuf,
         cx: &Context<Self>,
-    ) -> Task<Result<Loss, Error>> {
-        let (store, main) = (self.store.clone(), self.main.clone());
+    ) -> Task<Option<PathBuf>> {
+        let store = self.store.clone();
         cx.background_spawn(async move {
-            let main = main.ok_or_else(|| Error::Unknown(id.clone()))?;
-            Call::new("worktree", "worktree_loss", id.as_str())
-                .observe(|| store.loss(&main, &id))
+            let params = folder.display().to_string();
+            let call = Call::new("worktree", "main_folder", &params);
+            // `observe` has written down why it is not known.
+            call.observe(|| store.main_of(&folder)).unwrap_or(None)
         })
     }
 
-    /// Removes it. The user has agreed to `loss`, and to that of the branch when `with_branch`.
+    /// The worktree of the repository over `main`, and what would be lost with it now.
+    pub fn loss(
+        &self,
+        main: PathBuf,
+        id: WorktreeId,
+        cx: &Context<Self>,
+    ) -> Task<Result<(Worktree, Loss), Error>> {
+        let store = self.store.clone();
+        cx.background_spawn(async move {
+            Call::new("worktree", "worktree_loss", id.as_str()).observe(|| {
+                let mut all = store.list(&main)?.into_iter();
+                let found = all.find(|it| it.id == id);
+                let worktree = found.ok_or_else(|| Error::Unknown(id.clone()))?;
+                Ok((worktree, store.loss(&main, &id)?))
+            })
+        })
+    }
+
+    /// Removes the one of the repository over `main`. The user has agreed to `loss`, and to that of the branch
+    /// when `with_branch`.
     pub fn remove(
         &mut self,
-        id: &WorktreeId,
+        main: PathBuf,
+        worktree: &Worktree,
         loss: Loss,
         with_branch: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(main) = self.main.clone() else {
-            return;
-        };
+        let id = worktree.id.clone();
         self.removed.push(id.clone());
         cx.notify();
         let had_files = !loss.files.is_empty();
-        let (of_store, removed) = (id.clone(), id.clone());
+        let (of_store, cwd) = (id.clone(), worktree.cwd.clone());
         self.change(
             git::HOOKS,
             "The worktree was not removed",
             "remove_worktree",
             format!("{id}, with its branch: {with_branch}"),
             move |store| store.remove(&main, &of_store, &loss, with_branch),
-            move |this, is_done, cx| {
-                this.removed.retain(|it| *it != removed);
-                if is_done {
-                    cx.emit(Event::Removed { had_files });
+            move |this, done, cx| {
+                this.removed.retain(|it| *it != id);
+                if done.is_some() {
+                    cx.emit(Event::Removed { cwd, had_files });
                 }
                 // After a failure too: git can have done a part of it.
                 this.read(cx);
@@ -241,19 +254,19 @@ impl Worktrees {
         .detach();
     }
 
-    /// Makes a change that nothing cancels, `done` hears whether it was made.
+    /// Makes a change that nothing cancels, `done` gets what it has brought, `None` after a failure.
     #[expect(
         clippy::too_many_arguments,
         reason = "each argument is another thing, a struct for them would be made only to be taken apart"
     )]
-    fn change(
+    fn change<T: Send + 'static>(
         &mut self,
         limit: Duration,
         what: &'static str,
         operation: &'static str,
         params: String,
-        change: impl FnOnce(&dyn Store) -> Result<(), Error> + Send + 'static,
-        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        change: impl FnOnce(&dyn Store) -> Result<T, Error> + Send + 'static,
+        done: impl FnOnce(&mut Self, Option<T>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), Error>> {
         let store = self.store.clone();
@@ -267,16 +280,20 @@ impl Worktrees {
         let (sender, receiver) = oneshot::channel();
         cx.spawn(async move |this, cx| {
             let changed = changing.await;
+            let (made, result) = match changed {
+                Ok(made) => (Some(made), Ok(())),
+                Err(error) => (None, Err(error)),
+            };
             let told = this.update(cx, |this, cx| {
-                if let Err(error) = &changed {
+                if let Err(error) = &result {
                     let error = error.clone();
                     cx.emit(Event::Failed { what, error });
                 }
-                done(this, changed.is_ok(), cx);
+                done(this, made, cx);
                 cx.notify();
             });
             // Who does not wait for the result has dropped the receiver. That is no error.
-            if told.is_err() || sender.send(changed).is_err() {
+            if told.is_err() || sender.send(result).is_err() {
                 tracing::trace!("nobody waits for the result of {operation}");
             }
         })

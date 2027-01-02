@@ -28,7 +28,6 @@ lsp_view      = { workspace = true }
 overview      = { workspace = true }
 page          = { workspace = true }
 page_view     = { workspace = true }
-project_view  = { workspace = true }
 search        = { workspace = true }
 settings      = { workspace = true }
 settings_view = { workspace = true }

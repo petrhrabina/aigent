@@ -34,26 +34,17 @@ pub enum Error {
     /// What the workflow is given at the start is not what it takes.
     #[error("{0}")]
     WrongInput(String),
+    /// A page that the run is given is not there or has a mistake.
+    #[error("{0}")]
+    WrongPage(String),
     /// The step that is tried is not written well.
     #[error("{0}")]
     WrongStep(String),
-    /// The workflow runs over one project only.
-    #[error("The workflow belongs to another project")]
-    OfAnotherProject,
-    /// The project is not of the workspace of the workflow.
-    #[error("The project belongs to another workspace")]
-    OfAnotherWorkspace,
-    /// The worktree is not a place of the project.
-    #[error("The worktree belongs to another project")]
-    WorktreeOfAnother,
-    /// The project was put away.
-    #[error("The project is archived")]
-    Archived,
     /// The workflow was changed since the user has seen its price.
     #[error("The workflow can cost {0:.2} USD by now, which nobody has agreed to")]
     Dearer(f64),
-    /// A workflow runs once at a time in a project.
-    #[error("The workflow is running already")]
+    /// A workflow runs once at a time in a folder.
+    #[error("The workflow is running in this folder already")]
     Running,
     /// The application would not wait for it.
     #[error("Aigent is ending")]
@@ -93,9 +84,6 @@ pub enum Error {
     /// The schemas cannot be read.
     #[error(transparent)]
     Record(#[from] record::Error),
-    /// The project cannot be found.
-    #[error(transparent)]
-    Project(#[from] project::Error),
     /// The worktree cannot be found.
     #[error(transparent)]
     Worktree(#[from] worktree::Error),
@@ -116,7 +104,6 @@ impl diagnostics::Failure for Error {
     fn is_refusal(&self) -> bool {
         match self {
             Self::Record(error) => error.is_refusal(),
-            Self::Project(error) => error.is_refusal(),
             Self::Worktree(error) => error.is_refusal(),
             Self::Workspace(error) => error.is_refusal(),
             Self::Database(_) => false,

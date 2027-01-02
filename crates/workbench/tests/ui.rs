@@ -17,6 +17,8 @@ mod claude;
 mod conversations;
 #[path = "ui/journeys.rs"]
 mod journeys;
+#[path = "ui/page_tree.rs"]
+mod page_tree;
 #[path = "ui/pages.rs"]
 mod pages;
 #[path = "ui/projects.rs"]
@@ -52,9 +54,9 @@ use gpui_kit::{
     Render, ScrollDelta, SharedString, TestAppContext, VisualTestContext,
     WindowBounds, WindowOptions, point, px,
 };
-use page::{Page, Scope};
+use page::{Page, Scope, Source as _};
 use search::{Contents, Names, Query, State};
-use thread::{Conversations, Mode, Place, ThreadId, ThreadStatus, Threads};
+use thread::{Conversations, Mode, ThreadId, ThreadStatus, Threads};
 use window::{Layout, Panel, Parts, TabKind, View, WindowPlace, WindowState};
 use workbench::Workbench;
 use workbench::actions::{
@@ -62,6 +64,7 @@ use workbench::actions::{
 };
 use workflow::WorkflowId;
 use workspace::Workspace;
+use worktree::Worktree;
 
 struct Test<B = FakeWorld> {
     capture: Capture,
@@ -172,6 +175,13 @@ impl<B> Test<B> {
             }
             cx.run_until_parked();
         }
+    }
+
+    /// Only an active window tells where the focus goes, and the one of a user is active.
+    fn activate(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.activate_window())
+            .unwrap();
+        self.draw(cx);
     }
 
     fn draw(&self, cx: &mut TestAppContext) {
@@ -307,6 +317,16 @@ impl<B> Test<B> {
         self.draw(&mut cx);
     }
 
+    /// The menu of what has this text.
+    fn right_click_label(&self, label: &str, cx: &mut TestAppContext) {
+        let mut cx = VisualTestContext::from_window(self.window, cx);
+        let found = cx.update(|window, _| window.find_by_label(label).bounds());
+        let (place, button) = (found.center(), gpui_kit::MouseButton::Right);
+        cx.simulate_mouse_down(place, button, Modifiers::default());
+        cx.simulate_mouse_up(place, button, Modifiers::default());
+        self.draw(&mut cx);
+    }
+
     /// How many elements with this text are drawn, items of an open menu too.
     fn count_label(&self, label: &str, cx: &mut TestAppContext) -> usize {
         cx.update_window(self.window, |_, window, _| {
@@ -428,6 +448,28 @@ impl<B> Test<B> {
         format!("workspace-tab-{}", workspace.id).into()
     }
 
+    /// The menu of the tab of the workspace with this name.
+    fn open_tab_menu(&self, name: &str, cx: &mut TestAppContext) {
+        let tab = self.workspace_tab(name, cx);
+        cx.update_window(self.window, |_, window, cx| window.right_click(tab, cx))
+            .unwrap();
+        self.draw(cx);
+    }
+
+    /// Clicks on an item in the menu of the plus behind the workspaces.
+    fn add_from_menu(&self, label: &str, cx: &mut TestAppContext) {
+        self.click("add-workspace", cx);
+        self.click_label(label, cx);
+    }
+
+    /// Opens a worktree of the repository in sight from that menu.
+    fn open_first_worktree(&self, cx: &mut TestAppContext) -> Worktree {
+        let worktree =
+            self.read_with(cx, |state, cx| state.worktrees(cx).items()[0].clone());
+        self.add_from_menu(&worktree.name, cx);
+        worktree
+    }
+
     fn shown_workspace(&self, cx: &TestAppContext) -> String {
         self.read(cx, |state| state.workspace.clone().unwrap().name)
     }
@@ -487,7 +529,7 @@ fn talk<R>(
 #[gpui_kit::test]
 fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
     let test = open("ui-pages", 0, cx);
-    for index in 0..5 {
+    for index in 0..6 {
         test.act(cx, |state, cx| {
             let workspace = state.workspaces(cx).items()[index].clone();
             state.select_workspace(workspace, cx);
@@ -498,7 +540,6 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
             Panel::Changes,
             Panel::Pages,
             Panel::Workflows,
-            Panel::Main,
         ] {
             test.act(cx, |state, cx| state.open_panel(panel, cx));
         }
@@ -512,10 +553,11 @@ fn every_page_of_every_workspace_is_drawn(cx: &mut TestAppContext) {
                 )
             });
         for project in projects {
-            test.act(cx, |state, cx| state.open_project(project.id, cx));
-            test.act(cx, |state, cx| {
-                state.open_panel(Panel::ProjectPages, cx);
-            });
+            let scope = Scope::Project(project.id);
+            for page in test.world.search(&scope, "").unwrap() {
+                let scope = scope.clone();
+                test.act(cx, |state, cx| state.open_page(scope, page, cx));
+            }
         }
         // The palette opens the archived ones, so they have to draw too. One is enough.
         let archived = threads.iter().find(|it| it.archived).cloned();
@@ -561,19 +603,22 @@ fn project_is_created_through_the_form(cx: &mut TestAppContext) {
     let window = test.window;
     let state = test.state.clone();
     cx.update_window(window, |_, window, cx| {
-        project_view::new_project(state, window, cx);
+        sidebar::new_project(state, window, cx);
     })
     .unwrap();
     test.draw(cx);
 
     // An empty name is refused and the form stays open.
     test.click("submit-form", cx);
-    assert_eq!(test.read(cx, |state| state.project.clone()), None);
+    assert_eq!(test.count("submit-form", cx), 1);
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
     test.write("Returns", cx);
     test.click("submit-form", cx);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.current_project(cx).unwrap().name, "Returns");
-        assert_eq!(state.view, View::Project);
+        let (scope, _) = state.page_in_sight().unwrap();
+        let projects = state.projects(cx).items();
+        let project = projects.iter().find(|it| it.name == "Returns").unwrap();
+        assert_eq!(*scope, Scope::Project(project.id.clone()));
     });
     // In a test the library warns that it has no icons and no font, those warnings do not belong
     // here.
@@ -602,8 +647,6 @@ fn failed_threads_are_loaded_by_retry(cx: &mut TestAppContext) {
 fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
     let test = open("ui-run", 0, cx);
     test.act(cx, |state, cx| {
-        let research = state.projects(cx).items()[2].id.clone();
-        state.open_project(research, cx);
         state.open_workflow(WorkflowId::new("statics"), cx);
     });
     let start = |cx: &mut TestAppContext| {
@@ -627,12 +670,9 @@ fn workflow_is_started_and_stopped_by_its_buttons(cx: &mut TestAppContext) {
 fn thread_that_cannot_be_archived_says_so(cx: &mut TestAppContext) {
     let test = open("ui-archive", 0, cx);
     let thread = test.read_with(cx, |state, cx| {
-        let threads = state.placed_threads(cx);
-        let threads = threads.ready().unwrap().iter();
-        let locked = threads.clone().find(|(it, _)| it.title.contains("locked"));
-        let (thread, place) = locked.unwrap();
-        assert_eq!(*place, Place::Workspace);
-        thread.id.clone()
+        let mut threads = state.thread_list(cx).unwrap().items().iter();
+        let locked = threads.find(|it| it.title.contains("locked"));
+        locked.unwrap().id.clone()
     });
     test.act(cx, |state, cx| state.open_thread(thread.clone(), cx));
     test.click("archive-thread", cx);
@@ -700,12 +740,37 @@ fn the_keys_hold_after_the_panel_with_the_focus_is_closed(cx: &mut TestAppContex
     test.capture.expect_errors(&[]);
 }
 
+/// The dialog gives the focus back to an editor that is out of sight by then.
+#[gpui_kit::test]
+fn the_keys_hold_in_a_worktree_that_a_form_has_made(cx: &mut TestAppContext) {
+    let test = open("ui-form-focus", 0, cx);
+    test.activate(cx);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    test.write("mine ", cx);
+    for (branch, pause) in [("one", 0), ("two", 50), ("three", 1000)] {
+        test.add_from_menu("New worktree…", cx);
+        test.write(branch, cx);
+        test.click("submit-form", cx);
+        assert_eq!(test.shown_workspace(cx), branch);
+        cx.executor().advance_clock(Duration::from_millis(pause));
+        test.draw(cx);
+        test.press("cmd-p", cx);
+        assert_eq!(test.count("palette", cx), 1, "{branch}");
+        test.press("escape", cx);
+        test.act(cx, |state, cx| {
+            let first = state.workspaces(cx).items()[0].clone();
+            state.select_workspace(first, cx);
+        });
+        test.click_center_tab(1, cx);
+    }
+    test.capture.expect_errors(&[]);
+}
+
 #[gpui_kit::test]
 fn waiting_thread_goes_on_after_yes(cx: &mut TestAppContext) {
     let test = open("ui-permission", 0, cx);
-    let worktree =
-        test.read_with(cx, |state, cx| state.worktrees(cx).items()[0].id.clone());
-    test.act(cx, |state, cx| state.open_worktree(worktree, cx));
+    let acp = test.thread("crate acp", cx);
+    test.act(cx, |state, cx| state.open_thread(acp, cx));
     let chat = |cx: &TestAppContext| {
         test.read_with(cx, |state, cx| {
             state.conversation(cx).unwrap().chat.clone().unwrap()
@@ -740,22 +805,74 @@ fn pages_begin_with_the_overview(cx: &mut TestAppContext) {
         is_folder: false,
     };
     test.act(cx, |state, cx| state.open_page(scope, page, cx));
-    // A page that is being read stays, the first row leads to the overview.
+    // The panel leaves the center as it is, the first row leads to the overview.
     test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
     assert!(test.read(cx, |state| matches!(state.view, View::Page { .. })));
     test.click("home", cx);
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+    test.capture.expect_errors(&[]);
+}
 
-    test.act(cx, window::WindowState::open_problems);
-    test.act(cx, |state, cx| state.open_panel(Panel::Pages, cx));
-    assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
+#[gpui_kit::test]
+fn the_icons_of_the_rail_switch_and_hide_the_panel(cx: &mut TestAppContext) {
+    const ICONS: [&str; 5] = ["Explorer", "Search", "Changes", "Pages", "Workflows"];
+    let test = open("ui-rail", AT_REST, cx);
+    test.activate(cx);
+    test.act(cx, |state, cx| state.open_file("README.md".into(), cx));
+    let center = |cx: &TestAppContext| {
+        test.read(cx, |state| {
+            (state.view.clone(), state.tab, state.tabs.clone())
+        })
+    };
+    let before = center(cx);
+    let shown = |cx: &mut TestAppContext| {
+        for icon in ICONS {
+            assert_eq!(test.count(icon, cx), 1, "{icon}");
+        }
+        let panel = test.look(cx, WindowState::shown_panel);
+        assert_eq!(test.count("panel", cx), usize::from(panel.is_some()));
+        assert_eq!(center(cx), before);
+        panel
+    };
+    assert_eq!(shown(cx), Some(Panel::FileExplorer));
+    for (icon, panel) in ICONS.into_iter().zip([
+        Panel::FileExplorer,
+        Panel::Search,
+        Panel::Changes,
+        Panel::Pages,
+        Panel::Workflows,
+    ]) {
+        if shown(cx) != Some(panel) {
+            test.click(icon, cx);
+        }
+        assert_eq!(shown(cx), Some(panel));
+        test.click(icon, cx);
+        assert_eq!(shown(cx), None, "the second click on {icon}");
+        test.click(icon, cx);
+        assert_eq!(shown(cx), Some(panel));
+    }
 
-    let project =
-        test.read_with(cx, |state, cx| state.projects(cx).items()[0].id.clone());
-    test.act(cx, |state, cx| state.open_project(project, cx));
-    test.act(cx, window::WindowState::open_problems);
-    test.act(cx, |state, cx| state.open_panel(Panel::ProjectPages, cx));
-    assert_eq!(test.read(cx, |state| state.view.clone()), View::Project);
+    // The key and the button hide what is open and bring it back.
+    for _ in 0..2 {
+        test.press("cmd-b", cx);
+        assert_eq!(shown(cx), None);
+        test.click("toggle-sidebar", cx);
+        assert_eq!(shown(cx), Some(Panel::Workflows));
+    }
+    // The keys hold also when what had the focus has gone with its panel.
+    test.press("cmd-shift-f", cx);
+    for expected in [None, Some(Panel::Search)] {
+        test.press("cmd-b", cx);
+        assert_eq!(shown(cx), expected);
+    }
+    test.click("Changes", cx);
+    // An icon of a hidden sidebar opens its own panel.
+    test.press("cmd-b", cx);
+    test.click("Search", cx);
+    assert_eq!(shown(cx), Some(Panel::Search));
+    // No place has been asked for.
+    assert_eq!(test.count("References", cx), 0);
+    test.expect_rest(cx);
     test.capture.expect_errors(&[]);
 }
 
@@ -769,9 +886,7 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
         test.thread("crate acp", cx),
         test.thread("Mermaid", cx),
     );
-    // The sidebar no longer shows threads, each thread of the workspace that is not archived has a
-    // tab.
-    assert_eq!(test.count("new-project", cx), 1);
+    // Each thread of the workspace that is not archived has a tab.
     let tabs = test.read_with(cx, |state, cx| state.thread_tabs(cx).len());
     assert!(tabs > 3);
     for thread in [&mdx, &waiting, &working] {
@@ -785,8 +900,6 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
         Some(mdx.clone())
     );
     assert_eq!(test.count("thread-panel", cx), 1);
-    // A thread without a project has only its name in the header.
-    assert_eq!(test.count("thread-project", cx), 0);
     // The page in the center stayed.
     assert_eq!(test.read(cx, |state| state.view.clone()), View::Overview);
     assert_eq!(test.count("page-tab", cx), 1);
@@ -795,14 +908,17 @@ fn thread_tab_opens_the_panel_and_the_second_click_closes_it(
     assert!(!test.read(cx, |state| state.is_thread_open));
     assert_eq!(test.count("thread-panel", cx), 0);
 
-    // A thread in a worktree of a project shows the project before the name.
     test.act(cx, |state, cx| state.open_thread(waiting.clone(), cx));
-    assert_eq!(test.count("thread-project", cx), 1);
     test.click("close-thread-panel", cx);
     assert_eq!(test.count("thread-panel", cx), 0);
 
     // Only a thread that does not work and asks nothing can be archived from its tab.
+    assert_eq!(test.count(tab_id("thread-tab", &waiting), cx), 1);
     assert_eq!(test.count(tab_id("archive-tab", &waiting), cx), 0);
+    // It is in the tab of its worktree, which the click has opened.
+    assert_eq!(test.shown_workspace(cx), "remove-acp");
+    test.click(test.workspace_tab("aigent", cx), cx);
+    assert_eq!(test.count(tab_id("thread-tab", &waiting), cx), 0);
     assert_eq!(test.count(tab_id("archive-tab", &working), cx), 0);
     test.click(tab_id("archive-tab", &mdx), cx);
     assert!(test.read_with(cx, |state, cx| {
@@ -842,9 +958,9 @@ fn the_open_tab_stays_whole_when_its_row_changes(cx: &mut TestAppContext) {
     let test = open("ui-thread-strip-changes", 0, cx);
     test.resize(1440., 900., cx);
     let oldest = test.read_with(cx, |state, cx| state.thread_tabs(cx)[0].id.clone());
-    let working = test.thread("Mermaid", cx);
-    test.act(cx, |state, cx| state.open_thread(working.clone(), cx));
-    assert!(test.is_tab_whole(&working, cx), "the branch pushed it out");
+    let last = test.thread("Obnovení", cx);
+    test.act(cx, |state, cx| state.open_thread(last.clone(), cx));
+    assert!(test.is_tab_whole(&last, cx), "the branch pushed it out");
 
     test.click("new-thread", cx);
     let new = test.read(cx, |state| state.shown_thread().cloned());
@@ -979,9 +1095,14 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.write(":rewrite to gpui", cx);
     test.press("enter", cx);
     test.read_with(cx, |state, cx| {
-        assert_eq!(state.current_project(cx).unwrap().name, "Rewrite to GPUI");
-        assert_eq!((&state.view, state.tab), (&View::Project, None));
+        // The center stays, the project is unfolded in the panel.
+        assert_eq!(
+            state.active_tab().unwrap().path,
+            "crates/mermaid/src/theme.rs"
+        );
+        assert_eq!(state.shown_panel(cx), Some(Panel::Pages));
     });
+    assert_eq!(test.count_label("No pages", cx), 1);
 
     // `/` runs a task of the Taskfile in the terminal.
     test.run(OpenPalette, cx);
@@ -990,7 +1111,6 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     assert_eq!(test.count_label("task build", cx), 1);
 
     // `#` searches for a text and opens the file on the line of the match.
-    test.act(cx, |state, cx| state.select_root(None, cx));
     test.run(OpenPalette, cx);
     test.write("#ThemeSelection", cx);
     test.wait_for_search(cx);
@@ -1012,12 +1132,10 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.press("down", cx);
     test.press("enter", cx);
     assert!(is_open(cx));
-    // Meanwhile the jump to a project has expanded the sidebar.
-    assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
-    test.write("sidebar toggle", cx);
+    test.write("show problems", cx);
     test.press("enter", cx);
     assert!(!is_open(cx));
-    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
+    assert_eq!(test.read(cx, |state| state.view.clone()), View::Problems);
 
     // Escape first erases the text after the prefix, the second time it closes the palette.
     test.run(OpenCommands, cx);
@@ -1027,8 +1145,9 @@ fn palette_chooses_its_mode_by_the_first_character(cx: &mut TestAppContext) {
     test.press("escape", cx);
     assert!(!is_open(cx));
     // The keys of the window hold after the palette is closed too.
-    test.press("cmd-b", cx);
     assert!(!test.read(cx, |state| state.is_sidebar_collapsed));
+    test.press("cmd-b", cx);
+    assert!(test.read(cx, |state| state.is_sidebar_collapsed));
     test.capture.expect_errors(&[]);
 }
 
@@ -1189,6 +1308,8 @@ fn palette_goes_to_a_place_in_a_file_and_begins_with_the_last_files(
     // One that was closed is there too.
     test.run(CloseTab, cx);
     test.run(CloseTab, cx);
+    // The tree of files has it as well.
+    test.press("cmd-b", cx);
     test.run(OpenPalette, cx);
     assert_eq!(test.count_label("README.md", cx), 1);
     test.press("escape", cx);
@@ -1228,44 +1349,53 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
         let names = test.workspaces(cx).into_iter().map(|it| it.name);
         names.collect::<Vec<_>>().join(" ")
     };
-    let open_menu = |name: &str, cx: &mut TestAppContext| {
-        let tab = test.workspace_tab(name, cx);
-        cx.update_window(test.window, |_, window, cx| window.right_click(tab, cx))
-            .unwrap();
-        test.draw(cx);
-    };
     let choose = |name: &str, label: &str, cx: &mut TestAppContext| {
-        open_menu(name, cx);
+        test.open_tab_menu(name, cx);
         test.click_label(label, cx);
     };
-    test.click("add-workspace", cx);
+    test.add_from_menu("Open folder…", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
     test.draw(cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui shop");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork gpui chat-scroll shop"
+    );
     // The new one is selected and is the last, so it cannot go to the right.
     assert_eq!(test.shown_workspace(cx), "shop");
-    open_menu("shop", cx);
+    test.open_tab_menu("shop", cx);
     assert_eq!(test.count_label("Move right", cx), 0);
     test.press("escape", cx);
     choose("shop", "Move left", cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork shop gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork shop gpui chat-scroll"
+    );
     // The menu is of its own tab, also when another one is selected, and does not select it.
     test.click(test.workspace_tab("gpui", cx), cx);
-    open_menu("aigent", cx);
+    test.open_tab_menu("aigent", cx);
     assert_eq!(test.count_label("Move left", cx), 0);
     test.press("escape", cx);
     choose("shop", "Rename…", cx);
     test.press("cmd-a", cx);
     test.write("Shop", cx);
     test.click("submit-form", cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork Shop gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork Shop gpui chat-scroll"
+    );
     choose("zed-fork", "Move right", cx);
-    assert_eq!(names(cx), "aigent builders phpilot Shop zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot Shop zed-fork gpui chat-scroll"
+    );
     choose("zed-fork", "Move left", cx);
     choose("Shop", "Remove from the list", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
     test.click(test.workspace_tab("aigent", cx), cx);
-    assert_eq!(names(cx), "aigent builders phpilot zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "aigent builders phpilot zed-fork gpui chat-scroll"
+    );
 
     let run = |command: &str, cx: &mut TestAppContext| {
         test.run(OpenCommands, cx);
@@ -1273,7 +1403,10 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
         test.press("enter", cx);
     };
     run("move workspace right", cx);
-    assert_eq!(names(cx), "builders aigent phpilot zed-fork gpui");
+    assert_eq!(
+        names(cx),
+        "builders aigent phpilot zed-fork gpui chat-scroll"
+    );
     run("move workspace left", cx);
     run("add workspace", cx);
     cx.simulate_path_prompt_response(|_| Some(vec!["/code/shop".into()]));
@@ -1282,7 +1415,7 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
     test.press("cmd-a", cx);
     test.write("Shop", cx);
     test.press("enter", cx);
-    assert!(names(cx).ends_with("gpui Shop"));
+    assert!(names(cx).ends_with("gpui chat-scroll Shop"));
     run("go to workspace", cx);
     test.write("builders", cx);
     test.press("enter", cx);
@@ -1294,7 +1427,7 @@ fn workspaces_are_managed_from_their_tabs_and_the_palette(cx: &mut TestAppContex
     run("remove workspace", cx);
     assert!(names(cx).contains("builders"));
     test.click("end-threads", cx);
-    assert_eq!(names(cx), "aigent phpilot zed-fork gpui Shop");
+    assert_eq!(names(cx), "aigent phpilot zed-fork gpui chat-scroll Shop");
     test.capture.expect_errors(&[]);
 }
 
@@ -1354,14 +1487,21 @@ fn a_tab_of_a_workspace_says_what_its_threads_want(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn keys_go_around_the_workspaces_and_the_threads(cx: &mut TestAppContext) {
-    let test = open("ui-steps", 4, cx);
+    let test = open("ui-steps", 5, cx);
     test.press("cmd-alt-right", cx);
     assert_eq!(test.shown_workspace(cx), "aigent");
+    test.press("cmd-alt-left", cx);
+    assert_eq!(test.shown_workspace(cx), "chat-scroll");
     test.press("cmd-alt-left", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
     test.press("cmd-alt-left", cx);
     assert_eq!(test.shown_workspace(cx), "zed-fork");
 
+    // That of a worktree would open its tab.
+    let inside = test.thread("commit messages", cx);
+    test.click(tab_id("archive-tab", &inside), cx);
+    test.click("new-thread", cx);
+    test.click("close-thread-panel", cx);
     let tabs = test.read_with(cx, |state, cx| {
         let tabs = state.thread_tabs(cx).into_iter();
         tabs.map(|it| it.id.clone()).collect::<Vec<_>>()
@@ -1387,6 +1527,7 @@ fn keys_go_around_the_workspaces_and_the_threads(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), Some(1));
     test.press("cmd-alt-right", cx);
     assert_eq!(test.shown_workspace(cx), "gpui");
+    stop_threads(&test.world);
     test.expect_rest(cx);
 
     // With a single one there is nowhere to go.

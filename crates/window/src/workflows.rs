@@ -1,17 +1,17 @@
-//! What the window decides about workflows: which is open, over what it runs next, and what the user is
+//! What the window decides about workflows: which is open, where it runs next, and what the user is
 //! told of the runs.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, Task};
 use loadable::Loadable;
-use project::ProjectId;
 use serde_json::Value;
 use workflow::{
     BusyRun, Draft, Error, Event, NewRun, Run, RunId, State, Workflow, WorkflowId,
     Workflows,
 };
-use workspace::WorkspaceId;
+use workspace::{Workspace, WorkspaceId};
 use worktree::WorktreeId;
 
 use crate::data::{Desk, EditorTab, Leaving, TabKind, View};
@@ -76,7 +76,7 @@ impl WindowState {
 
     /// The window shows another workspace, with the run that was open there.
     pub(crate) fn show_workflows(&self, cx: &mut Context<Self>) {
-        let workspace = self.data.workspace.as_ref().map(|it| it.id.clone());
+        let workspace = self.data.workspace.as_ref().map(|it| it.owner().clone());
         let run = self.data.run.clone();
         if let Some(workflows) = &self.workflows {
             workflows.update(cx, |it, cx| {
@@ -123,11 +123,28 @@ impl WindowState {
         self.read_workflows(cx)?.open_id()
     }
 
-    /// The runs of the project, the newest first.
+    /// The runs of the workflow in all folders of the repository, the newest first.
     #[must_use]
-    pub fn runs_of<'a>(&self, project: &ProjectId, cx: &'a App) -> Vec<&'a Run> {
+    pub fn runs_of<'a>(&self, workflow: &WorkflowId, cx: &'a App) -> Vec<&'a Run> {
         let workflows = self.read_workflows(cx);
-        workflows.map_or_default(|it| it.runs_of(project))
+        workflows.map_or_default(|it| it.runs_of(workflow).collect())
+    }
+
+    /// Whether the run works in the folder of the tab in sight, where the next one would.
+    #[must_use]
+    pub fn is_run_here(&self, run: &Run) -> bool {
+        run.worktree == self.worktree_in_sight()
+    }
+
+    /// What of a run is said besides its workflow: its project when it is an old one, or its worktree.
+    #[must_use]
+    pub fn place_of_run(&self, run: &Run, cx: &App) -> Option<String> {
+        let project = run.project.as_ref();
+        let project = project.and_then(|it| self.find_project(it, cx));
+        project.map(|it| it.name.clone()).or_else(|| {
+            let folder = Path::new(run.worktree.as_ref()?.as_str());
+            Some(folder.file_name()?.to_string_lossy().into_owned())
+        })
     }
 
     /// One that goes on.
@@ -207,77 +224,25 @@ impl WindowState {
         self.changed(cx);
     }
 
-    /// Prepares a run over the project of the workflow, over that the user is in, or else over the first
-    /// one.
+    /// Shows the page with the last run in the folder of the tab, which is where the next one works.
     pub(crate) fn show_workflow(
         &mut self,
         workflow: WorkflowId,
         cx: &mut Context<Self>,
     ) {
-        let is_known = |id: &&ProjectId| {
-            self.find_project(id, cx).is_some_and(|it| !it.archived)
-        };
-        let of_workflow = self.find_workflow(&workflow, cx);
-        let of_workflow = of_workflow.and_then(|it| it.project.as_ref());
-        let project = of_workflow
-            .or(self.data.project.as_ref().filter(is_known))
-            .or(self.data.run_project.as_ref().filter(is_known))
-            .cloned()
-            .or_else(|| {
-                let mut projects = self.projects(cx).items().iter();
-                projects.find(|it| !it.archived).map(|it| it.id.clone())
-            });
-        if self.data.run_project != project {
-            self.data.run_worktree = None;
-            self.data.run_project = project;
-        }
+        let runs = self.runs_of(&workflow, cx).into_iter();
+        let mut runs = runs.filter(|it| !it.archived && self.is_run_here(it));
+        let last = runs.next().map(|it| it.id.clone());
         self.set_view(View::Workflow(workflow));
-        self.set_run(self.last_run(cx), cx);
-        if self.data.run_worktree.is_none() {
-            self.data.run_worktree = self.default_worktree(cx);
-        }
+        self.set_run(last, cx);
     }
 
-    /// The run of the open workflow over the selected project that is not archived.
-    fn last_run(&self, cx: &App) -> Option<RunId> {
-        let View::Workflow(workflow) = &self.data.view else {
-            return None;
-        };
-        let runs = self.runs_of(self.data.run_project.as_ref()?, cx);
-        let run = runs
-            .into_iter()
-            .find(|run| !run.archived && run.workflow.id == *workflow);
-        run.map(|run| run.id.clone())
-    }
-
-    fn default_worktree(&self, cx: &App) -> Option<WorktreeId> {
-        let worktrees = self.worktrees_of(self.data.run_project.as_ref()?, cx);
-        let worktree = worktrees.into_iter().find(|it| !it.missing);
-        worktree.map(|it| it.id.clone())
-    }
-
-    /// Says over which project the next run works.
-    pub fn select_run_project(
-        &mut self,
-        project: ProjectId,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("select project of the run", &project);
-        self.data.run_project = Some(project);
-        self.data.run_worktree = self.default_worktree(cx);
-        self.set_run(self.last_run(cx), cx);
-        self.changed(cx);
-    }
-
-    /// `None` is the main folder of the workspace.
-    pub fn select_run_worktree(
-        &mut self,
-        worktree: Option<WorktreeId>,
-        cx: &mut Context<Self>,
-    ) {
-        self.note("select worktree of the run", format!("{worktree:?}"));
-        self.data.run_worktree = worktree;
-        self.changed(cx);
+    /// That of the tab in sight, `None` is the main folder. One whose folder is missing is here too: a run there
+    /// is refused, it does not work elsewhere.
+    fn worktree_in_sight(&self) -> Option<WorktreeId> {
+        let workspace = self.data.workspace.as_ref();
+        let worktree = workspace.filter(|it| it.is_worktree())?;
+        Some(WorktreeId::new(worktree.cwd.to_string_lossy()))
     }
 
     /// Shows a run on the page of its workflow.
@@ -294,8 +259,6 @@ impl WindowState {
             return;
         };
         self.set_view(View::Workflow(run.workflow.id.clone()));
-        self.data.run_project = Some(run.project);
-        self.data.run_worktree = run.worktree;
         self.set_run(Some(id), cx);
         self.changed(cx);
     }
@@ -319,8 +282,8 @@ impl WindowState {
         cx.emit(StartAsked(workflow));
     }
 
-    /// Starts the workflow over the selected project and worktree. The user has agreed to pay
-    /// `max_cost_usd` for it. `None` when there is nothing to start it over.
+    /// Starts the workflow in the folder of the tab in sight. The user has agreed to pay `max_cost_usd` for it.
+    /// `None` when the window cannot run any.
     pub fn start_run(
         &mut self,
         workflow: WorkflowId,
@@ -330,8 +293,7 @@ impl WindowState {
     ) -> Option<Task<Result<RunId, Error>>> {
         let new = NewRun {
             workflow,
-            project: self.data.run_project.clone()?,
-            worktree: self.data.run_worktree.clone(),
+            worktree: self.worktree_in_sight(),
             input,
             max_cost_usd,
         };
@@ -346,7 +308,7 @@ impl WindowState {
         run: &Run,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.data.workspace.as_ref().map(|it| &it.id);
+        let shown = self.data.workspace.as_ref().map(Workspace::owner);
         let open = self.read_workflows(cx).and_then(Workflows::open_id);
         let is_in_sight = shown == Some(workspace)
             && self.data.view == View::Workflow(run.workflow.id.clone())
@@ -356,8 +318,7 @@ impl WindowState {
         let (level, title, message) = match run.failure() {
             Some((step, error)) => {
                 tracing::error!(
-                    target: "aigent::run", run = run.id.as_str(), project = run.project.as_str(),
-                    step = step.name, error, "the workflow {name} failed"
+                    target: "aigent::run", run = run.id.as_str(), step = step.name, error, "the workflow {name} failed"
                 );
                 let message = format!("{}: {error}", step.name);
                 (NoticeLevel::Error, format!("{name} failed"), message)
@@ -388,6 +349,7 @@ impl WindowState {
             }
         };
         if let Leaving::RemovedWorkspace(id) = leaving {
+            // All are of repositories, so those in a worktree go on when only its tab goes.
             runs.retain(|it| it.workspace == *id);
         }
         runs.retain(|it| !self.given_up_runs.contains(&it.run));
@@ -438,7 +400,7 @@ impl WindowState {
         else {
             return;
         };
-        let id = workspace.id.clone();
+        let id = workspace.owner().clone();
         let number = workflows.update(cx, |it, cx| begin(it, id, cx));
         let tab = EditorTab {
             cwd: workspace.cwd.clone(),
