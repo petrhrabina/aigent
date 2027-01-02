@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use buffer::BufferId;
@@ -202,16 +202,14 @@ fn leads_out(path: &Path, folder: &Path) -> bool {
         && !fs::without_links(path).starts_with(fs::without_links(folder))
 }
 
-/// The nearest folder above `path` that is there. On macOS a watched folder reports all that is
-/// below it, so none right under the root is taken, except the file's own.
+/// The folder to watch for a file that is to come: the nearest one above it that is there. The system
+/// reports everything below a watched folder, so the root and what lies right in it are too large, unless
+/// the file is to come directly there.
 fn folder_to_await_in(path: &Path) -> Option<&Path> {
-    let folder = path.ancestors().skip(1).find(|folder| folder.is_dir())?;
-    let is_own = path.parent() == Some(folder);
-    let depth = folder
-        .components()
-        .filter(|part| matches!(part, Component::Normal(_)))
-        .count();
-    (is_own || depth > 1).then_some(folder)
+    let own = path.parent()?;
+    let nearest = own.ancestors().find(|folder| folder.is_dir())?;
+    let is_large = nearest.parent().and_then(Path::parent).is_none();
+    (nearest == own || !is_large).then_some(nearest)
 }
 
 /// What of the open files can be another after a report of their folder: only what came, went or has
@@ -258,23 +256,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_that_is_gone_is_awaited_in_no_folder_right_under_the_root() {
-        let folder = tempfile::tempdir().unwrap();
-        let awaited = |path: &str| {
-            let path = folder.path().join(path);
-            let found = folder_to_await_in(&path).map(Path::to_path_buf);
-            (found, folder.path().to_path_buf())
-        };
-        let (found, there) = awaited("a.txt");
-        assert_eq!(found, Some(there));
-        let (found, there) = awaited("not/there/a.txt");
-        assert_eq!(found, Some(there));
-        let root = folder.path().ancestors().last().unwrap();
-        let far = root.join("lapce-not-there/deep/a.txt");
-        assert_eq!(folder_to_await_in(&far), None);
-        assert_eq!(folder_to_await_in(&root.join("a.txt")), Some(root));
-        let under_root = root.join("usr/lapce-not-there/a.txt");
-        assert_eq!(folder_to_await_in(&under_root), None);
+    fn a_file_is_awaited_in_the_nearest_folder_that_is_not_too_large() {
+        let held = tempfile::tempdir().unwrap();
+        let folder = held.path();
+        let of = |path: &Path| folder_to_await_in(path).map(Path::to_path_buf);
+        assert_eq!(of(&folder.join("a.txt")).as_deref(), Some(folder));
+        assert_eq!(of(&folder.join("b/c/a.txt")).as_deref(), Some(folder));
+
+        // Of the root and of what is right in it only for a file directly there.
+        for (path, expected) in [
+            ("/aigent-none/a.txt", None),
+            ("/usr/aigent-none/a.txt", None),
+            ("/aigent-none.txt", Some("/")),
+            ("/usr/aigent-none.txt", Some("/usr")),
+        ] {
+            let awaited = folder_to_await_in(Path::new(path));
+            assert_eq!(awaited, expected.map(Path::new), "{path}");
+        }
     }
 
     #[test]

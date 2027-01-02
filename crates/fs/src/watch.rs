@@ -44,7 +44,7 @@ type Heard = Box<dyn Fn(Report) + Send>;
 struct Subscriber {
     /// The path as it was given, which can go through a link.
     asked: PathBuf,
-    /// The canonical path, under which the reports come.
+    /// The same path without links. The system names it so in its reports.
     path: PathBuf,
     depth: Depth,
     /// `None` once it has unsubscribed. It is locked while a report is told.
@@ -73,21 +73,18 @@ impl Subscriber {
                 || path.parent() == Some(self.path.as_path()))
     }
 
-    /// The event with every path under this one named as it was asked for.
+    /// The event with the paths under [`path`](Self::path) named as the subscriber has asked. Others, such
+    /// as the other end of a move, stay.
     fn as_asked(&self, event: &Event) -> Event {
-        let mut event = event.clone();
-        for path in &mut event.paths {
-            match path.strip_prefix(&self.path) {
-                // A join with nothing would end the path in a separator.
-                Ok(rest) if rest.as_os_str().is_empty() => {
-                    path.clone_from(&self.asked);
-                }
-                Ok(rest) => *path = self.asked.join(rest),
-                // A path outside this one, as the other end of a rename, stays as it is.
-                Err(_) => {}
-            }
+        let named = |path: &PathBuf| match path.strip_prefix(&self.path) {
+            // Name by name: nothing below, joined as a whole, would add a separator.
+            Ok(below) => self.asked.iter().chain(below).collect(),
+            Err(_) => path.clone(),
+        };
+        Event {
+            paths: event.paths.iter().map(named).collect(),
+            ..event.clone()
         }
-        event
     }
 }
 
@@ -496,33 +493,53 @@ mod tests {
     }
 
     #[test]
-    fn a_report_names_the_path_each_watch_asked_for() {
-        let folder = tempfile::tempdir().unwrap();
-        let real = folder.path().join("real");
-        let linked = folder.path().join("linked");
-        crate::create_dir(&real).unwrap();
-        crate::write(real.join("a.txt"), "alpha").unwrap();
-        crate::symlink(&real, &linked).unwrap();
+    fn an_event_is_named_as_the_subscriber_has_asked() {
+        let subscriber = Subscriber {
+            asked: "/link".into(),
+            path: "/real/in".into(),
+            depth: Depth::All,
+            heard: Mutex::new(None),
+        };
+        let named = |path: &str| {
+            let kind = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+            let event = Event::new(kind).add_path(path.into());
+            let event = subscriber.as_asked(&event.add_path("/real/other".into()));
+            assert_eq!(event.kind, kind);
+            // As texts: a path is equal to the same one with a separator at its end.
+            event
+                .paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(named("/real/in"), ["/link", "/real/other"]);
+        assert_eq!(named("/real/in/b/c.txt"), ["/link/b/c.txt", "/real/other"]);
+        // Only its name begins the same.
+        assert_eq!(named("/real/inner"), ["/real/inner", "/real/other"]);
+    }
 
+    #[test]
+    fn each_subscriber_hears_of_a_file_under_its_own_name() {
+        let (_held, folder, file) = folder_with_file();
+        let link = folder.with_file_name("link");
+        crate::symlink(&folder, &link).unwrap();
+        let linked = link.join("a.txt");
         let (sender, told) = mpsc::channel();
         let watches = Watches::new().unwrap();
-        let _held = [
-            subscribe(&watches, &linked, Depth::All, 1, &sender),
-            subscribe(&watches, &real.join("a.txt"), Depth::Files, 2, &sender),
-            subscribe(&watches, &linked.join("a.txt"), Depth::Files, 3, &sender),
+        let _subscriptions = [
+            subscribe(&watches, &linked, Depth::Files, 1, &sender),
+            subscribe(&watches, &file, Depth::Files, 2, &sender),
+            subscribe(&watches, &link, Depth::All, 3, &sender),
         ];
-        crate::write(real.join("a.txt"), "beta").unwrap();
 
-        let mut waited_for = vec![
-            (1, linked.join("a.txt")),
-            (2, real.join("a.txt")),
-            (3, linked.join("a.txt")),
-        ];
-        while !waited_for.is_empty() {
-            let heard = told
-                .recv_timeout(LIMIT)
-                .unwrap_or_else(|_| panic!("no report of {waited_for:?}"));
-            waited_for.retain(|waited| *waited != heard);
+        crate::write(&file, "another").unwrap();
+        let mut awaited = vec![(1, linked.clone()), (2, file), (3, linked)];
+        let end = Instant::now() + LIMIT;
+        while !awaited.is_empty() {
+            let Ok(heard) = told.recv_timeout(end - Instant::now()) else {
+                panic!("nobody was told of {awaited:?}");
+            };
+            awaited.retain(|it| *it != heard);
         }
     }
 
