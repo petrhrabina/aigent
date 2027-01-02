@@ -2,15 +2,16 @@
 //! the answers to what it asks.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use anyhow::{Result, anyhow};
 use crossbeam_channel::{Receiver, Sender};
-use encoding::offset_utf16_to_utf8;
-use floem_editor_core::buffer::rope_text::{RopeText, RopeTextRef};
+use encoding::{byte_at, utf16_at};
 use floem_rope::Rope;
 use jsonrpc_lite::{Id, Params};
 use lsp_types::{
@@ -828,6 +829,65 @@ struct SpawnedLspInfo {
     resp: Option<ResponseSender>,
 }
 
+/// A line of a text in which places of UTF-16 are looked for from the start to the end. It goes on from the
+/// last one: a minified line has a great many of them.
+struct LineWalk<'a> {
+    /// Without its break.
+    line: Cow<'a, str>,
+    /// Where it starts in the whole text.
+    start: usize,
+    /// The last place, in the line.
+    byte: usize,
+    utf16: usize,
+}
+
+impl<'a> LineWalk<'a> {
+    /// `None` when the text has no such line.
+    fn of(text: &'a Rope, number: usize) -> Option<Self> {
+        let last = text.line_of_offset(text.len());
+        if number > last {
+            return None;
+        }
+        let start = text.offset_of_line(number);
+        let mut line = if number == last {
+            text.slice_to_cow(start..)
+        } else {
+            text.slice_to_cow(start..text.offset_of_line(number + 1))
+        };
+        if let Some(rest) = line.strip_suffix('\n') {
+            let end = rest.strip_suffix('\r').unwrap_or(rest).len();
+            line = match line {
+                Cow::Borrowed(line) => Cow::Borrowed(&line[..end]),
+                Cow::Owned(mut line) => {
+                    line.truncate(end);
+                    Cow::Owned(line)
+                }
+            };
+        }
+        Some(Self {
+            line,
+            start,
+            byte: 0,
+            utf16: 0,
+        })
+    }
+
+    /// The bytes of the whole text that `length` units from the unit `utf16` of the line have. They end
+    /// with the line.
+    fn range(&mut self, utf16: usize, length: usize) -> Range<usize> {
+        let rest = &self.line[self.byte..];
+        // The last place can be past the one it was asked for, when that was inside of a character.
+        let passed = byte_at(rest, utf16.saturating_sub(self.utf16));
+        self.utf16 += utf16_at(rest, passed);
+        self.byte += passed;
+        let end = self.byte + byte_at(&rest[passed..], length);
+        self.start + self.byte..self.start + end
+    }
+}
+
+/// The tokens of the server in bytes of the text. Each says its place from the one before it, so none comes
+/// before the last one. Those of an unknown kind and those without a text are left out. `None` when the server
+/// has no tokens.
 fn format_semantic_styles(
     text: &Rope,
     semantic_tokens_provider: Option<&SemanticTokensServerCapabilities>,
@@ -836,38 +896,32 @@ fn format_semantic_styles(
     let semantic_tokens_provider = semantic_tokens_provider?;
     let semantic_legends = semantic_tokens_legend(semantic_tokens_provider);
 
-    let text = RopeTextRef::new(text);
-    let mut highlights = Vec::new();
-    let mut line = 0;
-    let mut start = 0;
-    let mut last_start = 0;
-    for semantic_token in &tokens.data {
-        if semantic_token.delta_line > 0 {
-            line += semantic_token.delta_line as usize;
-            start = text.offset_of_line(line);
+    let mut coloured = Vec::with_capacity(tokens.data.len());
+    let (mut number, mut column) = (0, 0);
+    let mut line = LineWalk::of(text, number);
+    for token in &tokens.data {
+        if token.delta_line > 0 {
+            number += token.delta_line as usize;
+            column = 0;
+            line = LineWalk::of(text, number);
         }
-
-        let sub_text = text.char_indices_iter(start..);
-        start += offset_utf16_to_utf8(sub_text, semantic_token.delta_start as usize);
-
-        let sub_text = text.char_indices_iter(start..);
-        let end =
-            start + offset_utf16_to_utf8(sub_text, semantic_token.length as usize);
-
-        // A kind that the server has not named cannot be drawn.
-        let kind = semantic_legends
-            .token_types
-            .get(semantic_token.token_type as usize);
-        let (Some(kind), true) = (kind, start >= last_start) else {
-            continue;
+        column += token.delta_start as usize;
+        // The text has got shorter since the server saw it, and the next tokens are further still.
+        let Some(line) = &mut line else {
+            break;
         };
-        let kind = kind.as_str().to_string();
-        last_start = start;
-        let range = start..end;
-        highlights.push(Coloured { range, kind });
+        let kind = semantic_legends.token_types.get(token.token_type as usize);
+        let range = line.range(column, token.length as usize);
+        if let Some(kind) = kind
+            && !range.is_empty()
+        {
+            coloured.push(Coloured {
+                range,
+                kind: kind.as_str().to_string(),
+            });
+        }
     }
-
-    Some(highlights)
+    Some(coloured)
 }
 
 fn semantic_tokens_legend(
@@ -900,7 +954,89 @@ mod tests {
     use process::Environment;
     use serde_json::{Value, json};
 
-    use super::{PluginHostHandler, PluginServerRpcHandler, ServersRpc};
+    use super::*;
+
+    /// What is coloured of the text by tokens of (lines, units of UTF-16, length, kind). The server knows
+    /// the kinds 0 and 1.
+    fn coloured(text: &str, tokens: &[[u32; 4]]) -> Vec<(Range<usize>, String)> {
+        let provider = serde_json::from_value(json!({
+            "legend": { "tokenTypes": ["type", "enumMember"], "tokenModifiers": [] },
+        }))
+        .unwrap();
+        let data: Vec<_> = tokens
+            .iter()
+            .flat_map(|[line, start, length, kind]| {
+                [*line, *start, *length, *kind, 0]
+            })
+            .collect();
+        let tokens = serde_json::from_value(json!({ "data": data })).unwrap();
+        let text = Rope::from(text);
+        format_semantic_styles(&text, Some(&provider), &tokens)
+            .unwrap()
+            .into_iter()
+            .map(|it| (it.range, it.kind))
+            .collect()
+    }
+
+    #[test]
+    fn a_token_is_placed_from_the_one_before_it() {
+        let text = "ab 😀 cd\r\n\n  éf gh";
+        let (a_type, member) = ("type".to_string(), "enumMember".to_string());
+        assert_eq!(
+            coloured(
+                text,
+                &[[0, 0, 2, 0], [0, 6, 2, 1], [2, 2, 2, 0], [0, 3, 2, 1]]
+            ),
+            [
+                (0..2, a_type.clone()),
+                (8..10, member.clone()),
+                (15..18, a_type.clone()),
+                (19..21, member.clone()),
+            ]
+        );
+        // One of an unknown kind is left out, and the next one is placed from it.
+        assert_eq!(
+            coloured(text, &[[0, 3, 2, 7], [0, 3, 2, 0]]),
+            [(8..10, a_type.clone())]
+        );
+        // A place inside of the smile is its end, and the next one is still counted from it.
+        assert_eq!(
+            coloured(text, &[[0, 4, 2, 0], [0, 0, 2, 0], [0, 2, 2, 1]]),
+            [(7..9, a_type.clone()), (7..9, a_type), (8..10, member)]
+        );
+    }
+
+    #[test]
+    fn a_token_that_is_not_in_the_text_does_no_harm() {
+        let a_type = "type".to_string();
+        // Too long a token ends with its line, before the break. One past that end has nothing to colour.
+        let text = "ab cd\r\nef";
+        assert_eq!(
+            coloured(text, &[[0, 3, 90, 0], [0, 50, 2, 0], [1, 1, u32::MAX, 0]]),
+            [(3..5, a_type.clone()), (8..9, a_type.clone())]
+        );
+        // The text has no such line any more.
+        assert_eq!(
+            coloured(
+                text,
+                &[[0, 0, 2, 0], [2, 0, 2, 0], [u32::MAX, u32::MAX, 1, 0]]
+            ),
+            [(0..2, a_type)]
+        );
+        assert_eq!(coloured("", &[[0, 0, 1, 0], [1, 0, 1, 0]]), []);
+    }
+
+    /// Going over the line from its start for each token would take minutes.
+    #[test]
+    fn a_long_line_with_many_tokens_is_walked_once() {
+        let count = 200_000;
+        let text = "é = 1".repeat(count);
+        let mut tokens = vec![[0, 5, 1, 0]; count];
+        tokens[0][1] = 0;
+        let coloured = coloured(&text, &tokens);
+        assert_eq!(coloured.len(), count);
+        assert_eq!(coloured[count - 1].0, text.len() - 6..text.len() - 4);
+    }
 
     /// The files are the server's own by the protocol, when it names none.
     #[test]

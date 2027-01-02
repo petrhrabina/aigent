@@ -6,8 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use encoding::rope_text_pos::RopeTextPosition;
-use floem_editor_core::buffer::rope_text::RopeTextRef;
 use floem_rope::Rope;
 use futures::channel::oneshot;
 use lsp_types::{Diagnostic, FormattingOptions, GotoDefinitionResponse, Position};
@@ -19,7 +17,7 @@ use crate::{
     Completions, CopyEnded, Definition, Error, FilesEdit, Highlight, Hint, Hover,
     Indent, LanguageServers, PluginId, Relation, RenameTarget, RpcError, ServerItem,
     Signatures, Symbol, TextChange, Utf16Position, ids::RequestId,
-    requests::ServersRpc, told,
+    place::position_of, requests::ServersRpc, told,
 };
 
 /// How far a question is.
@@ -457,7 +455,7 @@ impl LanguageServers for LocalQuestions {
         let path = self.path.clone();
         self.ask_servers(
             move |servers, text, reply| {
-                let end = RopeTextRef::new(text).offset_to_position(text.len());
+                let end = position_of(text, text.len());
                 let whole = lsp_types::Range::new(Position::new(0, 0), end);
                 servers.get_inlay_hints(&path, whole, move |_, it| reply.end(it));
             },

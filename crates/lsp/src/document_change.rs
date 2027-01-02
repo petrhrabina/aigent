@@ -2,12 +2,12 @@
 
 use std::sync::OnceLock;
 
-use encoding::rope_text_pos::RopeTextPosition;
-use floem_editor_core::buffer::rope_text::RopeTextRef;
 use floem_rope::{Rope, RopeDelta};
 use lsp_types::{
     Range, TextDocumentContentChangeEvent, VersionedTextDocumentIdentifier,
 };
+
+use crate::place::position_of;
 
 /// It goes to every server of the document. What a kind of server is sent is made only once, by the
 /// first one that needs it.
@@ -81,10 +81,9 @@ fn parts_of(
         {
             return None;
         }
-        let places = RopeTextRef::new(&text);
         let range = Range {
-            start: places.offset_to_position(start),
-            end: places.offset_to_position(end),
+            start: position_of(&text, start),
+            end: position_of(&text, end),
         };
         text = delta.apply(&text);
         parts.push(TextDocumentContentChangeEvent {

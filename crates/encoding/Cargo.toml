@@ -1,6 +1,6 @@
 [package]
 name         = "encoding"
-description  = "Offsets between UTF-8 and UTF-16, and the positions of the language server protocol"
+description  = "Places in a text, counted in UTF-8 and in UTF-16"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -11,10 +11,6 @@ publish      = { workspace = true }
 [lib]
 name = "encoding"
 path = "src/encoding.rs"
-
-[dependencies]
-lsp-types         = { workspace = true }
-floem-editor-core = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
