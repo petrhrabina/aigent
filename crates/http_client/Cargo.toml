@@ -1,6 +1,6 @@
 [package]
 name         = "http_client"
-description  = "The requests Lapce makes over the network, and the switch that turns them off"
+description  = "The requests that Aigent sends over the network"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }

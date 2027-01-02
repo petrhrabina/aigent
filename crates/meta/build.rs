@@ -1,3 +1,6 @@
+//! Puts together the version and the target of this build for `src/meta.rs`. The version tells from
+//! which commit a build is, when somebody reports a problem of one that was never released.
+
 #![expect(
     clippy::disallowed_methods,
     reason = "a build script is no part of the application and has the environment of cargo"
@@ -6,132 +9,62 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
-use anyhow::Result;
+fn main() -> Result<(), String> {
+    println!("cargo::rerun-if-changed=build.rs");
 
-#[derive(Debug)]
-struct ReleaseInfo {
-    version: String,
-    #[expect(
-        dead_code,
-        reason = "only the line printed during the build reads it, by Debug"
-    )]
-    branch: String,
-}
-
-/// What the build script of `release_channel` hands over through its `links` key.
-const RELEASE_CHANNEL_BRANCH: &str = "DEP_RELEASE_CHANNEL_BRANCH";
-
-fn main() -> Result<()> {
-    println!("cargo:rerun-if-changed=build.rs");
-    // The version below names the commit, so run again when HEAD moves. A path that does not
-    // exist would make cargo run this script on every build, so name the file only when found.
-    if let Some(head) = git_head_file() {
-        println!("cargo:rerun-if-changed={}", head.display());
+    let target = given("TARGET")?;
+    let channel = given("DEP_RELEASE_CHANNEL_CHANNEL")?;
+    let mut version = given("CARGO_PKG_VERSION")?;
+    if channel != "Stable" {
+        let commit = commit().unwrap_or_else(|why| {
+            println!("cargo::warning=the version does not name the commit: {why}");
+            "unknown".to_owned()
+        });
+        version = format!("{version}+{channel}.{commit}");
     }
-    println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
-    println!("cargo:rerun-if-env-changed={RELEASE_CHANNEL_BRANCH}");
 
-    let release_info = get_info()?;
-
-    // Print info to terminal during compilation
-    println!("cargo::warning=Compiling meta: {release_info:?}");
-
-    let meta_file = Path::new(&env::var("OUT_DIR")?).join("meta.rs");
-
-    let ReleaseInfo { version, .. } = release_info;
-    let target = env::var("TARGET")?;
-
-    #[rustfmt::skip]
-    let meta = format!(r#"
-        pub const VERSION: &str = "{version}";
-        pub const TARGET: &str = "{target}";
-    "#);
-
-    fs::write(meta_file, meta)?;
-
-    Ok(())
+    let out = PathBuf::from(given("OUT_DIR")?).join("meta.rs");
+    let code = format!(
+        "/// The version, with the channel and the commit unless it is a stable one.\n\
+         pub const VERSION: &str = {version:?};\n\
+         /// The platform that this build is for.\n\
+         pub const TARGET: &str = {target:?};\n"
+    );
+    fs::write(&out, code).map_err(|err| format!("{}: {err}", out.display()))
 }
 
-/// The `HEAD` file of the checkout this crate is built in: `.git/HEAD` of the nearest directory
-/// above that has a `.git`, or, where `.git` is a file (a worktree or a submodule), `HEAD` in
-/// the git directory that file points to.
-fn git_head_file() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR")?);
-    let (dir, dot_git) = manifest_dir
-        .ancestors()
-        .map(|dir| (dir, dir.join(".git")))
-        .find(|(_, dot_git)| dot_git.exists())?;
-    let git_dir = if dot_git.is_dir() {
-        dot_git
-    } else {
-        let contents = match fs::read_to_string(&dot_git) {
-            Ok(contents) => contents,
-            Err(err) => {
-                println!(
-                    "cargo::warning=Failed to read {}, a new commit does not \
-                     rebuild meta: {err}",
-                    dot_git.display()
-                );
-                return None;
-            }
-        };
-        let pointed = contents.lines().next()?.strip_prefix("gitdir:")?.trim();
-        // A relative path is relative to the directory holding the `.git` file.
-        dir.join(pointed)
-    };
-    let head = git_dir.join("HEAD");
-    head.is_file().then_some(head)
+/// A variable that cargo promises to a build script.
+fn given(name: &str) -> Result<String, String> {
+    env::var(name).map_err(|err| format!("{name}: {err}"))
 }
 
-fn get_info() -> Result<ReleaseInfo> {
-    // CARGO_PKG_* are always available, even in build scripts
-    let cargo_tag = env!("CARGO_PKG_VERSION");
-
-    // Debug, Nightly or Stable, as the build script of `release_channel` decided.
-    let branch = env::var(RELEASE_CHANNEL_BRANCH)?;
-
-    let release_info = if branch == "Stable" {
-        ReleaseInfo {
-            version: cargo_tag.to_string(),
-            branch,
-        }
-    } else {
-        let tag = format!(
-            "{cargo_tag}+{branch}.{}",
-            get_head().unwrap_or("unknown".to_string())
-        );
-        ReleaseInfo {
-            version: tag,
-            branch,
-        }
-    };
-
-    Ok(release_info)
+/// The short hash of the current commit. Has this script run again once `HEAD` is on another branch.
+fn commit() -> Result<String, String> {
+    // In a worktree it is not in the `.git` of the checkout, so git is asked where it is.
+    let head = git(&["--path-format=absolute", "--git-path", "HEAD"])?;
+    // Cargo takes a file that is not there for changed, with every build.
+    if Path::new(&head).exists() {
+        println!("cargo::rerun-if-changed={head}");
+    }
+    git(&["--short", "HEAD"])
 }
 
-fn get_head() -> Option<String> {
-    let cmd = match std::process::Command::new("git")
-        .args(["show", "--pretty=format:%h", "--no-patch"])
+/// What `git rev-parse` says to the question. The error is one line, as a warning of cargo has to be.
+fn git(question: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("rev-parse")
+        .args(question)
         .output()
-    {
-        Ok(cmd) => cmd,
-        Err(err) => {
-            println!("cargo::warning=Failed to run git for the commit: {err}");
-            return None;
-        }
-    };
-    if !cmd.status.success() {
-        println!(
-            "cargo::warning=git did not tell the commit ({}): {}",
-            cmd.status,
-            String::from_utf8_lossy(&cmd.stderr).trim()
-        );
+        .map_err(|err| format!("git cannot be run: {err}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        return Err(format!("git has failed, {}: {said}", output.status));
     }
-
-    let commit = String::from_utf8_lossy(&cmd.stdout);
-    let commit = commit.trim();
-
-    Some(commit.to_string())
+    let answer = String::from_utf8(output.stdout)
+        .map_err(|err| format!("the answer of git is not a text: {err}"))?;
+    Ok(answer.trim_end().to_owned())
 }

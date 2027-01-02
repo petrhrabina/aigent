@@ -6362,7 +6362,6 @@ checksum = "778697f908ea1278253d99c23ad466c46a484f6d33655594240e47e1ed0de121"
 name = "meta"
 version = "0.4.6"
 dependencies = [
- "anyhow",
  "release_channel",
 ]
 

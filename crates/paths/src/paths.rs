@@ -294,24 +294,26 @@ mod tests {
         }
     }
 
-    /// Runs the ignored test `name` in a process of its own, as the home folder is one for the
-    /// whole process. `var` is its `AIGENT_HOME`, and `user` the folder of its user.
+    /// Runs the ignored test `name` in a process of its own, where `user` is the folder of the user and
+    /// `var` the value of `AIGENT_HOME`.
     fn in_child(name: &str, var: Option<&Path>, user: &Path) {
-        let mut child =
-            Environment::inherited().command(env::current_exe().unwrap());
+        let program = env::current_exe().unwrap();
+        let mut child = Environment::inherited().command(program);
         child
-            .args(["--exact", &format!("tests::{name}"), "--ignored"])
-            .env_remove(HOME_VAR)
+            .args(["--ignored", "--exact", &format!("tests::{name}")])
             .env(CHILD, "1")
             .env("HOME", user);
-        if let Some(var) = var {
-            child.env(HOME_VAR, var);
-        }
+        match var {
+            Some(dir) => child.env(HOME_VAR, dir),
+            None => child.env_remove(HOME_VAR),
+        };
         let output = child.output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let said = String::from_utf8_lossy(&output.stdout);
+        // With a wrong name no test runs, and that is a success too.
         assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{stdout}{}",
+            output.status.success() && said.contains(" 1 passed;"),
+            "{name} has not passed, {}:\n{said}\n{}",
+            output.status,
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -323,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run in a child process"]
+    #[ignore = "it needs a process of its own, another test starts it"]
     fn child_with_the_default() {
         if !is_child() {
             return;
@@ -348,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run in a child process"]
+    #[ignore = "it needs a process of its own, another test starts it"]
     fn child_with_the_variable() {
         if !is_child() {
             return;
@@ -366,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run in a child process"]
+    #[ignore = "it needs a process of its own, another test starts it"]
     fn child_with_a_set_folder() {
         if !is_child() {
             return;
