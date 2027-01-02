@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+tasks:
+  default:
+    desc: Lists the tasks of the hooks
+    summary: The hooks of Claude Code for this project, and the way of a plan to main.
+    silent: true
+    cmd: '{{.TASK_EXE}} --list --sort none'
+
+  install:
+    desc: Installs the packages of the hooks
+    summary: Without them Claude Code runs no hook. Skipped without a change.
+    run: once
+    sources: [package.json, bun.lock, packages/*/package.json]
+    generates: [node_modules/bun-types/package.json]
+    cmd: bun install --frozen-lockfile
+
+  check:
+    desc: Checks the types and tests of the hooks
+    summary: Also that .claude/settings.json has their current block. Skipped without a change.
+    deps: [install]
+    sources: [packages/**/*.ts, package.json, bun.lock, tsconfig.json, ../../.claude/settings.json]
+    cmds:
+      - bun check --all --strict
+      - bun test --silent
+
+  settings:
+    desc: Writes the hooks to .claude/settings.json
+    summary: After a change of the events of a hook. Only the block hooks is replaced.
+    deps: [install]
+    cmd: bun packages/cli/main.ts --settings

@@ -3,106 +3,118 @@
 version: '3'
 
 includes:
-  test: ./taskfiles/test.yml
-  crates: ./taskfiles/crates.yml
-  mac: ./taskfiles/mac.yml
-  checks: ./taskfiles/checks.yml
-  repo: ./taskfiles/repo.yml
-  ghostty: ./taskfiles/ghostty.yml
-  claude_agent:
-    taskfile: ./claude_agent
-    dir: ./claude_agent
-
-vars:
-  # Na Linuxu, kde běží CI, jde přeložit vše kromě crate app: ten volá Objective-C.
-  ALL_CRATES: --workspace{{if eq OS "linux"}} --exclude app{{end}}
-  # Překlad pro kontroly a testy: profil checks, všechny cíle včetně testů.
-  CHECKS_BUILD: --profile checks {{.ALL_CRATES}} --all-targets
-  APP_BUILD: --profile fastdev --package app --bin aigent
-  # Dokumentace všech našich crates, bez závislostí.
-  DOC_BUILD: --profile checks {{.ALL_CRATES}} --no-deps
-  # Nightly překladač, ve kterém je Miri. Pevný, aby výsledek nezávisel na dni.
-  MIRI_TOOLCHAIN: nightly-2026-11-17
-  MISSING_TOOL: 'Chybí nástroj pro tuhle úlohu: task repo:setup:tools'
+  ci:
+    taskfile: ./ci.taskfile.yml
+    flatten: true
+    excludes: [default]
+  sidecar:claude:
+    taskfile: ./sidecar/claude
+    dir: ./sidecar/claude
+  sidecar:hooks:
+    taskfile: ./sidecar/hooks
+    dir: ./sidecar/hooks
 
 env:
-  # Překladač přes sccache, když je nainstalovaný (brew install sccache): přeložené závislosti
-  # pak sdílejí všechny worktree. Prázdná hodnota znamená bez něj.
-  RUSTC_WRAPPER:
-    sh: command -v sccache || true
+  RUSTC_WRAPPER: { sh: command -v sccache || true }
 
 tasks:
   default:
-    desc: Vypíše úlohy v pořadí podle témat
-    summary: Výchozí úloha, když nezadáš název.
+    desc: Lists the tasks
+    summary: Those of this file are made of the steps in ci.taskfile.yml, each step can run on its own.
     silent: true
     cmd: '{{.TASK_EXE}} --list --sort none'
 
-  run:
-    desc: Přeloží a spustí Aigent
-    summary: |
-      Zkouška aplikace nad daty v ~/.aigent.
-      Jiná složka: AIGENT_HOME=/tmp/aigent task run
-    deps: [prepare]
-    cmd: cargo run {{.APP_BUILD}}
-
-  run:debug:
-    desc: Přeloží a spustí Aigent v profilu debugging
-    summary: |
-      Běh, ke kterému se připojí debugger.
-      Má vlastní sestavení, první překlad je celý.
-    deps: [prepare]
-    cmd: cargo run {{.APP_BUILD | replace "fastdev" "debugging"}}
-
-  build:
-    desc: Přeloží Aigent do target/fastdev, nespustí ho
-    summary: |
-      Připraví překlad pro task run předem.
-      Kontroly ani testy nepouští.
-    deps: [prepare]
-    cmd: cargo build {{.APP_BUILD}}
-
-  errors:
-    desc: Vypíše chyby posledního běhu Aigentu
-    summary: |
-      Celý záznam N-té od konce: task errors -- N
-      Deník chyb i logy běhů jsou v ~/.aigent/logs.
-      Log bez řádku „the run ended“ je po pádu.
-    cmd:
-      task: cargo-run
-      silent: true
-      vars: { PROGRAM: --package diagnostics --bin errors }
-
-  doc:
-    desc: Vyrobí web z komentářů v kódu a otevře ho
-    summary: |
-      Čtení dokumentace všech crates (rustdoc).
-      Odkazy v ní ověřuje checks:doc.
-    deps: [prepare]
+  setup:
+    desc: Prepares a new clone
+    summary: Once after cloning. Needs rustup, Bun and Homebrew.
     cmds:
-      - cargo doc {{.DOC_BUILD}}
-      - open target/doc/window/index.html
+      - task: git-hooks
+      - task: tools
 
-  preview:
-    desc: Nakreslí stránky okna do target/preview
+  dev:
+    desc: Builds Aigent for development and runs it
+    summary: The terminal library and the sidecar are built with it, when they have changed.
+    cmds:
+      - task: ghostty
+      - task: sidecar
+      - task: run
+
+  release:
+    desc: Builds the final Aigent and installs it
+    summary: Optimized, signed and put into /Applications. Only the user runs it.
+    cmds:
+      - task: ghostty
+      - task: sidecar
+      - task: bundle
+      - task: install
+
+  test:
+    desc: Runs chosen tests
     summary: |
-      Kontrola vzhledu bez otevření okna.
-      Jen některé: task preview -- thread
-      Velikost a písmo: -- thread 900x600 1.5
-    deps: [prepare]
-    cmd:
-      task: cargo-run
-      vars: { PROGRAM: --profile checks --package workbench --example preview }
+      By a part of the name: task test -- rename
+      Of one crate: task test -- -p language
+    cmds:
+      - task: ghostty
+      - task: sidecar
+      - { task: nextest, vars: { ARGS: '{{.CLI_ARGS}}' } }
 
-  # Co musí být na disku, než se workspace přeloží.
-  prepare:
-    run: once
-    deps: [claude_agent:build, ghostty:library]
-    internal: true
+  draft:
+    desc: Starts the work on an approved plan
+    summary: task draft PLAN=plan.md. The hook runs it by itself once the user approves the plan.
+    requires: { vars: [PLAN] }
+    cmd: { task: branch }
 
-  # Pustí program nebo příklad z workspace s argumenty z příkazové řádky.
-  cargo-run:
-    internal: true
-    requires:
-      vars: [PROGRAM]
-    cmd: cargo run --quiet {{.PROGRAM}} -- {{.CLI_ARGS}}
+  commit:
+    desc: Checks and commits a section of the plan
+    summary: |
+      After the last section it also pushes. A repair of an older section: task commit SECTION=2
+      Without a plan use git commit and then task push.
+    cmds:
+      - task: next-section
+      - task: format
+      - task: static
+      - task: clippy
+      - task: changed-tests
+      - task: section
+      - { task: publish, vars: { FLAG: --after-commit } }
+
+  push:
+    desc: Sends the finished branch on its way to main
+    summary: For work without a plan, and when the push after the last section has failed.
+    cmd: { task: publish }
+
+  static:
+    desc: Runs the cheap checks side by side
+    summary: The hook runs them before each commit. All of them finish, even when one fails.
+    deps: [structure, spelling, unused-deps, licenses, typescript, sidecar-version, xtask, github-scripts]
+    failfast: false
+
+  lint:
+    desc: Runs the checks that compile nothing
+    summary: The job Lint on GitHub. It repairs nothing, task format does.
+    cmds:
+      - { task: format, vars: { ARGS: --check } }
+      - task: static
+
+  merge:
+    desc: Runs all that GitHub checks before a merge
+    summary: To repeat a failed check run only its step, for example task clippy.
+    cmds:
+      - task: lint
+      - task: clippy
+      - task: doc-links
+      - task: window
+      - task: parts
+      - task: doc-examples
+
+  maintenance:
+    desc: Checks the project in depth, takes hours
+    summary: From time to time and before a release, on a free computer. Only the user runs it.
+    cmds:
+      - task: audit
+      - task: coupling
+      - task: sidecar:claude:checks:merge
+      - task: property
+      - task: coverage
+      - task: orphans
+      - task: speed

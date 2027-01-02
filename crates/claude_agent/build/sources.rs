@@ -9,10 +9,10 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-/// What `task claude_agent:build` writes by `shasum`: a sum and a path in each line.
+/// What `task sidecar:claude:build` writes by `shasum`: a sum and a path in each line.
 pub(crate) const SUMS: &str = "dist/sources.sha256";
 
-/// The files that the program is made of, in the folder `claude_agent` of the repository.
+/// The files that the program is made of, in the folder `sidecar/claude` of the repository.
 pub(crate) fn files(project: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = vec!["package.json".into(), "bun.lock".into()];
 

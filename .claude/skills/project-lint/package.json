@@ -1,0 +1,14 @@
+{
+  "name": "project-lint",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@eslint/markdown": "9.1.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-json-schema-validator": "6.3.2",
+    "eslint-plugin-markdown-links": "0.11.0",
+    "eslint-plugin-markdown-preferences": "0.44.0",
+    "eslint-plugin-yml": "3.10.1",
+    "yaml-eslint-parser": "2.1.0"
+  }
+}

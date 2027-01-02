@@ -1,9 +1,9 @@
-# `task repo:setup:tools` installs it. It keeps built libraries for all worktrees and after a clean.
+# `task setup` installs it. It keeps built libraries for all worktrees and after a clean.
 # What is built incrementally it leaves alone.
 [build]
 rustc-wrapper = "sccache"
 
-# The library of Ghostty for the terminal, `task ghostty:library` downloads it.
+# The library of Ghostty for the terminal, `task ghostty` downloads it.
 [env]
 GHOSTTY_DIR = { value = "lib/ghostty-vt", relative = true }
 

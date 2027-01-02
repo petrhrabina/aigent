@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/commit",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "exports": {
+    ".": "./commit.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/hook": "workspace:*",
+    "zod": "catalog:"
+  },
+  "kind": "core"
+}

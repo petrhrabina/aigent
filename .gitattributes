@@ -6,6 +6,3 @@
 Cargo.lock text eol=lf
 
 *.sh       text eol=lf
-
-# Packages that run side by side each add decisions at the end: a merge keeps those of both.
-docs/decisions.md merge=union

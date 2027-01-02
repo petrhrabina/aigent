@@ -1,0 +1,285 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+vars:
+  BUILD: sh .githooks/scripts/one-build.sh cargo
+  FLOW: bun sidecar/hooks/packages/flow/main.ts
+  WORKSPACE: --workspace{{if eq OS "linux"}} --exclude app{{end}}
+
+tasks:
+  default:
+    desc: Lists the steps
+    summary: The root Taskfile.yml puts the main tasks together from them.
+    silent: true
+    cmd: '{{.TASK_EXE}} --list --sort none'
+
+  git-hooks:
+    desc: Turns the git hooks on
+    summary: Once after cloning. Each worktree uses the hooks of its own branch.
+    cmds:
+      - git config core.hooksPath .githooks
+      - git config pull.ff only
+
+  tools:
+    desc: Installs the missing tools of the checks
+    summary: Needs rustup and Homebrew. Run it when a step says that its tool is missing.
+    cmds:
+      - { cmd: brew install cargo-binstall, if: '! command -v cargo-binstall' }
+      - for: [cargo-nextest, cargo-shear, cargo-deny, cargo-modules, cargo-coupling, cargo-llvm-cov]
+        cmd: cargo binstall --no-confirm {{.ITEM}}
+        if: '! command -v {{.ITEM}}'
+      - { cmd: brew install sccache, if: '! command -v sccache' }
+      - { cmd: brew install typos-cli, if: '! command -v typos' }
+
+  ghostty:
+    desc: Gets the terminal library of Ghostty
+    summary: |
+      Nothing compiles without it. Ready for macOS, on Linux it is built from source by Zig 0.17.
+      The version is in the script and in Cargo.toml.
+    run: once
+    cmd: sh .githooks/scripts/ghostty-library.sh
+
+  sidecar:
+    desc: Builds the program claude_agent
+    summary: The crate claude_agent carries it inside, nothing compiles without it. Skipped without a change.
+    run: once
+    cmd: { task: sidecar:claude:build }
+
+  run:
+    desc: Compiles Aigent for development and runs it
+    summary: The data are in ~/.aigent, another folder is set by AIGENT_HOME=/tmp/aigent.
+    deps: [ghostty, sidecar]
+    cmd: cargo run --profile fastdev --package app --bin aigent
+
+  errors:
+    desc: Prints the errors of the last run of Aigent
+    summary: |
+      An older run, the third from the end: task errors -- 3
+      The logs are in ~/.aigent/logs, one without the line "the run ended" is of a crash.
+    cmd: cargo run --quiet --package diagnostics --bin errors -- {{.CLI_ARGS}}
+
+  preview:
+    desc: Draws the pages of the window to target/preview
+    summary: |
+      Shows the look without opening a window.
+      One page with its size and font: task preview -- thread 900x600 1.5
+    deps: [ghostty, sidecar]
+    cmd: '{{.BUILD}} run --quiet --profile checks --package workbench --example preview -- {{.CLI_ARGS}}'
+
+  bundle:
+    desc: Builds the optimized and signed Aigent.app
+    summary: |
+      It ends in target/release-lto/macos. Takes minutes.
+      With a certificate: CODESIGN_IDENTITY=<fingerprint>, without one it is signed ad hoc.
+    deps: [ghostty, sidecar]
+    platforms: [darwin]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    cmds:
+      - '{{.BUILD}} build --profile release-lto --package app --bin aigent'
+      - sh assets/macos/bundle.sh target/release-lto {{.CODESIGN_IDENTITY | default "-"}}
+
+  install:
+    desc: Puts the built Aigent.app into /Applications
+    summary: Replaces the one that is there. An Aigent that runs stays the old one until it is closed.
+    platforms: [darwin]
+    vars:
+      APP: /Applications/Aigent.app
+    cmds:
+      - rm -rf {{.APP}}.new
+      - ditto target/release-lto/macos/Aigent.app {{.APP}}.new
+      - rm -rf {{.APP}} && mv {{.APP}}.new {{.APP}}
+
+  branch:
+    desc: Makes the branch and the worktree of a plan
+    summary: The plan becomes the first commit. Only from the main folder on main.
+    deps: [sidecar:hooks:install]
+    requires:
+      vars: [PLAN]
+    cmd: '{{.FLOW}} branch {{.PLAN | shellQuote}}'
+
+  next-section:
+    desc: Finds the section that the change belongs to
+    summary: The first section of the plan without a commit. SECTION=2 is for a repair of that section.
+    deps: [sidecar:hooks:install]
+    cmd: '{{.FLOW}} next-section {{.SECTION}}'
+
+  section:
+    desc: Commits the change as a section of the plan
+    summary: The message is made from the plan. With SECTION=2 the change goes into the commit of that section.
+    deps: [sidecar:hooks:install]
+    cmd: '{{.FLOW}} section {{.SECTION}}'
+
+  publish:
+    desc: Pushes the branch, its pull request merges
+    summary: |
+      Opens the pull request and turns on its merge by rebase once the checks pass.
+      Takes only a whole plan, or a single commit without a plan.
+    deps: [sidecar:hooks:install]
+    cmd: '{{.FLOW}} publish {{.FLAG}}'
+
+  format:
+    desc: Formats Rust and TypeScript
+    summary: With ARGS=--check it only lists what is not formatted.
+    cmds:
+      - cargo fmt --all {{.ARGS}}
+      - for: [sidecar/claude, sidecar/hooks]
+        cmd: bun --cwd={{.ITEM}} fmt {{.ARGS}}
+
+  structure:
+    desc: Checks the borders of crates and modules
+    summary: Also how many crates a change compiles again. The rules are in docs/architecture/crates.md.
+    cmd: cargo xtask lint {{.CLI_ARGS}}
+
+  spelling:
+    desc: Finds typos in the code and the docs
+    summary: The exceptions are in .config/typos.toml.
+    cmd: typos --config .config/typos.toml
+
+  unused-deps:
+    desc: Finds dependencies that nothing uses
+    summary: Each one compiles for nothing.
+    cmd: cargo shear
+
+  licenses:
+    desc: Checks the licenses of the dependencies
+    summary: Also that gpui and tracing-core have one version. Exceptions are in .config/deny.toml.
+    cmds:
+      - cargo fetch --locked --quiet
+      - cargo deny --offline --log-level error --config .config/deny.toml check licenses sources bans
+
+  typescript:
+    desc: Checks the types and tests of both sidecars
+    summary: Skipped for a sidecar without a change.
+    deps: [sidecar:claude:checks:ts, sidecar:hooks:check]
+
+  sidecar-version:
+    desc: Checks that a changed sidecar has a new version
+    summary: The version names the folder that Aigent unpacks claude_agent to. It compares with the last commit.
+    platforms: [darwin]
+    cmd: sh .githooks/scripts/claude-agent-version.sh
+
+  xtask:
+    desc: Checks and tests the tool xtask
+    summary: It is a workspace of its own, no other step takes it. Skipped without a change.
+    sources: [./**/*, { exclude: target/**/* }]
+    dir: xtask
+    cmds:
+      - cargo fmt --check
+      - cargo clippy --quiet --all-targets -- -D warnings
+      - cargo test --quiet
+
+  github-scripts:
+    desc: Tests the scripts of the GitHub workflows
+    summary: They are in .github/scripts.
+    cmd: bun test ./.github/scripts/
+
+  clippy:
+    desc: Finds suspicious code in all crates
+    summary: |
+      The rules are in [workspace.lints] of Cargo.toml, an exception is `expect` with a reason.
+      Only the computer of the user checks the crate app, GitHub runs on Linux.
+    deps: [ghostty, sidecar]
+    cmd: '{{.BUILD}} clippy --profile checks {{.WORKSPACE}} --all-targets'
+
+  changed-tests:
+    desc: Tests the crates that the change touches
+    summary: Against the last commit, against a branch with BASE=origin/main.
+    deps: [ghostty, sidecar]
+    env:
+      BASE: '{{.BASE | default "HEAD"}}'
+    cmd: sh .githooks/scripts/test-changed.sh
+
+  window:
+    desc: Tests the whole window over made-up data
+    summary: The longest tests. HALF=1 and HALF=2 divide them between two computers.
+    cmd:
+      task: nextest
+      vars: { ARGS: '--package workbench{{if .HALF}} --partition count:{{.HALF}}/2{{end}}' }
+
+  parts:
+    desc: Tests all crates except the window
+    summary: Some talk to the real Claude Code over a made-up API, it costs nothing.
+    cmd: { task: nextest, vars: { ARGS: '{{.WORKSPACE}} --exclude workbench' } }
+
+  doc-links:
+    desc: Finds dead links in the comments
+    summary: A renamed type or module leaves them behind.
+    deps: [ghostty, sidecar]
+    env:
+      RUSTDOCFLAGS: -D warnings
+    cmd: '{{.BUILD}} doc --profile checks {{.WORKSPACE}} --no-deps'
+
+  doc-examples:
+    desc: Runs the examples in the comments
+    summary: Nextest cannot run them.
+    deps: [ghostty, sidecar]
+    cmd: '{{.BUILD}} test --profile checks {{.WORKSPACE}} --doc --quiet'
+
+  audit:
+    desc: Finds known holes in the dependencies
+    summary: They come without a change of ours. Needs the network, exceptions are in .config/deny.toml.
+    cmd: cargo deny --log-level error --config .config/deny.toml check advisories
+
+  coupling:
+    desc: Grades how the modules depend on each other
+    summary: No circle and no grade under C. What to repair first is told by cargo coupling --hotspots .
+    cmd: cargo coupling --check --no-git --min-grade C --max-circular 0 .
+
+  property:
+    desc: Tries the rules on many random inputs
+    summary: 100000 inputs, fewer with CASES=10000. The tests of the database take a tenth of them.
+    vars:
+      CASES: '{{.CASES | default "100000"}}'
+      DATABASE: (package(record) + package(workspace))
+    cmds:
+      - task: nextest
+        vars: { CASES: '{{.CASES}}', ARGS: "{{.WORKSPACE}} -E 'test(/properties::/) - {{.DATABASE}}'" }
+      - task: nextest
+        vars: { CASES: '{{div (atoi .CASES) 10}}', ARGS: "{{.WORKSPACE}} -E 'test(/properties::/) & {{.DATABASE}}'" }
+
+  coverage:
+    desc: Shows the code without tests
+    summary: The page is in target/coverage/html. It is for reading, a low coverage fails nothing.
+    deps: [ghostty, sidecar]
+    cmd: '{{.BUILD}} llvm-cov nextest --cargo-profile checks {{.WORKSPACE}} --html --output-dir target/coverage'
+
+  orphans:
+    desc: Finds .rs files that no module has
+    summary: They do not compile and their tests never run. Takes about a minute for each crate.
+    deps: [ghostty, sidecar]
+    vars:
+      PACKAGES: { sh: "cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'" }
+    cmd:
+      for: { var: PACKAGES }
+      cmd: cargo modules orphans --package {{.ITEM}} --lib --cfg-test --deny
+
+  speed:
+    desc: Measures the terminal and the work with folders
+    summary: Fails over a limit of .config/speed.toml. Nothing else may compile beside it.
+    deps: [ghostty, sidecar]
+    cmd:
+      for: [--package workbench --example terminal, --package window --example folder_speed]
+      cmd: '{{.BUILD}} run --profile fastdev --quiet {{.ITEM}} -- --limits .config/speed.toml'
+
+  analyze:
+    desc: Ranks the crates by the compile time they cost
+    summary: |
+      Read it before a crate is divided. One crate: task analyze CRATE=lsp
+      The first run measures the build for minutes and takes 5 GB.
+    deps: [ghostty, sidecar]
+    env:
+      RUSTC_WRAPPER: ''
+    vars:
+      FOLDER: target/crates-analysis
+    cmds:
+      - '{{.BUILD}} build --quiet --profile checks --workspace --timings --target-dir {{.FOLDER}}'
+      - cargo xtask crates --timings {{.FOLDER}}/cargo-timings/cargo-timing.html --crate "{{.CRATE}}" {{.CLI_ARGS}}
+
+  nextest:
+    deps: [ghostty, sidecar]
+    internal: true
+    env:
+      PROPTEST_CASES: '{{.CASES | default "256"}}'
+    cmd: '{{.BUILD}} nextest run --cargo-profile checks --profile {{if .CI}}ci{{else}}default{{end}} {{.ARGS}}'

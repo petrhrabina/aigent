@@ -1,6 +1,6 @@
 # The default settings. Those of the user are in ~/.aigent/settings.toml, which needs only what is
-# to be different. What each of them does is in docs/settings.md.
-#:schema ../extra/schemas/settings.json
+# to be different. What each of them does is in docs/products/settings.md.
+#:schema ../assets/schemas/settings.json
 
 [window]
 theme = "dark"                # dark, light, or system

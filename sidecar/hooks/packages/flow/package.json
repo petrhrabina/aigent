@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/flow",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/fs": "workspace:*",
+    "@claude-hooks/hook": "workspace:*",
+    "@claude-hooks/plan": "workspace:*",
+    "@claude-hooks/worktree": "workspace:*"
+  },
+  "kind": "app"
+}

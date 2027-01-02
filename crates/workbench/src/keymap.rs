@@ -193,10 +193,10 @@ mod tests {
         });
     }
 
-    /// What the user copies from `docs/settings.md` has to work.
+    /// What the user copies from `docs/products/settings.md` has to work.
     #[gpui_kit::test]
     fn the_examples_in_the_docs_are_right(cx: &mut TestAppContext) {
-        let docs = include_str!("../../../docs/settings.md");
+        let docs = include_str!("../../../docs/products/settings.md");
         let examples = |language: &str| -> Vec<_> {
             let start = format!("```{language}\n");
             let parts = docs.split(start.as_str()).skip(1);

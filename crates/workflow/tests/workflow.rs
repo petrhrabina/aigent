@@ -1,5 +1,5 @@
 //! Workflows from their definition to what is left of a run. Claude Code is played by `StandInClaude`
-//! of `claude_agent/src/testing.ts`, whose first word says what it does, and servers by one of the test.
+//! of `sidecar/claude/src/testing.ts`, whose first word says what it does, and servers by one of the test.
 //! Nothing is paid for.
 
 #![expect(

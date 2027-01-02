@@ -1,8 +1,8 @@
 ---
 paths:
-  - "Taskfile.yml"
-  - "taskfiles/*.yml"
-  - "claude_agent/Taskfile.yml"
+  - "*askfile.yml"
+  - "sidecar/*/Taskfile.yml"
 ---
 
-- V kořenovém `Taskfile.yml` jsou jen úlohy aplikace a sdílené proměnné, ostatní patří podle tématu do `taskfiles/`.
+- The root `Taskfile.yml` only puts tasks together from steps, a command belongs to a step in `ci.taskfile.yml`.
+- What only GitHub runs belongs to `.github/`, a longer program to a script.

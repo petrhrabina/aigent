@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/cli",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/ask": "workspace:*",
+    "@claude-hooks/commit": "workspace:*",
+    "@claude-hooks/fs": "workspace:*",
+    "@claude-hooks/guard": "workspace:*",
+    "@claude-hooks/hook": "workspace:*",
+    "@claude-hooks/plan": "workspace:*",
+    "@claude-hooks/worktree": "workspace:*"
+  },
+  "devDependencies": {
+    "zod": "catalog:"
+  },
+  "kind": "app"
+}

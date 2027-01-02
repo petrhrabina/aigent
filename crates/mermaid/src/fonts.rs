@@ -9,10 +9,10 @@ use usvg::fontdb;
 
 /// `DejaVu` Sans, the proportional font all diagram text is set in.
 static SANS_BYTES: &[u8] =
-    include_bytes!("../../../extra/fonts/DejaVu/DejaVuSans.ttf");
+    include_bytes!("../../../assets/fonts/DejaVu/DejaVuSans.ttf");
 /// `DejaVu` Sans Mono, used for monospace text.
 static MONO_BYTES: &[u8] =
-    include_bytes!("../../../extra/fonts/DejaVu/DejaVuSansMono.ttf");
+    include_bytes!("../../../assets/fonts/DejaVu/DejaVuSansMono.ttf");
 
 /// Family name of the embedded proportional font.
 pub(crate) const SANS_FAMILY: &str = "DejaVu Sans";

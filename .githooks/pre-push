@@ -1,0 +1,27 @@
+#!/bin/sh
+# Before each push of a branch it runs Clippy and the tests of the crates that the branch changes. GitHub repeats them on
+# Linux, so only here are they run on macOS, with the crate `app`. Nothing is pushed to main, it gets only pull requests.
+#
+# On stdin is a line for each ref: the local one, its commit, the remote one, its commit.
+set -eu
+
+zero=0000000000000000000000000000000000000000
+checks=
+while read -r _ commit remote _; do
+    if [ "$remote" = refs/heads/main ]; then
+        echo "pre-push: main gets only pull requests: task push" >&2
+        exit 1
+    fi
+    case $remote in
+        refs/heads/*) [ "$commit" = "$zero" ] || checks=1 ;;
+    esac
+done
+# The tasks of the way have run the checks before they push.
+if [ -z "$checks" ] || [ -n "${AIGENT_CI:-}" ]; then exit 0; fi
+
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+if ! task clippy changed-tests BASE=origin/main; then
+    echo "pre-push: nothing was pushed, repair what is above" >&2
+    exit 1
+fi

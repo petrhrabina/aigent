@@ -4,15 +4,17 @@
 # These are in Czech, or the files of other projects.
 extend-exclude = [
   "crates/fake_world/data",
-  "Taskfile.yml",
-  "taskfiles",
+  "sidecar/claude/Taskfile.yml",
+  "sidecar/hooks/assets",
+  ".claude/skills",
+  ".claude/rules",
   "CLAUDE.md",
-  "docs/architecture.md",
-  "docs/decisions.md",
-  "docs/pages.md",
-  "docs/plan.md",
-  "docs/testing.md",
-  "claude_agent/README.md",
+  "docs/architecture/overview.md",
+  "docs/architecture/runtime.md",
+  "docs/architecture/code.md",
+  "docs/products",
+  "docs/architecture/testing.md",
+  "sidecar/claude/README.md",
   ".config/speed.toml",
 ]
 

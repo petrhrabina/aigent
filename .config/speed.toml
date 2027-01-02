@@ -1,4 +1,4 @@
-# Meze rychlosti, které hlídá `task test:speed`. Co hlídá a co ne, je v docs/testing.md.
+# Meze rychlosti, které hlídá `task speed`. Co hlídá a co ne, je v docs/architecture/testing.md.
 #
 # Každá tabulka je jedno měření: [příklad.měření]. Čísla jsou milisekundy: `median` je mez pro
 # prostřední z naměřených časů, `p10` a `p95` pro čas, pod který se vejde 10 a 95 % z nich. Stačí jedno.

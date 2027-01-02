@@ -1,5 +1,5 @@
 //! What the user has set: the settings of `settings.toml` over the default ones, and the keys of
-//! `keymap.toml`. How they are written: `docs/settings.md`.
+//! `keymap.toml`. How they are written: `docs/products/settings.md`.
 //!
 //! [`Preferences`] is what holds now, a change goes to it. It has the files from [`Files`], which is
 //! [`LocalFiles`] in the application.

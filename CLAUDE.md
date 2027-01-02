@@ -1,7 +1,7 @@
-Editor kódu pro macOS, ve kterém se práce nad projekty vede hlavně přes rozhovory s Claudem a workflows agentů.
-Je to fork editoru [Lapce](https://github.com/lapce/lapce).
+Agentické IDE pro kontextem řízený agentický vývoj a správu projektového harness.
 
 ## Reference
 
-- Stavba projektu, první spuštění, pravidla práce a odkazy na podrobnou dokumentaci jsou v @README.md
-- Úlohy aplikace a sdílené proměnné jsou v @Taskfile.yml, který vkládá i úlohy pro testy, kontroly, vydání a repozitář
+- základní technické informace @README.md
+- spustitelné úlohy pro vývoj @Taskfile.yml
+- detailní dokumentace klíčových částí @docs/

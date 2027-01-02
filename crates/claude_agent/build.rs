@@ -1,5 +1,5 @@
-//! Hands the compiled program in TypeScript over to `src/program.rs`. `task claude_agent:build` makes
-//! it, from the folder `claude_agent` in the root of the repository.
+//! Hands the compiled program in TypeScript over to `src/program.rs`. `task sidecar:claude:build` makes
+//! it, from the folder `sidecar/claude` in the root of the repository.
 
 #![expect(
     clippy::disallowed_methods,
@@ -20,7 +20,7 @@ use std::{
 use serde_json::Value;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude_agent");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sidecar/claude");
     let packed = project.join("dist/claude_agent.zst");
 
     println!("cargo::rerun-if-changed=build");
@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     if let Some(difference) = sources::difference(&project)? {
         println!(
-            "cargo::error=The program in claude_agent/dist is not of these sources: {difference}. Run `task claude_agent:build` in the root of Aigent (it needs Bun, https://bun.sh)"
+            "cargo::error=The program in sidecar/claude/dist is not of these sources: {difference}. Run `task sidecar:claude:build` in the root of Aigent (it needs Bun, https://bun.sh)"
         );
         return Ok(());
     }
@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         serde_json::from_slice(&fs::read(project.join("package.json"))?)?;
     let version = manifest["version"]
         .as_str()
-        .ok_or("claude_agent/package.json has no version")?;
+        .ok_or("sidecar/claude/package.json has no version")?;
 
     println!("cargo::rustc-env=CLAUDE_AGENT_VERSION={version}");
     println!("cargo::rustc-env=CLAUDE_AGENT_PATH={}", packed.display());

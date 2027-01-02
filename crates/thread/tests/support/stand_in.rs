@@ -1,4 +1,4 @@
-//! `StandInClaude` of `claude_agent/src/testing.ts` in the place of Claude Code: what it does is said by the
+//! `StandInClaude` of `sidecar/claude/src/testing.ts` in the place of Claude Code: what it does is said by the
 //! first word of a message. It stores nothing.
 
 use std::os::unix::fs::PermissionsExt;
@@ -8,7 +8,7 @@ use thread::ClaudeSettings;
 
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../claude_agent/src/testing.ts"
+    "/../../sidecar/claude/src/testing.ts"
 );
 
 /// The program and the record of its starts.

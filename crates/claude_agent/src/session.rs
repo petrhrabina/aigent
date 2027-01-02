@@ -782,7 +782,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
         let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../claude_agent/src/testing.ts");
+            .join("../../sidecar/claude/src/testing.ts");
 
         fs::write(project.path().join(".env"), "FROM_PROJECT=yes").unwrap();
         fs::write(

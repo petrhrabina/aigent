@@ -594,7 +594,7 @@ mod tests {
     /// An editor that checks the settings by the schema calls what is not in it a mistake.
     #[test]
     fn the_schema_has_the_same_settings() {
-        let schema = include_str!("../../../extra/schemas/settings.json");
+        let schema = include_str!("../../../assets/schemas/settings.json");
         let schema: Value = serde_json::from_str(schema).unwrap();
         let sections = schema["properties"].as_object().unwrap();
         for setting in &SETTINGS {

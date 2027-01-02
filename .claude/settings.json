@@ -6,11 +6,34 @@
   "permissions": {
     "deny": [
       "Bash(git worktree add *)",
-      "Bash(git -* worktree add *)"
+      "Bash(git -* worktree add *)",
+      "Bash(task maintenance)",
+      "Bash(task maintenance *)",
+      "Bash(task release)",
+      "Bash(task release *)",
+      "Bash(task sidecar:claude:e2e)",
+      "Bash(task sidecar:claude:e2e *)",
+      "Bash(task sidecar:claude:chat)",
+      "Bash(task sidecar:claude:chat *)",
+      "Bash(task sidecar:claude:workflow)",
+      "Bash(task sidecar:claude:workflow *)"
     ]
   },
   "hooks": {
     "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion|ExitPlanMode|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/sidecar/hooks/packages/cli/main.ts"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
       {
         "matcher": "EnterWorktree|Agent",
         "hooks": [
@@ -18,7 +41,7 @@
             "type": "command",
             "command": "bun",
             "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/limit-worktrees.ts"
+              "${CLAUDE_PROJECT_DIR}/sidecar/hooks/packages/cli/main.ts"
             ],
             "timeout": 60
           }
@@ -27,49 +50,30 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "EnterWorktree",
+        "matcher": "ExitPlanMode|EnterWorktree",
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "bun",
             "args": [
-              "${CLAUDE_PROJECT_DIR}/.githooks/scripts/clone-build.sh"
+              "${CLAUDE_PROJECT_DIR}/sidecar/hooks/packages/cli/main.ts"
             ],
             "timeout": 300
-          },
-          {
-            "type": "command",
-            "command": "task",
-            "args": [
-              "--dir",
-              "${CLAUDE_PROJECT_DIR}",
-              "repo:setup"
-            ],
-            "timeout": 60
           }
         ]
       }
     ],
     "SubagentStart": [
       {
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
-            "command": "sh",
+            "command": "bun",
             "args": [
-              "${CLAUDE_PROJECT_DIR}/.githooks/scripts/clone-build.sh"
+              "${CLAUDE_PROJECT_DIR}/sidecar/hooks/packages/cli/main.ts"
             ],
             "timeout": 300
-          },
-          {
-            "type": "command",
-            "command": "task",
-            "args": [
-              "--dir",
-              "${CLAUDE_PROJECT_DIR}",
-              "repo:setup"
-            ],
-            "timeout": 60
           }
         ]
       }

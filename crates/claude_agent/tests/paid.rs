@@ -1,4 +1,4 @@
-//! The real Claude Code, paid for. `task claude_agent:e2e` runs them, `cargo test` leaves them out. They check only
+//! The real Claude Code, paid for. `task sidecar:claude:e2e` runs them, `cargo test` leaves them out. They check only
 //! what `StandInClaude` cannot prove, with the cheapest settings and nothing from this computer.
 
 #![expect(

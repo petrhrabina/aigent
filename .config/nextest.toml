@@ -6,15 +6,12 @@ fail-fast = false
 # A test that takes this long is named; after four times that it is stopped.
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# With many inputs these run for minutes, see `task checks:full`.
+# With many inputs these run for minutes, see `task property`.
 [[profile.default.overrides]]
 filter = 'test(/properties::/)'
 slow-timeout = { period = "120s", terminate-after = 10 }
 
-# On GitHub: only what has failed is printed, and claude-fix.yml reads it from the file.
+# On GitHub: only what has failed is printed.
 [profile.ci]
 status-level = "fail"
 final-status-level = "fail"
-
-[profile.ci.junit]
-path = "junit.xml"

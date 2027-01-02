@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/ask",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "exports": {
+    ".": "./ask.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/hook": "workspace:*",
+    "zod": "catalog:"
+  },
+  "kind": "core"
+}

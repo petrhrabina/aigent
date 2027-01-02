@@ -1,5 +1,5 @@
 //! How large a file the editor takes. Measured by `cargo run --release -p workbench --example large`,
-//! the numbers are in `docs/decisions.md` under P8.
+//! why they are so is in `docs/products/editor.md`.
 
 use std::rc::Rc;
 

@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { issuesOf } from './plan.ts';
 import { type Answer, againOf, bodyOf, choose, commentOf, examinedOf, isAllowed, issuesOfAnswer, type Lists, partsAbove, partsOf, partsOwn, placeOf, type Verdict, type Wave, withWave } from './wave.ts';
 
 const mutants = (crate: string, file: string, count: number): { file: string; package: string }[] => Array.from({ length: count }, () => ({ file: `crates/${crate}/src/${file}.rs`, package: crate }));
@@ -141,8 +140,14 @@ const HARD: Answer = {
 test.each([
   ['nothing was missed', WAVE],
   ['everything there can be, in any characters', { ...WAVE, answer: HARD, missed: [A, B, C], unmatched: [A] }],
-])('the description is a plan: %s', (_name, wave) => {
-  expect(issuesOf(bodyOf(wave))).toEqual([]);
+])('each part of the description has a heading, a goal and a list: %s', (_name, wave) => {
+  const [, ...parts] = bodyOf(wave).split(/^## /mu);
+
+  expect(parts.length).toBeGreaterThan(0);
+
+  for (const part of parts) {
+    expect(part).toMatch(/^\d+\. \S.*\n\nCíl: \S.*\n\n(?:- \S.*\n)+\n?$/u);
+  }
 });
 
 test('text of Claude hides nothing and calls nobody', () => {
@@ -159,7 +164,6 @@ test('a long description is cut so that GitHub takes it, and says so', () => {
 
   expect(body.length).toBeLessThan(65_536);
   expect(body).toContain('v odpovědi Clauda v [běhu]');
-  expect(issuesOf(body)).toEqual([]);
 });
 
 test('the owner is called only to a fault or a question', () => {
