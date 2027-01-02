@@ -360,19 +360,23 @@ fn remove(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Takes an empty folder from the place of the file at `path`, and fails for one with files and for
-/// what is in the place of a folder the file was in. git would delete all of that.
+/// Makes the place of the file at `path` free for git, which would delete whatever is there. An empty folder is
+/// removed. It is refused when the folder has something in it, and when a folder above has become a file.
 fn make_way_for(root: &Path, path: &Path) -> Result<()> {
-    let found = |path: &Path| root.join(path).symlink_metadata();
-    let folders = path.ancestors().skip(1);
-    for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
-        if found(folder).is_ok_and(|found| !found.is_dir()) {
-            bail!(refused(format!("{} is in the way", folder.display())));
+    let mut above = PathBuf::new();
+    for name in path.parent().into_iter().flatten() {
+        above.push(name);
+        match fs::symlink_metadata(root.join(&above)) {
+            Ok(there) if there.is_dir() => {}
+            Ok(_) => bail!(refused(format!("{} is in the way", above.display()))),
+            // git makes it with all that is below.
+            Err(_) => return Ok(()),
         }
     }
-    match found(path) {
-        Ok(found) if found.is_dir() => fs::remove_dir(root.join(path))
-            .map_err(|_| refused("a folder with files is in its place")),
-        _ => Ok(()),
+    let place = root.join(path);
+    if place.is_dir() && !place.is_symlink() {
+        fs::remove_dir(place)
+            .map_err(|_| refused("a folder with files is in its place"))?;
     }
+    Ok(())
 }

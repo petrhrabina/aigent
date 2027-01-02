@@ -10,303 +10,317 @@ use floem_rope::Rope;
 use process::Environment;
 
 use crate::patch::{line_changes, patch, path_from};
-use crate::read::{FileDiff, state};
+use crate::read::state;
 use crate::support::{commit_all, in_trash, own_trash, repository};
 use crate::write::{commit, stage, throw_away};
 use crate::{ChangeKind, Error, LineChange, LineCounts, Operation, Patch, Staged};
 
-/// Repositories with a.txt and sub/a.txt committed, by what is opened of them: the folder
-/// to open, the repository's folder as it is told from there, and what holds them.
-pub(crate) fn opened()
--> Vec<(&'static str, PathBuf, PathBuf, Vec<tempfile::TempDir>)> {
-    let files = ["a.txt", "sub/a.txt"];
-    let mut opened = Vec::new();
+/// A repository with `a.txt` and `sub/a.txt`, opened in one of the ways that a user can open it.
+pub(crate) struct Opened {
+    pub what: &'static str,
+    /// What is opened.
+    pub folder: PathBuf,
+    /// The top folder of the repository as it is named from there.
+    pub root: PathBuf,
+    _held: [tempfile::TempDir; 2],
+}
 
-    let (folder, _) = repository(&files);
-    let root = folder.path().to_path_buf();
-    opened.push(("the root", root.clone(), root, vec![folder]));
+impl Opened {
+    /// The full path that is told of the file with this name in git.
+    pub fn told(&self, name: &str) -> PathBuf {
+        match name.strip_prefix("sub/") {
+            Some(rest) if self.folder != self.root => self.folder.join(rest),
+            _ => self.root.join(name),
+        }
+    }
+}
 
-    let (folder, _) = repository(&files);
-    let root = folder.path().to_path_buf();
-    opened.push(("a folder", root.join("sub"), root, vec![folder]));
-
-    let (folder, repo) = repository(&files);
-    let beside = tempfile::tempdir().unwrap();
-    let tree = beside.path().join("tree");
-    repo.worktree("tree", &tree, None).unwrap();
-    opened.push((
-        "a folder of a worktree",
-        tree.join("sub"),
-        tree,
-        vec![folder, beside],
-    ));
-
-    // As in a submodule, .git is a file that names the folder.
-    let (folder, _) = repository(&files);
-    let beside = tempfile::tempdir().unwrap();
-    let git = beside.path().join("git");
-    let root = folder.path().to_path_buf();
-    fs::rename(root.join(".git"), &git).unwrap();
-    fs::write(root.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
-    opened.push((
-        "a folder with .git elsewhere",
-        root.join("sub"),
-        root,
-        vec![folder, beside],
-    ));
-
-    {
-        let (folder, _) = repository(&files);
+pub(crate) fn opened() -> impl Iterator<Item = Opened> {
+    // Each gives what is opened and the top folder, from a repository and an empty folder beside it.
+    type Open = fn(&git2::Repository, &Path, &Path) -> (PathBuf, PathBuf);
+    let ways: [(&'static str, Open); 6] = [
+        ("the top folder", |_, top, _| (top.into(), top.into())),
+        ("a folder in it", |_, top, _| (top.join("sub"), top.into())),
+        ("a folder in a worktree", |repo, _, beside| {
+            let tree = beside.join("tree");
+            repo.worktree("tree", &tree, None).unwrap();
+            (tree.join("sub"), tree)
+        }),
+        ("a folder whose git is elsewhere", |repo, top, beside| {
+            // A submodule is made so.
+            let git = beside.join("git");
+            fs::rename(repo.path(), &git).unwrap();
+            let named = format!("gitdir: {}", git.display());
+            fs::write(top.join(".git"), named).unwrap();
+            (top.join("sub"), top.into())
+        }),
+        ("a folder behind a link to the top one", |_, top, beside| {
+            let link = beside.join("link");
+            fs::symlink(top, &link).unwrap();
+            (link.join("sub"), link)
+        }),
+        ("a link to a folder in it", |_, top, beside| {
+            let link = beside.join("sub");
+            fs::symlink(top.join("sub"), &link).unwrap();
+            (link, top.canonicalize().unwrap())
+        }),
+    ];
+    ways.into_iter().map(|(what, open)| {
+        let (held, repo) = repository(&["a.txt", "sub/a.txt"]);
         let beside = tempfile::tempdir().unwrap();
-        let link = beside.path().join("link");
-        fs::symlink(folder.path(), &link).unwrap();
-        opened.push((
-            "a folder in a link to the root",
-            link.join("sub"),
-            link,
-            vec![folder, beside],
-        ));
-
-        let (folder, _) = repository(&files);
-        let beside = tempfile::tempdir().unwrap();
-        let link = beside.path().join("sub");
-        fs::symlink(folder.path().join("sub"), &link).unwrap();
-        let root = folder.path().canonicalize().unwrap();
-        opened.push(("a link to a folder", link, root, vec![folder, beside]));
-    }
-    opened
+        let (folder, root) = open(&repo, held.path(), beside.path());
+        Opened {
+            what,
+            folder,
+            root,
+            _held: [held, beside],
+        }
+    })
 }
 
-/// The path that `folder`, opened, has for the repository's `file`.
-fn told(folder: &Path, root: &Path, file: &str) -> PathBuf {
-    match file.strip_prefix("sub/") {
-        Some(file) if folder.ends_with("sub") => folder.join(file),
-        _ => root.join(file),
-    }
+/// Twenty lines that no other `name` has.
+fn lines_of(name: impl std::fmt::Display) -> String {
+    let lines: Vec<_> = (0..20)
+        .map(|line| format!("{name}, line {line}\n"))
+        .collect();
+    lines.concat()
 }
 
-#[test]
-fn changes_go_by_their_own_paths_whatever_is_opened_of_the_repository() {
-    for (what, folder, root, _held) in opened() {
-        fs::write(root.join("a.txt"), "changed").unwrap();
-        fs::write(root.join("new.txt"), "new").unwrap();
-        fs::remove_file(root.join("sub/a.txt")).unwrap();
-        fs::write(root.join("sub/new.txt"), "new").unwrap();
-        let told = |file| told(&folder, &root, file);
-        let mut wanted = vec![
-            FileDiff::Modified(told("a.txt")),
-            FileDiff::Added(told("new.txt")),
-            FileDiff::Deleted(told("sub/a.txt")),
-            FileDiff::Added(told("sub/new.txt")),
-        ];
-        wanted.sort_by_key(|diff| diff.path().clone());
-        assert_eq!(state(&folder).unwrap().diffs, wanted, "{what}");
-    }
-}
-
-#[test]
-fn the_changed_lines_are_counted() {
-    let (folder, repo) = repository(&["a.txt", "moved.txt", "gone.txt"]);
-    let count = || {
-        let states = state(folder.path()).unwrap().states.into_iter();
-        let lines = states.filter_map(|it| it.lines);
-        lines.fold((0, 0), |all, it| (all.0 + it.added, all.1 + it.removed))
+/// Takes these files into the index as they are in the folder, or as they are not there.
+fn stage_all<T: AsRef<Path>>(repo: &git2::Repository, names: &[T]) {
+    let top = repo.workdir().unwrap();
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    // First those that are gone: on a disk that ignores case one can have the name of another.
+    let in_folder = |name: &Path| {
+        let mut files = fs::read_dir(top.join(name).parent().unwrap()).unwrap();
+        files.any(|it| Some(it.unwrap().file_name().as_ref()) == name.file_name())
     };
-    assert_eq!(count(), (0, 0));
-    // Each has its name as its only line.
-    fs::write(folder.path().join("a.txt"), "a.txt\nmore\nlines\n").unwrap();
-    fs::write(folder.path().join("new.txt"), "1\n2\n").unwrap();
-    fs::remove_file(folder.path().join("gone.txt")).unwrap();
-    assert_eq!(count(), (5, 2));
-    let moved = folder.path().join("sub.txt");
-    fs::rename(folder.path().join("moved.txt"), &moved).unwrap();
-    assert_eq!(count(), (5, 2), "a move counts for nothing");
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("new.txt")).unwrap();
+    let (there, gone): (Vec<&Path>, Vec<&Path>) = names
+        .iter()
+        .map(AsRef::as_ref)
+        .partition(|name| in_folder(name));
+    for name in gone {
+        index.remove_path(name).unwrap();
+    }
+    for name in there {
+        index.add_path(name).unwrap();
+    }
     index.write().unwrap();
-    assert_eq!(count(), (5, 2), "nor does it matter what is staged");
+}
+
+/// Renames the file and stages it.
+fn rename(repo: &git2::Repository, old: &str, new: &str) {
+    let top = repo.workdir().unwrap();
+    fs::rename(top.join(old), top.join(new)).unwrap();
+    stage_all(repo, &[old, new]);
+}
+
+/// Of each changed file its kind, its name in the folder and where it was before it was renamed.
+fn kinds(folder: &Path) -> Vec<(ChangeKind, String, Option<String>)> {
+    let name = |path: &PathBuf| {
+        let name = path.strip_prefix(folder).unwrap();
+        name.to_str().unwrap().to_string()
+    };
+    let files = state(folder).unwrap().files;
+    let files = files.iter();
+    files
+        .map(|it| (it.kind, name(&it.path), it.old_path.as_ref().map(name)))
+        .collect()
+}
+
+fn renamed(old: &str, new: &str) -> (ChangeKind, String, Option<String>) {
+    (ChangeKind::Renamed, new.into(), Some(old.into()))
 }
 
 #[test]
-fn a_new_file_staged_and_then_deleted_is_not_renamed_to_itself() {
-    let (folder, repo) = repository(&["kept.txt"]);
-    let new = folder.path().join("new.txt");
-    fs::write(&new, "new").unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("new.txt")).unwrap();
-    index.write().unwrap();
-    fs::remove_file(&new).unwrap();
-    let diffs = state(folder.path()).unwrap().diffs;
-    assert!(
-        diffs.iter().all(|diff| diff.kind() != ChangeKind::Renamed),
-        "{diffs:?}"
+fn a_change_has_the_path_by_which_its_folder_was_opened() {
+    for it in opened() {
+        for name in ["a.txt", "new.txt", "sub/new.txt"] {
+            fs::write(it.root.join(name), "another").unwrap();
+        }
+        fs::remove_file(it.root.join("sub/a.txt")).unwrap();
+        let mut expected = [
+            (it.told("a.txt"), ChangeKind::Modified),
+            (it.told("new.txt"), ChangeKind::Added),
+            (it.told("sub/a.txt"), ChangeKind::Deleted),
+            (it.told("sub/new.txt"), ChangeKind::Added),
+        ];
+        expected.sort_by(|one, other| one.0.cmp(&other.0));
+        let files = state(&it.folder).unwrap().files.into_iter();
+        let files: Vec<_> = files.map(|file| (file.path, file.kind)).collect();
+        assert_eq!(files, expected, "{}", it.what);
+    }
+}
+
+#[test]
+fn lines_are_counted_against_the_last_commit_whatever_is_staged() {
+    let (folder, repo) = repository(&["edited", "gone", "moved"]);
+    let top = folder.path();
+    fs::write(top.join("edited"), "edited\nmore\n").unwrap();
+    fs::write(top.join("new"), "1\n2\n3\n").unwrap();
+    fs::remove_file(top.join("gone")).unwrap();
+    fs::rename(top.join("moved"), top.join("there")).unwrap();
+    let counts = || {
+        let files = state(top).unwrap().files.into_iter();
+        let lines = files.filter_map(|it| it.lines);
+        lines.fold((0, 0), |(added, removed), it| {
+            (added + it.added, removed + it.removed)
+        })
+    };
+    // The text of "edited" had no break at its end, so its first line is another one too.
+    assert_eq!(counts(), (5, 2), "nothing is staged");
+    stage_all(&repo, &["new", "gone"]);
+    assert_eq!(counts(), (5, 2), "a part is staged");
+    stage_all(&repo, &["edited", "moved", "there"]);
+    assert_eq!(counts(), (5, 2), "all is staged");
+}
+
+#[test]
+fn a_file_that_was_staged_and_is_gone_is_no_rename() {
+    let (folder, repo) = repository(&["kept"]);
+    fs::write(folder.path().join("new"), "new").unwrap();
+    stage_all(&repo, &["new"]);
+    fs::remove_file(folder.path().join("new")).unwrap();
+    assert_eq!(
+        kinds(folder.path()),
+        [(ChangeKind::Added, "new".into(), None)]
     );
 }
 
-/// Renames `old` to `new` on the disk and stages `new`, and the loss of `old` if `both`.
-fn rename(repo: &git2::Repository, old: &str, new: &str, both: bool) {
-    let root = repo.workdir().unwrap();
-    fs::rename(root.join(old), root.join(new)).unwrap();
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
-    // Where git ignores case, a removal after it would take `new` for `old`.
-    if both {
-        index.remove_path(Path::new(old)).unwrap();
+#[test]
+fn a_rename_with_an_edit_is_one_change() {
+    let text = lines_of("text");
+    let edited = text.clone() + "one more\n";
+    for (what, in_index, in_folder) in [
+        ("only renamed", &text, &text),
+        ("edited since", &text, &edited),
+        ("staged with the edit", &edited, &edited),
+        ("the edit taken back since", &edited, &text),
+    ] {
+        let (folder, repo) = repository(&["kept"]);
+        let top = folder.path();
+        fs::write(top.join("old"), &text).unwrap();
+        commit_all(&repo);
+        fs::write(top.join("old"), in_index).unwrap();
+        rename(&repo, "old", "new");
+        fs::write(top.join("new"), in_folder).unwrap();
+        assert_eq!(kinds(top), [renamed("old", "new")], "{what}");
+        let added = usize::from(in_folder == &edited);
+        let lines = state(top).unwrap().files[0].lines;
+        assert_eq!(lines.map(|it| (it.added, it.removed)), Some((added, 0)));
     }
-    index.add_path(Path::new(new)).unwrap();
-    index.write().unwrap();
 }
 
+/// `git status` shows two changes in these cases too.
 #[test]
-fn a_file_renamed_and_edited_is_one_change() {
-    let text = "one line of the text\n".repeat(20);
-    let edited = format!("{text}and another\n");
-    for (what, both, staged_text, on_disk) in [
-        ("edited after it", true, &text, &edited),
-        (
-            "edited after it, the old file's loss not staged",
-            false,
-            &text,
-            &edited,
-        ),
-        ("staged with its edit", true, &edited, &edited),
-        ("edited again", true, &edited, &text),
-    ] {
-        let (folder, repo) = repository(&["old.txt"]);
-        let root = folder.path();
-        let (old, new) = (root.join("old.txt"), root.join("new.txt"));
-        fs::write(&old, &text).unwrap();
-        commit_all(&repo);
-        fs::write(&old, staged_text).unwrap();
-        rename(&repo, "old.txt", "new.txt", both);
-        fs::write(&new, on_disk).unwrap();
+fn a_rename_is_one_only_when_all_of_it_is_staged() {
+    let (added, deleted) = (ChangeKind::Added, ChangeKind::Deleted);
+    for staged in [&[][..], &["old"], &["new"]] {
+        let (folder, repo) = repository(&["old"]);
+        let top = folder.path();
+        fs::rename(top.join("old"), top.join("new")).unwrap();
+        stage_all(&repo, staged);
         assert_eq!(
-            state(root).unwrap().diffs,
-            [FileDiff::Renamed {
-                old,
-                new,
-                edited: true
-            }],
-            "{what}"
+            kinds(top),
+            [(added, "new".into(), None), (deleted, "old".into(), None)],
+            "{staged:?}"
         );
     }
 }
 
-/// A repository with `count` files of 20 lines in `old`, moved to `new` and staged there, those
-/// that `edited` picks with another line.
-fn moved_folder(
+/// A repository where `count` files were moved from the folder `old` to `new` and staged, and those that
+/// `is_edited` picks were edited.
+fn with_moved_folder(
     count: usize,
-    edited: impl Fn(usize) -> bool,
+    is_edited: impl Fn(usize) -> bool,
 ) -> (tempfile::TempDir, git2::Repository) {
-    let (folder, repo) = repository(&["kept.txt"]);
-    let root = folder.path();
-    let text = |i: usize| format!("a line of file {i}\n").repeat(20);
-    fs::create_dir(root.join("old")).unwrap();
-    for i in 0..count {
-        let path = root.join(format!("old/{i}.txt"));
-        fs::write(&path, text(i)).unwrap();
+    let (folder, repo) = repository(&["kept"]);
+    let (old, new) = (folder.path().join("old"), folder.path().join("new"));
+    fs::create_dir(&old).unwrap();
+    for number in 0..count {
+        fs::write(old.join(number.to_string()), lines_of(number)).unwrap();
     }
     commit_all(&repo);
-    fs::rename(root.join("old"), root.join("new")).unwrap();
-    for i in (0..count).filter(|i| edited(*i)) {
-        let path = root.join(format!("new/{i}.txt"));
-        fs::write(path, text(i) + "and another\n").unwrap();
+    fs::rename(&old, &new).unwrap();
+    for number in (0..count).filter(|number| is_edited(*number)) {
+        let text = lines_of(number) + "one more\n";
+        fs::write(new.join(number.to_string()), text).unwrap();
     }
-    let mut index = repo.index().unwrap();
-    index.read(true).unwrap();
-    index.remove_dir(Path::new("old"), 0).unwrap();
-    for i in 0..count {
-        index.add_path(Path::new(&format!("new/{i}.txt"))).unwrap();
-    }
-    index.write().unwrap();
-    drop(index);
+    assert!(git(folder.path(), &["add", "--all"]));
     (folder, repo)
 }
 
+/// libgit2 by itself looks at a thousand deleted files for each new one.
 #[test]
-fn an_edited_file_is_found_in_a_large_folder_that_was_moved() {
-    // libgit2 gives up at 1,000 old files a new one.
-    let (folder, _repo) = moved_folder(1_100, |i| i == 999);
-    let diffs = state(folder.path()).unwrap().diffs;
-    assert_eq!(diffs.len(), 1_100);
-    for diff in diffs {
-        let name = diff.path().file_name().unwrap().to_owned();
-        assert_eq!(
-            diff,
-            FileDiff::Renamed {
-                old: folder.path().join("old").join(&name),
-                new: folder.path().join("new").join(&name),
-                edited: name == "999.txt",
-            }
-        );
-    }
+fn a_large_folder_is_moved_file_by_file() {
+    let (folder, _repo) = with_moved_folder(1_200, |number| number == 7);
+    let mut expected: Vec<_> = (0..1_200)
+        .map(|number| renamed(&format!("old/{number}"), &format!("new/{number}")))
+        .collect();
+    expected.sort_by(|one, other| one.1.cmp(&other.1));
+    assert_eq!(kinds(folder.path()), expected);
+}
+
+/// It would take long, and it is done after every save.
+#[test]
+fn many_files_that_were_moved_and_edited_are_not_compared() {
+    let (folder, _repo) = with_moved_folder(201, |_| true);
+    let kinds = kinds(folder.path());
+    assert_eq!(kinds.len(), 2 * 201);
+    assert!(kinds.iter().all(|(_, _, old)| old.is_none()));
 }
 
 #[test]
-fn too_many_new_and_deleted_files_are_not_compared() {
-    let (folder, _repo) = moved_folder(250, |_| true);
-    let diffs = state(folder.path()).unwrap().diffs;
-    assert_eq!(diffs.len(), 500);
-}
-
-#[test]
-fn two_new_files_are_not_both_the_one_that_was_renamed() {
-    let (folder, repo) = repository(&["old.txt"]);
-    let root = folder.path();
-    fs::copy(root.join("old.txt"), root.join("copy.txt")).unwrap();
-    rename(&repo, "old.txt", "new.txt", true);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("copy.txt")).unwrap();
-    index.write().unwrap();
+fn a_renamed_file_and_its_copy_are_a_rename_and_a_new_file() {
+    let (folder, repo) = repository(&["old"]);
+    let top = folder.path();
+    fs::copy(top.join("old"), top.join("copy")).unwrap();
+    rename(&repo, "old", "new");
+    stage_all(&repo, &["copy"]);
     assert_eq!(
-        state(root).unwrap().diffs,
+        kinds(top),
         [
-            FileDiff::Renamed {
-                old: root.join("old.txt"),
-                new: root.join("copy.txt"),
-                edited: false,
-            },
-            FileDiff::Added(root.join("new.txt")),
+            renamed("old", "copy"),
+            (ChangeKind::Added, "new".into(), None)
         ]
     );
 }
 
 #[test]
-fn staged_changes_stay_listed_where_git_lacks_an_old_text() {
-    let (folder, repo) = repository(&["old.txt", "staged.txt"]);
-    let root = folder.path();
-    let blob = repo.index().unwrap().get_path(Path::new("old.txt"), 0);
-    let id = blob.unwrap().id.to_string();
-    fs::write(root.join("old.txt"), "old.txt and more").unwrap();
-    fs::write(root.join("staged.txt"), "staged").unwrap();
-    rename(&repo, "old.txt", "new.txt", true);
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new("staged.txt")).unwrap();
-    index.write().unwrap();
-    let object = repo.path().join("objects").join(&id[..2]).join(&id[2..]);
-    fs::rename(object, root.join("kept")).unwrap();
-    fs::remove_file(root.join("kept")).unwrap();
+fn another_text_under_another_name_is_no_rename() {
+    let (folder, repo) = repository(&["old"]);
+    let top = folder.path();
+    fs::write(top.join("old"), lines_of("another")).unwrap();
+    rename(&repo, "old", "new");
     assert_eq!(
-        state(root).unwrap().diffs,
+        kinds(top),
         [
-            FileDiff::Added(root.join("new.txt")),
-            FileDiff::Deleted(root.join("old.txt")),
-            FileDiff::Modified(root.join("staged.txt")),
+            (ChangeKind::Added, "new".into(), None),
+            (ChangeKind::Deleted, "old".into(), None),
         ]
     );
 }
 
+/// As in a clone without the texts of old files.
 #[test]
-fn a_new_file_unlike_the_deleted_one_is_not_that_renamed() {
-    let (folder, repo) = repository(&["old.txt"]);
-    let root = folder.path();
-    fs::write(root.join("old.txt"), "another text altogether\n".repeat(9)).unwrap();
-    rename(&repo, "old.txt", "new.txt", true);
+fn the_changes_are_told_where_git_has_lost_an_old_text() {
+    let (folder, repo) = repository(&["edited", "old"]);
+    let top = folder.path();
+    let lost = repo.head().unwrap().peel_to_tree().unwrap();
+    let lost = lost.get_name("old").unwrap().id().to_string();
+    fs::write(top.join("edited"), "another").unwrap();
+    fs::write(top.join("old"), "old and more").unwrap();
+    rename(&repo, "old", "new");
+    stage_all(&repo, &["edited"]);
+    let (start, rest) = lost.split_at(2);
+    fs::remove_file(repo.path().join("objects").join(start).join(rest)).unwrap();
     assert_eq!(
-        state(root).unwrap().diffs,
+        kinds(top),
         [
-            FileDiff::Added(root.join("new.txt")),
-            FileDiff::Deleted(root.join("old.txt")),
+            (ChangeKind::Modified, "edited".into(), None),
+            (ChangeKind::Added, "new".into(), None),
+            (ChangeKind::Deleted, "old".into(), None),
         ]
     );
 }
@@ -314,34 +328,29 @@ fn a_new_file_unlike_the_deleted_one_is_not_that_renamed() {
 /// The changed files by their names in the folder, with the first letter of the change and how much of
 /// it is staged.
 fn listed(folder: &Path) -> Vec<String> {
-    let known = state(folder).unwrap();
-    assert_eq!(known.diffs.len(), known.states.len());
-    let all = known.diffs.iter().zip(&known.states);
-    all.map(|(diff, state)| {
-        let kind = &format!("{:?}", diff.kind())[..1];
-        let staged = match state.staged {
-            Staged::No => "",
-            Staged::Partly => " partly",
-            Staged::Yes => " staged",
-        };
-        let name = diff.path().strip_prefix(folder).unwrap().display();
-        format!("{kind} {name}{staged}")
-    })
-    .collect()
+    let files = state(folder).unwrap().files.into_iter();
+    files
+        .map(|file| {
+            let kind = &format!("{:?}", file.kind)[..1];
+            let staged = match file.staged {
+                Staged::No => "",
+                Staged::Partly => " partly",
+                Staged::Yes => " staged",
+            };
+            let name = file.path.strip_prefix(folder).unwrap().display();
+            format!("{kind} {name}{staged}")
+        })
+        .collect()
 }
 
-/// The files of the last commit.
+/// The names of all files in the last commit.
 fn committed(repo: &git2::Repository) -> Vec<String> {
+    let mut all = git2::Index::new().unwrap();
     let tree = repo.head().unwrap().peel_to_tree().unwrap();
-    let mut names = Vec::new();
-    tree.walk(git2::TreeWalkMode::PreOrder, |folder, entry| {
-        if entry.kind() == Some(git2::ObjectType::Blob) {
-            names.push(format!("{folder}{}", entry.name().unwrap()));
-        }
-        git2::TreeWalkResult::Ok
-    })
-    .unwrap();
-    names
+    all.read_tree(&tree).unwrap();
+    all.iter()
+        .map(|entry| String::from_utf8(entry.path).unwrap())
+        .collect()
 }
 
 fn set(repo: &git2::Repository, name: &str, value: &str) {
@@ -403,11 +412,8 @@ fn a_file_is_one_change_with_its_lines_and_what_is_staged_of_it() {
     );
     let known = state(root).unwrap();
     let lines = |name: &str| {
-        let at = known
-            .diffs
-            .iter()
-            .position(|it| it.path() == &root.join(name));
-        known.states[at.unwrap()].lines
+        let file = known.files.iter().find(|it| it.path == root.join(name));
+        file.unwrap().lines
     };
     let count = |added, removed| Some(LineCounts { added, removed });
     assert_eq!(lines("a.txt"), count(2, 1));
@@ -420,7 +426,7 @@ fn a_file_is_one_change_with_its_lines_and_what_is_staged_of_it() {
 #[test]
 fn a_renamed_file_that_is_gone_since_is_listed_once() {
     let (folder, repo) = repository(&["old.txt"]);
-    rename(&repo, "old.txt", "new.txt", true);
+    rename(&repo, "old.txt", "new.txt");
     fs::remove_file(folder.path().join("new.txt")).unwrap();
     assert_eq!(
         listed(folder.path()),
@@ -436,36 +442,36 @@ fn a_renamed_file_has_only_the_lines_that_changed() {
     fs::write(root.join("old.txt"), &text).unwrap();
     commit_all(&repo);
     fs::write(root.join("old.txt"), format!("{text}and another\n")).unwrap();
-    rename(&repo, "old.txt", "new.txt", true);
+    rename(&repo, "old.txt", "new.txt");
     let known = state(root).unwrap();
     assert_eq!(listed(root), ["R new.txt staged"]);
     let lines = LineCounts {
         added: 1,
         removed: 0,
     };
-    assert_eq!(known.states[0].lines, Some(lines));
+    assert_eq!(known.files[0].lines, Some(lines));
 }
 
-/// A repository whose branches `HEAD` and `other` both have changed a.txt, in the middle of a merge.
+/// Whether the program git has done it.
+fn git(folder: &Path, arguments: &[&str]) -> bool {
+    let mut git = Environment::inherited().command("git");
+    let output = git.current_dir(folder).args(arguments).output();
+    output.unwrap().status.success()
+}
+
+/// A repository that waits for the end of a merge: both branches have another `a.txt`, and only the merged one
+/// another `b.txt`.
 fn in_a_merge() -> (tempfile::TempDir, git2::Repository) {
     let (folder, repo) = repository(&["a.txt", "b.txt"]);
-    let base = repo.head().unwrap().peel_to_commit().unwrap();
-    repo.branch("other", &base, false).unwrap();
-    let branch = repo.head().unwrap().name().unwrap().to_string();
-    fs::write(folder.path().join("a.txt"), "ours\n").unwrap();
+    let top = folder.path();
+    assert!(git(top, &["switch", "-c", "other"]));
+    fs::write(top.join("a.txt"), "of the other\n").unwrap();
+    fs::write(top.join("b.txt"), "of the other\n").unwrap();
     commit_all(&repo);
-    repo.set_head("refs/heads/other").unwrap();
-    fs::write(folder.path().join("a.txt"), "theirs\n").unwrap();
-    fs::write(folder.path().join("b.txt"), "theirs\n").unwrap();
+    assert!(git(top, &["switch", "-"]));
+    fs::write(top.join("a.txt"), "of this one\n").unwrap();
     commit_all(&repo);
-    let theirs = repo.head().unwrap().target().unwrap();
-    repo.set_head(&branch).unwrap();
-    let mut force = git2::build::CheckoutBuilder::new();
-    repo.checkout_head(Some(force.force())).unwrap();
-    let theirs = repo.find_annotated_commit(theirs).unwrap();
-    repo.merge(&[&theirs], None, None).unwrap();
-    drop(theirs);
-    drop(base);
+    assert!(!git(top, &["merge", "other"]), "it has a conflict");
     (folder, repo)
 }
 
@@ -478,7 +484,7 @@ fn a_merge_is_told_and_ends_with_a_commit_of_the_solved_conflict() {
     assert_eq!(listed(root), ["C a.txt", "M b.txt staged"]);
     let of_a = patch(
         root,
-        &known.diffs,
+        &known.files,
         Some(&root.join("a.txt")),
         &OpenFiles::default(),
     );
@@ -498,13 +504,13 @@ fn a_merge_is_told_and_ends_with_a_commit_of_the_solved_conflict() {
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.parent_count(), 2);
     let known = state(root).unwrap();
-    assert_eq!((known.operation, known.diffs.len()), (None, 0));
+    assert_eq!((known.operation, known.files.len()), (None, 0));
 }
 
 // The patch
 
 fn patch_of(folder: &Path, file: &str) -> Patch {
-    let known = state(folder).unwrap().diffs;
+    let known = state(folder).unwrap().files;
     patch(
         folder,
         &known,
@@ -582,7 +588,7 @@ fn a_patch_has_the_whole_file_and_only_what_has_changed() {
     has("run.sh", &["old mode 100644\nnew mode 100755"]);
 
     // All of them at once, in the order of the list.
-    let known = state(root).unwrap().diffs;
+    let known = state(root).unwrap().files;
     let all = patch(root, &known, None, &OpenFiles::default()).unwrap();
     let names: Vec<_> = all.files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(
@@ -638,7 +644,7 @@ fn a_patch_has_what_is_open_and_not_saved() {
     fs::write(&a, "saved\n").unwrap();
     let open = OpenFiles::default();
     let _a = open.open(&a, Rope::from("written\n"));
-    let known = state(root).unwrap().diffs;
+    let known = state(root).unwrap().files;
     let text = patch(root, &known, Some(&a), &open).unwrap().text;
     assert!(
         text.contains("+written\n") && !text.contains("saved"),
@@ -764,17 +770,18 @@ fn a_patch_before_the_first_commit_and_from_a_part_of_the_repository() {
     let text = patch_of(folder.path(), "a.txt").text;
     assert!(text.contains("new file mode") && text.contains("+a\n"));
 
-    for (what, folder, root, _held) in opened() {
+    for it in opened() {
+        let (what, folder, root) = (it.what, &it.folder, &it.root);
         fs::write(root.join("a.txt"), "changed\n").unwrap();
         fs::write(root.join("sub/a.txt"), "changed\n").unwrap();
-        let known = state(&folder).unwrap().diffs;
-        let all = patch(&folder, &known, None, &OpenFiles::default()).unwrap();
+        let known = state(folder).unwrap().files;
+        let all = patch(folder, &known, None, &OpenFiles::default()).unwrap();
         let files = all
             .files
             .iter()
             .map(|it| (it.name.as_str(), it.path.clone()));
         let expected = ["a.txt", "sub/a.txt"];
-        let from = |name| path_from(&folder, &told(&folder, &root, name)).unwrap();
+        let from = |name| path_from(folder, &it.told(name)).unwrap();
         let expected = expected.map(|name| (name, from(name)));
         assert_eq!(files.collect::<Vec<_>>(), expected, "{what}");
     }
@@ -820,19 +827,20 @@ fn the_changed_lines_of_an_open_file_have_their_places() {
 
 #[test]
 fn a_commit_takes_what_is_staged_and_leaves_the_rest() {
-    for (what, folder, root, _held) in opened() {
-        let repo = git2::Repository::open(&root).unwrap();
+    for it in opened() {
+        let (what, folder, root) = (it.what, &it.folder, &it.root);
+        let repo = git2::Repository::open(root).unwrap();
         fs::write(root.join("a.txt"), "staged").unwrap();
         fs::write(root.join("new.txt"), "new").unwrap();
         fs::write(root.join("sub/new.txt"), "new").unwrap();
         fs::remove_file(root.join("sub/a.txt")).unwrap();
         let paths = ["a.txt", "sub/a.txt", "sub/new.txt"];
-        let paths = paths.map(|name| told(&folder, &root, name));
-        stage(&folder, &paths, true, &Environment::inherited()).unwrap();
+        let paths = paths.map(|name| it.told(name));
+        stage(folder, &paths, true, &Environment::inherited()).unwrap();
         // It was written again since, that is not for this commit.
         fs::write(root.join("a.txt"), "later").unwrap();
         commit(
-            &folder,
+            folder,
             "Changes\n\n# a line that is no comment\n",
             &Environment::inherited(),
         )
@@ -847,17 +855,17 @@ fn a_commit_takes_what_is_staged_and_leaves_the_rest() {
         let tree = head.tree().unwrap();
         let blob = tree.get_name("a.txt").unwrap().id();
         assert_eq!(repo.find_blob(blob).unwrap().content(), b"staged");
-        let left = state(&folder).unwrap().diffs;
+        let left = state(folder).unwrap().files.into_iter();
         assert_eq!(
-            left,
+            left.map(|file| (file.path, file.kind)).collect::<Vec<_>>(),
             [
-                FileDiff::Modified(told(&folder, &root, "a.txt")),
-                FileDiff::Added(told(&folder, &root, "new.txt")),
+                (it.told("a.txt"), ChangeKind::Modified),
+                (it.told("new.txt"), ChangeKind::Added),
             ],
             "{what}"
         );
         assert!(
-            refusal(commit(&folder, "Nothing", &Environment::inherited()))
+            refusal(commit(folder, "Nothing", &Environment::inherited()))
                 .contains("a.txt")
         );
     }
@@ -917,13 +925,13 @@ fn a_rename_in_case_only_is_committed_and_thrown_away() {
         let (folder, repo) = repository(&["Old.txt", "kept.txt"]);
         set(&repo, "core.ignorecase", "true");
         let repo = git2::Repository::open(folder.path()).unwrap();
-        rename(&repo, "Old.txt", "old.txt", true);
+        rename(&repo, "Old.txt", "old.txt");
         (folder, repo)
     };
     let (folder, repo) = renamed();
     commit(folder.path(), "Case", &Environment::inherited()).unwrap();
     assert_eq!(committed(&repo), ["kept.txt", "old.txt"]);
-    assert_eq!(state(folder.path()).unwrap().diffs, []);
+    assert_eq!(state(folder.path()).unwrap().files, []);
 
     let (folder, _repo) = renamed();
     let root = folder.path();
@@ -933,7 +941,7 @@ fn a_rename_in_case_only_is_committed_and_thrown_away() {
         &Environment::inherited(),
     )
     .unwrap();
-    assert_eq!(state(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().files, []);
     let names: Vec<_> = fs::read_dir(root)
         .unwrap()
         .map(|it| it.unwrap().file_name())
@@ -957,7 +965,7 @@ fn the_first_commit_and_one_without_a_branch() {
     stage(root, &a, true, &Environment::inherited()).unwrap();
     commit(root, "First", &Environment::inherited()).unwrap();
     let first = repo.head().unwrap().target().unwrap();
-    assert_eq!(state(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().files, []);
 
     repo.set_head_detached(first).unwrap();
     let known = state(root).unwrap();
@@ -1016,7 +1024,7 @@ fn the_hooks_of_the_repository_decide_about_a_commit() {
     assert!(started.elapsed().as_secs() < 30, "it waits for the program");
     let head = repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(head.message(), Ok("Change\nby the hook\n"));
-    assert_eq!(state(root).unwrap().diffs, []);
+    assert_eq!(state(root).unwrap().files, []);
     assert_eq!(
         fs::read_to_string(root.join("a.txt")).unwrap(),
         "formatted\n"
@@ -1107,7 +1115,7 @@ fn what_is_thrown_away_is_as_committed_and_its_texts_are_in_the_trash() {
     stage(root, &staged, true, &Environment::inherited()).unwrap();
     write("staged.txt", "and changed again");
     fs::remove_dir_all(root.join("sub")).unwrap();
-    rename(&repo, "old.txt", "moved.txt", true);
+    rename(&repo, "old.txt", "moved.txt");
     let names = [
         "a.txt",
         "new/deep/new.txt",
@@ -1159,64 +1167,61 @@ fn a_file_that_cannot_be_kept_is_not_thrown_away() {
 }
 
 #[test]
-fn what_is_in_the_place_of_a_deleted_file_stays() {
+fn a_deleted_file_does_not_come_back_over_another_one() {
     let (_home, _) = own_trash();
-    for (file, other, named) in
-        [("a", "a/in/new.txt", "a "), ("a/b/c.txt", "a", "a is")]
-    {
-        let (folder, _repo) = repository(&[file]);
-        let top = folder.path().join("a");
-        if top.is_dir() {
-            fs::remove_dir_all(&top).unwrap();
-        } else {
-            fs::remove_file(&top).unwrap();
+    // The committed file, what was made where it or its folder was, and what the refusal says.
+    for (committed, in_its_place, reason) in [
+        ("a", "a/b/new", "a folder with files"),
+        ("a/b/c", "a", "a is in the way"),
+        ("a/b/c", "a/b", "a/b is in the way"),
+    ] {
+        let (folder, _repo) = repository(&[committed]);
+        let top = folder.path();
+        let (committed, other) = (top.join(committed), top.join(in_its_place));
+        fs::remove_file(&committed).unwrap();
+        if other.is_dir() {
+            fs::remove_dir_all(&other).unwrap();
         }
-        let other = folder.path().join(other);
         fs::create_dir_all(other.parent().unwrap()).unwrap();
-        fs::write(&other, "new").unwrap();
-        let path = folder.path().join(file);
-        let said = refusal(throw_away(
-            folder.path(),
-            std::slice::from_ref(&path),
-            &Environment::inherited(),
-        ));
-        assert!(said.contains(named), "{said}");
-        assert_eq!(fs::read_to_string(&other).unwrap(), "new");
-
-        // Both at once leave the place free.
-        throw_away(
-            folder.path(),
-            &[path.clone(), other],
-            &Environment::inherited(),
-        )
-        .unwrap();
-        assert_eq!(fs::read_to_string(path).unwrap(), file);
+        fs::write(&other, "mine").unwrap();
+        let restore = |paths: &[&PathBuf]| {
+            let paths: Vec<_> = paths.iter().copied().cloned().collect();
+            throw_away(top, &paths, &Environment::inherited())
+        };
+        let said = refusal(restore(&[&committed]));
+        assert!(said.contains(reason), "{said}");
+        assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
+        // The user has given up the other one too.
+        restore(&[&committed, &other]).unwrap();
+        assert!(committed.is_file() && state(top).unwrap().files.is_empty());
     }
 }
 
 #[test]
-fn nothing_is_written_through_a_link() {
+fn the_target_of_a_link_keeps_its_text() {
     let (_home, trash) = own_trash();
-    let elsewhere = tempfile::tempdir().unwrap();
-    let other = elsewhere.path().join("other.txt");
-    fs::write(&other, "other").unwrap();
-    let (folder, repo) = repository(&["a.txt", "b.txt"]);
-    let root = folder.path();
-    fs::symlink("b.txt", root.join("link")).unwrap();
+    let (folder, repo) = repository(&["file", "aim"]);
+    let top = folder.path();
+    let link = top.join("link");
+    fs::symlink("aim", &link).unwrap();
     commit_all(&repo);
-    for name in ["a.txt", "link"] {
-        fs::remove_file(root.join(name)).unwrap();
-        fs::symlink(&other, root.join(name)).unwrap();
-        throw_away(root, &[root.join(name)], &Environment::inherited()).unwrap();
+
+    // Both lead out of the repository now.
+    let target = tempfile::NamedTempFile::new().unwrap();
+    fs::write(target.path(), "not of git").unwrap();
+    let both = [top.join("file"), link.clone()];
+    for path in &both {
+        fs::remove_file(path).unwrap();
+        fs::symlink(target.path(), path).unwrap();
     }
-    assert_eq!(fs::read_to_string(&other).unwrap(), "other");
-    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "a.txt");
-    assert!(!root.join("a.txt").is_symlink());
-    assert_eq!(
-        fs::read_link(root.join("link")).unwrap(),
-        Path::new("b.txt")
-    );
-    assert_eq!(in_trash(&trash).len(), 2);
+    throw_away(top, &both, &Environment::inherited()).unwrap();
+
+    assert_eq!(fs::read_to_string(target.path()).unwrap(), "not of git");
+    assert!(both[0].symlink_metadata().unwrap().is_file());
+    assert_eq!(fs::read_to_string(&both[0]).unwrap(), "file");
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("aim"));
+    let kept = in_trash(&trash);
+    assert_eq!(kept.len(), 2, "the links themselves: {kept:?}");
 }
 
 #[test]

@@ -96,11 +96,9 @@ impl Error {
                 }
                 Some(Self::Failed { .. }) | None => {}
             }
-            words.push(match cause.downcast_ref::<git2::Error>() {
-                // It would add its class and code, which say nothing to a reader.
-                Some(error) => error.message().to_string(),
-                None => cause.to_string(),
-            });
+            // By `to_string` an error of libgit2 has numbers after its message.
+            let of_git = cause.downcast_ref().map(git2::Error::message);
+            words.push(of_git.map_or_else(|| cause.to_string(), ToOwned::to_owned));
         }
         Self::failed(what, Said(words.join(": ")))
     }

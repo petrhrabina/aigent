@@ -2,21 +2,19 @@
 //! is staged. The program `git` makes the changes, see `write`.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result};
 use git2::{
-    Delta, DiffFindOptions, DiffOptions, Oid, Repository, RepositoryState, Tree,
+    Delta, Diff, DiffDelta, DiffFindOptions, DiffOptions, Repository,
+    RepositoryState, Tree,
 };
 
 use crate::repository::WorkspaceRepository;
 use crate::{ChangeKind, Error, LineCounts, Operation, Staged};
-
-/// How many pairs of files are compared at most, to find the renamed ones.
-const COMPARED_AT_MOST: usize = 200 * 200;
 
 /// What git says of a folder, with the full paths of the files.
 #[derive(Debug, Default, PartialEq)]
@@ -27,59 +25,31 @@ pub(crate) struct State {
     pub is_detached: bool,
     /// What git was told to do and has not finished.
     pub operation: Option<Operation>,
-    pub diffs: Vec<FileDiff>,
-    /// What else is known of each of `diffs`, in the same order.
-    pub states: Vec<ChangeState>,
+    /// The changed files in the order of their paths.
+    pub files: Vec<ChangedFile>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ChangeState {
+/// A file that differs from the last commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChangedFile {
+    pub path: PathBuf,
+    /// Where a renamed one was.
+    pub old_path: Option<PathBuf>,
+    pub kind: ChangeKind,
     pub staged: Staged,
     /// `None` for a file that is binary or large, and where too many files are changed.
     pub lines: Option<LineCounts>,
 }
 
-/// A changed file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum FileDiff {
-    Modified(PathBuf),
-    Added(PathBuf),
-    Deleted(PathBuf),
-    /// `edited` where the text is another than the old file's too.
-    Renamed {
-        old: PathBuf,
-        new: PathBuf,
-        edited: bool,
-    },
-    /// A merge has left it to the user.
-    Conflicted(PathBuf),
-}
-
-impl FileDiff {
-    pub fn path(&self) -> &PathBuf {
-        match self {
-            Self::Modified(path)
-            | Self::Added(path)
-            | Self::Deleted(path)
-            | Self::Conflicted(path)
-            | Self::Renamed { new: path, .. } => path,
-        }
-    }
-
-    pub fn old_path(&self) -> Option<&PathBuf> {
-        match self {
-            Self::Renamed { old, .. } => Some(old),
-            _ => None,
-        }
-    }
-
-    pub fn kind(&self) -> ChangeKind {
-        match self {
-            Self::Modified(_) => ChangeKind::Modified,
-            Self::Added(_) => ChangeKind::Added,
-            Self::Deleted(_) => ChangeKind::Deleted,
-            Self::Renamed { .. } => ChangeKind::Renamed,
-            Self::Conflicted(_) => ChangeKind::Conflicted,
+impl ChangedFile {
+    /// One of which no more is known.
+    pub fn new(path: impl Into<PathBuf>, kind: ChangeKind) -> Self {
+        Self {
+            path: path.into(),
+            old_path: None,
+            kind,
+            staged: Staged::No,
+            lines: None,
         }
     }
 }
@@ -99,55 +69,6 @@ pub(crate) fn state(cwd: &Path) -> Result<State, Error> {
         return Ok(State::default());
     };
     state_of(&files, cwd).map_err(|error| Error::of(&what, &error))
-}
-
-fn git_delta_format(
-    files: &WorkspaceRepository,
-    delta: &git2::DiffDelta,
-) -> Option<(Delta, Oid, PathBuf)> {
-    match delta.status() {
-        Delta::Added | Delta::Untracked => Some((
-            Delta::Added,
-            delta.new_file().id(),
-            delta.new_file().path().map(|p| files.path_of(p))?,
-        )),
-        Delta::Deleted => Some((
-            Delta::Deleted,
-            delta.old_file().id(),
-            delta.old_file().path().map(|p| files.path_of(p))?,
-        )),
-        Delta::Modified => Some((
-            Delta::Modified,
-            delta.new_file().id(),
-            delta.new_file().path().map(|p| files.path_of(p))?,
-        )),
-        _ => None,
-    }
-}
-
-/// The old and the new path of each staged rename that git finds among `paths` by what the texts
-/// have in common.
-fn similar_files<'a>(
-    repo: &Repository,
-    head: Option<&git2::Tree>,
-    paths: impl Iterator<Item = &'a Path>,
-) -> Result<Vec<(PathBuf, PathBuf)>, git2::Error> {
-    let mut options = DiffOptions::new();
-    options.disable_pathspec_match(true);
-    for path in paths {
-        options.pathspec(path);
-    }
-    let mut diff = repo.diff_tree_to_index(head, None, Some(&mut options))?;
-    diff.find_similar(Some(DiffFindOptions::new().renames(true)))?;
-    let renamed = diff
-        .deltas()
-        .filter(|delta| delta.status() == Delta::Renamed);
-    Ok(renamed
-        .filter_map(|delta| {
-            let (old, new) = (delta.old_file().path()?, delta.new_file().path()?);
-            Some((old.to_path_buf(), new.to_path_buf()))
-        })
-        .collect())
 }
 
 /// What `result` has, or `None` with its error logged. That git has no commit or no such object is how a
@@ -196,221 +117,164 @@ fn name_of_head(
     }
 }
 
-/// A change as git has it, with the id of the text that it is told from.
-type Change = (Delta, Oid, PathBuf);
+/// More pairs of a deleted and a new file are not looked through for the same text. It takes a tenth of a second
+/// and is done after every save.
+const SAME_AT_MOST: usize = 5_000 * 5_000;
 
-/// What git says of the files, before the renamed ones are known.
-struct Deltas {
-    /// First those of the files against the index, then those of the index against the last commit.
-    all: Vec<Change>,
-    /// How many of them are of the files.
-    unstaged: usize,
-    /// The new and the deleted ones in the index, by git's names.
-    added: Vec<(usize, PathBuf)>,
-    deleted: Vec<(usize, PathBuf)>,
-    conflicted: Vec<PathBuf>,
+/// More pairs are not compared by what their texts have in common.
+const COMPARED_AT_MOST: usize = 200 * 200;
+
+/// How a path of the repository differs between the last commit and the index, and between the index and the
+/// folder.
+#[derive(Debug, Default)]
+struct Found {
+    staged: Option<ChangeKind>,
+    unstaged: Option<ChangeKind>,
+    /// Where it was in the last commit, when the index has it under another path.
+    renamed: Option<Rename>,
 }
 
-fn deltas_of(
-    files: &WorkspaceRepository,
-    head: Option<&Tree>,
-    workspace_path: &Path,
-) -> Result<Deltas> {
-    let repo = &files.repo;
-    let mut deltas = Vec::new();
-    let mut diff_options = DiffOptions::new();
-    let diff = repo.diff_index_to_workdir(
-        None,
-        Some(
-            diff_options
-                .include_untracked(true)
-                .recurse_untracked_dirs(true),
-        ),
-    );
-    let diff = diff.context("The files cannot be compared with the index")?;
-    let mut conflicted = Vec::new();
-    for delta in diff.deltas() {
-        if delta.status() == Delta::Conflicted {
-            let path = delta.new_file().path().or(delta.old_file().path());
-            conflicted.extend(path.map(|path| files.path_of(path)));
-        } else if let Some(delta) = git_delta_format(files, &delta) {
-            deltas.push(delta);
-        }
-    }
-    let unstaged = deltas.len();
-
-    let (mut added, mut deleted) = (Vec::new(), Vec::new());
-    if let Some(staged_diff) = git_or_log(
-        "compare the index with HEAD, what is staged is not shown",
-        workspace_path,
-        repo.diff_tree_to_index(head, None, None),
-    ) {
-        for delta in staged_diff.deltas() {
-            let of_its_kind = match delta.status() {
-                Delta::Added => Some(&mut added),
-                Delta::Deleted => Some(&mut deleted),
-                _ => None,
-            };
-            if let (Some(paths), Some(path)) = (of_its_kind, delta.new_file().path())
-            {
-                paths.push((deltas.len(), path.to_path_buf()));
-            }
-            deltas.extend(git_delta_format(files, &delta));
-        }
-    }
-    Ok(Deltas {
-        all: deltas,
-        unstaged,
-        added,
-        deleted,
-        conflicted,
-    })
+#[derive(Debug)]
+struct Rename {
+    old: PathBuf,
+    /// The index has another text of it than the last commit.
+    is_edited: bool,
 }
 
-/// The files that were renamed, each with whether it is edited too, and the deltas that they are made of.
-fn renames_of(
-    known: &Deltas,
+impl Found {
+    /// The one change from the last commit to the folder.
+    fn kind(&self) -> ChangeKind {
+        use ChangeKind::{Added, Conflicted, Deleted, Modified, Renamed};
+        match (self.staged, self.unstaged) {
+            (_, Some(Conflicted)) => Conflicted,
+            (Some(kind @ (Added | Renamed)), _)
+            | (Some(kind), None)
+            | (None, Some(kind)) => kind,
+            (Some(Modified), Some(Deleted)) => Deleted,
+            // One that is deleted in the index can be in the folder still.
+            _ => Modified,
+        }
+    }
+
+    fn staged(&self) -> Staged {
+        match (self.staged, self.unstaged) {
+            (None, _) | (_, Some(ChangeKind::Conflicted)) => Staged::No,
+            (Some(_), None) => Staged::Yes,
+            (Some(_), Some(_)) => Staged::Partly,
+        }
+    }
+
+    /// Whether it was renamed and has another text too.
+    fn is_renamed_and_edited(&self) -> bool {
+        let renamed = self.renamed.as_ref();
+        renamed.is_some_and(|it| it.is_edited || self.unstaged.is_some())
+    }
+}
+
+/// The changed files by their paths in the repository.
+fn changed_files(
     repo: &Repository,
     head: Option<&Tree>,
-    workspace_path: &Path,
-) -> (Vec<Rename>, HashSet<usize>) {
-    let (deltas, unstaged) = (&known.all, known.unstaged);
-    let (mut added, mut deleted) = (known.added.clone(), known.deleted.clone());
-    // One that is staged and gone from the disk since was not renamed to anything.
-    let gone: HashSet<PathBuf> = deltas[..unstaged]
-        .iter()
-        .filter(|(kind, _, _)| *kind == Delta::Deleted)
-        .map(|(_, _, path)| path.clone())
-        .collect();
-    added.retain(|(i, _)| !gone.contains(&deltas[*i].2));
+    cwd: &Path,
+) -> Result<BTreeMap<PathBuf, Found>> {
+    let mut files: BTreeMap<PathBuf, Found> = BTreeMap::new();
+    let mut options = DiffOptions::new();
+    options
+        .include_typechange(true)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true);
 
-    // Those with the same text first, of which there can be thousands.
-    let mut deleted_by_id: HashMap<Oid, VecDeque<usize>> = HashMap::new();
-    for (i, (kind, id, _)) in deltas.iter().enumerate() {
-        if *kind == Delta::Deleted {
-            deleted_by_id.entry(*id).or_default().push_back(i);
-        }
-    }
-    // Each with whether it is edited too.
-    let mut renames = Vec::new();
-    let mut renamed_deltas = HashSet::new();
-    for (added_index, (kind, id, new)) in deltas.iter().enumerate() {
-        if *kind != Delta::Added || gone.contains(new) {
-            continue;
-        }
-        let Some(same) = deleted_by_id.get_mut(id) else {
-            continue;
-        };
-        // One that is in the index and gone from the disk is both, with one path.
-        let Some(at) = same.iter().position(|i| deltas[*i].2 != *new) else {
-            continue;
-        };
-        if let Some(deleted_index) = same.remove(at) {
-            renames.push(((deltas[deleted_index].2.clone(), new.clone()), false));
-            renamed_deltas.extend([added_index, deleted_index]);
+    let unstaged = repo
+        .diff_index_to_workdir(None, Some(&mut options))
+        .context("The files cannot be compared with the index")?;
+    for delta in unstaged.deltas() {
+        if let (Some(path), Some(kind)) = (path_of(&delta), kind_of(delta.status()))
+        {
+            files.entry(path.to_path_buf()).or_default().unstaged = Some(kind);
         }
     }
 
-    added.retain(|(i, _)| !renamed_deltas.contains(i));
-    deleted.retain(|(i, _)| !renamed_deltas.contains(i));
-    // Each is compared with each, and this runs after every save.
-    if !added.is_empty()
-        && !deleted.is_empty()
-        && added.len() * deleted.len() <= COMPARED_AT_MOST
-    {
-        let paths = || added.iter().chain(&deleted).map(|(_, path)| path.as_path());
+    let staged = git_or_log(
+        "compare the index with HEAD, what is staged is not shown",
+        cwd,
+        repo.diff_tree_to_index(head, None, Some(&mut options)),
+    );
+    let Some(mut staged) = staged else {
+        return Ok(files);
+    };
+    find_renames(&mut staged, cwd);
+    for delta in staged.deltas() {
+        let (Some(path), Some(kind)) = (path_of(&delta), kind_of(delta.status()))
+        else {
+            continue;
+        };
+        // The comparison with the folder has told of a conflict.
+        if kind == ChangeKind::Conflicted {
+            continue;
+        }
+        let file = files.entry(path.to_path_buf()).or_default();
+        file.staged = Some(kind);
+        let old = delta.old_file();
+        let (ChangeKind::Renamed, Some(old_path)) = (kind, old.path()) else {
+            continue;
+        };
+        if file.unstaged == Some(ChangeKind::Deleted) {
+            // It is gone from its new path since, so it was renamed to nothing.
+            file.staged = Some(ChangeKind::Added);
+            files.entry(old_path.to_path_buf()).or_default().staged =
+                Some(ChangeKind::Deleted);
+        } else {
+            file.renamed = Some(Rename {
+                old: old_path.to_path_buf(),
+                is_edited: old.id() != delta.new_file().id(),
+            });
+        }
+    }
+    Ok(files)
+}
+
+/// Makes one change of a deleted and a new file that have the same text or most of it. Only of those in the
+/// index, as `git status` does it. Where it cannot be done they stay two.
+fn find_renames(staged: &mut Diff, cwd: &Path) {
+    for (is_exact, most) in [(true, SAME_AT_MOST), (false, COMPARED_AT_MOST)] {
+        let count = |kind| staged.deltas().filter(|it| it.status() == kind).count();
+        let (deleted, added) = (count(Delta::Deleted), count(Delta::Added));
+        let pairs = deleted * added;
+        if pairs == 0 || pairs > most {
+            continue;
+        }
+        let mut options = DiffFindOptions::new();
+        // Without the limit libgit2 looks only at the first thousand for each new file.
+        options
+            .renames(true)
+            .rename_limit(deleted)
+            .exact_match_only(is_exact);
         // It fails where git lacks an old text, as in a partial clone.
-        let pairs = git_or_log(
+        git_or_log(
             "find the renamed files, they are shown as added and deleted",
-            workspace_path,
-            similar_files(repo, head, paths()),
-        )
-        .unwrap_or_default();
-        let index_of = |all: &[(usize, PathBuf)], path: &Path| {
-            all.iter().find(|(_, p)| p == path).map(|(i, _)| *i)
-        };
-        for (old, new) in pairs {
-            if let Some(old) = index_of(&deleted, &old)
-                && let Some(new) = index_of(&added, &new)
-            {
-                renames.push(((deltas[old].2.clone(), deltas[new].2.clone()), true));
-                renamed_deltas.extend([old, new]);
-            }
-        }
+            cwd,
+            staged.find_similar(Some(&mut options)),
+        );
     }
-    (renames, renamed_deltas)
 }
 
-/// The old and the new path, and whether the text is another one too.
-type Rename = ((PathBuf, PathBuf), bool);
-
-/// One change for each file, in the order of their paths.
-fn file_diffs_of(
-    known: Deltas,
-    renames: Vec<Rename>,
-    mut renamed_deltas: HashSet<usize>,
-) -> Vec<FileDiff> {
-    let Deltas {
-        all: deltas,
-        unstaged,
-        conflicted,
-        ..
-    } = known;
-    let mut file_diffs = Vec::new();
-    for ((old, new), mut edited) in renames {
-        for (i, delta) in deltas.iter().enumerate() {
-            if delta.0 == Delta::Modified && delta.2 == new {
-                edited = true;
-                renamed_deltas.insert(i);
-            }
-        }
-        file_diffs.push(FileDiff::Renamed { old, new, edited });
-    }
-    // A file can be staged and changed again since, which is still one change.
-    let mut left: BTreeMap<&Path, Kinds> = BTreeMap::new();
-    for (i, (kind, _, path)) in deltas.iter().enumerate() {
-        if !renamed_deltas.contains(&i) {
-            let kinds = left.entry(path).or_default();
-            let side = if i < unstaged {
-                &mut kinds.unstaged
-            } else {
-                &mut kinds.staged
-            };
-            side.push(*kind);
-        }
-    }
-    file_diffs.extend(left.into_iter().map(|(path, kinds)| kinds.of(path.into())));
-    // Where git has a conflict, it says so of the file and nothing else.
-    file_diffs.retain(|diff| !conflicted.contains(diff.path()));
-    file_diffs.extend(conflicted.into_iter().map(FileDiff::Conflicted));
-    file_diffs.sort_by_key(|diff| diff.path().clone());
-    file_diffs
+fn path_of<'a>(delta: &DiffDelta<'a>) -> Option<&'a Path> {
+    delta.new_file().path().or_else(|| delta.old_file().path())
 }
 
-/// What of each change is staged, and how many lines it has.
-fn states_of(
-    file_diffs: &[FileDiff],
-    [of_folder, of_index]: [&HashSet<PathBuf>; 2],
-    counts: &HashMap<PathBuf, LineCounts>,
-) -> Vec<ChangeState> {
-    let states = file_diffs.iter().map(|diff| {
-        let is_in = |paths: &HashSet<PathBuf>| {
-            let old = match diff {
-                FileDiff::Renamed { old, .. } => paths.contains(old),
-                _ => false,
-            };
-            old || paths.contains(diff.path())
-        };
-        ChangeState {
-            staged: match (is_in(of_index), is_in(of_folder)) {
-                (true, false) => Staged::Yes,
-                (true, true) => Staged::Partly,
-                (false, _) => Staged::No,
-            },
-            lines: counts.get(diff.path()).copied(),
+/// `None` for what is no change.
+fn kind_of(delta: Delta) -> Option<ChangeKind> {
+    match delta {
+        Delta::Added | Delta::Untracked => Some(ChangeKind::Added),
+        Delta::Deleted => Some(ChangeKind::Deleted),
+        // A link in the place of a file, or the other way round, is another text of it.
+        Delta::Modified | Delta::Typechange => Some(ChangeKind::Modified),
+        Delta::Renamed => Some(ChangeKind::Renamed),
+        Delta::Conflicted => Some(ChangeKind::Conflicted),
+        Delta::Unmodified | Delta::Ignored | Delta::Copied | Delta::Unreadable => {
+            None
         }
-    });
-    states.collect()
+    }
 }
 
 fn state_of(files: &WorkspaceRepository, workspace_path: &Path) -> Result<State> {
@@ -428,37 +292,34 @@ fn state_of(files: &WorkspaceRepository, workspace_path: &Path) -> Result<State>
         workspace_path,
         repo.head().and_then(|head| head.peel_to_tree()),
     );
-    let deltas = deltas_of(files, head.as_ref(), workspace_path)?;
-    let paths = |deltas: &[Change]| -> HashSet<PathBuf> {
-        deltas.iter().map(|(_, _, path)| path.clone()).collect()
-    };
-    let (of_folder, of_index) = deltas.all.split_at(deltas.unstaged);
-    let (of_folder, of_index) = (paths(of_folder), paths(of_index));
-    let (renames, renamed_deltas) =
-        renames_of(&deltas, repo, head.as_ref(), workspace_path);
-    let file_diffs = file_diffs_of(deltas, renames, renamed_deltas);
+    let found = changed_files(repo, head.as_ref(), workspace_path)?;
 
-    let counts = if file_diffs.is_empty() || file_diffs.len() > COUNTED_FILES {
-        HashMap::new()
-    } else {
+    let mut counts = HashMap::new();
+    if (1..=COUNTED_FILES).contains(&found.len()) {
         // Texts are compared only when the list has a file that was renamed and edited.
-        let is_edited =
-            |diff: &FileDiff| matches!(diff, FileDiff::Renamed { edited: true, .. });
-        let exact_only = !file_diffs.iter().any(is_edited);
-        git_or_log(
-            "count the changed lines",
-            workspace_path,
-            changed_lines(files, head.as_ref(), exact_only),
-        )
-        .unwrap_or_default()
-    };
-    let states = states_of(&file_diffs, [&of_folder, &of_index], &counts);
+        let exact_only = !found.values().any(Found::is_renamed_and_edited);
+        let counted = changed_lines(files, head.as_ref(), exact_only);
+        let what = "count the changed lines";
+        counts = git_or_log(what, workspace_path, counted).unwrap_or_default();
+    }
+    let changed = found.into_iter().map(|(path, found)| {
+        let path = files.path_of(&path);
+        ChangedFile {
+            kind: found.kind(),
+            staged: found.staged(),
+            lines: counts.get(&path).copied(),
+            old_path: found.renamed.map(|it| files.path_of(&it.old)),
+            path,
+        }
+    });
+    let mut changed: Vec<_> = changed.collect();
+    // In a part of the repository a path can begin in another way than that of git.
+    changed.sort_by(|one, other| one.path.cmp(&other.path));
     Ok(State {
         branch: Some(branch),
         is_detached,
         operation: operation(repo.state()),
-        diffs: file_diffs,
-        states,
+        files: changed,
     })
 }
 
@@ -477,33 +338,6 @@ fn operation(state: RepositoryState) -> Option<Operation> {
         CherryPick | CherryPickSequence => Some(Operation::CherryPick),
         Revert | RevertSequence => Some(Operation::Revert),
         Clean | Bisect | ApplyMailbox | ApplyMailboxOrRebase => None,
-    }
-}
-
-/// How a file differs between the index and the folder, and between the last commit and the index.
-#[derive(Default)]
-struct Kinds {
-    unstaged: Vec<Delta>,
-    staged: Vec<Delta>,
-}
-
-impl Kinds {
-    /// The one change between the last commit and the folder.
-    fn of(&self, path: PathBuf) -> FileDiff {
-        // A file in the place of a link, or the other way round, is told as deleted and added.
-        let one = |kinds: &[Delta]| match kinds {
-            [] => None,
-            [kind] => Some(*kind),
-            _ => Some(Delta::Modified),
-        };
-        match (one(&self.staged), one(&self.unstaged)) {
-            (Some(Delta::Added), _) | (None, Some(Delta::Added)) => {
-                FileDiff::Added(path)
-            }
-            (None | Some(Delta::Modified), Some(Delta::Deleted))
-            | (Some(Delta::Deleted), None) => FileDiff::Deleted(path),
-            _ => FileDiff::Modified(path),
-        }
     }
 }
 

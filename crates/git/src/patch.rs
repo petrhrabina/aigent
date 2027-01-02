@@ -7,7 +7,10 @@
 
 use std::{
     io::{self, Write as _},
-    os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _},
+    os::unix::{
+        ffi::{OsStrExt as _, OsStringExt as _},
+        fs::PermissionsExt as _,
+    },
     path::{Path, PathBuf},
 };
 
@@ -19,9 +22,9 @@ use git2::{
     IndexTime, Oid, Repository, Tree,
 };
 
-use crate::read::FileDiff;
+use crate::read::ChangedFile;
 use crate::repository::WorkspaceRepository;
-use crate::{LeftOut, LineChange, Patch, PatchFile};
+use crate::{ChangeKind, LeftOut, LineChange, Patch, PatchFile};
 
 const MB: usize = 1024 * 1024;
 
@@ -48,7 +51,7 @@ type Reason = String;
 /// too: it can be open with a text that was not saved. The paths in the patch are from `workspace`.
 pub(crate) fn patch(
     workspace: &Path,
-    known: &[FileDiff],
+    known: &[ChangedFile],
     only: Option<&Path>,
     open: &OpenFiles,
 ) -> Result<Patch> {
@@ -66,14 +69,14 @@ pub(crate) fn patch(
     };
     let mut answer = Patch::default();
     let (mut before, mut after) = (Index::new()?, Index::new()?);
-    for diff in &wanted {
-        match comparison.sides(diff, open.text(diff.path()).as_ref())? {
+    for file in &wanted {
+        match comparison.sides(file, open.text(&file.path).as_ref())? {
             Ok(Sides { old, new }) => {
                 put(&mut before, old)?;
                 put(&mut after, new)?;
             }
             Err(reason) => answer.left_out.push(LeftOut {
-                path: from(diff.path()),
+                path: from(&file.path),
                 reason,
             }),
         }
@@ -117,7 +120,7 @@ pub(crate) fn patch(
 /// none: it is all new, and a mark at every line would say nothing.
 pub(crate) fn line_changes(
     workspace: &Path,
-    known: &[FileDiff],
+    known: &[ChangedFile],
     path: &Path,
     text: Option<&Rope>,
 ) -> Result<Option<Vec<LineChange>>> {
@@ -161,11 +164,11 @@ pub(crate) fn line_changes(
 }
 
 /// What is known of the change of the file at `path`.
-fn changed(known: &[FileDiff], path: &Path) -> FileDiff {
-    let known = known.iter().find(|diff| diff.path() == path);
+fn changed(known: &[ChangedFile], path: &Path) -> ChangedFile {
+    let known = known.iter().find(|file| file.path == path);
     known
         .cloned()
-        .unwrap_or_else(|| FileDiff::Modified(path.to_path_buf()))
+        .unwrap_or_else(|| ChangedFile::new(path, ChangeKind::Modified))
 }
 
 /// The path of a file from `cwd`. A repository can begin above `cwd`, so that can lead through
@@ -222,11 +225,11 @@ impl<'a> Comparison<'a> {
 
     fn sides(
         &self,
-        diff: &FileDiff,
+        file: &ChangedFile,
         text: Option<&Rope>,
     ) -> Result<std::result::Result<Sides, Reason>> {
-        let path = self.files.path_in_git(diff.path())?;
-        let old_path = match diff.old_path() {
+        let path = self.files.path_in_git(&file.path)?;
+        let old_path = match &file.old_path {
             Some(old) => self.files.path_in_git(old)?,
             None => path.clone(),
         };
@@ -237,7 +240,7 @@ impl<'a> Comparison<'a> {
                 return Ok(Err(reason));
             }
         }
-        let new = match self.present(&path, diff.path(), text)? {
+        let new = match self.present(&path, &file.path, text)? {
             Ok(new) => new,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -286,14 +289,7 @@ impl<'a> Comparison<'a> {
     ) -> Result<std::result::Result<Option<Side>, Reason>> {
         let found = match file.symlink_metadata() {
             Ok(found) => Some(found),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
-                None
-            }
+            Err(error) if is_absent(&error) => None,
             Err(error) => return Err(error.into()),
         };
         if let Some(found) = &found
@@ -396,24 +392,33 @@ fn too_large(length: usize) -> Option<Reason> {
     })
 }
 
+/// There is no such file, or a file is in the place of a folder above it.
+fn is_absent(error: &io::Error) -> bool {
+    use io::ErrorKind::{NotADirectory, NotFound};
+    [NotFound, NotADirectory].contains(&error.kind())
+}
+
+/// Adds the side of a file to an index in memory. Of such an entry only the path, the mode and the text count,
+/// the rest is what git knows of a file on the disk.
 fn put(index: &mut Index, side: Option<(PathBuf, Side)>) -> Result<()> {
-    let Some((path, (id, mode))) = side else {
-        return Ok(());
-    };
-    Ok(index.add(&IndexEntry {
-        ctime: IndexTime::new(0, 0),
-        mtime: IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode: u32::from(mode),
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id,
-        flags: 0,
-        flags_extended: 0,
-        path: path.as_os_str().as_bytes().to_vec(),
-    })?)
+    if let Some((path, (id, mode))) = side {
+        let never = IndexTime::new(0, 0);
+        index.add(&IndexEntry {
+            path: path.into_os_string().into_vec(),
+            mode: mode.into(),
+            id,
+            ctime: never,
+            mtime: never,
+            file_size: 0,
+            ino: 0,
+            dev: 0,
+            gid: 0,
+            uid: 0,
+            flags: 0,
+            flags_extended: 0,
+        })?;
+    }
+    Ok(())
 }
 
 /// The patch of one file as text, `None` when it is longer than `limit`.

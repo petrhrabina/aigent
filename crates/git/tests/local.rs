@@ -133,10 +133,10 @@ fn a_commit_waits_for_the_environment_and_nothing_waits_for_its_hook() {
     let repository = init(&cwd);
     commit_all(&repository);
     let mut config = repository.config().unwrap();
-    config.set_str("user.name", "Test").unwrap();
-    config
-        .set_str("user.email", "test@example.invalid")
-        .unwrap();
+    for (name, value) in [("user.name", "Me"), ("user.email", "me@example.invalid")]
+    {
+        config.set_str(name, value).unwrap();
+    }
     // The hook says that it runs and ends when it is let go.
     let hook = cwd.join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
