@@ -503,15 +503,15 @@ mod tests {
 
     #[test]
     fn a_whole_word_is_not_a_part_of_another() {
-        let text = "cafés\nun café\ncaf\ncafé, 2\nkafé";
-        let word = whole_word(query("café"));
-        assert_eq!(found_in(text, &word), at([(2, "café"), (4, "café")]));
-        assert_eq!(found_in(text, &whole_word(query("caf"))), at([(3, "caf")]));
+        let text = "theés\nun theé\nthe\ntheé, 2\notheé";
+        let word = whole_word(query("theé"));
+        assert_eq!(found_in(text, &word), at([(2, "theé"), (4, "theé")]));
+        assert_eq!(found_in(text, &whole_word(query("the"))), at([(3, "the")]));
         // A text that does not end in a letter.
         let sign = whole_word(query("c++"));
         assert_eq!(found_in("in c++ and\nabc++", &sign), at([(1, "c++")]));
-        let either = whole_word(regex("caf|un"));
-        assert_eq!(found_in(text, &either), at([(2, "un"), (3, "caf")]));
+        let either = whole_word(regex("the|un"));
+        assert_eq!(found_in(text, &either), at([(2, "un"), (3, "the")]));
     }
 
     #[test]
@@ -530,7 +530,7 @@ mod tests {
     /// The crate `regex` is asked for each line on its own.
     #[test]
     fn the_same_lines_are_found_as_one_by_one() {
-        let lines = ["", "a", "é ab", "ba😀a"];
+        let lines = ["", "a", "é ab", "xa😀a"];
         let mut texts = Vec::new();
         for (first, second, third) in lines
             .iter()
