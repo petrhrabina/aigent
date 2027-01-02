@@ -232,7 +232,7 @@ const code = (text: string): string => `\`${plain(text).replaceAll('`', "'")}\``
 
 const faultLines = ({ faults }: Answer): readonly string[] => faults.map(({ repair, test, what }) => `Chyba: ${plain(what)} Oprava: ${plain(repair)} Test: ${code(test)}`);
 
-/** The description of the pull request, in the form that plan.ts asks for. */
+/** The description of the pull request. */
 export const bodyOf = (wave: Wave, most = 50): string => {
   const { answer, count, crate, files, missed, number, unmatched, url } = wave;
   const some = (items: readonly string[]): readonly string[] => (items.length <= most ? items : [...items.slice(0, most), `Dalších ${String(items.length - most)} je v odpovědi Clauda v [běhu](${url}).`]);
@@ -293,12 +293,8 @@ export const commentOf = (answer: Answer, owner: string): string | undefined => 
 };
 
 /** The next wave as outputs of a job. The crate is empty when there is nothing left. */
-const pick = async (list: string, size: string, branch: string): Promise<string> => {
+const pick = async (list: string, size: string): Promise<string> => {
   const { files, last } = examinedOf(await Bun.file(EXAMINED).text());
-
-  if (branch !== `mutants-${String(last + 1)}`) {
-    throw new Error(`The next wave is ${String(last + 1)}, its branch has to be mutants-${String(last + 1)} and not ${branch}.`);
-  }
 
   if (!/^[1-9]\d*$/u.test(size)) {
     throw new Error(`The size has to be a number of mutants, not ${size}.`);
@@ -359,9 +355,9 @@ if (import.meta.main) {
   const [command, first = '', second = '', third = ''] = Bun.argv.slice(2);
 
   switch (command) {
-    // <list.json> <size> <branch>
+    // <list.json> <size>
     case 'pick':
-      process.stdout.write(`${await pick(first, second, third)}\n`);
+      process.stdout.write(`${await pick(first, second)}\n`);
       break;
     // <missed.txt> <crate>
     case 'gather': {

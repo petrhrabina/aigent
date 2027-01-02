@@ -42,7 +42,7 @@ struct Key {
 }
 
 fn stand_in() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../claude_agent/src/testing.ts")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sidecar/claude/src/testing.ts")
 }
 
 fn options() -> Options {

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/guard",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "exports": {
+    ".": "./guard.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/hook": "workspace:*"
+  },
+  "kind": "core"
+}

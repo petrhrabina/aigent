@@ -16,7 +16,7 @@ use tempfile::NamedTempFile;
 /// The compiled sidecar, packed by zstd.
 const PACKED: &[u8] = include_bytes!(env!("CLAUDE_AGENT_PATH"));
 
-/// The version of the sidecar inside, from `claude_agent/package.json`.
+/// The version of the sidecar inside, from `sidecar/claude/package.json`.
 pub(crate) const VERSION: &str = env!("CLAUDE_AGENT_VERSION");
 
 /// When it was built, in nanoseconds. The unpacked file has it as its time, so another build of the

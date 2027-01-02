@@ -1,0 +1,26 @@
+[test]
+onlyFailures = true
+
+[test.reporter]
+dots = true
+
+[fmt]
+printWidth = 140
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = true
+trailingComma = "all"
+arrowParens = "always"
+endOfLine = "lf"
+sortImports = false
+sortPackageJson = true
+# Vstupy testů musí zůstat přesně, jak jsou.
+ignorePatterns = ["**/*.{md,json,jsonl}"]
+
+[lint]
+plugins = ["import", "@typescript-eslint"]
+typeCheck = true
+typeAware = true
+maxWarnings = 0
+config = "eslint.config.ts"

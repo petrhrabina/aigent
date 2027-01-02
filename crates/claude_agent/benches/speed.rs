@@ -13,7 +13,7 @@ use futures::{StreamExt, executor::block_on};
 
 fn main() {
     let stand_in = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../claude_agent/src/testing.ts");
+        .join("../../sidecar/claude/src/testing.ts");
     let settings = Settings {
         claude_code: Some(stand_in),
         ..Settings::default()

@@ -1,6 +1,6 @@
 # One wave of mutants: breaks the next files of the application on purpose, and for what no test noticed Claude writes
-# tests, which come to main by a pull request. It is started only by hand, by `task test:mutants:wave`, on a branch
-# `mutants-<number>` that is made from main. What a wave takes and how it is divided is in .github/scripts/wave.ts.
+# tests, which come to main by a pull request. Only the user starts it, on main: gh workflow run mutants.yml
+# What a wave takes and how it is divided is in .github/scripts/wave.ts.
 name: Mutants
 
 on:
@@ -20,7 +20,6 @@ env:
   CARGO_TERM_COLOR: never
   RUSTC_WRAPPER: ''
   GH_REPO: ${{ github.repository }}
-  BRANCH: ${{ github.ref_name }}
   WORK: /tmp/mutants-wave
 
 jobs:
@@ -31,6 +30,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
       number: ${{ steps.pick.outputs.number }}
       crate: ${{ steps.pick.outputs.crate }}
@@ -43,17 +43,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # A test that fails without any mutant would seem to have noticed them all.
-      - name: The commit is of main and CI has passed on it
+      - name: CI has passed on main and the last wave is merged
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! [[ $GITHUB_REF =~ ^refs/heads/mutants-[0-9]+$ ]] || ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo 'A wave runs only on a branch mutants-<number> made from main: task test:mutants:wave' >&2
+          if test "$GITHUB_REF" != refs/heads/main; then
+            echo 'A wave starts from main.' >&2
             exit 1
           fi
-          if ! gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json url --jq '.[0].url' | grep .; then
+          if ! gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json url --jq '.[0].url // empty' | grep .; then
             echo 'CI has not passed on this commit.' >&2
+            exit 1
+          fi
+          if gh pr list --state open --limit 200 --json headRefName,url --jq '.[] | select(.headRefName | startswith("mutants-")) | .url' | grep .; then
+            echo 'The last wave is not merged yet.' >&2
             exit 1
           fi
       - uses: ./.github/actions/setup
@@ -67,7 +71,7 @@ jobs:
           SIZE: ${{ inputs.size }}
         run: |
           cargo mutants --workspace --list --json > /tmp/list.json
-          bun .github/scripts/wave.ts pick /tmp/list.json "$SIZE" "$BRANCH" > /tmp/wave.txt
+          bun .github/scripts/wave.ts pick /tmp/list.json "$SIZE" > /tmp/wave.txt
           tee -a "$GITHUB_OUTPUT" < /tmp/wave.txt
           {
             if grep -qx 'crate=' /tmp/wave.txt; then
@@ -78,19 +82,6 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-  nothing:
-    name: Nothing is left
-    needs: pick
-    if: needs.pick.outputs.crate == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - run: gh api --method DELETE "repos/$GH_REPO/git/refs/heads/$BRANCH"
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   own:
     name: Own tests ${{ matrix.part }}
@@ -110,7 +101,7 @@ jobs:
           cache: test
       # Some tests talk to the real Claude Code, over a made-up API. It is not signed in.
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
-      - run: task claude_agent:build ghostty:library
+      - run: task sidecar ghostty
       - shell: bash
         env:
           FILES: ${{ needs.pick.outputs.files }}
@@ -173,7 +164,7 @@ jobs:
           tools: cargo-nextest,cargo-mutants
           cache: test
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
-      - run: task claude_agent:build ghostty:library
+      - run: task sidecar ghostty
       - env:
           GH_TOKEN: ${{ github.token }}
           PART: ${{ matrix.part }}
@@ -241,7 +232,7 @@ jobs:
           tools: cargo-nextest,cargo-mutants
           cache: test
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
-      - run: task claude_agent:build ghostty:library
+      - run: task sidecar ghostty
       - name: Prepare the question
         id: ask
         shell: bash
@@ -373,18 +364,19 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           BOT: aigent-claude[bot]
+          BRANCH: mutants-${{ needs.pick.outputs.number }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TITLE: '${{ needs.pick.outputs.crate }}: tests for the mutants of wave ${{ needs.pick.outputs.number }}'
         run: |
           git config user.name "$BOT"
           git config user.email "$(gh api "users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
-          git commit --quiet --message "$TITLE"
-          remote="https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git"
-          # A run started again can find its commit there already.
-          git fetch --quiet "$remote" "refs/heads/$BRANCH"
-          git diff --quiet FETCH_HEAD HEAD || git push "$remote" "HEAD:refs/heads/$BRANCH"
-          if ! gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url' | grep .; then
+          git commit --quiet --message "$TITLE" --message "- the run: $URL"
+          # A run started again replaces what it has left there.
+          git push --force "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" "HEAD:refs/heads/$BRANCH"
+          if ! gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url // empty' | grep .; then
             gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file /tmp/wave/body.md
           fi
+          gh pr merge "$BRANCH" --auto --rebase
           if test -e /tmp/wave/comment.md; then
             gh pr comment "$BRANCH" --edit-last --create-if-none --body-file /tmp/wave/comment.md
           fi

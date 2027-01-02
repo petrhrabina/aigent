@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2880" height="2880" viewBox="0 0 2880 2880" color="#FE9E78">
+  <defs>
+    <path id="mark" d="M1440.0 222.4 L2517.9 2089.4 L1966.2 2089.4 L1440.0 1178.0 L913.8 2089.4 L362.1 2089.4 Z M34.0 2657.6 L247.1 2288.6 L1028.8 2288.6 L1440.0 1576.4 L1851.2 2288.6 L2632.9 2288.6 L2846.0 2657.6 Z"/>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="2002" y1="502" x2="948" y2="2306">
+      <stop offset="0" stop-color="#770C00" stop-opacity="0"/>
+      <stop offset="1" stop-color="#770C00" stop-opacity="0.275"/>
+    </linearGradient>
+  </defs>
+  <!-- The colour of the logo is the attribute color, the strength of its shade is the opacity of #shade (0 is one plain colour). -->
+  <use id="base" href="#mark" fill="currentColor"/>
+  <use id="shade" href="#mark" fill="url(#fade)" opacity="1"/>
+</svg>

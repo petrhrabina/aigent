@@ -1,5 +1,5 @@
 # The default keys, all that Aigent adds to those of the kit. The user has ~/.aigent/keymap.toml of
-# the same shape, which comes over these: docs/settings.md. A later row wins over an earlier one.
+# the same shape, which comes over these: docs/products/settings.md. A later row wins over an earlier one.
 
 # Everywhere in the window.
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# After a new branch is made: starts it at the newest commit of the local main and removes the
+# After a new branch is made: starts it at the newest known commit of main and removes the
 # branches that are merged. Git has no hook that runs before a branch is made, so this one runs
 # right after, while the branch has no commit of its own. Everything is local, no remote is asked.
 #
@@ -18,12 +18,19 @@ unset $(git rev-parse --local-env-vars)
 # A worktree that has just been added has no previous HEAD.
 case ${1:-} in
     *[!0]*) ;;
-    *) sh .githooks/scripts/clone-build.sh ;;
+    *)
+        sh .githooks/scripts/clone-build.sh
+        # The hooks of Claude Code and the tasks of the way need them.
+        [ ! -d sidecar/hooks ] || bun install --cwd=sidecar/hooks --production --frozen-lockfile >/dev/null 2>&1 ||
+            note "the packages of sidecar/hooks were not installed: task sidecar:hooks:install"
+        ;;
 esac
 
 branch=$(git symbolic-ref -q --short HEAD) || exit 0
+[ "$branch" != main ] || exit 0
 main=main
-[ "$branch" != "$main" ] || exit 0
+# Main of GitHub is the newer one, unless somebody has commits in the local one.
+if git merge-base --is-ancestor main origin/main 2>/dev/null; then main=origin/main; fi
 # A branch that has just been made: all its history is the one entry of its making.
 [ "$(git reflog show --format=%H "refs/heads/$branch" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || exit 0
 # A local copy of a branch of the remote is work in progress, no new branch.

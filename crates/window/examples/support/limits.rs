@@ -3,7 +3,7 @@
 //! code that is not zero. Without it the times are only printed.
 //!
 //! The file is `.config/speed.toml`, which says how to write a limit. Both examples of the speed share
-//! this module: `task test:speed` runs them.
+//! this module: `task speed` runs them.
 
 use std::error::Error;
 use std::process::ExitCode;

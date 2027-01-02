@@ -40,6 +40,19 @@ const LIMIT: Duration = Duration::from_secs(60);
 /// the test sees.
 const WITHOUT_MANAGED_SETTINGS: &str = "(version 1)(allow default)(deny file-read* (subpath \"/Library/Application Support/ClaudeCode\"))";
 
+/// The variables that the tests have when they run from a session of Claude Code.
+fn of_session() -> impl Iterator<Item = String> {
+    env::vars()
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE"))
+}
+
+/// The environment of this process with the variables of the session empty, so that [`program`] tells them
+/// from those that the SDK or the test gives under the same names, also with the same value.
+fn without_session() -> Environment {
+    Environment::with(of_session().map(|name| (name.into(), "".into())))
+}
+
 /// Claude Code with a home folder, a key and an API of the test.
 fn program(root: &Path, api: &FakeApi) -> PathBuf {
     let found = env::split_paths(&env::var_os("PATH").unwrap())
@@ -51,16 +64,10 @@ fn program(root: &Path, api: &FakeApi) -> PathBuf {
     fs::create_dir_all(&home).unwrap();
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     let mut lines = vec!["#!/bin/bash".to_string()];
-    // Those of this process, the SDK adds others under the same names. Two of them have the same value
-    // in a session of Claude Code, so they would be lost.
-    let own = env::vars().filter(|(name, _)| {
-        (name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE"))
-            && name != "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"
-            && name != "CLAUDE_CODE_SDK_READS_SESSION_STATE"
-    });
-    lines.extend(own.map(|(name, value)| {
-        format!("[ \"${name}\" = {} ] && unset {name}", quote(&value))
-    }));
+    // Those of this process come empty, see `without_session`. What the SDK or the test gives has a value.
+    lines.extend(
+        of_session().map(|name| format!("[ -z \"${name}\" ] && unset {name}")),
+    );
     for (name, value) in [
         ("ANTHROPIC_API_KEY", "fake"),
         ("ANTHROPIC_BASE_URL", &api.url),
@@ -97,7 +104,7 @@ fn open_with(root: &Path, api: &FakeApi, pages: Option<page::Folders>) -> Test {
         ..ClaudeSettings::default()
     };
     let path = root.join("aigent.db");
-    let home = Home::open(&path, Environment::inherited(), settings, pages);
+    let home = Home::open(&path, without_session(), settings, pages);
     let known = home.workspaces.list().unwrap().pop();
     let workspace =
         known.unwrap_or_else(|| home.workspaces.add(&root.join("app")).unwrap());

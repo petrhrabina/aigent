@@ -11,7 +11,7 @@ version      = "0.4.6"
 edition      = "2024"
 rust-version = "1.98.0"
 license      = "Apache-2.0"
-authors      = ["Dongdong Zhou <dzhou121@gmail.com>"]
+authors      = ["Petr Hrabina", "The contributors of Lapce"]
 publish      = false
 
 [workspace.dependencies]
@@ -112,7 +112,7 @@ yaml_serde  = { version = "0.10" }
 zstd        = { version = "0.11.2" }
 
 # The terminal of Ghostty. Its library in C is stable, these bindings are not yet: they are at a commit,
-# and `task ghostty:library` has the version of the library that belongs to it.
+# and `.githooks/scripts/ghostty-library.sh` has the version of the library that belongs to it.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", features = ["png"] }
 
 # The colours of CSV and TSV. Its last release needs an older library of tree-sitter, so this is at a commit until
@@ -154,7 +154,7 @@ rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
 features = ["serde"]
 
 # The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are
-# errors, not warnings: `task checks:lint` fails on them. `claude_agent` has a stricter table of its own.
+# errors, not warnings: `task clippy` fails on them. `claude_agent` has a stricter table of its own.
 [workspace.lints.rust]
 # An exception is `#[expect(unsafe_code, reason = "…")]` at the place, and the reason names what no
 # safe call can do.
@@ -185,22 +185,15 @@ inherits      = "release"
 lto           = true
 codegen-units = 1
 
-# Local installs (task mac:install): links much faster than release-lto,
-# the binary is slightly bigger and slower.
-[profile.release-local]
-inherits      = "release"
-lto           = "thin"
-codegen-units = 16
-
 # All builds but the released ones come from this one. A panic says its line, a debugger would not see
-# variables: for that there is `debugging`.
+# variables.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 
-# `task run`: our crates are quick to build, the libraries are quick to run.
+# `task dev`: our crates are quick to build, the libraries are quick to run.
 [profile.fastdev]
 inherits = "dev"
 
@@ -213,8 +206,3 @@ opt-level = 3
 
 [profile.fastdev.package.terminal_view]
 opt-level = 3
-
-# `task run:debug`: the same with all that a debugger needs of our crates.
-[profile.debugging]
-inherits = "fastdev"
-debug    = true

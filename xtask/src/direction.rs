@@ -1,4 +1,4 @@
-//! Which crate may depend on which, and what a crate may not be called: `docs/architecture.md`.
+//! Which crate may depend on which, and what a crate may not be called: `docs/architecture/overview.md`.
 //!
 //! A part of the application (`git`, `search`) knows nothing of the window, the crate that draws it
 //! (`git_view`) reads it and no other drawing. What a crate is says its name, so a new one needs no

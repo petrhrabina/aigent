@@ -488,7 +488,7 @@ fn data_are_no_markup() {
 /// The document for the user has an example of a schema and of a template, and they work.
 #[test]
 fn the_example_of_the_document_works() {
-    let document = include_str!("../../../docs/pages.md");
+    let document = include_str!("../../../docs/products/pages.md");
     let block = |language: &str| {
         let start = document.find(&format!("```{language}\n")).unwrap();
         let inside = &document[start + language.len() + 4..];

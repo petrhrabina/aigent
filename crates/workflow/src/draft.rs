@@ -1,5 +1,5 @@
 //! A workflow while it is being written: its JSON is changed in place, so what the window does not know
-//! of stays as it is. How a workflow is written is in `docs/workflows.md`.
+//! of stays as it is. How a workflow is written is in `docs/products/workflows.md`.
 
 use std::collections::BTreeMap;
 

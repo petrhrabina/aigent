@@ -1,23 +1,13 @@
 #!/bin/sh
-# Before each commit it formats the code, takes that into the commit, and runs the checks that build
-# nothing, see `task checks:commit`. Clippy and the tests run on GitHub over the pull request.
-#
-# A merge into main is a commit too: `task repo:setup` makes `git merge` stop before it, so that
-# `git commit` comes here with the merged code.
+# Before each commit it formats the code, takes that into the commit, and runs the checks that compile nothing.
+# Clippy and the tests run before a push, see pre-push. The way from a plan to main is in docs/ci/ci.md.
 #
 # The checks read the working tree, not the index: with part of a file staged, they see all of it.
 set -eu
 
-if ! command -v task >/dev/null 2>&1; then
-    echo "pre-commit: Task is not installed, see https://taskfile.dev/installation" >&2
-    exit 1
-fi
-
-# What is not staged now: a fix on top of it cannot go into the commit without it.
-state=$(mktemp -d)
-trap 'rm -rf "$state"' EXIT
-git diff --name-only >"$state/unstaged"
-git diff >"$state/unstaged.diff"
+# A rebase puts commits on top of each other again, and those have been checked.
+git_dir=$(git rev-parse --git-dir)
+if [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; then exit 0; fi
 
 # The checks run git: none of them may be handed
 # the index, the repository and the author of this commit, which git gives a hook in its environment.
@@ -31,11 +21,31 @@ without_git_env() {
 
 # Also in a worktree, each has its own target/.
 without_git_env sh .githooks/scripts/one-build.sh sh .githooks/scripts/sweep-build.sh
-if ! without_git_env sh .githooks/scripts/one-build.sh task checks:commit; then
-    cat >&2 <<'END'
-pre-commit: fix all that is above, then run only the check that has failed until it passes, and commit after that:
-  task checks:lint:structure, task checks:lint:coupling, task claude_agent:checks:ts, …
-END
+# The tasks of the way have run the checks before they commit.
+[ -z "${AIGENT_CI:-}" ] || exit 0
+
+branch=$(git symbolic-ref -q --short HEAD || true)
+if [ "$branch" = main ]; then
+    echo "pre-commit: nothing is committed to main, make a branch: git switch --create <name>" >&2
+    exit 1
+fi
+if [ -f "docs/plans/$branch.md" ]; then
+    echo "pre-commit: this branch has a plan, its sections are committed by: task commit" >&2
+    exit 1
+fi
+if ! command -v task >/dev/null 2>&1; then
+    echo "pre-commit: Task is not installed, see https://taskfile.dev/installation" >&2
+    exit 1
+fi
+
+# What is not staged now: a fix on top of it cannot go into the commit without it.
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+git diff --name-only >"$state/unstaged"
+git diff >"$state/unstaged.diff"
+
+if ! without_git_env task --output group format static; then
+    echo "pre-commit: repair all that is above, run only the check that has failed until it passes, then commit" >&2
     exit 1
 fi
 

@@ -106,7 +106,7 @@ pub(crate) fn judge(
             } else {
                 verdict.worse.push(format!(
                     "rebuild-count {name}: crate nemá řádek v {FILE}. Oprava: task \
-                     checks:lint:structure:fix."
+                     structure -- --fix."
                 ));
             }
             continue;
@@ -338,7 +338,7 @@ mod tests {
             verdict.worse,
             [
                 "rebuild-count lsp: crate nemá řádek v xtask/rebuilds.txt. Oprava: task \
-                 checks:lint:structure:fix."
+                 structure -- --fix."
             ]
         );
         assert!(verdict.added.is_empty());

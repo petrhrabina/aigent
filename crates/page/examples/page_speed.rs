@@ -94,7 +94,7 @@ fn main() {
 
     let source = fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/pages.md"
+        "/../../docs/products/pages.md"
     ))
     .expect("the document");
     let source = source.split("```mdx\n").nth(1).unwrap_or_default();

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@claude-hooks/plan",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#*": "./*.ts"
+  },
+  "exports": {
+    ".": "./plan.ts"
+  },
+  "dependencies": {
+    "@claude-hooks/commit": "workspace:*",
+    "@claude-hooks/hook": "workspace:*",
+    "zod": "catalog:"
+  },
+  "kind": "core"
+}

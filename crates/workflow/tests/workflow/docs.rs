@@ -1,11 +1,11 @@
-//! The examples of `docs/workflows.md` are right.
+//! The examples of `docs/products/workflows.md` are right.
 
 use serde_json::Value;
 use workflow::Engine as _;
 
 use crate::support::World;
 
-const DOCS: &str = include_str!("../../../../docs/workflows.md");
+const DOCS: &str = include_str!("../../../../docs/products/workflows.md");
 
 /// The first code after the words.
 fn code_after(words: &str) -> &'static str {

@@ -1,20 +1,26 @@
 #!/bin/sh
-# Removes the local branches that are merged into the local main, with their worktrees.
+# Removes the local branches that are merged into main, with their worktrees.
 #
-# A branch goes only when its tip is the commit that was merged, so nothing is lost. A worktree
-# with changes or untracked files stays, and its branch with it.
+# GitHub merges by rebase, so the commits are in main under other hashes: a branch is merged when main has the same
+# change for each of its commits. A branch without a commit of its own stays, somebody has just made it. A worktree with
+# changes or untracked files stays, and its branch with it.
 set -eu
 
 note() { echo "prune-merged: $*" >&2; }
 
+main=origin/main
+git rev-parse -q --verify "$main" >/dev/null || main=main
 current=$(git symbolic-ref -q --short HEAD || true)
 first_worktree=$(git worktree list --porcelain | awk '/^worktree / { print substr($0, 10); exit }')
 
-git for-each-ref --merged main --format='%(objectname) %(refname:short)' refs/heads | while read -r oid branch; do
-    [ "$branch" != "$current" ] || continue
-    # A tip on the first line of main's history is no merge: the branch has no commit of its
-    # own, somebody has just made it.
-    ! git rev-list --first-parent main | grep -x "$oid" >/dev/null || continue
+git for-each-ref --format='%(objectname) %(refname:short)' refs/heads | while read -r oid branch; do
+    if [ "$branch" = "$current" ] || [ "$branch" = main ]; then continue; fi
+    if git merge-base --is-ancestor "$oid" "$main"; then
+        # On the first line of main's history it is no merge, only the place where the branch starts.
+        ! git rev-list --first-parent "$main" | grep -x "$oid" >/dev/null || continue
+    elif git cherry "$main" "$oid" | grep '^+' >/dev/null; then
+        continue
+    fi
 
     worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
         /^worktree / { path = substr($0, 10) }

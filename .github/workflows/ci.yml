@@ -1,20 +1,17 @@
-# Tests each pull request and what came to main, on Linux: it is faster there than on macOS. When a pull request
-# fails, claude-fix.yml repairs it; when it passes, auto-merge.yml merges it. The crate `app`, which calls
-# Objective-C, is built only on the computer of the author. What each part checks: docs/testing.md.
+# What the ruleset of main asks for before a merge: each job is one required check. They run the same steps as the tasks
+# `lint` and `merge`, side by side. GitHub runs on Linux, so the crate `app` is checked only on the computer of the author.
+# The way from a plan to main: docs/ci/ci.md.
 name: CI
 
 on:
   pull_request:
     branches: [main]
-    # `edited`: the description is the plan, and the first job checks it.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
-  # On main it also saves the built libraries, which the pull requests read.
+  # It saves the built libraries, which the pull requests read.
   push:
     branches: [main]
   workflow_dispatch:
 
-# One run at a time. A newer commit of a pull request cancels the older run. Of those that wait after a push GitHub
-# keeps only the newest, which has all the others in it.
+# A newer push to a pull request cancels the older run.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,67 +25,39 @@ env:
   RUSTC_WRAPPER: ''
 
 jobs:
-  plan:
-    name: Plan
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun test ./.github/scripts/
-      # Asked for now, not read from the event: a run started again has the event of the first one.
-      - run: gh pr view "$NUMBER" --json body --jq .body | bun .github/scripts/plan.ts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-
   lint:
     name: Lint
-    needs: plan
-    # Out of a pull request there is no plan to check and the job is skipped.
-    if: ${{ !cancelled() && needs.plan.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
         with:
-          tools: cargo-shear,cargo-deny,cargo-coupling,typos
+          tools: cargo-shear,cargo-deny,typos
           builds: 'false'
       # They run side by side: without groups their lines would be mixed.
-      - run: task --output group checks:static
+      - run: task --output group lint
 
   clippy:
     name: Clippy
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-        with:
-          tools: cargo-nextest
-      - run: task checks:lint
-      - run: task checks:doc
+      - run: task clippy
+      - run: task doc-links
         if: ${{ !cancelled() }}
 
   test:
     name: ${{ matrix.name }}
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Window, tests: package(workbench) }
-          - { name: Parts, tests: not package(workbench) }
+          - { name: Window 1, run: task window HALF=1 }
+          - { name: Window 2, run: task window HALF=2 }
+          - { name: Parts, run: task parts doc-examples }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -99,37 +68,4 @@ jobs:
       # Some tests talk to the real Claude Code, over a made-up API. It is not signed in.
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
         if: matrix.name == 'Parts'
-      - run: task test -- --profile ci -E "$TESTS"
-        env:
-          TESTS: ${{ matrix.tests }}
-      - run: task test:doc
-        if: ${{ !cancelled() && matrix.name == 'Parts' }}
-      # claude-fix.yml reads in it which tests have failed.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: junit-${{ matrix.name }}
-          path: target/nextest/ci/junit.xml
-          if-no-files-found: ignore
-          overwrite: true
-
-  # The one check that `main` asks for. It always runs and looks at the others by itself: GitHub
-  # takes a skipped check for a passed one.
-  ci:
-    name: CI
-    needs: [plan, lint, clippy, test]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: |
-          echo "$RESULTS"
-          test "$PLAN" = success || { test "$PLAN" = skipped && test "$EVENT" != pull_request; }
-          test "$LINT $CLIPPY $TEST" = 'success success success'
-        env:
-          EVENT: ${{ github.event_name }}
-          PLAN: ${{ needs.plan.result }}
-          LINT: ${{ needs.lint.result }}
-          CLIPPY: ${{ needs.clippy.result }}
-          TEST: ${{ needs.test.result }}
-          RESULTS: ${{ toJSON(needs) }}
+      - run: ${{ matrix.run }}

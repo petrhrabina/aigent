@@ -1,7 +1,7 @@
 //! Workflows. One is data: steps, each a brick with its settings, joined by the JSON Schemas of what
 //! they take and give. An [`Engine`] checks it when it is made, runs it and says how it goes.
 //! [`LocalEngine`] does so on threads of this process, and writes each step down as soon as it ends. How a
-//! workflow is written is in `docs/workflows.md`.
+//! workflow is written is in `docs/products/workflows.md`.
 //!
 //! [`Workflows`] has those of the workspace in sight, their runs as they go on, and each [`Draft`] that is
 //! being written.

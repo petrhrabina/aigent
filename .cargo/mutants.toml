@@ -1,4 +1,4 @@
-# `task test:mutants`: breaks the code on purpose and looks whether a test notices.
+# The workflow Mutants: breaks the code on purpose and looks whether a test notices.
 
 test_tool = "nextest"
 profile   = "checks"

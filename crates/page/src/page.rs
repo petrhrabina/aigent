@@ -2,7 +2,7 @@
 //!
 //! A [`Template`] is a file in MDX: Markdown with components, whose data are queries in SQL. There is
 //! no JavaScript in it. For one owner it makes a page as plain data, from which the window makes its
-//! views and an agent gets [`markdown()`]. How to write a template is in `docs/pages.md`.
+//! views and an agent gets [`markdown()`]. How to write a template is in `docs/products/pages.md`.
 //!
 //! A [`Library`] has all templates of one kind, and knows which of their pages have something to show and
 //! which may be others after a change. [`LocalPages`] is a [`Source`] over the files of the user and the

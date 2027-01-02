@@ -3,7 +3,7 @@ description: Rust, Task, Bun and the tools of the checks, with what the workspac
 inputs:
   tools:
     description: Tools of cargo, divided by commas
-    required: true
+    default: ''
   builds:
     description: Whether the workspace is built, not only read
     default: 'true'
@@ -25,9 +25,13 @@ runs:
     - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
     - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+      if: inputs.tools != ''
       with:
         tool: ${{ inputs.tools }}
-    - run: task repo:deps:ubuntu
+    - run: |
+        sudo apt-get update --quiet --quiet
+        sudo apt-get install --yes --quiet --quiet clang libfontconfig-dev libxkbcommon-x11-dev pkg-config \
+          libvulkan-dev libwayland-dev xorg-dev libxcb-shape0-dev libxcb-xfixes0-dev zsh lsof
       if: inputs.builds == 'true'
       shell: bash
     # Ghostty has its library ready for macOS alone, on Linux it takes minutes to build.
@@ -36,7 +40,7 @@ runs:
       id: ghostty
       with:
         path: lib/ghostty-vt
-        key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('taskfiles/ghostty.yml') }}
+        key: ghostty-vt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.githooks/scripts/ghostty-library.sh') }}
     - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
       if: inputs.builds == 'true' && steps.ghostty.outputs.cache-hit != 'true'
       with:
@@ -47,9 +51,11 @@ runs:
         shared-key: ${{ inputs.cache }}
         save-if: ${{ github.ref == 'refs/heads/main' }}
     # The rules for TypeScript are in a registry that is only on the computer of the author.
-    - run: bun remove @ph/phcs && rm eslint.config.ts
+    - run: |
+        for sidecar in claude hooks; do
+          (cd "sidecar/$sidecar" && bun remove @ph/phcs && rm eslint.config.ts)
+        done
       shell: bash
-      working-directory: claude_agent
     # The tests make commits.
     - run: |
         git config --global user.name CI

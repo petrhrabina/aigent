@@ -1,4 +1,4 @@
-# In what order the waves of mutants take the crates (`task test:mutants:wave`): first where work can be lost, the
+# In what order the waves of mutants take the crates (the workflow Mutants): first where work can be lost, the
 # drawing last. A crate that is not here comes after all of these.
 document
 buffer

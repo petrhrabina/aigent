@@ -9,6 +9,8 @@
 set -eu
 
 [ -z "${AIGENT_BUILDS:-}" ] || exec "$@"
+# Linux has no lockf: that is GitHub, where nothing else builds.
+command -v lockf >/dev/null || exec "$@"
 # Not in target/: `cargo clean` would delete it under the one who holds it, and let another one in.
 lock=$(git rev-parse --path-format=absolute --git-common-dir)/one-build.lock
 sweep=$(dirname "$0")/sweep-build.sh
