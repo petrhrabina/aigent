@@ -147,17 +147,11 @@ features = [
   "tree-sitter-yaml",
 ]
 
-[workspace.dependencies.floem-editor-core]
-# path = "../floem/crates/editor_core/"
-git      = "https://github.com/lapce/floem"
-rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
-features = ["serde"]
-
 [workspace.dependencies.floem_rope]
 # path = "../floem/crates/rope/"
 git      = "https://github.com/lapce/floem"
 rev      = "ce18988a351fd8ba52672035b8b0d765506b60bb"
-features = ["serde", "find"]
+features = ["serde"]
 
 # The rules of Clippy that all crates keep, each takes them by `[lints] workspace = true`. They are
 # errors, not warnings: `task checks:lint` fails on them. `claude_agent` has a stricter table of its own.

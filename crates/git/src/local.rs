@@ -101,7 +101,7 @@ impl LocalRepositories {
         folder.follow(&path);
         let known = folder.known()?;
         let text = self.open_files.text(&path);
-        patch::line_changes(cwd, &known.diffs, &path, text.as_ref()).map_err(
+        patch::line_changes(cwd, &known.files, &path, text.as_ref()).map_err(
             |error| {
                 let what = format!("{} cannot be compared", path.display());
                 Error::of(&what, &error)
@@ -154,7 +154,7 @@ impl Repositories for LocalRepositories {
         }
         let known = folder.known()?;
         let read =
-            patch::patch(cwd, &known.diffs, file.as_deref(), &self.open_files);
+            patch::patch(cwd, &known.files, file.as_deref(), &self.open_files);
         read.map_err(|error| {
             let of = path.unwrap_or("all changes");
             Error::of(&format!("The diff of {of} cannot be read"), &error)
@@ -198,20 +198,19 @@ fn paths_in(cwd: &Path, paths: &[String]) -> Vec<PathBuf> {
 }
 
 fn status(cwd: &Path, state: &State) -> Status {
-    let changes = state.diffs.iter().zip(&state.states);
-    let changes = changes.filter_map(|(diff, state)| {
-        let old = diff.old_path().map(|old| path_from(cwd, old));
-        let (Some(path), None | Some(Some(_))) = (path_from(cwd, diff.path()), &old)
+    let changes = state.files.iter().filter_map(|file| {
+        let old = file.old_path.as_ref().map(|old| path_from(cwd, old));
+        let (Some(path), None | Some(Some(_))) = (path_from(cwd, &file.path), &old)
         else {
-            tracing::warn!("{diff:?} is left out, its name is no text");
+            tracing::warn!("{file:?} is left out, its name is no text");
             return None;
         };
         Some(Change {
             path,
             old_path: old.flatten(),
-            kind: diff.kind(),
-            staged: state.staged,
-            lines: state.lines,
+            kind: file.kind,
+            staged: file.staged,
+            lines: file.lines,
         })
     });
     Status {
@@ -225,32 +224,27 @@ fn status(cwd: &Path, state: &State) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::{ChangeState, FileDiff};
+    use crate::read::ChangedFile;
     use crate::{ChangeKind, LineCounts, Staged};
 
     #[test]
     fn the_paths_of_a_status_are_from_the_folder() {
         let known = State {
             branch: Some("main".into()),
-            diffs: vec![
-                FileDiff::Modified("/repo/app/src/a.rs".into()),
-                FileDiff::Added("/repo/README.md".into()),
-                FileDiff::Renamed {
-                    old: "/repo/app/old.rs".into(),
-                    new: "/repo/lib/new.rs".into(),
-                    edited: true,
-                },
-            ],
-            states: vec![
-                ChangeState {
+            files: vec![
+                ChangedFile {
                     staged: Staged::Partly,
                     lines: Some(LineCounts {
                         added: 1,
                         removed: 2,
                     }),
+                    ..ChangedFile::new("/repo/app/src/a.rs", ChangeKind::Modified)
                 },
-                ChangeState::default(),
-                ChangeState::default(),
+                ChangedFile::new("/repo/README.md", ChangeKind::Added),
+                ChangedFile {
+                    old_path: Some("/repo/app/old.rs".into()),
+                    ..ChangedFile::new("/repo/lib/new.rs", ChangeKind::Renamed)
+                },
             ],
             ..State::default()
         };

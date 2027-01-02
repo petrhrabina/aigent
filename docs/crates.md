@@ -67,8 +67,8 @@ The code is divided by the parts of the application. The rules are in
 | `workbench` | The window: its bars, panels and tabs put together, the rows with the tabs of workspaces and of threads, the menu that adds a folder or a worktree and the one that makes a thread under a profile, actions, the keys of the kit, the default ones and those of the user, the menu of macOS, the palette, the notifications of macOS. | `diff_view`, `document`, `document_view`, `git`, `git_view`, `language`, `loadable`, `lsp`, `lsp_view`, `overview`, `page`, `page_view`, `search`, `settings`, `settings_view`, `sidebar`, `terminal`, `terminal_view`, `thread`, `thread_view`, `ui`, `window`, `workflow`, `workflow_view`, `workspace`, `worktree` |
 | `app` | The start of the application and the binary `aigent`: the log, the database, the environment of the login shell for which Claude waits, a notice of a panic, the window of a failed start, and the question before the system ends the application. | `db`, `diagnostics`, `grammars`, `loadable`, `meta`, `page`, `paths`, `process`, `settings`, `terminal`, `thread`, `ui`, `window`, `workbench` |
 
-`floem_rope` and `floem-editor-core` are plain data types from the repository of Floem, the rope and
-its lines. They need nothing of the UI framework: `cargo tree --workspace -i floem` finds nothing.
+`floem_rope` is the rope from the repository of Floem, a plain data type. It needs nothing of the UI
+framework: `cargo tree --workspace -i floem` finds nothing.
 
 `terminal` is a part as [architecture.md](architecture.md) has it, and `terminal_view` draws it in the
 window. A terminal goes on while its tab is hidden or another workspace is shown, as `Terminals` holds

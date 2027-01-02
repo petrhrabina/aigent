@@ -147,79 +147,105 @@ impl News {
     }
 
     fn is_news(&self, from: Source, report: &Report) -> bool {
-        let event = match report {
-            Report::Changed(event) => event,
-            Report::Missed => return true,
+        use EventKind::{Create, Modify, Remove};
+        let Report::Changed(event) = report else {
+            // Anything can be another after what was missed.
+            return true;
         };
-        match from {
-            Source::File => true,
-            Source::Git => self.is_news_of_git(event),
-            Source::Folder => {
-                let is_of_files = matches!(
-                    event.kind,
-                    EventKind::Create(_)
-                        | EventKind::Remove(_)
-                        | EventKind::Modify(ModifyKind::Name(_))
-                );
-                (self.scope == Scope::Files && is_of_files)
-                    || self.is_news_of_git(event)
-            }
+        let has_moved = matches!(
+            event.kind,
+            Create(_) | Remove(_) | Modify(ModifyKind::Name(_))
+        );
+        match (from, self.scope) {
+            (Source::File, _) => true,
+            (Source::Folder, Scope::Files) if has_moved => true,
+            (Source::Folder | Source::Git, _) => self.is_news_of_git(event),
         }
     }
 
-    /// Whether git can say something else after `event`, in its folder or out of it.
+    /// Whether git can say something else of the folder after the event.
     fn is_news_of_git(&self, event: &Event) -> bool {
-        let is_written = matches!(event.kind, EventKind::Modify(ref kind)
+        // The system can tell of a folder when only something in it is new, and that by far too late.
+        let is_of_text = matches!(&event.kind, EventKind::Modify(kind)
             if !matches!(kind, ModifyKind::Name(_)));
-        event.paths.is_empty()
-            || event.paths.iter().any(|path| {
-                let known = self
-                    .git_folders
-                    .iter()
-                    .find_map(|folder| path.strip_prefix(folder).ok());
-                let Some(inside) = known.or_else(|| {
-                    let mut parts = path.components();
-                    parts
-                        .any(|part| part.as_os_str() == ".git")
-                        .then_some(parts.as_path())
-                }) else {
-                    return true;
-                };
-                // A watcher can tell of a folder too when something in it is new, and that can be late.
-                is_news_in_git_folder(inside) && !(is_written && path.is_dir())
+        let is_news = |path: &PathBuf| match self.path_in_git_folder(path) {
+            Some(inside) => is_told_by(inside) && !(is_of_text && path.is_dir()),
+            None => true,
+        };
+        event.paths.is_empty() || event.paths.iter().any(is_news)
+    }
+
+    /// The path from the folder of git that it is in: one of this workspace, or any `.git`, such as that of a
+    /// repository in this one.
+    fn path_in_git_folder<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        let mut own = self.git_folders.iter();
+        own.find_map(|folder| path.strip_prefix(folder).ok())
+            .or_else(|| {
+                let mut rest = path.iter();
+                rest.find(|name| *name == ".git")?;
+                Some(rest.as_path())
             })
     }
 }
 
-/// Whether git can say something else once `path` in its folder is another: not for its objects,
-/// logs and lock files.
-fn is_news_in_git_folder(path: &Path) -> bool {
-    if path
-        .extension()
-        .is_some_and(|extension| extension == "lock")
-    {
+/// What a name in the folder of git means for what git says.
+#[derive(Clone, Copy)]
+enum Meaning {
+    /// It changes with what git says, and so does all in it.
+    News,
+    /// Nothing in it changes what git says.
+    Nothing,
+    /// Below it are folders of git, each in a folder with a name that somebody has chosen.
+    Repositories,
+}
+
+const MEANINGS: [(&str, Meaning); 19] = [
+    // What is committed, and what is staged.
+    ("HEAD", Meaning::News),
+    ("index", Meaning::News),
+    ("packed-refs", Meaning::News),
+    ("refs", Meaning::News),
+    // The settings, and what is ignored.
+    ("config", Meaning::News),
+    ("info", Meaning::News),
+    // What waits for its end.
+    ("BISECT_LOG", Meaning::News),
+    ("CHERRY_PICK_HEAD", Meaning::News),
+    ("MERGE_HEAD", Meaning::News),
+    ("REVERT_HEAD", Meaning::News),
+    ("rebase-apply", Meaning::News),
+    ("rebase-merge", Meaning::News),
+    ("sequencer", Meaning::News),
+    // Of a worktree: where it is, and that it is not to be removed.
+    ("gitdir", Meaning::News),
+    ("locked", Meaning::News),
+    ("logs", Meaning::Nothing),
+    ("objects", Meaning::Nothing),
+    ("modules", Meaning::Repositories),
+    ("worktrees", Meaning::Repositories),
+];
+
+/// Whether a change of `path`, which is from the folder of git, can have git say something else.
+fn is_told_by(path: &Path) -> bool {
+    // git writes a file under this name first, and then renames it.
+    if path.extension().is_some_and(|it| it == "lock") {
         return false;
     }
-    let mut above = None;
-    for part in path.iter().filter_map(|part| part.to_str()) {
-        // The folders in these two have names from outside git.
-        let is_gits = !matches!(above, Some("modules" | "worktrees"));
-        match part {
-            "refs" | "info" | "rebase-merge" | "rebase-apply" if is_gits => {
-                return true;
-            }
-            "objects" | "logs" if is_gits => return false,
-            _ => above = Some(part),
+    let mut names = path.iter();
+    let mut is_of_folder = true;
+    while let Some(name) = names.next() {
+        is_of_folder = false;
+        let meaning = MEANINGS.iter().find(|(known, _)| name == *known);
+        match meaning.map(|(_, meaning)| meaning) {
+            Some(Meaning::News) => return true,
+            Some(Meaning::Nothing) => return false,
+            Some(Meaning::Repositories) => is_of_folder = names.next().is_some(),
+            // Such as a folder in the name of a submodule.
+            None => {}
         }
     }
-    above.is_none_or(|name| {
-        // The last two are of a worktree.
-        name.ends_with("HEAD")
-            || matches!(
-                name,
-                "index" | "packed-refs" | "config" | "locked" | "gitdir"
-            )
-    })
+    // The folder of git itself has come or gone.
+    is_of_folder
 }
 
 #[cfg(test)]
@@ -238,128 +264,142 @@ mod tests {
     /// Far more than it takes on a busy computer.
     const LIMIT: Duration = Duration::from_secs(20);
 
+    /// What would find the news in the reports of a watch of `folder`.
     fn news(folder: &Path, scope: Scope) -> News {
-        let repository = WorkspaceRepository::find(folder).unwrap().unwrap();
-        let (own, common) = repository.git_folders();
+        let (own, shared) = WorkspaceRepository::of(folder).unwrap().git_folders();
         News {
             scope,
-            git_folders: vec![own, common],
+            git_folders: vec![own, shared],
             joined: Quiet::new(|()| {}),
         }
     }
 
-    /// A watch of the folder and what it tells.
+    /// A watch of `folder` with what it tells.
     fn watch(folder: &Path) -> (Watch, mpsc::Receiver<()>) {
-        let (sender, told) = mpsc::channel();
-        let watches = Watches::new().unwrap();
+        let (sender, told) = mpsc::sync_channel(1);
         let changed = move || {
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the watch goes on for a moment after the test has ended"
-            )]
-            let _ = sender.send(());
+            // One that waits is enough, and after the test nobody listens.
+            if sender.try_send(()).is_err() {
+                tracing::trace!("nobody waits for it");
+            }
         };
-        let watch = Watch::start(&watches, folder, Scope::Repository, changed);
-        (watch.unwrap(), told)
+        let watches = Watches::new().unwrap();
+        let scope = Scope::Repository;
+        (
+            Watch::start(&watches, folder, scope, changed).unwrap(),
+            told,
+        )
     }
 
     #[test]
-    fn the_folders_of_git_are_watched_where_the_workspaces_watch_ends() {
-        for (what, folder, root, _held) in opened() {
-            let real = |path: PathBuf| path.canonicalize().unwrap();
-            let repo = git2::Repository::open(&root).unwrap();
-            let watched = WorkspaceRepository::find(&folder).unwrap().unwrap();
-            let watched = watched.git_folders_outside();
-            let is_inside = what == "the root";
-            for (path, depth) in [
-                (repo.path().to_path_buf(), Depth::Files),
-                (repo.commondir().to_path_buf(), Depth::Files),
-                (repo.commondir().join("refs"), Depth::All),
-                (repo.commondir().join("info"), Depth::Files),
-            ] {
-                let is_watched = watched.contains(&(real(path), depth));
-                assert_eq!(is_watched, !is_inside, "{what}: {watched:?}");
+    fn what_git_keeps_out_of_the_folder_is_watched_too() {
+        for it in opened() {
+            let found = WorkspaceRepository::find(&it.folder).unwrap().unwrap();
+            let (own, shared) = found.git_folders();
+            let outside = found.git_folders_outside();
+            let what = it.what;
+            if it.folder == it.root {
+                assert_eq!(outside, [], "{what}: its own watch has all");
+                continue;
             }
-            let root = real(root);
-            assert!(watched.iter().all(|(path, _)| *path != root), "{what}");
+            for place in [
+                (own, Depth::Files),
+                (shared.clone(), Depth::Files),
+                (shared.join("info"), Depth::Files),
+                (shared.join("refs"), Depth::All),
+            ] {
+                assert!(outside.contains(&place), "{what}: {place:?} {outside:?}");
+            }
+            // The whole repository can be the home folder.
+            let top = without_links(&it.root);
+            assert!(outside.iter().all(|(path, _)| *path != top), "{what}");
         }
     }
 
     #[test]
-    fn only_what_says_something_new_of_git_is_news() {
-        let data = EventKind::Modify(ModifyKind::Any);
+    fn git_says_something_else_only_after_some_of_its_files() {
+        for name in [
+            "",
+            "HEAD",
+            "index",
+            "config",
+            "packed-refs",
+            "info/exclude",
+            "refs/heads/main",
+            "refs/heads/objects/one",
+            "MERGE_HEAD",
+            "BISECT_LOG",
+            "sequencer/todo",
+            "rebase-merge/done",
+            "worktrees/one",
+            "worktrees/one/HEAD",
+            "worktrees/logs/gitdir",
+            "worktrees/one/locked",
+            "modules/objects/index",
+            "modules/libs/one/HEAD",
+        ] {
+            assert!(is_told_by(Path::new(name)), "{name}");
+        }
+        for name in [
+            "COMMIT_EDITMSG",
+            "description",
+            "hooks/pre-commit",
+            "index.lock",
+            "logs/HEAD",
+            "logs/refs/heads/main",
+            "objects/ab/cdef",
+            "objects/pack/index",
+            "refs/heads/main.lock",
+            "worktrees",
+            "worktrees/one/logs/HEAD",
+            "modules/one/objects/ab",
+        ] {
+            assert!(!is_told_by(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_report_is_news_by_where_it_is_and_what_has_happened() {
+        let written = EventKind::Modify(ModifyKind::Any);
         let made = EventKind::Create(CreateKind::Any);
-        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::To));
-        for (what, folder, root, _held) in opened() {
-            let repo = git2::Repository::open(&root).unwrap();
-            let is_inside = what == "the root";
-            let from = if is_inside {
-                Source::Folder
-            } else {
-                Source::Git
-            };
-            let news = news(&folder, Scope::Repository);
-            let is_told = |path: &Path, kind| {
-                let event = Event::new(kind).add_path(path.to_path_buf());
-                news.is_news(from, &Report::Changed(event))
-            };
-            // The events of the workspace's own watch name the path it was opened by.
-            let named = |path: &Path| {
-                let path = path.canonicalize().unwrap();
-                match path.strip_prefix(root.canonicalize().unwrap()) {
-                    Ok(rest) if is_inside => root.join(rest),
-                    _ => path,
-                }
-            };
-            let (own, common) = (named(repo.path()), named(repo.commondir()));
-            for (git, name) in [
-                (&own, "HEAD"),
-                (&own, "index"),
-                (&own, "MERGE_HEAD"),
-                (&own, "rebase-merge/done"),
-                (&common, "packed-refs"),
-                (&common, "config"),
-                (&common, "info/exclude"),
-                (&common, "refs/heads/objects/new"),
-                (&common, "modules/logs/HEAD"),
-                (&common, "worktrees/other/HEAD"),
-                (&common, "worktrees/other/locked"),
+        let renamed = EventKind::Modify(ModifyKind::Name(RenameMode::Any));
+        for it in opened() {
+            let news = news(&it.folder, Scope::Repository);
+            let (own, shared) = (&news.git_folders[0], &news.git_folders[1]);
+            let refs = shared.join("refs/heads");
+            for (path, kind, is_news) in [
+                (own.join("HEAD"), written, true),
+                (own.join("index.lock"), made, false),
+                (shared.join("refs/heads/one"), made, true),
+                (shared.join("objects/ab"), made, false),
+                // That a folder is written says only that something in it is, which has its own report.
+                (refs.clone(), written, false),
+                (refs, renamed, true),
+                (it.root.join("a.txt"), written, true),
+                (it.root.join("lib/.git/HEAD"), written, true),
+                (it.root.join("lib/.git/objects/ab"), made, false),
             ] {
-                assert!(is_told(&git.join(name), data), "{what}: {name}");
-            }
-            assert!(is_told(&common.join("refs/heads"), renamed), "{what}");
-            for (git, name) in [
-                (&common, "objects"),
-                (&common, "objects/ab"),
-                (&common, "objects/pack/index"),
-                (&common, "refs"),
-                (&common, "refs/heads"),
-                (&common, "logs/refs/heads/main"),
-                (&common, "refs/heads/main.lock"),
-                (&own, ""),
-                (&own, "logs/HEAD"),
-                (&own, "index.lock"),
-                (&own, "COMMIT_EDITMSG"),
-            ] {
-                assert!(!is_told(&git.join(name), data), "{what}: {name}");
-                if !name.starts_with("refs/heads") && !name.is_empty() {
-                    let is_told = is_told(&git.join(name), made);
-                    assert_eq!(is_told, name == "refs", "{what}: {name}");
-                }
+                let report = Event::new(kind).add_path(path.clone());
+                let report = Report::Changed(report);
+                let told = news.is_news(Source::Git, &report);
+                assert_eq!(told, is_news, "{}: {path:?} {kind:?}", it.what);
             }
         }
     }
 
     #[test]
-    fn a_new_file_of_git_is_news_for_who_wants_all_files() {
+    fn who_wants_all_files_hears_also_of_what_git_does_not_mind() {
         let (folder, _repo) = repository(&["a.txt"]);
-        let path = folder.path().join(".git/objects/ab");
-        let made = Event::new(EventKind::Create(CreateKind::Any)).add_path(path);
-        let made = Report::Changed(made);
-        for (scope, is_told) in [(Scope::Repository, false), (Scope::Files, true)] {
-            let news = news(folder.path(), scope);
-            assert_eq!(news.is_news(Source::Folder, &made), is_told, "{scope:?}");
-        }
+        let object = folder.path().join(".git/objects/ab");
+        let report =
+            |kind| Report::Changed(Event::new(kind).add_path(object.clone()));
+        let made = report(EventKind::Create(CreateKind::File));
+        let written = report(EventKind::Modify(ModifyKind::Any));
+        let all = news(folder.path(), Scope::Files);
+        assert!(all.is_news(Source::Folder, &made));
+        assert!(!all.is_news(Source::Folder, &written));
+        let of_git = news(folder.path(), Scope::Repository);
+        assert!(!of_git.is_news(Source::Folder, &made));
     }
 
     /// Anything can be another after them.
@@ -372,57 +412,49 @@ mod tests {
         }
     }
 
+    /// Otherwise each look would bring the next one.
     #[test]
-    fn a_look_at_git_brings_no_other() {
-        for (what, folder, _, _held) in opened() {
-            let (_watch, told) = watch(&folder);
-            let repo = git2::Repository::discover(&folder).unwrap();
-            thread::sleep(Duration::from_millis(300));
-            fs::write(repo.path().join("HEAD"), "ref: refs/heads/other\n").unwrap();
-            assert!(told.recv_timeout(LIMIT).is_ok(), "{what}: HEAD changed");
-            let end = Instant::now() + LIMIT;
-            let is_at_rest = std::iter::from_fn(|| {
-                state(&folder).unwrap();
-                (Instant::now() < end).then(|| told.recv_timeout(LIMIT / 10))
-            })
-            .any(|it| it.is_err());
-            assert!(is_at_rest, "{what}: it looks again and again");
+    fn a_look_at_the_state_is_no_change() {
+        for it in opened() {
+            let (_watch, told) = watch(&it.folder);
+            let git = git2::Repository::open(&it.root).unwrap();
+            fs::write(git.path().join("HEAD"), "ref: refs/heads/another").unwrap();
+            told.recv_timeout(LIMIT).expect(it.what);
+            // The system can tell late of what was before, so there may be a few more.
+            let is_over = (0..10).any(|_| {
+                state(&it.folder).unwrap();
+                told.recv_timeout(Duration::from_secs(1)).is_err()
+            });
+            assert!(is_over, "{}: it goes on and on", it.what);
         }
     }
 
+    /// `git status` writes the index when a file has another time and the same text.
     #[test]
-    fn a_look_at_git_writes_nothing_in_its_folder() {
-        let (folder, repo) = repository(&["a.txt", "b.txt"]);
-        // The index holds a time for b.txt that no longer fits, which `git status` writes anew.
-        fs::write(folder.path().join("b.txt"), "b.txt").unwrap();
-        fs::write(folder.path().join("a.txt"), "changed").unwrap();
-        thread::sleep(Duration::from_millis(300));
-        let (sender, heard) = mpsc::channel();
-        let watches = Watches::new().unwrap();
-        let _watched = watches
-            .subscribe(repo.path(), Depth::All, move |report| {
-                if let Report::Changed(event) = report {
-                    #[expect(
-                        clippy::let_underscore_must_use,
-                        reason = "the watch goes on for a moment after the test has ended"
-                    )]
-                    let _ = sender.send(event);
+    fn a_look_at_the_state_writes_nothing() {
+        let (folder, repo) = repository(&["edited", "touched"]);
+        fs::write(folder.path().join("touched"), "touched").unwrap();
+        fs::write(folder.path().join("edited"), "another").unwrap();
+        // Each file of git with its time and its size.
+        let files = || {
+            let mut found = Vec::new();
+            let mut folders = vec![repo.path().to_path_buf()];
+            while let Some(next) = folders.pop() {
+                for entry in fs::read_dir(next).unwrap() {
+                    let path = entry.unwrap().path();
+                    let known = fs::metadata(&path).unwrap();
+                    if known.is_dir() {
+                        folders.push(path.clone());
+                    }
+                    found.push((path, known.modified().unwrap(), known.len()));
                 }
-            })
-            .unwrap();
-        // What was written before can be told of late, so not the first look has to be silent.
-        let mut told = Vec::new();
-        let is_silent = (0..5).any(|look| {
-            state(folder.path()).unwrap();
-            let before = told.len();
-            while let Ok(event) = heard.recv_timeout(Duration::from_secs(1)) {
-                told.push((look, event));
             }
-            told.len() == before
-        });
-        assert!(is_silent, "each look is told of: {told:#?}");
-        fs::write(repo.path().join("written"), "").unwrap();
-        assert!(heard.recv_timeout(Duration::from_secs(10)).is_ok());
+            found.sort();
+            found
+        };
+        let before = files();
+        assert_eq!(state(folder.path()).unwrap().files.len(), 1);
+        assert_eq!(files(), before);
     }
 
     #[test]
@@ -430,17 +462,18 @@ mod tests {
         let elsewhere = tempfile::tempdir().unwrap();
         let other = elsewhere.path().join("log");
         fs::write(&other, "").unwrap();
-        for (what, folder, root, _held) in opened() {
-            let (watch, _told) = watch(&folder);
+        for it in opened() {
+            let (what, folder, root) = (it.what, &it.folder, &it.root);
+            let (watch, _told) = watch(folder);
             watch.follow(&other);
             watch.follow(&folder.join("a.txt"));
             assert_eq!(watch.files.lock().len(), 0, "{what}");
-            if what == "the root" {
+            if folder == root {
                 continue;
             }
             watch.follow(&root.join("gone.txt"));
             assert_eq!(watch.files.lock().len(), 0, "{what}");
-            let (watch, told) = self::watch(&folder);
+            let (watch, told) = self::watch(folder);
             watch.follow(&root.join("a.txt"));
             // The system can tell late of how the repository was made.
             while told.recv_timeout(Duration::from_secs(1)).is_ok() {}

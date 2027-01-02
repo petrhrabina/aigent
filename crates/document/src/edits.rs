@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use encoding::offset_utf16_to_utf8;
+use encoding::byte_at;
 use gpui_kit::component::{Rope, RopeExt};
 use lsp::Utf16Position;
 use similar::{Algorithm, DiffTag, capture_diff_slices_deadline};
@@ -299,12 +299,16 @@ pub(crate) fn offset_at(text: &Rope, position: Utf16Position) -> usize {
     if line >= text.lines_len() {
         return text.len();
     }
-    let line = text.line_start_offset(line)..text.line_end_offset(line);
-    let mut chars = text.slice(line.clone());
-    if chars.len() > 0 && chars.byte(chars.len() - 1) == b'\r' {
-        chars = chars.slice(..chars.len() - 1);
-    }
-    line.start + offset_utf16_to_utf8(chars.char_indices(), position.column as usize)
+    let start = text.line_start_offset(line);
+    let end = text.line_end_offset(line);
+    let line = text.slice(start..end).to_string();
+    // The last line has no break, so a return at its end is a part of it.
+    let line = if end < text.len() {
+        line.strip_suffix('\r').unwrap_or(&line)
+    } else {
+        &line
+    };
+    start + byte_at(line, position.column as usize)
 }
 
 #[cfg(test)]

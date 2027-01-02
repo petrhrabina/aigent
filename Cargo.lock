@@ -2298,8 +2298,6 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 name = "encoding"
 version = "0.4.6"
 dependencies = [
- "floem-editor-core",
- "lsp-types 0.95.1",
  "proptest",
 ]
 
@@ -2664,26 +2662,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ce81f49ae8a0482e4c55ea62ebbd7e5a686af544c00b9d090bba3ff9be97b3d"
 
 [[package]]
-name = "floem-editor-core"
-version = "0.3.0"
-source = "git+https://github.com/lapce/floem?rev=ce18988a351fd8ba52672035b8b0d765506b60bb#ce18988a351fd8ba52672035b8b0d765506b60bb"
-dependencies = [
- "bitflags 2.13.2",
- "floem_rope",
- "itertools 0.14.0",
- "memchr",
- "serde",
- "strum",
-]
-
-[[package]]
 name = "floem_rope"
 version = "0.3.0"
 source = "git+https://github.com/lapce/floem?rev=ce18988a351fd8ba52672035b8b0d765506b60bb#ce18988a351fd8ba52672035b8b0d765506b60bb"
 dependencies = [
  "bytecount",
  "memchr",
- "regex",
  "serde",
  "unicode-segmentation",
 ]
@@ -5668,7 +5652,6 @@ dependencies = [
  "encoding",
  "events",
  "explorer",
- "floem-editor-core",
  "floem_rope",
  "fs",
  "futures",
@@ -6362,7 +6345,6 @@ checksum = "778697f908ea1278253d99c23ad466c46a484f6d33655594240e47e1ed0de121"
 name = "meta"
 version = "0.4.6"
 dependencies = [
- "anyhow",
  "release_channel",
 ]
 

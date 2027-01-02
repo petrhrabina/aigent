@@ -1,6 +1,6 @@
 [package]
 name         = "meta"
-description  = "The name, version and target of this build of Lapce"
+description  = "The name, version and target of this build of Aigent"
 license      = { workspace = true }
 version      = { workspace = true }
 authors      = { workspace = true }
@@ -18,9 +18,6 @@ release_channel = { workspace = true }
 [features]
 default      = []
 distribution = ["release_channel/distribution"]
-
-[build-dependencies]
-anyhow = { workspace = true }
 
 [lints]
 workspace = true

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use buffer::OpenFiles;
-use floem_rope::{Rope, find::is_multiline_regex};
+use floem_rope::Rope;
 use grep_matcher::{LineTerminator, Matcher};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, sinks};
@@ -36,55 +36,39 @@ const LONG_MATCH: usize = 1_000;
 struct Prepared {
     matcher: RegexMatcher,
     searcher: Searcher,
-    /// The pattern names a line break itself.
+    /// The pattern has to match a line break, such as `a\n`. The lines then keep the `\r` of theirs, and `$`
+    /// is not before it.
     names_a_break: bool,
 }
 
 impl Prepared {
-    /// The error is why the expression is wrong, without its text: that belongs to no log.
+    /// An error is why the query is wrong, without the query, which belongs to no log.
     fn new(query: &Query) -> Result<Self, String> {
-        let (pattern, is_regex) = (&query.text, query.is_regex);
-        let build = |without_break: bool| {
-            let mut matcher = RegexMatcherBuilder::new();
-            matcher
-                .case_insensitive(!query.is_case_sensitive)
-                .word(query.is_whole_word);
-            if without_break {
-                matcher.crlf(true).multi_line(true);
-            }
-            if is_regex {
-                matcher.build(pattern)
-            } else {
-                matcher.build_literals(&[&regex::escape(pattern)])
-            }
-        };
-        let names_a_break = is_regex && is_multiline_regex(pattern);
-        let matcher = if names_a_break {
-            build(false)
-        } else {
-            // Refused for a pattern that has a break in another way.
-            build(true).or_else(|_| build(false))
-        };
-        let matcher = matcher.map_err(|error| {
-            let error = error.to_string();
-            let reason = error
-                .lines()
-                .rev()
-                .find_map(|it| it.strip_prefix("error: "));
-            reason.unwrap_or("it is not valid or too large").to_string()
-        })?;
-        let searcher = SearcherBuilder::new()
-            .line_terminator(if names_a_break {
-                LineTerminator::default()
-            } else {
-                LineTerminator::crlf()
-            })
-            // A file with a zero byte is no text.
-            .binary_detection(BinaryDetection::quit(0))
-            .build();
+        let mut builder = RegexMatcherBuilder::new();
+        builder
+            .case_insensitive(!query.is_case_sensitive)
+            .word(query.is_whole_word)
+            .fixed_strings(!query.is_regex);
+
+        // A matcher that must not match a line break is refused when its pattern needs one.
+        let in_lines = builder
+            .clone()
+            .crlf(true)
+            .multi_line(true)
+            .build(&query.text);
+        let names_a_break = in_lines.is_err();
+        let matcher = in_lines
+            .or_else(|_| builder.build(&query.text))
+            .map_err(|error| reason(&error.to_string()))?;
+
+        let mut searcher = SearcherBuilder::new();
+        searcher.binary_detection(BinaryDetection::quit(0));
+        if !names_a_break {
+            searcher.line_terminator(LineTerminator::crlf());
+        }
         Ok(Self {
             matcher,
-            searcher,
+            searcher: searcher.build(),
             names_a_break,
         })
     }
@@ -145,6 +129,15 @@ impl Prepared {
             }
         }
     }
+}
+
+/// Why the engine has refused a pattern. Its message shows the pattern too, above the reason.
+fn reason(message: &str) -> String {
+    let mut lines = message.lines().rev();
+    lines
+        .find_map(|line| line.strip_prefix("error: "))
+        .unwrap_or("the expression cannot be searched for")
+        .to_string()
 }
 
 /// All matches in the line. Of those that have no letter, as that of `$`, only one, and only when
@@ -332,53 +325,83 @@ mod tests {
         paths(told(query, folder))
     }
 
-    /// Each line on which `pattern` is found, with the first that is found there.
-    fn found_in(
-        text: &str,
-        pattern: &str,
-        whole_word: bool,
-        is_regex: bool,
-    ) -> Vec<(usize, String)> {
-        let folder = folder(&[("a.txt", text)]);
-        let query = Query {
-            is_whole_word: whole_word,
-            is_regex,
-            ..query(pattern)
-        };
-        let told = told(&query, folder.path());
-        assert_eq!(told.last().unwrap().1, Some(End::All), "{pattern:?}");
-        let files = told.into_iter().flat_map(|(files, _)| files);
-        files
-            .flat_map(|it| it.lines)
+    /// The number of each line found in a file with the text, and its first match. The search has to come to
+    /// its end.
+    fn found_in(text: &str, query: &Query) -> Vec<(usize, String)> {
+        lines_in(text, query)
+            .into_iter()
             .map(|it| (it.line, it.text[it.ranges[0].clone()].to_string()))
             .collect()
     }
 
+    /// The lines found in a file with the text.
+    fn lines_in(text: &str, query: &Query) -> Vec<LineMatch> {
+        let folder = folder(&[("a.txt", text)]);
+        let told = told(query, folder.path());
+        assert_eq!(told.last().unwrap().1, Some(End::All), "{query:?}");
+        let files = told.into_iter().flat_map(|(files, _)| files);
+        files.flat_map(|it| it.lines).collect()
+    }
+
+    fn regex(pattern: &str) -> Query {
+        Query {
+            is_regex: true,
+            ..query(pattern)
+        }
+    }
+
+    fn whole_word(query: Query) -> Query {
+        Query {
+            is_whole_word: true,
+            ..query
+        }
+    }
+
+    /// As [`found_in`] gives it.
+    fn at<const N: usize>(lines: [(usize, &str); N]) -> Vec<(usize, String)> {
+        lines.map(|(line, text)| (line, text.to_string())).to_vec()
+    }
+
     #[test]
-    fn a_match_in_a_long_line_is_told_of_by_its_place_in_what_is_shown() {
-        let (before, after) = ("\u{4e2d}a".repeat(200), " \u{f6}".repeat(200));
-        for line in [
-            format!("{before}needle{after}"),
-            format!("needle{after}"),
-            format!("{before}needle"),
-            "\u{f6} needle".to_string(),
-            format!("needle needle{after}needle{after}needle"),
-        ] {
-            let folder = folder(&[("a.txt", &line)]);
-            let told = told(&query("needle"), folder.path());
-            let mut places = Vec::new();
-            for part in &told[0].0[0].lines {
-                assert!(part.text.chars().count() <= 2 * AROUND + LONG_LINE);
-                for range in &part.ranges {
-                    assert_eq!(&part.text[range.clone()], "needle");
-                    let inside = part.text[..range.start].chars().count();
-                    places.push(part.cut + inside);
-                }
+    fn matches_of_a_long_line_are_told_in_their_true_places() {
+        // How many characters are before each match, and how many after the last one.
+        let layouts: [(&[usize], usize); 6] = [
+            (&[0], 500),
+            (&[500], 0),
+            (&[500], 500),
+            (&[0, 400, 5, 400], 0),
+            (&[90, 110, 30, 20, 20, 300], 10),
+            (&[1, 1, 1, 1, 1, 1, 1], 300),
+        ];
+        for (gaps, end) in layouts {
+            let filler =
+                |count| "é😀".chars().cycle().take(count).collect::<String>();
+            let (mut line, mut places) = (String::new(), Vec::new());
+            for gap in gaps {
+                line += &filler(*gap);
+                places.push(line.chars().count());
+                line += "žluť";
             }
-            let expected = line
-                .match_indices("needle")
-                .map(|(at, _)| line[..at].chars().count());
-            assert_eq!(places, expected.collect::<Vec<_>>());
+            line += &filler(end);
+
+            let mut told = Vec::new();
+            for part in lines_in(&format!("no\n{line}\n"), &query("žluť")) {
+                assert_eq!(part.line, 2);
+                let length = part.text.chars().count();
+                let own: String = line.chars().skip(part.cut).take(length).collect();
+                assert_eq!(part.text, own, "{gaps:?}");
+                let column = |byte| part.text[..byte].chars().count();
+                for range in &part.ranges {
+                    assert_eq!(&part.text[range.clone()], "žluť");
+                    told.push(part.cut + column(range.start));
+                }
+                // Nothing but the matches that are close, and a little around them.
+                let (first, last) = (&part.ranges[0], part.ranges.last().unwrap());
+                assert!(last.end - first.start <= LONG_LINE, "{gaps:?}");
+                assert!(column(first.start) <= AROUND, "{gaps:?}");
+                assert!(length - column(last.end) <= AROUND, "{gaps:?}");
+            }
+            assert_eq!(told, places, "{gaps:?}");
         }
     }
 
@@ -424,95 +447,166 @@ mod tests {
     }
 
     #[test]
-    fn a_search_of_the_files_ends_with_any_pattern() {
-        let long = format!("{}é{}", "中".repeat(90), "文".repeat(90));
-        let text = format!("a café b\ncafés\nx中文\n\nfoo\n{long}\nend");
-        for whole in [false, true] {
-            for pattern in [
-                "x*",
-                "a|",
-                "|a",
-                "foo$",
-                "^",
-                "$",
-                "^$",
-                "é$",
-                "[^a]",
-                "\\b",
-                "\\s",
-                "é",
-                "\\W",
-                "(?m)$",
-                "中*",
-                "\\n",
-                "(?s).",
-                "(?-u:.)",
-                "(?-u:\\xc3)",
-            ] {
-                found_in(&text, pattern, whole, true);
+    fn no_expression_ends_a_search_too_soon() {
+        let long = "é😀 ".repeat(200);
+        let text = format!("é😀 a\n\n\r\nžluť\r\n{long}\nend é");
+        for pattern in [
+            "",
+            "a*",
+            "^",
+            "$",
+            "^$",
+            r"\b",
+            r"\B",
+            "(a|)",
+            "|a",
+            "[^a]",
+            r"\W",
+            r"\s",
+            r"(?s).",
+            r"(?s).*",
+            r"(?-u:.)",
+            r"(?-u:\xC3)",
+            r"(?-u:[^a])",
+            r"(?-u:\b)",
+            r"\n",
+            r"\r",
+            r"\r\n",
+            r"\n*",
+            r"[\n]é",
+            r"\z",
+            r"\A",
+        ] {
+            for query in [regex(pattern), whole_word(regex(pattern))] {
+                let lines = lines_in(&text, &query);
+                assert!(lines.is_sorted_by_key(|it| it.line), "{query:?}");
             }
         }
-        let found =
-            |pattern, whole, is_regex| found_in(&text, pattern, whole, is_regex);
-        assert_eq!(found("café", true, false), [(1, "café".to_string())]);
-        assert_eq!(found("foo$", false, true), [(5, "foo".to_string())]);
-        assert_eq!(found("é", false, false).len(), 3);
     }
 
     #[test]
-    fn a_line_of_a_file_is_searched_without_its_break() {
-        for text in ["foo\na foo\n", "foo\r\na foo\r\n"] {
-            let found = |pattern| found_in(text, pattern, false, true);
-            let both = [1, 2].map(|line| (line, "foo".to_string()));
-            assert_eq!(found("foo$"), both, "{text:?}");
-            assert_eq!(found("\\s"), [(2, " ".to_string())], "{text:?}");
-            assert_eq!(found("[^ao]$"), [], "{text:?}");
+    fn an_expression_by_bytes_gives_whole_characters() {
+        assert_eq!(found_in("é", &regex(r"(?-u:\xA9)")), at([(1, "é")]));
+    }
+
+    #[test]
+    fn a_plain_text_has_no_signs_of_an_expression() {
+        assert_eq!(found_in("abc\na.c", &query("a.c")), at([(2, "a.c")]));
+        assert_eq!(found_in("a\nb$", &query("$")), at([(2, "$")]));
+        assert_eq!(found_in("n\n\\n", &query(r"\n")), at([(2, r"\n")]));
+        let expression = regex("a.c");
+        assert_eq!(
+            found_in("abc\na.c", &expression),
+            at([(1, "abc"), (2, "a.c")])
+        );
+    }
+
+    #[test]
+    fn a_whole_word_is_not_a_part_of_another() {
+        let text = "theés\nun theé\nthe\ntheé, 2\notheé";
+        let word = whole_word(query("theé"));
+        assert_eq!(found_in(text, &word), at([(2, "theé"), (4, "theé")]));
+        assert_eq!(found_in(text, &whole_word(query("the"))), at([(3, "the")]));
+        // A text that does not end in a letter.
+        let sign = whole_word(query("c++"));
+        assert_eq!(found_in("in c++ and\nabc++", &sign), at([(1, "c++")]));
+        let either = whole_word(regex("the|un"));
+        assert_eq!(found_in(text, &either), at([(2, "un"), (3, "the")]));
+    }
+
+    #[test]
+    fn a_break_is_no_part_of_its_line() {
+        for line_break in ["\n", "\r\n"] {
+            let text = ["ab", "", "cb", ""].join(line_break);
+            let found = |pattern| found_in(&text, &regex(pattern));
+            assert_eq!(found("b$"), at([(1, "b"), (3, "b")]), "{line_break:?}");
+            assert_eq!(found("^$"), at([(2, "")]), "{line_break:?}");
+            for pattern in [r"\s", "[^abc]", r"(?s)b."] {
+                assert_eq!(found(pattern), at([]), "{pattern} {line_break:?}");
+            }
         }
     }
 
+    /// The crate `regex` is asked for each line on its own.
     #[test]
-    fn a_search_of_the_files_finds_what_each_line_alone_has() {
-        let lines = ["", "foo", "a foo;", "\tb ", " ", "café {", "}", "foo"];
-        for (end, last) in [("\n", ""), ("\n", "\n"), ("\r\n", ""), ("\r\n", "\r\n")]
+    fn the_same_lines_are_found_as_one_by_one() {
+        let lines = ["", "a", "é ab", "xa😀a"];
+        let mut texts = Vec::new();
+        for (first, second, third) in lines
+            .iter()
+            .flat_map(|a| lines.iter().map(move |b| (a, b)))
+            .flat_map(|(a, b)| lines.iter().map(move |c| (a, b, c)))
         {
-            let text = lines.join(end) + last;
-            for pattern in [
-                "foo",
-                "foo$",
-                "^foo",
-                "^foo$",
-                "^$",
-                "^",
-                "$",
-                "x*",
-                ";$",
-                "\\s",
-                "\\s$",
-                "^\\s*$",
-                "\\s+",
-                "\\S$",
-                "[^a]$",
-                "[^o]",
-                "\\W$",
-                "\\{\\s*$",
-                ".",
-                "(?s).$",
-                "\\bfoo\\b",
-                "\\Bo",
-                "\\x{e9}",
-                "o|$",
-            ] {
-                let regex = regex::Regex::new(pattern).unwrap();
-                let expected: Vec<_> = (1..)
-                    .zip(lines)
-                    .filter_map(|(n, line)| {
-                        Some((n, regex.find(line)?.as_str().to_string()))
-                    })
-                    .collect();
-                let found = found_in(&text, pattern, false, true);
-                assert_eq!(found, expected, "{pattern:?} in {text:?}");
+            for one in ["\n", "\r\n"] {
+                for two in ["\n", "\r\n"] {
+                    for end in ["", "\n", "\r\n"] {
+                        texts.push(format!("{first}{one}{second}{two}{third}{end}"));
+                    }
+                }
             }
         }
+        let names: Vec<_> = (0..texts.len()).map(|it| format!("{it:04}")).collect();
+        let files: Vec<_> = names
+            .iter()
+            .zip(&texts)
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect();
+        let folder = folder(&files);
+
+        for pattern in [
+            "a", "a$", "^a", "a+b?", "x*", "a*", "^$", "$", r"\s", r"\S+$", "[^a]",
+            r"\bb?", "(a|)", "é.", r"\w\W", "(?i)B", ".", ".*",
+        ] {
+            let alone = regex::Regex::new(pattern).unwrap();
+            let mut expected = Vec::new();
+            for (name, text) in &files {
+                for (number, line) in text.split_inclusive('\n').enumerate() {
+                    let line = line.strip_suffix('\n').unwrap_or(line);
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    // One without a letter is told only when there is no other.
+                    let mut all = alone.find_iter(line).map(|it| it.as_str());
+                    let first = alone.find(line).map(|it| it.as_str());
+                    if let Some(found) = all.find(|it| !it.is_empty()).or(first) {
+                        expected.push((*name, number + 1, found.to_string()));
+                    }
+                }
+            }
+            let told = told(&regex(pattern), folder.path());
+            assert_eq!(told.last().unwrap().1, Some(End::All), "{pattern}");
+            let files = told.iter().flat_map(|(files, _)| files);
+            let found: Vec<_> = files
+                .flat_map(|file| {
+                    file.lines.iter().map(|it| {
+                        let first = it.text[it.ranges[0].clone()].to_string();
+                        (file.path.as_str(), it.line, first)
+                    })
+                })
+                .collect();
+            assert_eq!(found.len(), expected.len(), "{pattern}");
+            for (found, expected) in found.iter().zip(&expected) {
+                assert_eq!(found, expected, "{pattern}");
+            }
+        }
+    }
+
+    /// A file is searched line by line, so nothing is found over a break, and the rest of the expression still is.
+    #[test]
+    fn an_expression_with_a_line_break_is_no_mistake() {
+        let text = "a\nx\r\na";
+        for (pattern, expected) in [
+            (r"a\n", at([])),
+            (r"\r\n", at([])),
+            (r"[\n]x", at([])),
+            (r"a\n|x", at([(2, "x")])),
+            (r"a\n?", at([(1, "a"), (3, "a")])),
+            // So the lines with the breaks of Windows are found.
+            (r"\r", at([(2, "\r")])),
+        ] {
+            assert_eq!(found_in(text, &regex(pattern)), expected, "{pattern}");
+        }
+        let folder = folder(&[("a.txt", text)]);
+        let end = End::BadPattern("unclosed group".to_string());
+        assert_eq!(told(&regex(r"a\n("), folder.path()), [(vec![], Some(end))]);
     }
 
     #[test]

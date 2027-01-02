@@ -164,31 +164,24 @@ fn builder(
         let proxy = reqwest::Proxy::all(&proxy.address)?.no_proxy(except);
         builder = builder.proxy(proxy);
     }
-    if let Some(user_agent) = user_agent {
-        builder = builder.user_agent(user_agent);
-    }
-    Ok(builder)
+    Ok(match user_agent {
+        Some(name) => builder.user_agent(name),
+        None => builder,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{Read, Write},
-        net::TcpListener,
-    };
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::thread::{self, JoinHandle};
 
-    /// A listener on loopback that answers each connection with an empty 200, and the URL to
-    /// reach it.
-    fn listener() -> (TcpListener, String) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        (listener, url)
-    }
+    use super::*;
 
     #[test]
     fn the_proxy_is_the_first_that_the_user_has_set() {
         let of = |variables: &[(&str, &str)]| {
-            super::Proxy::of_user(|name| {
+            Proxy::of_user(|name| {
                 let found = variables.iter().find(|(it, _)| *it == name)?;
                 Some(found.1.to_string())
             })
@@ -199,38 +192,72 @@ mod tests {
             ("HTTPS_PROXY", "http://one"),
             ("NO_PROXY", "here"),
         ]);
-        let expected = super::Proxy {
+        let expected = Proxy {
             address: "http://one".into(),
             except: Some("here".into()),
         };
         assert_eq!(proxy, Some(expected));
     }
 
-    #[test]
-    fn online_a_request_reaches_the_listener() {
-        let (listener, url) = listener();
-        let server = std::thread::spawn(move || {
+    /// A server that answers one request. Returns its address, and its thread gives the head of the
+    /// request.
+    fn server(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let thread = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            // Closing with the request unread resets the connection before the client reads the
-            // reply, and the client's retry then finds the listener gone.
-            let mut request = Vec::new();
-            let mut byte = [0; 1];
-            while !request.ends_with(b"\r\n\r\n")
-                && stream.read(&mut byte).unwrap() == 1
-            {
-                request.push(byte[0]);
+            // To its end: what is left unread resets the connection when it closes.
+            let mut head = String::new();
+            let mut reader = BufReader::new(&stream);
+            while !head.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut head).unwrap(), 0, "{head}");
             }
-            #[expect(
-                clippy::let_underscore_must_use,
-                reason = "the client may hang up first, the test reads what the client got"
-            )]
-            let _ =
-                stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n");
+            let length = body.len();
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+            head
         });
-        let limit = std::time::Duration::from_secs(10);
-        let mut body = Vec::new();
-        let result = super::download(&url, "test", None, limit, &mut body);
+        (url, thread)
+    }
+
+    #[test]
+    fn a_download_writes_the_body_and_says_who_asks() {
+        let (url, server) = server("200 OK", "the whole file");
+        let mut file = Vec::new();
+        download(&url, "Aigent-Test/1.0", None, LIMIT, &mut file).unwrap();
+        assert_eq!(file, b"the whole file");
+        let head = server.join().unwrap();
+        let agent = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("user-agent").then_some(value)
+        });
+        assert_eq!(agent, Some("Aigent-Test/1.0"), "{head}");
+    }
+
+    #[test]
+    fn a_page_that_says_not_found_is_not_taken_for_the_file() {
+        let (url, server) = server("404 Not Found", "nothing is here");
+        let mut file = Vec::new();
+        let told = download(&url, "test", None, LIMIT, &mut file).unwrap_err();
+        assert!(told.to_string().contains("404"), "{told}");
+        assert_eq!(file, [] as [u8; 0]);
         server.join().unwrap();
-        assert!(result.is_ok(), "online: {result:?}");
+    }
+
+    #[test]
+    fn a_download_fails_when_nobody_listens() {
+        // The port was free a moment ago, and its listener is gone.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let mut file = Vec::new();
+        download(&url, "test", None, LIMIT, &mut file).unwrap_err();
+        assert_eq!(file, [] as [u8; 0]);
     }
 }

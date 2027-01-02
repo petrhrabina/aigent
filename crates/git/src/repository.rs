@@ -10,13 +10,15 @@ use crate::Error;
 
 /// The repository a folder is in, with the paths its files have from there.
 pub struct WorkspaceRepository {
-    /// As libgit2 has opened it.
+    /// The repository for libgit2.
     pub repo: Repository,
-    workspace: PathBuf,
-    /// The workspace's own path in the repository, where it is in the repository's folder.
-    inside: Option<PathBuf>,
-    /// The repository's folder, by the workspace's own path to it where that has it.
+    /// The top folder of its files. It is named through the workspace when that lies under it by its own
+    /// path, so a link on the way there stays in the name.
     pub root: PathBuf,
+    workspace: PathBuf,
+    /// How git names the workspace: its path from the top folder, empty for that one. `None` where the settings
+    /// of the repository say that its files are elsewhere.
+    prefix: Option<PathBuf>,
 }
 
 impl WorkspaceRepository {
@@ -27,12 +29,10 @@ impl WorkspaceRepository {
     ///
     /// Fails when the repository cannot be opened.
     pub fn find(workspace: &Path) -> Result<Option<Self>, Error> {
-        // `Repository::discover` forgets the folder of a `.git` file that names another.
-        let opened = Repository::open_ext(
-            workspace,
-            RepositoryOpenFlags::CROSS_FS,
-            &[] as &[&Path],
-        );
+        // A search by `Repository::discover` would lose which folder a `.git` file is of. The list would have
+        // the folders above which not to look.
+        let flags = RepositoryOpenFlags::CROSS_FS;
+        let opened = Repository::open_ext(workspace, flags, [""; 0]);
         let repo = match opened {
             Ok(repo) => repo,
             Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
@@ -45,24 +45,16 @@ impl WorkspaceRepository {
         let Some(root) = repo.workdir() else {
             return Ok(None);
         };
-        // git follows links on its way to the folder.
-        let real =
-            |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let real_root = real(root);
-        let inside = real(workspace)
-            .strip_prefix(&real_root)
-            .ok()
-            .map(Path::to_path_buf);
-        let root = inside
-            .as_ref()
-            .and_then(|inside| {
-                workspace.ancestors().nth(inside.components().count())
-            })
-            .filter(|above| real(above) == real_root)
-            .map_or_else(|| root.components().collect(), Path::to_path_buf);
+        let real_root = without_links(root);
+        let named = |folder: &&Path| without_links(folder) == real_root;
+        let own = workspace.ancestors().find(named);
+        let root =
+            own.map_or_else(|| root.components().collect(), Path::to_path_buf);
+        let real = without_links(workspace);
+        let prefix = real.strip_prefix(&real_root).ok();
         Ok(Some(Self {
+            prefix: prefix.map(Path::to_path_buf),
             workspace: workspace.to_path_buf(),
-            inside,
             root,
             repo,
         }))
@@ -75,49 +67,52 @@ impl WorkspaceRepository {
         })
     }
 
-    /// The path of the file that git knows as `path`.
-    pub(crate) fn path_of(&self, path: &Path) -> PathBuf {
-        self.inside
-            .as_ref()
-            .and_then(|inside| path.strip_prefix(inside).ok())
-            .map_or_else(|| self.root.join(path), |path| self.workspace.join(path))
-            .components()
-            .collect()
+    /// The full path of a file by its name in git. What is in the workspace is named through it.
+    pub(crate) fn path_of(&self, name: &Path) -> PathBuf {
+        let prefix = self.prefix.as_ref();
+        let (mut path, rest) = match prefix.map(|it| name.strip_prefix(it)) {
+            Some(Ok(rest)) => (self.workspace.clone(), rest),
+            _ => (self.root.clone(), name),
+        };
+        // git ends the name of a folder in a slash, which is not to stay.
+        path.extend(rest);
+        path
     }
 
-    /// What git knows the file at `path` as.
+    /// The name in git of the file with this full path, the opposite of [`Self::path_of`].
     pub(crate) fn path_in_git(&self, path: &Path) -> anyhow::Result<PathBuf> {
-        if let Some(inside) = &self.inside
-            && let Ok(path) = path.strip_prefix(&self.workspace)
-        {
-            return Ok(inside.join(path));
+        match (&self.prefix, path.strip_prefix(&self.workspace)) {
+            (Some(prefix), Ok(rest)) => Ok(prefix.join(rest)),
+            _ => Ok(path.strip_prefix(&self.root)?.to_path_buf()),
         }
-        Ok(path.strip_prefix(&self.root)?.to_path_buf())
     }
 
-    /// The folder of git itself and the one with its branches, which a worktree has elsewhere. Without
-    /// links.
+    /// Where git keeps what is only of this folder, as HEAD and the index, and where what all worktrees share,
+    /// as the branches. It is one folder in a repository without them. Both are without links.
     pub(crate) fn git_folders(&self) -> (PathBuf, PathBuf) {
-        let (own, common) = (self.repo.path(), self.repo.commondir());
-        (without_links(own), without_links(common))
+        let [own, shared] =
+            [self.repo.path(), self.repo.commondir()].map(without_links);
+        (own, shared)
     }
 
-    /// The folders where git has its commits, its branches, what is staged and what it ignores, but for
-    /// those that a watch of the workspace covers.
+    /// What a watch of the workspace does not see of the folders of git: the branches, what is ignored, the
+    /// worktrees that others make and remove, and the files right in the folders, as HEAD and the index.
     pub(crate) fn git_folders_outside(&self) -> Vec<(PathBuf, Depth)> {
+        let (own, shared) = self.git_folders();
         let workspace = without_links(&self.workspace);
-        let (own, common) = self.git_folders();
-        let mut folders = vec![
-            (common.join("refs"), Depth::All),
-            (common.join("info"), Depth::Files),
-            // What there is of worktrees, which others make and remove too.
-            (common.join("worktrees"), Depth::All),
-            (own.clone(), Depth::Files),
+        let in_shared = [
+            ("refs", Depth::All),
+            ("info", Depth::Files),
+            ("worktrees", Depth::All),
         ];
-        if common != own {
-            folders.push((common, Depth::Files));
-        }
-        folders.retain(|(folder, _)| !folder.starts_with(&workspace));
-        folders
+        let mut all: Vec<_> = in_shared
+            .map(|(name, depth)| (shared.join(name), depth))
+            .into();
+        let is_worktree = own != shared;
+        all.push((own, Depth::Files));
+        all.extend(is_worktree.then_some((shared, Depth::Files)));
+        all.into_iter()
+            .filter(|(folder, _)| !folder.starts_with(&workspace))
+            .collect()
     }
 }
